@@ -247,6 +247,35 @@ test('Kick shares a cold or expiring grant across callers', async () => {
   expect(requests).toBe(2)
 })
 
+test('Kick passes through a read 401 without retrying or evicting its app grant', async () => {
+  const unauthorized = new Response(null, { status: 401 })
+  const fetch = spyOn(globalThis, 'fetch')
+    .mockResolvedValueOnce(Response.json({ access_token: 'kick-retained', expires_in: 120 }))
+    .mockResolvedValueOnce(unauthorized)
+    .mockImplementation(
+      Object.assign(
+        async (input: string | URL | Request, init?: RequestInit) => {
+          expect(fetchUrl(input)).toBe(kickReadUrl)
+          return kickReadResponse(init)
+        },
+        { preconnect: originalFetch.preconnect },
+      ),
+    )
+
+  const read = await createKickRead()
+  expect(await read('/public/v1/channels')).toBe(unauthorized)
+  expect(fetch.mock.calls.map(([input]) => fetchUrl(input))).toEqual([kickTokenUrl, kickReadUrl])
+  expect(await getKickReadHeaders()).toEqual({
+    Authorization: 'Bearer kick-retained',
+    'Client-ID': 'test-kick-client-id',
+  })
+  expect(fetch.mock.calls.map(([input]) => fetchUrl(input))).toEqual([
+    kickTokenUrl,
+    kickReadUrl,
+    kickReadUrl,
+  ])
+})
+
 test('a timed-out Kick grant rejects all waiters and does not poison the cache', async () => {
   const deadline = new AbortController()
   const originalTimeout = AbortSignal.timeout.bind(AbortSignal)

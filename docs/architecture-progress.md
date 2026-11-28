@@ -352,6 +352,11 @@ The [architecture map](architecture.md) describes the current system. This log r
 - **Decision:** The EventAPI client accepts a supported dispatch type and an exact object ID. It owns the `object_id` filter and keeps one ordered registry keyed by the pair. Subscribe, unsubscribe, and replay use the same encoder, without changing the wire commands.
 - **Safeguard:** Loopback sessions cover replay order, duplicate operations, and independent update and delete interests for the same object ID.
 
+### Round 71 — Share hosted application grant caching
+
+- **Decision:** One cache implementation owns grant coalescing, expiry and refresh for Twitch and Kick, with a separate instance per provider. Twitch still invalidates by grant identity and retries a Helix 401 once; Kick still returns its read response without retry or invalidation. Caller deadlines and shared grant deadlines stay separate.
+- **Safeguard:** Credential tests cover coalescing, expiry, cancellation, failure recovery and late Twitch rejections. A Kick read regression pins 401 passthrough and reuse of the retained grant.
+
 ## Next investigations
 
 | Priority | Area                                | Evidence and next slice                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
