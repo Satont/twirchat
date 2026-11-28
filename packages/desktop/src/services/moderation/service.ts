@@ -1,3 +1,4 @@
+import { TWITCH_TIMEOUT } from '@twirchat/shared/moderation-timeout'
 import type { ModerationAction } from '@twirchat/shared/types'
 
 import { resolveTwitchUserId, type TwitchUserCredentials } from '../twitch-users.ts'
@@ -141,11 +142,14 @@ function assertModerationInput(input: ModerationInput): asserts input is Validat
     throw new Error('moderation: target user ID is required')
   if (
     input.action === 'timeout' &&
-    (!Number.isInteger(input.durationSeconds) || (input.durationSeconds ?? 0) < 1)
+    (!Number.isInteger(input.durationSeconds) ||
+      (input.durationSeconds ?? 0) < TWITCH_TIMEOUT.minSeconds)
   ) {
-    throw new Error('moderation: timeout duration must be at least 1 second')
+    throw new Error(
+      `moderation: timeout duration must be at least ${TWITCH_TIMEOUT.minSeconds} second`,
+    )
   }
-  if (input.action === 'timeout' && (input.durationSeconds ?? 0) > 1_209_600) {
+  if (input.action === 'timeout' && (input.durationSeconds ?? 0) > TWITCH_TIMEOUT.maxSeconds) {
     throw new Error('moderation: timeout duration exceeds the Twitch maximum')
   }
 }

@@ -1,3 +1,4 @@
+import { KICK_TIMEOUT, TWITCH_TIMEOUT } from '@twirchat/shared/moderation-timeout'
 export const settingsEditors = {
   // Theme settings
   'themeSettings.colorMode': 'Color mode',
@@ -543,8 +544,7 @@ export const settingsEditors = {
   'hotkeySettings.action.execModeratorAction': 'Exec moderator action',
 
   // Moderation settings
-  'moderationSettings.intro':
-    'Eight timeout buttons. Durations use seconds; Twitch allows 1–1209600. Kick requires at least 60 seconds.',
+  'moderationSettings.intro': `Eight timeout buttons. Durations use seconds; Twitch allows ${TWITCH_TIMEOUT.minSeconds}–${TWITCH_TIMEOUT.maxSeconds}. Kick requires at least ${KICK_TIMEOUT.minSeconds} seconds.`,
   'moderationSettings.labelPlaceholder': 'Label',
   'moderationSettings.secondsPlaceholder': 'Seconds',
   'moderationSettings.quickReasons': 'Quick reasons (one per line)',

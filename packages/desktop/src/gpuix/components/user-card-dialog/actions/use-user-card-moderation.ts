@@ -3,6 +3,7 @@ import { resolveModeratorHotkey } from '@gpuix/components/user-card/moderation-h
 import { useT } from '@gpuix/hooks/use-translation'
 import { usePaneAccountId } from '@gpuix/pane-account-context'
 import { applyModerationOutcome } from '@gpuix/state/app'
+import { KICK_TIMEOUT, TWITCH_TIMEOUT } from '@twirchat/shared/moderation-timeout'
 import { DEFAULT_MODERATION_SETTINGS, type ModerationSettings } from '@twirchat/shared/user-profile'
 import type { UserCardTarget } from '@views/main/utils/chatCommands'
 import { useEffect, useRef, useState } from 'react'
@@ -99,13 +100,16 @@ export function useUserCardModeration(target: UserCardTarget) {
   }
   async function moderate(action: 'ban' | 'timeout' | 'unban', duration?: number) {
     if (!channel) throw new Error(t('userCard.error.noChannel'))
-    if (
-      action === 'timeout' &&
-      (!Number.isSafeInteger(duration) ||
-        duration! < (target.platform === 'kick' ? 60 : 1) ||
-        duration! > (target.platform === 'kick' ? 604800 : 1209600))
-    )
-      throw new Error(t('userCard.error.invalidTimeout'))
+    if (action === 'timeout') {
+      const { minSeconds, maxSeconds } = target.platform === 'kick' ? KICK_TIMEOUT : TWITCH_TIMEOUT
+      if (
+        duration === undefined ||
+        !Number.isSafeInteger(duration) ||
+        duration < minSeconds ||
+        duration > maxSeconds
+      )
+        throw new Error(t('userCard.error.invalidTimeout'))
+    }
     await command(
       `/${action} ${identity}${duration === undefined ? '' : ` ${duration}`}${action === 'unban' || !reason.trim() ? '' : ` ${reason.trim()}`}`,
     )

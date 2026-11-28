@@ -1,3 +1,5 @@
+import { KICK_TIMEOUT, kickTimeoutMinutes } from '@twirchat/shared/moderation-timeout'
+
 import { handleKickChatroom } from '../kick-chatroom.ts'
 import * as Kick from './kick.ts'
 import type { BanResult, DeleteMessageResult, KickBanRequest, ModerationError } from './types.ts'
@@ -79,7 +81,7 @@ export function createModerationService(
       return dependencies.kick.banUser(input.accessToken, {
         broadcaster_user_id: broadcasterUserId,
         ...(input.action === 'timeout'
-          ? { duration: Math.ceil((input.durationSeconds ?? 0) / 60) }
+          ? { duration: kickTimeoutMinutes(input.durationSeconds ?? 0) }
           : {}),
         user_id: parsePositiveInteger(input.targetUserId, 'target user ID'),
       })
@@ -107,11 +109,14 @@ function assertModerationInput(input: ModerationInput): asserts input is Validat
     throw new Error('moderation: target user ID is required')
   if (
     input.action === 'timeout' &&
-    (!Number.isInteger(input.durationSeconds) || (input.durationSeconds ?? 0) < 60)
+    (!Number.isInteger(input.durationSeconds) ||
+      (input.durationSeconds ?? 0) < KICK_TIMEOUT.minSeconds)
   ) {
-    throw new Error(`moderation: timeout duration must be at least 60 seconds`)
+    throw new Error(
+      `moderation: timeout duration must be at least ${KICK_TIMEOUT.minSeconds} seconds`,
+    )
   }
-  if (input.action === 'timeout' && (input.durationSeconds ?? 0) > 604_800) {
+  if (input.action === 'timeout' && (input.durationSeconds ?? 0) > KICK_TIMEOUT.maxSeconds) {
     throw new Error('moderation: timeout duration exceeds the Kick maximum')
   }
 }

@@ -1,3 +1,5 @@
+import { KICK_TIMEOUT, TWITCH_TIMEOUT } from '@twirchat/shared/moderation-timeout'
+
 import { settingsEditors } from '../en/settingsEditors'
 
 export const ruSettingsEditors = {
@@ -555,8 +557,7 @@ export const ruSettingsEditors = {
   'hotkeySettings.action.execModeratorAction': 'Выполнить действие модератора',
 
   // Moderation settings
-  'moderationSettings.intro':
-    'Восемь кнопок тайм-аута. Длительность указывается в секундах; Twitch допускает 1–1209600. Kick требует не менее 60 секунд.',
+  'moderationSettings.intro': `Восемь кнопок тайм-аута. Длительность указывается в секундах; Twitch допускает ${TWITCH_TIMEOUT.minSeconds}–${TWITCH_TIMEOUT.maxSeconds}. Kick требует не менее ${KICK_TIMEOUT.minSeconds} секунд.`,
   'moderationSettings.labelPlaceholder': 'Название',
   'moderationSettings.secondsPlaceholder': 'Секунды',
   'moderationSettings.quickReasons': 'Быстрые причины (по одной на строку)',

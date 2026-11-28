@@ -402,6 +402,11 @@ The [architecture map](architecture.md) describes the current system. This log r
 - **Decision:** Local composer commands and both platform executors parse complete slash commands through the shared channel-tools module. The parser keeps free-form arguments intact; only callers that need positional arguments split them into words. Platform membership uses the canonical command list, while local membership, provider capabilities, and prefix-based routing remain separate.
 - **Safeguard:** Shared tests pin case folding, whitespace, empty arguments, and rejection of malformed commands. Composer and platform suites still exercise their respective execution and routing policies.
 
+### Round 81 — Centralize moderation timeout policy
+
+- **Decision:** Shared moderation timeout policy owns the Twitch and Kick bounds in seconds and the conversion to whole Kick minutes. Commands, direct moderation services, preset validation, and UI checks use the same bounds. Preset values, provider-specific errors, and UI affordances keep their separate behavior.
+- **Safeguard:** Provider fixtures pin the inclusive boundaries and Kick's upward rounding. Settings help and search terms use the same numeric policy rather than duplicating it in copy.
+
 ## Next investigations
 
 | Priority | Area                                | Evidence and next slice                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |

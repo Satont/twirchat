@@ -87,22 +87,37 @@ describe('Kick moderation service', () => {
     })
   })
 
-  test('rejects a timeout that exceeds the platform maximum before a provider call', async () => {
+  test('enforces the inclusive Kick range before sending whole minutes', async () => {
     const { kick, service } = createService()
+    const input = literal({
+      accessToken: 'token',
+      action: 'timeout',
+      channelSlug: 'creator',
+      platform: 'kick',
+      platformUserId: '42',
+      scopes: ['moderation:ban'],
+      targetUserId: '77',
+    })
 
-    await expect(
-      service.execute({
-        accessToken: 'token',
-        action: 'timeout',
-        channelSlug: 'creator',
-        durationSeconds: 604_860,
-        messageId: 'message-id',
-        platform: 'kick',
-        platformUserId: '42',
-        scopes: ['moderation:ban'],
-        targetUserId: '77',
-      }),
-    ).rejects.toThrow('timeout duration exceeds the Kick maximum')
+    await expect(service.execute({ ...input, durationSeconds: 59 })).rejects.toThrow(
+      'timeout duration must be at least 60 seconds',
+    )
+    await expect(service.execute({ ...input, durationSeconds: 604_801 })).rejects.toThrow(
+      'timeout duration exceeds the Kick maximum',
+    )
     expect(kick.banUser).not.toHaveBeenCalled()
+
+    for (const { durationSeconds, minutes } of [
+      { durationSeconds: 60, minutes: 1 },
+      { durationSeconds: 61, minutes: 2 },
+      { durationSeconds: 604_800, minutes: 10_080 },
+    ]) {
+      await service.execute({ ...input, durationSeconds })
+      expect(kick.banUser).toHaveBeenLastCalledWith('token', {
+        broadcaster_user_id: 99,
+        user_id: 77,
+        duration: minutes,
+      })
+    }
   })
 })

@@ -1,3 +1,5 @@
+import { KICK_TIMEOUT, TWITCH_TIMEOUT } from '@twirchat/shared/moderation-timeout'
+
 import { t } from '../../../i18n'
 import type { ModerationPlatform } from '../../../services/moderation/types'
 
@@ -53,7 +55,7 @@ export function moderationActionForDrag(
   // Kick caps timeouts at seven days; Twitch accepts a larger maximum. All
   // current presets are valid for both, but retaining the cap keeps future
   // additions from producing an invalid Kick request.
-  const maximumTimeout = platform === 'kick' ? 604_800 : 1_209_600
+  const maximumTimeout = (platform === 'kick' ? KICK_TIMEOUT : TWITCH_TIMEOUT).maxSeconds
   const timeoutIndex = Math.floor((distance - deleteDistance) / timeoutStepDistance)
   if (timeoutIndex < timeoutPresets.length) {
     const durationSeconds = timeoutPresets[timeoutIndex]

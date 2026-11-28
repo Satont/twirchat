@@ -117,6 +117,20 @@ describe('desktop moderation service', () => {
     )
   })
 
+  test('accepts the inclusive Twitch maximum in seconds and rejects the next second', async () => {
+    const { service, twitch } = createService()
+    const input = { ...baseInput, action: literal('timeout'), targetUserId: '77' }
+    await expect(service.execute({ ...input, durationSeconds: 1_209_601 })).rejects.toThrow(
+      'timeout duration exceeds the Twitch maximum',
+    )
+    expect(twitch.banUser).not.toHaveBeenCalled()
+    await service.execute({ ...input, durationSeconds: 1_209_600 })
+    expect(twitch.banUser).toHaveBeenCalledWith(expect.anything(), '100', '42', {
+      duration: 1_209_600,
+      user_id: '77',
+    })
+  })
+
   test('dispatches delete and timeout to distinct Twitch provider operations', async () => {
     const { service, twitch } = createService()
 

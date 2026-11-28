@@ -24,7 +24,7 @@ export interface TwitchBanRequest {
   user_id: string
   /** Reason for the ban/timeout (optional) */
   reason?: string
-  /** Duration in seconds (null = permanent ban, 1-604800 = timeout) */
+  /** Duration in seconds for a timeout; null indicates a permanent ban. */
   duration?: number | null
 }
 

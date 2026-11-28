@@ -10,6 +10,7 @@ import {
   type RoomState,
 } from '@twirchat/shared/channel-tools'
 import { TWITCH_HELIX_BASE } from '@twirchat/shared/constants'
+import { TWITCH_TIMEOUT } from '@twirchat/shared/moderation-timeout'
 import { z } from 'zod'
 
 import { resolveTwitchUserId, type TwitchUserCredentials } from './twitch-users'
@@ -455,7 +456,12 @@ export function createChatToolsService(dependencies: ChatToolsDependencies = def
           const seconds =
             name === 'timeout'
               ? hasDuration
-                ? parseCommandDuration(args[1] ?? '', 'timeout duration', 1209600)
+                ? parseCommandDuration(
+                    args[1] ?? '',
+                    'timeout duration',
+                    TWITCH_TIMEOUT.maxSeconds,
+                    TWITCH_TIMEOUT.minSeconds,
+                  )
                 : 600
               : undefined
           const reason = args.slice(hasDuration ? 2 : 1).join(' ')

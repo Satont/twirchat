@@ -8,6 +8,7 @@ import {
   type PlatformCommandResult,
 } from '@twirchat/shared/channel-tools'
 import { KICK_API_BASE } from '@twirchat/shared/constants'
+import { KICK_TIMEOUT, kickTimeoutMinutes } from '@twirchat/shared/moderation-timeout'
 import { z } from 'zod'
 
 import { handleKickChatroom } from './kick-chatroom'
@@ -143,9 +144,14 @@ export function createChatToolsService(dependencies: ChatToolsDependencies = def
         if (name === 'timeout') {
           const seconds =
             args[1] && /^[+-]?\d/.test(args[1])
-              ? parseCommandDuration(args[1], 'timeout duration', 604800, 60)
+              ? parseCommandDuration(
+                  args[1],
+                  'timeout duration',
+                  KICK_TIMEOUT.maxSeconds,
+                  KICK_TIMEOUT.minSeconds,
+                )
               : 600
-          body.duration = Math.ceil(seconds / 60)
+          body.duration = kickTimeoutMinutes(seconds)
           const reason = args.slice(args[1] && /^[+-]?\d/.test(args[1]) ? 2 : 1).join(' ')
           if (reason) body.reason = boundedText(reason, 100, 'Reason')
         } else if (name === 'ban' && args.length > 1)
