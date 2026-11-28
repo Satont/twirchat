@@ -127,6 +127,26 @@ fixtures.push(
     directory: desktop,
     code: 'import { TWITCH_HELIX_BASE } from "@twirchat/shared/constants"; const url = `${TWITCH_HELIX_BASE}/users`',
   },
+  {
+    directory: desktop,
+    code: 'const url = "https://gql.twitch.tv/gql"',
+    providerEndpoints: 1,
+  },
+  {
+    directory: desktop,
+    code: 'const url = `https://gql.twitch.tv/gql?${params}`',
+    providerEndpoints: 1,
+  },
+  {
+    directory: desktop,
+    code: 'const urls = ["https://gql.twitch.tv/", "https://gql.twitch.tv/gql-example"]',
+  },
+  { directory: shared, filename: 'constants.ts', code: 'const url = "https://gql.twitch.tv/gql"' },
+  {
+    directory: desktop,
+    filename: 'endpoint.test.ts',
+    code: 'const url = "https://gql.twitch.tv/gql"',
+  },
   { directory: shared, filename: 'constants.ts', code: 'const url = "https://7tv.io/v4/gql"' },
   { directory: 'packages/shared/tests', code: 'const expected = "https://7tv.io/v4/gql"' },
   { directory: desktop, filename: 'endpoint.test.ts', code: 'const url = "https://7tv.io/v4/gql"' },

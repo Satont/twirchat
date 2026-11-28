@@ -432,6 +432,11 @@ The [architecture map](architecture.md) describes the current system. This log r
 - **Decision:** Desktop mention and Helix user schemas use the shared numeric ID pattern without changing their Zod diagnostics. User-card channel dispatch and badge fallback use the shared predicate, without sharing feature-specific normalization or routing.
 - **Safeguard:** Fixtures pin malformed Helix ID diagnostics, numeric login routing, leading-zero preservation, and badge fallback.
 
+### Round 87 — Canonicalize the Twitch GraphQL endpoint and web client ID
+
+- **Decision:** The shared endpoint and a desktop-only public web client ID replace literals in activities, profile banners, and badges. Android TV and Helix client identities stay separate, as do each caller's authentication, timeout, and payload policies.
+- **Safeguard:** The endpoint lint rule rejects direct production literals and template prefixes for this path. Offline request fixtures pin the endpoint and client IDs independently.
+
 ## Next investigations
 
 | Priority | Area                                | Evidence and next slice                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |

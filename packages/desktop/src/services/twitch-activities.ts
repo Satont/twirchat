@@ -1,5 +1,5 @@
 import { ChatToolsError } from '@twirchat/shared/channel-tools'
-import { TWITCH_HELIX_BASE } from '@twirchat/shared/constants'
+import { TWITCH_GQL_ENDPOINT, TWITCH_HELIX_BASE } from '@twirchat/shared/constants'
 import type {
   TwitchActivitiesSnapshot,
   TwitchActivitySnapshotPart,
@@ -16,6 +16,7 @@ import type {
 import { z } from 'zod'
 
 import { TWITCH_TV_CLIENT_ID } from '../auth/twitch-points'
+import { TWITCH_WEB_CLIENT_ID } from '../auth/twitch-web-client'
 import { isModerator } from './moderation/twitch'
 import { hasChannelModerationScopes } from './moderation/twitch-eventsub'
 import {
@@ -43,7 +44,6 @@ const POLL_QUERY =
   'query ChannelPollContext($login:String!){user(login:$login){viewablePoll{id title status remainingDurationMilliseconds startedAt endedAt settings{communityPointsVotes{isEnabled cost}} choices{id title totalVoters votes{total base communityPoints}}}} currentUser{id}}'
 const PREDICTION_QUERY =
   'query ChannelPointsPredictionContext($channelLogin:String!){channel(name:$channelLogin){id activePredictionEvents{id title status predictionWindowSeconds createdAt lockedAt outcomes{id title totalUsers totalPoints color}} lockedPredictionEvents{id title status predictionWindowSeconds createdAt lockedAt outcomes{id title totalUsers totalPoints color}}}}'
-const WEB_CLIENT_ID = 'kimne78kx3ncx6brgo4mv6wki5h1ko'
 const sessionId = crypto.randomUUID().replaceAll('-', '')
 const deviceId = crypto.randomUUID().replaceAll('-', '')
 
@@ -212,12 +212,12 @@ export function createTwitchActivitiesService(
     anonymous = false,
   ): Promise<Row> {
     const session = anonymous ? null : webSession(credentials)
-    const response = await dependencies.fetch('https://gql.twitch.tv/gql', {
+    const response = await dependencies.fetch(TWITCH_GQL_ENDPOINT, {
       method: 'POST',
       redirect: 'error',
       headers: {
         ...(session ? { Authorization: `OAuth ${session.token}` } : {}),
-        'Client-Id': tv ? TWITCH_TV_CLIENT_ID : WEB_CLIENT_ID,
+        'Client-Id': tv ? TWITCH_TV_CLIENT_ID : TWITCH_WEB_CLIENT_ID,
         'Content-Type': 'application/json',
         'Client-Session-Id': sessionId,
         'X-Device-Id': deviceId,
