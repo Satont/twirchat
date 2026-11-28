@@ -1,4 +1,10 @@
-import { PLATFORM_COMMAND_NAMES, type PlatformCommandResult } from '@twirchat/shared/channel-tools'
+import {
+  ChatToolsError,
+  parseCommandDuration,
+  parseCommandInteger,
+  PLATFORM_COMMAND_NAMES,
+  type PlatformCommandResult,
+} from '@twirchat/shared/channel-tools'
 import { KICK_API_BASE } from '@twirchat/shared/constants'
 import { z } from 'zod'
 
@@ -10,15 +16,6 @@ export interface ChatToolsInput {
   accessToken: string
   platformUserId: string
   scopes: readonly string[]
-}
-
-export class ChatToolsError extends Error {
-  constructor(
-    message: string,
-    readonly status = 400,
-  ) {
-    super(message)
-  }
 }
 
 function isKickCommand(
@@ -42,7 +39,7 @@ const defaultDependencies: ChatToolsDependencies = {
   fetch: (...args) => fetch(...args),
   async resolveKickUserId(identifier) {
     if (/^\d+$/.test(identifier))
-      return positiveInteger(identifier, 'user ID', Number.MAX_SAFE_INTEGER)
+      return parseCommandInteger(identifier, 'user ID', Number.MAX_SAFE_INTEGER)
     return (
       await handleKickChatroom(
         new URL(`http://localhost/?slug=${encodeURIComponent(identifier.replace(/^@/, ''))}`),
@@ -55,26 +52,6 @@ function requireScope(input: ChatToolsInput, scopes: readonly string[]): void {
   if (scopes.length && !scopes.some((scope) => input.scopes.includes(scope))) {
     throw new ChatToolsError(`Reconnect ${input.platform} to grant ${scopes.join(' or ')}.`, 403)
   }
-}
-
-function positiveInteger(value: string, label: string, maximum: number, minimum = 1): number {
-  if (!/^\d+$/.test(value)) throw new ChatToolsError(`${label} must be an integer.`)
-  const number = Number(value)
-  if (!Number.isSafeInteger(number) || number < minimum || number > maximum) {
-    throw new ChatToolsError(`${label} must be between ${minimum} and ${maximum}.`)
-  }
-  return number
-}
-
-function duration(value: string, label: string, maximum: number, minimum = 1): number {
-  if (/^\d+$/.test(value)) return positiveInteger(value, label, maximum, minimum)
-  if (!/^(?:\d+[smhdw])+$/i.test(value))
-    throw new ChatToolsError(`Invalid ${label}. Use seconds or 10m / 1h.`)
-  let seconds = 0
-  const units: Record<string, number> = { s: 1, m: 60, h: 3600, d: 86400, w: 604800 }
-  for (const part of value.matchAll(/(\d+)([smhdw])/gi))
-    seconds += Number(part[1]) * (units[(part[2] ?? '').toLowerCase()] ?? 0)
-  return positiveInteger(String(seconds), label, maximum, minimum)
 }
 
 function words(argument: string): string[] {
@@ -168,7 +145,7 @@ export function createChatToolsService(dependencies: ChatToolsDependencies = def
         if (name === 'timeout') {
           const seconds =
             args[1] && /^[+-]?\d/.test(args[1])
-              ? duration(args[1], 'timeout duration', 604800, 60)
+              ? parseCommandDuration(args[1], 'timeout duration', 604800, 60)
               : 600
           body.duration = Math.ceil(seconds / 60)
           const reason = args.slice(args[1] && /^[+-]?\d/.test(args[1]) ? 2 : 1).join(' ')

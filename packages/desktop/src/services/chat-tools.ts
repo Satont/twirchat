@@ -1,4 +1,7 @@
 import {
+  ChatToolsError,
+  parseCommandDuration,
+  parseCommandInteger,
   PLATFORM_COMMAND_NAMES,
   type PlatformCommandName,
   type PlatformCommandResult,
@@ -13,15 +16,6 @@ export interface ChatToolsInput extends TwitchUserCredentials {
   channelSlug: string
   platformUserId: string
   scopes: readonly string[]
-}
-
-export class ChatToolsError extends Error {
-  constructor(
-    message: string,
-    readonly status = 400,
-  ) {
-    super(message)
-  }
 }
 
 function isPlatformCommand(value: string): value is PlatformCommandName {
@@ -102,26 +96,6 @@ function requireScope(input: ChatToolsInput, scopes: readonly string[]): void {
   if (scopes.length && !scopes.some((scope) => input.scopes.includes(scope))) {
     throw new ChatToolsError(`Reconnect Twitch to grant ${scopes.join(' or ')}.`, 403)
   }
-}
-
-function positiveInteger(value: string, label: string, maximum: number, minimum = 1): number {
-  if (!/^\d+$/.test(value)) throw new ChatToolsError(`${label} must be an integer.`)
-  const number = Number(value)
-  if (!Number.isSafeInteger(number) || number < minimum || number > maximum) {
-    throw new ChatToolsError(`${label} must be between ${minimum} and ${maximum}.`)
-  }
-  return number
-}
-
-function duration(value: string, label: string, maximum: number, minimum = 1): number {
-  if (/^\d+$/.test(value)) return positiveInteger(value, label, maximum, minimum)
-  if (!/^(?:\d+[smhdw])+$/i.test(value))
-    throw new ChatToolsError(`Invalid ${label}. Use seconds or 10m / 1h.`)
-  let seconds = 0
-  const units: Record<string, number> = { s: 1, m: 60, h: 3600, d: 86400, w: 604800 }
-  for (const part of value.matchAll(/(\d+)([smhdw])/gi))
-    seconds += Number(part[1]) * (units[(part[2] ?? '').toLowerCase()] ?? 0)
-  return positiveInteger(String(seconds), label, maximum, minimum)
 }
 
 function words(argument: string): string[] {
@@ -490,7 +464,7 @@ export function createChatToolsService(dependencies: ChatToolsDependencies = def
           const seconds =
             name === 'timeout'
               ? hasDuration
-                ? duration(args[1] ?? '', 'timeout duration', 1209600)
+                ? parseCommandDuration(args[1] ?? '', 'timeout duration', 1209600)
                 : 600
               : undefined
           const reason = args.slice(hasDuration ? 2 : 1).join(' ')
@@ -545,14 +519,15 @@ export function createChatToolsService(dependencies: ChatToolsDependencies = def
           const settings: Record<string, boolean | number> = {}
           if (name === 'slow') {
             settings.slow_mode = true
-            if (args[0]) settings.slow_mode_wait_time = duration(args[0], 'slow duration', 120, 3)
+            if (args[0])
+              settings.slow_mode_wait_time = parseCommandDuration(args[0], 'slow duration', 120, 3)
           } else if (name === 'slowoff') settings.slow_mode = false
           else if (name === 'followers') {
             settings.follower_mode = true
             if (args[0])
               settings.follower_mode_duration = /^\d+$/.test(args[0])
-                ? positiveInteger(args[0], 'follow duration in minutes', 129600, 0)
-                : Math.ceil(duration(args[0], 'follow duration', 7776000, 0) / 60)
+                ? parseCommandInteger(args[0], 'follow duration in minutes', 129600, 0)
+                : Math.ceil(parseCommandDuration(args[0], 'follow duration', 7776000, 0) / 60)
           } else if (name === 'followersoff') settings.follower_mode = false
           else if (name.startsWith('subscribers')) settings.subscriber_mode = name === 'subscribers'
           else if (name.startsWith('emoteonly')) settings.emote_mode = name === 'emoteonly'
@@ -572,7 +547,7 @@ export function createChatToolsService(dependencies: ChatToolsDependencies = def
           break
         case 'commercial': {
           requireArguments(args, 0, 1, '/commercial [30|60|90|120|150|180]')
-          const length = args[0] ? positiveInteger(args[0], 'commercial length', 180) : 30
+          const length = args[0] ? parseCommandInteger(args[0], 'commercial length', 180) : 30
           if (![30, 60, 90, 120, 150, 180].includes(length))
             throw new ChatToolsError(
               'Commercial length must be 30, 60, 90, 120, 150 or 180 seconds.',

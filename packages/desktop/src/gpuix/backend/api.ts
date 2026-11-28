@@ -1,4 +1,5 @@
 import {
+  ChatToolsError,
   PLATFORM_COMMAND_NAMES,
   type PlatformCommandResult,
   type RoomState,
@@ -78,7 +79,7 @@ import {
   createChatImagePreviewCache,
   type ChatImagePreview,
 } from '../../services/chat-image-preview-cache'
-import { ChatToolsError, createChatToolsService } from '../../services/chat-tools'
+import { createChatToolsService } from '../../services/chat-tools'
 import type {
   ChannelChatters,
   ChatterGroup,

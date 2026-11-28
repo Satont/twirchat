@@ -392,6 +392,11 @@ The [architecture map](architecture.md) describes the current system. This log r
 - **Decision:** The hosted profile service validates the public response as an array and validates each row before projecting it into the shared profile contract. Invalid logins are skipped, malformed optional timestamp values are treated as absent, and existing string values are preserved. The service still returns up to 50 valid rows in reverse source order and rejects a non-array response only for this section.
 - **Safeguard:** Profile fixtures pin the row limit, order, partial recovery, and rejection of non-array replies.
 
+### Round 79 — Share platform command numeric parsing
+
+- **Decision:** The shared channel-tools module owns decimal integer parsing, compound duration parsing, and the command error class. Hosted Kick and desktop Twitch commands pass their own bounds and retain provider-specific unit conversion and request behavior. Error consumers import the class from its owner.
+- **Safeguard:** Shared tests pin accepted syntax, inclusive bounds, safe integer rejection, and validation errors. Existing command suites cover each provider's request contract.
+
 ## Next investigations
 
 | Priority | Area                                | Evidence and next slice                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |

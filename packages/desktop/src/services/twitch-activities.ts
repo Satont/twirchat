@@ -1,3 +1,4 @@
+import { ChatToolsError } from '@twirchat/shared/channel-tools'
 import { TWITCH_HELIX_BASE } from '@twirchat/shared/constants'
 import type {
   TwitchActivitiesSnapshot,
@@ -15,7 +16,6 @@ import type {
 import { z } from 'zod'
 
 import { TWITCH_TV_CLIENT_ID } from '../auth/twitch-points'
-import { ChatToolsError } from './chat-tools'
 import { isModerator } from './moderation/twitch'
 import { hasChannelModerationScopes } from './moderation/twitch-eventsub'
 import { resolveTwitchUserId, type TwitchUserCredentials } from './twitch-users'
