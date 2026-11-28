@@ -274,6 +274,51 @@ const noUnsupportedAnchoredEvents = {
   },
 }
 
+const kickPublicEndpoint = /^https:\/\/api\.kick\.com\/public(?=$|[/?#])/iu
+const kickOriginPrefix = /^https:\/\/api\.kick\.com\/?$/iu
+const sharedProviderEndpoint =
+  /^https:\/\/(?:id\.kick\.com\/oauth\/(?:authorize|token)|id\.twitch\.tv\/oauth2\/token|7tv\.io\/v4\/gql)(?=$|[?#])/iu
+
+function isInlineProviderEndpoint(value) {
+  return kickPublicEndpoint.test(value) || sharedProviderEndpoint.test(value)
+}
+
+/** @type {Parameters<import('oxlint/plugins-dev').RuleTester['run']>[1]} */
+const noInlineProviderEndpoints = {
+  meta: {
+    type: 'problem',
+    schema: [],
+    messages: {
+      endpoint: 'Use the canonical provider endpoint from @twirchat/shared/constants.',
+    },
+  },
+  create(context) {
+    const path = workspaceRelativePath(context.filename)
+    if (
+      !/^packages\/(?:(?:backend|desktop)\/src|shared)\//u.test(path) ||
+      path === 'packages/shared/constants.ts' ||
+      /(?:^|\/)(?:tests?|__tests__|__fixtures__)\/|\.(?:test|spec)\.[^/]+$/u.test(path)
+    )
+      return {}
+
+    return {
+      Literal(node) {
+        if (typeof node.value === 'string' && isInlineProviderEndpoint(node.value))
+          context.report({ node, messageId: 'endpoint' })
+      },
+      TemplateLiteral(node) {
+        const prefix = node.quasis[0]?.value.cooked
+        if (
+          prefix &&
+          (isInlineProviderEndpoint(prefix) ||
+            (node.expressions.length > 0 && kickOriginPrefix.test(prefix)))
+        )
+          context.report({ node, messageId: 'endpoint' })
+      },
+    }
+  },
+}
+
 export default {
   meta: { name: 'project-quality' },
   rules: {
@@ -282,5 +327,6 @@ export default {
     'no-local-type-declarations': noLocalTypeDeclarations,
     'no-blocking-native-geometry': noBlockingNativeGeometry,
     'no-unsupported-anchored-events': noUnsupportedAnchoredEvents,
+    'no-inline-provider-endpoints': noInlineProviderEndpoints,
   },
 }

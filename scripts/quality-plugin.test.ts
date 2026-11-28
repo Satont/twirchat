@@ -13,6 +13,8 @@ interface QualityFixture {
   localTypes?: number
   blockingGeometry?: number
   anchoredEvents?: number
+  providerEndpoints?: number
+  filename?: string
 }
 interface QualityDiagnostic {
   filename: string
@@ -76,6 +78,49 @@ const fixtures: QualityFixture[] = [
 const desktop = 'packages/desktop/src'
 const backend = 'packages/backend/src'
 const shared = 'packages/shared'
+fixtures.push(
+  {
+    directory: backend,
+    code: 'const url = "https://api.kick.com/public/v1/channels"',
+    providerEndpoints: 1,
+  },
+  {
+    directory: backend,
+    code: 'const url = `https://api.kick.com${path}`',
+    providerEndpoints: 1,
+  },
+  {
+    directory: desktop,
+    code: 'const url = `https://id.kick.com/oauth/authorize?${params}`',
+    providerEndpoints: 1,
+  },
+  {
+    directory: backend,
+    code: 'const url = "https://id.kick.com/oauth/token"',
+    providerEndpoints: 1,
+  },
+  {
+    directory: desktop,
+    code: 'const url = "https://id.twitch.tv/oauth2/token"',
+    providerEndpoints: 1,
+  },
+  {
+    directory: shared,
+    code: 'const url = `https://7tv.io/v4/gql`',
+    providerEndpoints: 1,
+  },
+  { directory: shared, filename: 'constants.ts', code: 'const url = "https://7tv.io/v4/gql"' },
+  { directory: 'packages/shared/tests', code: 'const expected = "https://7tv.io/v4/gql"' },
+  { directory: desktop, filename: 'endpoint.test.ts', code: 'const url = "https://7tv.io/v4/gql"' },
+  {
+    directory: backend,
+    code: 'const urls = ["https://id.twitch.tv/oauth2/validate", "https://kick.com/api/v2/channels", "https://api.kick.com", "https://api.kick.com/publicity", "https://7tv.io/v4/gql/", "https://7tv.io/v4/gql-example", "https://api.kick.com.example/public/v1"]',
+  },
+  {
+    directory: backend,
+    code: 'import { KICK_API_BASE } from "@twirchat/shared/constants"; const url = `${KICK_API_BASE}/channels`',
+  },
+)
 const gpuix = `${desktop}/gpuix`
 const directory = mkdtempSync(join(tmpdir(), 'twirchat-quality-'))
 fixtures.push(
@@ -286,6 +331,10 @@ function readDiagnostics(value: unknown): QualityDiagnostic[] {
     return { filename: basename(entry.filename), code: entry.code }
   })
 }
+function fixtureFilename(fixture: QualityFixture, index: number): string {
+  return fixture.filename ?? `fixture-${index}.${fixture.extension ?? 'ts'}`
+}
+
 beforeAll(async () => {
   const config = join(directory, 'oxlint.json')
   const pluginDirectory = join(directory, 'scripts')
@@ -306,6 +355,7 @@ beforeAll(async () => {
         'project-quality/no-local-type-declarations': 'error',
         'project-quality/no-blocking-native-geometry': 'error',
         'project-quality/no-unsupported-anchored-events': 'error',
+        'project-quality/no-inline-provider-endpoints': 'error',
       },
     }),
   )
@@ -313,7 +363,7 @@ beforeAll(async () => {
     fixtures.map((fixture, index) => {
       const parent = join(directory, fixture.directory ?? '')
       mkdirSync(parent, { recursive: true })
-      return Bun.write(join(parent, `fixture-${index}.${fixture.extension ?? 'ts'}`), fixture.code)
+      return Bun.write(join(parent, fixtureFilename(fixture, index)), fixture.code)
     }),
   )
   // Oxlint's RuleTester raw-transfer parser cannot run under Bun. Exercise the
@@ -337,7 +387,7 @@ afterAll(() => rmSync(directory, { recursive: true, force: true }))
 for (const [index, fixture] of fixtures.entries()) {
   test(`quality rules: ${fixture.code}`, () => {
     const found = diagnostics.filter(
-      (diagnostic) => diagnostic.filename === `fixture-${index}.${fixture.extension ?? 'ts'}`,
+      (diagnostic) => diagnostic.filename === fixtureFilename(fixture, index),
     )
     expect(
       found.filter((diagnostic) => diagnostic.code === 'project-quality(no-type-assertions)'),
@@ -362,12 +412,18 @@ for (const [index, fixture] of fixtures.entries()) {
         (diagnostic) => diagnostic.code === 'project-quality(workspace-import-boundaries)',
       ),
     ).toHaveLength(fixture.workspaceImports ?? 0)
+    expect(
+      found.filter(
+        (diagnostic) => diagnostic.code === 'project-quality(no-inline-provider-endpoints)',
+      ),
+    ).toHaveLength(fixture.providerEndpoints ?? 0)
     expect(found).toHaveLength(
       (fixture.workspaceImports ?? 0) +
         (fixture.assertions ?? 0) +
         (fixture.localTypes ?? 0) +
         (fixture.blockingGeometry ?? 0) +
-        (fixture.anchoredEvents ?? 0),
+        (fixture.anchoredEvents ?? 0) +
+        (fixture.providerEndpoints ?? 0),
     )
   })
 }
