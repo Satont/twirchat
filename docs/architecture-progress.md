@@ -357,6 +357,11 @@ The [architecture map](architecture.md) describes the current system. This log r
 - **Decision:** One cache implementation owns grant coalescing, expiry and refresh for Twitch and Kick, with a separate instance per provider. Twitch still invalidates by grant identity and retries a Helix 401 once; Kick still returns its read response without retry or invalidation. Caller deadlines and shared grant deadlines stay separate.
 - **Safeguard:** Credential tests cover coalescing, expiry, cancellation, failure recovery and late Twitch rejections. A Kick read regression pins 401 passthrough and reuse of the retained grant.
 
+### Round 72 — Reuse the shared OAuth endpoint definitions
+
+- **Decision:** Hosted Kick user authorization and hosted Twitch and Kick application grants import the same endpoint constants as the rest of the workspace. Sharing the destination does not merge the grants, credential owners, or retry policies.
+- **Safeguard:** OAuth and grant fixtures pin the existing destination URLs independently of the production constants.
+
 ## Next investigations
 
 | Priority | Area                                | Evidence and next slice                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |

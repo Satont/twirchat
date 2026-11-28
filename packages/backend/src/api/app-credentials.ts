@@ -1,3 +1,4 @@
+import { KICK_TOKEN_URL, TWITCH_TOKEN_URL } from '@twirchat/shared/constants'
 import { logger } from '@twirchat/shared/logger'
 import { z } from 'zod'
 
@@ -69,13 +70,13 @@ function createAppGrantCache(request: AppGrantRequest) {
 
 const twitchGrants = createAppGrantCache({
   provider: 'Twitch',
-  endpoint: 'https://id.twitch.tv/oauth2/token',
+  endpoint: TWITCH_TOKEN_URL,
   clientId: config.TWITCH_CLIENT_ID,
   clientSecret: config.TWITCH_CLIENT_SECRET,
 })
 const kickGrants = createAppGrantCache({
   provider: 'Kick',
-  endpoint: 'https://id.kick.com/oauth/token',
+  endpoint: KICK_TOKEN_URL,
   clientId: config.KICK_CLIENT_ID,
   clientSecret: config.KICK_CLIENT_SECRET,
 })

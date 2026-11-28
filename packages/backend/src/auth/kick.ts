@@ -1,4 +1,5 @@
 import type { KickBuildUrlResponse, KickExchangeResponse } from '@twirchat/shared'
+import { KICK_AUTH_URL, KICK_TOKEN_URL } from '@twirchat/shared/constants'
 import { logger } from '@twirchat/shared/logger'
 import { generateCodeChallenge, generateCodeVerifier, generateState } from '@twirchat/shared/pkce'
 import { z } from 'zod'
@@ -9,9 +10,6 @@ import { connectionManager } from '../ws/connection-manager.ts'
 import { subscribeKickEvents } from './kick-subscriptions.ts'
 
 const log = logger('kick-auth')
-
-const KICK_AUTH_URL = 'https://id.kick.com/oauth/authorize'
-const KICK_TOKEN_URL = 'https://id.kick.com/oauth/token'
 
 const kickTokenSchema = z.object({
   access_token: z.string(),
