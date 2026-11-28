@@ -417,6 +417,11 @@ The [architecture map](architecture.md) describes the current system. This log r
 - **Decision:** The desktop moderation scope module owns the Twitch chat-message and banned-user read/manage scope names. OAuth keeps the same requested scopes, the rail still requires both write scopes, and individual writes require only the operation's scope. EventSub accepts either read or manage for each group; pinned-message reads retain their existing account check and fallback.
 - **Safeguard:** Offline OAuth fixtures pin the intended read grants, and EventSub fixtures cover both combinations of read/manage alternatives without changing the moderator-role requirement.
 
+### Round 84 — Use the shared Twitch identity rule at profile ingress
+
+- **Decision:** The hosted profile route and service use the shared raw Twitch ID predicate. The route owns its request schema and channel-slug constraint; the service still rejects invalid direct calls before fetching providers. Neither boundary normalizes valid IDs.
+- **Safeguard:** Offline route fixtures pin authentication before body reads, the body-length boundary, schema rejection, and the existing 502 handling for malformed JSON or service failure.
+
 ## Next investigations
 
 | Priority | Area                                | Evidence and next slice                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |

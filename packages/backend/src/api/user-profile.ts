@@ -1,4 +1,5 @@
 import { TWITCH_HELIX_BASE } from '@twirchat/shared/constants'
+import { isTwitchUserId } from '@twirchat/shared/twitch-identity'
 import type { UserProfileRequest, UserProfileSnapshot } from '@twirchat/shared/user-profile'
 import { z } from 'zod'
 
@@ -38,7 +39,7 @@ export function createUserProfileService(
   }
   return async function getProfile(input: UserProfileRequest): Promise<UserProfileSnapshot> {
     if (input.platform !== 'twitch') throw new Error('Extended profiles currently require Twitch.')
-    if (!/^\d+$/.test(input.platformUserId))
+    if (!isTwitchUserId(input.platformUserId))
       throw new Error('A numeric Twitch user ID is required.')
     const id = input.platformUserId
     const result: UserProfileSnapshot = {
