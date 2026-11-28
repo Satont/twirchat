@@ -437,6 +437,11 @@ The [architecture map](architecture.md) describes the current system. This log r
 - **Decision:** The shared endpoint and a desktop-only public web client ID replace literals in activities, profile banners, and badges. Android TV and Helix client identities stay separate, as do each caller's authentication, timeout, and payload policies.
 - **Safeguard:** The endpoint lint rule rejects direct production literals and template prefixes for this path. Offline request fixtures pin the endpoint and client IDs independently.
 
+### Round 88 — Centralize Twitch device and validation endpoints
+
+- **Decision:** Device code initiation and all Twitch token-validation callers use shared endpoint constants. Desktop OAuth, web sessions, and hosted donation identity retain separate request policies, response contracts, and cache behavior.
+- **Safeguard:** Endpoint lint covers both exact paths and query template prefixes without claiming unrelated OAuth routes. Offline fixtures keep independent literal endpoints and exercise the existing caller contracts.
+
 ## Next investigations
 
 | Priority | Area                                | Evidence and next slice                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |

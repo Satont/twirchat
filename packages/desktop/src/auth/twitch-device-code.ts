@@ -1,6 +1,6 @@
 import { setTimeout as wait } from 'node:timers/promises'
 
-import { TWITCH_TOKEN_URL } from '@twirchat/shared/constants'
+import { TWITCH_DEVICE_URL, TWITCH_TOKEN_URL } from '@twirchat/shared/constants'
 import { z } from 'zod'
 
 import { t } from '../i18n'
@@ -33,7 +33,7 @@ interface DeviceRequest {
 
 export async function requestDeviceCode({ clientId, scopes, signal, fetcher }: DeviceRequest) {
   const res = await postOAuthForm(
-    'https://id.twitch.tv/oauth2/device',
+    TWITCH_DEVICE_URL,
     { client_id: clientId, scopes },
     signal,
     fetcher,

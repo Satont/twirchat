@@ -1,4 +1,4 @@
-import { KICK_API_BASE } from '@twirchat/shared/constants'
+import { KICK_API_BASE, TWITCH_VALIDATE_URL } from '@twirchat/shared/constants'
 import type { DonationShareChannel, DonationShareIdentity } from '@twirchat/shared/donations'
 import { z } from 'zod'
 
@@ -17,7 +17,7 @@ export async function verifyDonationShareIdentity(
 ): Promise<DonationShareChannel | null> {
   try {
     if (identity.platform === 'twitch') {
-      const response = await fetcher('https://id.twitch.tv/oauth2/validate', {
+      const response = await fetcher(TWITCH_VALIDATE_URL, {
         redirect: 'error',
         headers: { Authorization: `OAuth ${identity.accessToken}` },
         signal: AbortSignal.timeout(VERIFY_TIMEOUT_MS),

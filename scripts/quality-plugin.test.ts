@@ -105,6 +105,16 @@ fixtures.push(
     providerEndpoints: 1,
   },
   {
+    directory: backend,
+    code: 'const url = "https://id.twitch.tv/oauth2/validate"',
+    providerEndpoints: 1,
+  },
+  {
+    directory: desktop,
+    code: 'const url = `https://id.twitch.tv/oauth2/device?${params}`',
+    providerEndpoints: 1,
+  },
+  {
     directory: shared,
     code: 'const url = `https://7tv.io/v4/gql`',
     providerEndpoints: 1,
@@ -152,7 +162,7 @@ fixtures.push(
   { directory: desktop, filename: 'endpoint.test.ts', code: 'const url = "https://7tv.io/v4/gql"' },
   {
     directory: backend,
-    code: 'const urls = ["https://id.twitch.tv/oauth2/validate", "https://kick.com/api/v2/channels", "https://api.kick.com", "https://api.kick.com/publicity", "https://7tv.io/v4/gql/", "https://7tv.io/v4/gql-example", "https://api.kick.com.example/public/v1"]',
+    code: 'const urls = ["https://id.twitch.tv/oauth2/validate-example", "https://id.twitch.tv/oauth2/authorize", "https://kick.com/api/v2/channels", "https://api.kick.com", "https://api.kick.com/publicity", "https://7tv.io/v4/gql/", "https://7tv.io/v4/gql-example", "https://api.kick.com.example/public/v1"]',
   },
   {
     directory: backend,

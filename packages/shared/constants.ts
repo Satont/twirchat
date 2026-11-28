@@ -34,6 +34,8 @@ export const KICK_TOKEN_URL = 'https://id.kick.com/oauth/token'
 export const TWITCH_HELIX_BASE = 'https://api.twitch.tv/helix'
 export const TWITCH_GQL_ENDPOINT = 'https://gql.twitch.tv/gql'
 export const TWITCH_TOKEN_URL = 'https://id.twitch.tv/oauth2/token'
+export const TWITCH_DEVICE_URL = 'https://id.twitch.tv/oauth2/device'
+export const TWITCH_VALIDATE_URL = 'https://id.twitch.tv/oauth2/validate'
 
 export const YOUTUBE_AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth'
 export const YOUTUBE_TOKEN_URL = 'https://oauth2.googleapis.com/token'

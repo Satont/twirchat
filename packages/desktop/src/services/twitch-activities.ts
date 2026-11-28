@@ -1,5 +1,9 @@
 import { ChatToolsError } from '@twirchat/shared/channel-tools'
-import { TWITCH_GQL_ENDPOINT, TWITCH_HELIX_BASE } from '@twirchat/shared/constants'
+import {
+  TWITCH_GQL_ENDPOINT,
+  TWITCH_HELIX_BASE,
+  TWITCH_VALIDATE_URL,
+} from '@twirchat/shared/constants'
 import type {
   TwitchActivitiesSnapshot,
   TwitchActivitySnapshotPart,
@@ -294,7 +298,7 @@ export function createTwitchActivitiesService(
         'Web session token',
         1000,
       )
-      const response = await dependencies.fetch('https://id.twitch.tv/oauth2/validate', {
+      const response = await dependencies.fetch(TWITCH_VALIDATE_URL, {
         headers: { Authorization: `OAuth ${normalized}` },
         signal: AbortSignal.timeout(15000),
       })
