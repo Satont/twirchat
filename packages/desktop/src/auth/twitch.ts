@@ -3,6 +3,11 @@ import { TWITCH_HELIX_BASE, TWITCH_TOKEN_URL } from '@twirchat/shared/constants'
 import { z } from 'zod'
 
 import { t } from '../i18n'
+import {
+  TWITCH_MANAGE_CHAT_MESSAGES_SCOPE,
+  TWITCH_MANAGE_BANNED_USERS_SCOPE,
+  TWITCH_READ_CHAT_MESSAGES_SCOPE,
+} from '../services/moderation/twitch-scopes'
 import { AccountStore } from '../store/account-store'
 import { getTwitchDesktopClientId } from './client-config'
 import { createOAuthRefresher, OAuthRefreshError } from './refresh-token'
@@ -25,8 +30,8 @@ export const TWITCH_SCOPES: readonly string[] = [
   'moderator:read:vips',
   'moderator:read:unban_requests',
   'moderator:read:chatters',
-  'moderator:manage:chat_messages',
-  'moderator:manage:banned_users',
+  TWITCH_MANAGE_CHAT_MESSAGES_SCOPE,
+  TWITCH_MANAGE_BANNED_USERS_SCOPE,
   'moderator:manage:chat_settings',
   'moderator:manage:announcements',
   'moderator:manage:shoutouts',
@@ -46,7 +51,7 @@ export const TWITCH_SCOPES: readonly string[] = [
   'channel:read:predictions',
   'channel:manage:predictions',
   'channel:manage:redemptions',
-  'moderator:read:chat_messages',
+  TWITCH_READ_CHAT_MESSAGES_SCOPE,
   'bits:read',
   'channel:manage:broadcast',
   'channel:read:editors',

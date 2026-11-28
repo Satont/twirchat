@@ -412,6 +412,11 @@ The [architecture map](architecture.md) describes the current system. This log r
 - **Decision:** Hosted Kick OAuth and moderation entry points use the same scope definitions. The rail requires both capabilities; each write requires only its operation's scope. The legacy OAuth grant, provider calls, and endpoint-specific errors are unchanged.
 - **Safeguard:** Offline fixtures pin the exact ordered desktop OAuth scope list, the rail's two-scope requirement, and slash-command error precedence and status.
 
+### Round 83 — Centralize desktop Twitch message and ban scopes
+
+- **Decision:** The desktop moderation scope module owns the Twitch chat-message and banned-user read/manage scope names. OAuth keeps the same requested scopes, the rail still requires both write scopes, and individual writes require only the operation's scope. EventSub accepts either read or manage for each group; pinned-message reads retain their existing account check and fallback.
+- **Safeguard:** Offline OAuth fixtures pin the intended read grants, and EventSub fixtures cover both combinations of read/manage alternatives without changing the moderator-role requirement.
+
 ## Next investigations
 
 | Priority | Area                                | Evidence and next slice                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |

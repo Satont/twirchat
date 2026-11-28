@@ -2,6 +2,10 @@ import { TWITCH_TIMEOUT } from '@twirchat/shared/moderation-timeout'
 import type { ModerationAction } from '@twirchat/shared/types'
 
 import { resolveTwitchUserId, type TwitchUserCredentials } from '../twitch-users.ts'
+import {
+  TWITCH_MANAGE_CHAT_MESSAGES_SCOPE,
+  TWITCH_MANAGE_BANNED_USERS_SCOPE,
+} from './twitch-scopes.ts'
 import * as Twitch from './twitch.ts'
 import type {
   BanResult,
@@ -69,7 +73,7 @@ export interface ModerationService {
   getCapabilities(input: ModerationCapabilityInput): Promise<ModerationCapabilities>
 }
 
-const twitchRailScopes = ['moderator:manage:chat_messages', 'moderator:manage:banned_users']
+const twitchRailScopes = [TWITCH_MANAGE_CHAT_MESSAGES_SCOPE, TWITCH_MANAGE_BANNED_USERS_SCOPE]
 
 const defaultDependencies: ModerationDependencies = {
   resolveTwitchBroadcasterUserId: resolveTwitchUserId,
@@ -157,8 +161,8 @@ function assertModerationInput(input: ModerationInput): asserts input is Validat
 function assertActionScope(input: ModerationInput): void {
   const scope =
     input.action === 'delete_message'
-      ? 'moderator:manage:chat_messages'
-      : 'moderator:manage:banned_users'
+      ? TWITCH_MANAGE_CHAT_MESSAGES_SCOPE
+      : TWITCH_MANAGE_BANNED_USERS_SCOPE
   if (!input.scopes.includes(scope)) {
     throw new Error(`moderation: reconnect Twitch to grant ${scope}`)
   }

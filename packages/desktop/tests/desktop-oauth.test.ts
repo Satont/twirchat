@@ -103,6 +103,8 @@ test('Twitch device authorization polls Twitch and stores the validated user loc
       grantedScopes = form.get('scopes')?.split(' ') ?? []
       expect(grantedScopes).toContain('moderator:manage:chat_messages')
       expect(grantedScopes).toContain('moderator:manage:banned_users')
+      expect(grantedScopes).toContain('moderator:read:chat_messages')
+      expect(grantedScopes).not.toContain('moderator:read:banned_users')
       return Response.json(code)
     }
     if (url === TWITCH_TOKEN_URL) {

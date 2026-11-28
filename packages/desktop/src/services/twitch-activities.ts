@@ -18,6 +18,10 @@ import { z } from 'zod'
 import { TWITCH_TV_CLIENT_ID } from '../auth/twitch-points'
 import { isModerator } from './moderation/twitch'
 import { hasChannelModerationScopes } from './moderation/twitch-eventsub'
+import {
+  TWITCH_CHAT_MESSAGE_READ_SCOPES,
+  TWITCH_MANAGE_CHAT_MESSAGES_SCOPE,
+} from './moderation/twitch-scopes'
 import { resolveTwitchUserId, type TwitchUserCredentials } from './twitch-users'
 
 export interface TwitchActivitiesCredentials extends TwitchUserCredentials {
@@ -444,9 +448,7 @@ export function createTwitchActivitiesService(
         capture('pinnedMessage', async () => {
           if (
             id !== credentials.platformUserId ||
-            !credentials.scopes.some((name) =>
-              ['moderator:read:chat_messages', 'moderator:manage:chat_messages'].includes(name),
-            )
+            !TWITCH_CHAT_MESSAGE_READ_SCOPES.some((name) => credentials.scopes.includes(name))
           ) {
             const data = await gql(
               credentials,
@@ -474,7 +476,7 @@ export function createTwitchActivitiesService(
             }
             return
           }
-          scope(credentials, 'moderator:read:chat_messages', 'moderator:manage:chat_messages')
+          scope(credentials, ...TWITCH_CHAT_MESSAGE_READ_SCOPES)
           const pin = rows(
             (
               await helix(credentials, 'chat/pins', 'GET', {
@@ -643,7 +645,7 @@ export function createTwitchActivitiesService(
         case 'pin_message':
         case 'update_pin':
         case 'unpin_message':
-          scope(credentials, 'moderator:manage:chat_messages')
+          scope(credentials, TWITCH_MANAGE_CHAT_MESSAGES_SCOPE)
           await helix(
             credentials,
             'chat/pins',

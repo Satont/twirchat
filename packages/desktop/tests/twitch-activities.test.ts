@@ -1081,6 +1081,18 @@ test('subscribes to channel.moderate v2 only with the full scope set and moderat
     transport: { method: 'websocket', session_id: 'session' },
   })
 
+  const alternativeScopes = moderationScopes.map((scope) => {
+    if (scope === 'moderator:manage:banned_users') return 'moderator:read:banned_users'
+    if (scope === 'moderator:read:chat_messages') return 'moderator:manage:chat_messages'
+    return scope
+  })
+  const alternative = await service.subscribe(
+    { ...moderator, scopes: alternativeScopes },
+    'session',
+    'friend',
+  )
+  expect(alternative.subscriptions.map(({ type }) => type)).toContain('channel.moderate')
+
   isModerator = false
   const viewer = await service.subscribe(moderator, 'session', 'friend')
   expect(viewer.subscriptions.map(({ type }) => type)).not.toContain('channel.moderate')

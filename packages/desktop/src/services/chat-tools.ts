@@ -13,6 +13,10 @@ import { TWITCH_HELIX_BASE } from '@twirchat/shared/constants'
 import { TWITCH_TIMEOUT } from '@twirchat/shared/moderation-timeout'
 import { z } from 'zod'
 
+import {
+  TWITCH_MANAGE_CHAT_MESSAGES_SCOPE,
+  TWITCH_MANAGE_BANNED_USERS_SCOPE,
+} from './moderation/twitch-scopes'
 import { resolveTwitchUserId, type TwitchUserCredentials } from './twitch-users'
 
 export interface ChatToolsInput extends TwitchUserCredentials {
@@ -22,12 +26,12 @@ export interface ChatToolsInput extends TwitchUserCredentials {
 }
 
 const TWITCH_SCOPES: Record<PlatformCommandName, readonly string[]> = {
-  ban: ['moderator:manage:banned_users'],
-  timeout: ['moderator:manage:banned_users'],
-  unban: ['moderator:manage:banned_users'],
-  untimeout: ['moderator:manage:banned_users'],
-  delete: ['moderator:manage:chat_messages'],
-  clear: ['moderator:manage:chat_messages'],
+  ban: [TWITCH_MANAGE_BANNED_USERS_SCOPE],
+  timeout: [TWITCH_MANAGE_BANNED_USERS_SCOPE],
+  unban: [TWITCH_MANAGE_BANNED_USERS_SCOPE],
+  untimeout: [TWITCH_MANAGE_BANNED_USERS_SCOPE],
+  delete: [TWITCH_MANAGE_CHAT_MESSAGES_SCOPE],
+  clear: [TWITCH_MANAGE_CHAT_MESSAGES_SCOPE],
   slow: ['moderator:manage:chat_settings'],
   slowoff: ['moderator:manage:chat_settings'],
   followers: ['moderator:manage:chat_settings'],
