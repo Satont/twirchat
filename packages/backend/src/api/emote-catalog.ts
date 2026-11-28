@@ -1,3 +1,4 @@
+import { TWITCH_HELIX_BASE } from '@twirchat/shared/constants'
 import {
   createTwitchEmoteCatalog,
   EmoteCatalogError,
@@ -15,7 +16,7 @@ export function createEmoteCatalogService(
     getCatalog({
       channelSlug: input.channelSlug,
       force: input.force,
-      source: { kind: 'app', fetch: (path) => appFetch(`https://api.twitch.tv/helix/${path}`) },
+      source: { kind: 'app', fetch: (path) => appFetch(`${TWITCH_HELIX_BASE}/${path}`) },
     })
   const channelIdentities = new Map<
     string,
@@ -35,7 +36,7 @@ export function createEmoteCatalogService(
     const task = (async () => {
       const body = await parseTwitchEmoteResponse(
         await appFetch(
-          `https://api.twitch.tv/helix/users?${/^\d+$/.test(slug) ? 'id' : 'login'}=${encodeURIComponent(slug)}`,
+          `${TWITCH_HELIX_BASE}/users?${/^\d+$/.test(slug) ? 'id' : 'login'}=${encodeURIComponent(slug)}`,
         ),
       )
       const user = z

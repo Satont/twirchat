@@ -31,6 +31,7 @@ export const KICK_API_V2_BASE = `${KICK_PUBLIC_API_ROOT}/v2`
 export const KICK_AUTH_URL = 'https://id.kick.com/oauth/authorize'
 export const KICK_TOKEN_URL = 'https://id.kick.com/oauth/token'
 
+export const TWITCH_HELIX_BASE = 'https://api.twitch.tv/helix'
 export const TWITCH_TOKEN_URL = 'https://id.twitch.tv/oauth2/token'
 
 export const YOUTUBE_AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth'

@@ -1,4 +1,5 @@
 import type { CategorySearchResult, SearchCategoriesResponse } from '@twirchat/shared'
+import { TWITCH_HELIX_BASE } from '@twirchat/shared/constants'
 /**
  * GET /api/search-categories?platform=twitch|kick&query=<text>
  *
@@ -16,7 +17,7 @@ import { fetchTwitchHelixWithAppToken, createKickRead } from './app-credentials.
 
 async function searchTwitchCategories(query: string): Promise<CategorySearchResult[]> {
   const res = await fetchTwitchHelixWithAppToken(
-    `https://api.twitch.tv/helix/search/categories?query=${encodeURIComponent(query)}&first=25`,
+    `${TWITCH_HELIX_BASE}/search/categories?query=${encodeURIComponent(query)}&first=25`,
   )
 
   if (!res.ok) {

@@ -1,3 +1,4 @@
+import { TWITCH_HELIX_BASE } from '@twirchat/shared/constants'
 import { z } from 'zod'
 
 import { hasOAuthErrorMessage } from './response-schemas'
@@ -82,7 +83,7 @@ export async function createTwitchUserHelix(accessToken: string) {
   return {
     ...token,
     fetch(path: string): Promise<Response> {
-      return fetch(`https://api.twitch.tv/helix/${path}`, {
+      return fetch(`${TWITCH_HELIX_BASE}/${path}`, {
         redirect: 'error',
         headers: {
           Authorization: `Bearer ${accessToken}`,

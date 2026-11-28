@@ -276,11 +276,16 @@ const noUnsupportedAnchoredEvents = {
 
 const kickPublicEndpoint = /^https:\/\/api\.kick\.com\/public(?=$|[/?#])/iu
 const kickOriginPrefix = /^https:\/\/api\.kick\.com\/?$/iu
+const twitchHelixEndpoint = /^https:\/\/api\.twitch\.tv\/helix(?=$|[/?#])/iu
 const sharedProviderEndpoint =
   /^https:\/\/(?:id\.kick\.com\/oauth\/(?:authorize|token)|id\.twitch\.tv\/oauth2\/token|7tv\.io\/v4\/gql)(?=$|[?#])/iu
 
 function isInlineProviderEndpoint(value) {
-  return kickPublicEndpoint.test(value) || sharedProviderEndpoint.test(value)
+  return (
+    kickPublicEndpoint.test(value) ||
+    twitchHelixEndpoint.test(value) ||
+    sharedProviderEndpoint.test(value)
+  )
 }
 
 /** @type {Parameters<import('oxlint/plugins-dev').RuleTester['run']>[1]} */

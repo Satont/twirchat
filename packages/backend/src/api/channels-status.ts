@@ -1,4 +1,5 @@
 import type { ChannelStatus, ChannelStatusRequest, ChannelsStatusResponse } from '@twirchat/shared'
+import { TWITCH_HELIX_BASE } from '@twirchat/shared/constants'
 /**
  * POST /api/channels-status
  *
@@ -126,8 +127,8 @@ async function fetchTwitchChannelsStatus(
   const idParams = broadcasterIds.map((id) => `broadcaster_id=${encodeURIComponent(id)}`).join('&')
 
   const [streamsRes, channelsRes] = await Promise.all([
-    fetchTwitchHelixWithAppToken(`https://api.twitch.tv/helix/streams?${loginParams}&first=100`),
-    fetchTwitchHelixWithAppToken(`https://api.twitch.tv/helix/channels?${idParams}`),
+    fetchTwitchHelixWithAppToken(`${TWITCH_HELIX_BASE}/streams?${loginParams}&first=100`),
+    fetchTwitchHelixWithAppToken(`${TWITCH_HELIX_BASE}/channels?${idParams}`),
   ])
 
   const liveMap = new Map<string, HelixStream>()

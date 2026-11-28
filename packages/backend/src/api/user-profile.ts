@@ -1,3 +1,4 @@
+import { TWITCH_HELIX_BASE } from '@twirchat/shared/constants'
 import type { UserProfileRequest, UserProfileSnapshot } from '@twirchat/shared/user-profile'
 import { z } from 'zod'
 
@@ -33,7 +34,6 @@ export function createUserProfileService(
       id,
       errors: [{ section: 'followers', message: 'Connect Twitch to read follower count.' }],
     }
-    const base = 'https://api.twitch.tv/helix/'
     async function section(name: string, run: () => Promise<void>) {
       try {
         await run()
@@ -57,7 +57,7 @@ export function createUserProfileService(
           }),
         ),
       })
-      .parse(await json(`${base}users?id=${id}`))
+      .parse(await json(`${TWITCH_HELIX_BASE}/users?id=${id}`))
     const user = userResponse.data?.[0]
     if (!user) throw new Error('Twitch user was not found.')
     Object.assign(result, {
@@ -80,7 +80,7 @@ export function createUserProfileService(
               }),
             ),
           })
-          .parse(await json(`${base}streams?user_id=${id}`))
+          .parse(await json(`${TWITCH_HELIX_BASE}/streams?user_id=${id}`))
         const stream = response.data?.[0]
         if (stream)
           result.live = {
@@ -93,13 +93,13 @@ export function createUserProfileService(
       section('lastLive', async () => {
         const response = z
           .object({ data: z.array(z.object({ created_at: z.string() })) })
-          .parse(await json(`${base}videos?user_id=${id}&type=archive&first=1`))
+          .parse(await json(`${TWITCH_HELIX_BASE}/videos?user_id=${id}&type=archive&first=1`))
         result.lastLive = response.data?.[0]?.created_at
       }),
       section('color', async () => {
         const response = z
           .object({ data: z.array(z.object({ color: z.string() })) })
-          .parse(await json(`${base}chat/color?user_id=${id}`))
+          .parse(await json(`${TWITCH_HELIX_BASE}/chat/color?user_id=${id}`))
         result.color = response.data?.[0]?.color
       }),
       section('pronouns', async () => {
@@ -145,7 +145,7 @@ export function createUserProfileService(
           .object({ data: z.array(z.object({ id: z.string() })) })
           .parse(
             await json(
-              `${base}users?${/^\d+$/.test(input.channelSlug) ? 'id' : 'login'}=${encodeURIComponent(input.channelSlug.replace(/^#/, ''))}`,
+              `${TWITCH_HELIX_BASE}/users?${/^\d+$/.test(input.channelSlug) ? 'id' : 'login'}=${encodeURIComponent(input.channelSlug.replace(/^#/, ''))}`,
             ),
           )
         const broadcaster = channel.data?.[0]?.id

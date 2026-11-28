@@ -1,5 +1,5 @@
 import { logger } from '@twirchat/shared'
-import { TWITCH_TOKEN_URL } from '@twirchat/shared/constants'
+import { TWITCH_HELIX_BASE, TWITCH_TOKEN_URL } from '@twirchat/shared/constants'
 import { z } from 'zod'
 
 import { t } from '../i18n'
@@ -81,7 +81,7 @@ export async function connectTwitchDevice(attempt: TwitchDeviceAttempt, signal: 
     throw new Error(t('runtime.auth.twitchClientMismatch'))
 
   const res = await fetch(
-    `https://api.twitch.tv/helix/users?id=${encodeURIComponent(validation.userId)}`,
+    `${TWITCH_HELIX_BASE}/users?id=${encodeURIComponent(validation.userId)}`,
     {
       headers: {
         Authorization: `Bearer ${tokens.access_token}`,

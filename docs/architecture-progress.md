@@ -372,6 +372,11 @@ The [architecture map](architecture.md) describes the current system. This log r
 - **Decision:** The existing Oxlint quality plugin rejects direct production literals and template prefixes for the consolidated Kick public REST, Kick OAuth, Twitch token, and 7TV GraphQL endpoints outside their shared constants module. Other provider URLs keep their existing owners.
 - **Safeguard:** CLI-driven fixtures cover production literals, canonical imports, independent test expectations, and unrelated URLs. The rule is part of the existing lint gate.
 
+### Round 75 — Give Twitch Helix one shared base
+
+- **Decision:** Hosted and desktop requests compose Helix URLs from `TWITCH_HELIX_BASE`. Resource paths, query encoding, credential sources, and retry policies stay with their callers. The profile service's existing transport selection still uses the Twitch API origin.
+- **Safeguard:** The endpoint lint rule recognizes the Helix path boundary, without banning the bare Twitch API origin or unrelated paths. Mocked request tests continue to pin independent literal URLs.
+
 ## Next investigations
 
 | Priority | Area                                | Evidence and next slice                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |

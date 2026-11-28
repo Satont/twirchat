@@ -1,3 +1,4 @@
+import { TWITCH_HELIX_BASE } from '@twirchat/shared/constants'
 import { z } from 'zod'
 
 import { resolveTwitchUserId, type TwitchUserCredentials } from './twitch-users.ts'
@@ -113,7 +114,7 @@ async function fetchChattersPage(input: FetchChattersPageInput): Promise<TwitchC
 
   let response: Response
   try {
-    response = await fetch(`https://api.twitch.tv/helix/chat/chatters?${params.toString()}`, {
+    response = await fetch(`${TWITCH_HELIX_BASE}/chat/chatters?${params.toString()}`, {
       headers: {
         Authorization: `Bearer ${input.accessToken}`,
         'Client-Id': input.clientId,
@@ -154,7 +155,7 @@ async function fetchTwitchUserAvatars(
 
     let response: Response
     try {
-      response = await fetch(`https://api.twitch.tv/helix/users?${params.toString()}`, {
+      response = await fetch(`${TWITCH_HELIX_BASE}/users?${params.toString()}`, {
         headers: {
           Authorization: `Bearer ${input.accessToken}`,
           'Client-Id': input.clientId,
@@ -203,7 +204,7 @@ async function fetchTwitchRoleIds(input: FetchTwitchRoleIdsInput): Promise<Set<s
   const seenCursors = new Set<string>()
   const params = new URLSearchParams({ broadcaster_id: input.broadcasterId, first: '100' })
   const collectPage = async (): Promise<void> => {
-    const response = await fetch(`https://api.twitch.tv/helix/${input.path}?${params}`, {
+    const response = await fetch(`${TWITCH_HELIX_BASE}/${input.path}?${params}`, {
       headers: {
         Authorization: `Bearer ${input.accessToken}`,
         'Client-Id': input.clientId,

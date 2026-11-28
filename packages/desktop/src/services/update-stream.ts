@@ -1,3 +1,4 @@
+import { TWITCH_HELIX_BASE } from '@twirchat/shared/constants'
 import type { UpdateStreamRequest, UpdateStreamResponse } from '@twirchat/shared/protocol'
 
 import type { TwitchUserCredentials } from './twitch-users'
@@ -22,7 +23,7 @@ export async function updateTwitchStream(
   }
 
   const res = await fetch(
-    `https://api.twitch.tv/helix/channels?broadcaster_id=${encodeURIComponent(channelId)}`,
+    `${TWITCH_HELIX_BASE}/channels?broadcaster_id=${encodeURIComponent(channelId)}`,
     {
       body: JSON.stringify(body),
       headers: {

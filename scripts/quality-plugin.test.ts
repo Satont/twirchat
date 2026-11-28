@@ -109,6 +109,24 @@ fixtures.push(
     code: 'const url = `https://7tv.io/v4/gql`',
     providerEndpoints: 1,
   },
+  {
+    directory: backend,
+    code: 'const url = "https://api.twitch.tv/helix/users"',
+    providerEndpoints: 1,
+  },
+  {
+    directory: desktop,
+    code: 'const url = `https://api.twitch.tv/helix/${path}`',
+    providerEndpoints: 1,
+  },
+  {
+    directory: backend,
+    code: 'const urls = ["https://api.twitch.tv/", "https://api.twitch.tv/helixish"]',
+  },
+  {
+    directory: desktop,
+    code: 'import { TWITCH_HELIX_BASE } from "@twirchat/shared/constants"; const url = `${TWITCH_HELIX_BASE}/users`',
+  },
   { directory: shared, filename: 'constants.ts', code: 'const url = "https://7tv.io/v4/gql"' },
   { directory: 'packages/shared/tests', code: 'const expected = "https://7tv.io/v4/gql"' },
   { directory: desktop, filename: 'endpoint.test.ts', code: 'const url = "https://7tv.io/v4/gql"' },

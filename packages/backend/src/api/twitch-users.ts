@@ -1,3 +1,4 @@
+import { TWITCH_HELIX_BASE } from '@twirchat/shared/constants'
 import { z } from 'zod'
 
 import { fetchTwitchHelixWithAppToken } from './app-credentials.ts'
@@ -68,7 +69,7 @@ export async function resolveTwitchUserIdsByLogin(
   }
 
   const params = normalizedLogins.map((login) => `login=${encodeURIComponent(login)}`).join('&')
-  const url = `https://api.twitch.tv/helix/users?${params}`
+  const url = `${TWITCH_HELIX_BASE}/users?${params}`
   const response = await fetchTwitchHelixWithAppToken(url, { signal })
 
   if (!response.ok) {
@@ -101,7 +102,7 @@ export async function fetchTwitchUserByLogin(login: string): Promise<HelixUserPr
 }
 
 async function fetchTwitchUserProfile(query: string): Promise<HelixUserProfile | null> {
-  const url = `https://api.twitch.tv/helix/users?${query}`
+  const url = `${TWITCH_HELIX_BASE}/users?${query}`
   const response = await fetchTwitchHelixWithAppToken(url)
 
   if (!response.ok) {

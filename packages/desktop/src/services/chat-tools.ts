@@ -4,6 +4,7 @@ import {
   type PlatformCommandResult,
   type RoomState,
 } from '@twirchat/shared/channel-tools'
+import { TWITCH_HELIX_BASE } from '@twirchat/shared/constants'
 import { z } from 'zod'
 
 import { resolveTwitchUserId, type TwitchUserCredentials } from './twitch-users'
@@ -187,7 +188,7 @@ export function createChatToolsService(dependencies: ChatToolsDependencies = def
     query: Record<string, string> = {},
     body?: unknown,
   ): Promise<Record<string, unknown>> {
-    const url = new URL(`https://api.twitch.tv/helix/${path}`)
+    const url = new URL(`${TWITCH_HELIX_BASE}/${path}`)
     for (const [key, value] of Object.entries(query)) url.searchParams.set(key, value)
     const response = await dependencies.fetch(url.toString(), {
       method,

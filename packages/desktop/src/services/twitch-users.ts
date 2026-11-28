@@ -1,3 +1,4 @@
+import { TWITCH_HELIX_BASE } from '@twirchat/shared/constants'
 import { z } from 'zod'
 
 export interface TwitchUserCredentials {
@@ -20,17 +21,14 @@ export async function resolveTwitchUserId(
     .replace(/\/+$/, '')
   if (!/^[a-z0-9_]{1,25}$/.test(login)) return null
 
-  const response = await fetch(
-    `https://api.twitch.tv/helix/users?login=${encodeURIComponent(login)}`,
-    {
-      headers: {
-        Authorization: `Bearer ${credentials.accessToken}`,
-        'Client-Id': credentials.clientId,
-      },
-      redirect: 'error',
-      signal: signal ?? AbortSignal.timeout(15000),
+  const response = await fetch(`${TWITCH_HELIX_BASE}/users?login=${encodeURIComponent(login)}`, {
+    headers: {
+      Authorization: `Bearer ${credentials.accessToken}`,
+      'Client-Id': credentials.clientId,
     },
-  )
+    redirect: 'error',
+    signal: signal ?? AbortSignal.timeout(15000),
+  })
   if (!response.ok) throw new Error(`Twitch user lookup failed (HTTP ${response.status}).`)
 
   const result = z

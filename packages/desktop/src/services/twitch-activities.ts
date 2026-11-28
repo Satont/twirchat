@@ -1,3 +1,4 @@
+import { TWITCH_HELIX_BASE } from '@twirchat/shared/constants'
 import type {
   TwitchActivitiesSnapshot,
   TwitchActivitySnapshotPart,
@@ -174,7 +175,7 @@ export function createTwitchActivitiesService(
     query: Record<string, string | string[]> = {},
     body?: unknown,
   ): Promise<Row> {
-    const url = new URL(`https://api.twitch.tv/helix/${path}`)
+    const url = new URL(`${TWITCH_HELIX_BASE}/${path}`)
     for (const [key, values] of Object.entries(query))
       for (const value of typeof values === 'string' ? [values] : values)
         url.searchParams.append(key, value)

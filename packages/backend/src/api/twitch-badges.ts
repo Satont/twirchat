@@ -1,4 +1,5 @@
 import type { TwitchBadgesResponse } from '@twirchat/shared'
+import { TWITCH_HELIX_BASE } from '@twirchat/shared/constants'
 /**
  * GET /api/twitch/badges?broadcasterLogin=<login>[&scope=channel]
  *
@@ -51,7 +52,7 @@ const globalBadges = createStaleCache({
   retryMs: 60 * 1000,
   maxEntries: 1,
   async load() {
-    const badges = await fetchHelixBadges('https://api.twitch.tv/helix/chat/badges/global')
+    const badges = await fetchHelixBadges(`${TWITCH_HELIX_BASE}/chat/badges/global`)
     log.info('Global badges fetched', { count: countVersions(badges) })
     return badges
   },
@@ -67,7 +68,7 @@ const channelBadges = createStaleCache({
     const broadcasterId = (await resolveTwitchUserIdsByLogin([login])).get(login)
     if (!broadcasterId) return { data: [] }
     const badges = await fetchHelixBadges(
-      `https://api.twitch.tv/helix/chat/badges?broadcaster_id=${encodeURIComponent(broadcasterId)}`,
+      `${TWITCH_HELIX_BASE}/chat/badges?broadcaster_id=${encodeURIComponent(broadcasterId)}`,
     )
     log.info('Channel badges fetched', { channel: login, count: countVersions(badges) })
     return badges

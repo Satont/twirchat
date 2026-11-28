@@ -1,4 +1,5 @@
 import type { StreamStatusResponse } from '@twirchat/shared'
+import { TWITCH_HELIX_BASE } from '@twirchat/shared/constants'
 /**
  * GET /api/stream-status?platform=twitch|kick&channelId=<id>
  *
@@ -19,7 +20,7 @@ import { fetchTwitchHelixWithAppToken, createKickRead } from './app-credentials.
 async function getTwitchStreamStatus(channelId: string): Promise<StreamStatusResponse> {
   // First, try to get live stream data
   const streamRes = await fetchTwitchHelixWithAppToken(
-    `https://api.twitch.tv/helix/streams?user_id=${encodeURIComponent(channelId)}`,
+    `${TWITCH_HELIX_BASE}/streams?user_id=${encodeURIComponent(channelId)}`,
   )
 
   if (!streamRes.ok) {
@@ -52,7 +53,7 @@ async function getTwitchStreamStatus(channelId: string): Promise<StreamStatusRes
 
   // Offline: fetch channel info for title/game
   const channelRes = await fetchTwitchHelixWithAppToken(
-    `https://api.twitch.tv/helix/channels?broadcaster_id=${encodeURIComponent(channelId)}`,
+    `${TWITCH_HELIX_BASE}/channels?broadcaster_id=${encodeURIComponent(channelId)}`,
   )
 
   if (!channelRes.ok) {
