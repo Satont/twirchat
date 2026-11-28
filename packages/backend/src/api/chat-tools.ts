@@ -12,6 +12,7 @@ import { KICK_TIMEOUT, kickTimeoutMinutes } from '@twirchat/shared/moderation-ti
 import { z } from 'zod'
 
 import { handleKickChatroom } from './kick-chatroom'
+import { KICK_DELETE_MESSAGE_SCOPE, KICK_MANAGE_BANS_SCOPE } from './moderation/kick-scopes'
 
 export interface ChatToolsInput {
   platform: 'kick'
@@ -51,9 +52,9 @@ const defaultDependencies: ChatToolsDependencies = {
   },
 }
 
-function requireScope(input: ChatToolsInput, scopes: readonly string[]): void {
-  if (scopes.length && !scopes.some((scope) => input.scopes.includes(scope))) {
-    throw new ChatToolsError(`Reconnect ${input.platform} to grant ${scopes.join(' or ')}.`, 403)
+function requireScope(input: ChatToolsInput, scope: string): void {
+  if (!input.scopes.includes(scope)) {
+    throw new ChatToolsError(`Reconnect ${input.platform} to grant ${scope}.`, 403)
   }
 }
 
@@ -122,7 +123,7 @@ export function createChatToolsService(dependencies: ChatToolsDependencies = def
       if (!isKickCommand(name))
         throw new ChatToolsError(`/${name} is unavailable through the Kick public API.`)
       const args = splitCommandArguments(argument)
-      requireScope(input, [name === 'delete' ? 'moderation:chat_message:manage' : 'moderation:ban'])
+      requireScope(input, name === 'delete' ? KICK_DELETE_MESSAGE_SCOPE : KICK_MANAGE_BANS_SCOPE)
       if (name === 'delete') {
         requireArguments(args, 1, 1, '/delete message-id')
         await request(input, `chat/${encodeURIComponent(args[0])}`, 'DELETE')

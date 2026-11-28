@@ -9,7 +9,12 @@ test('Kick OAuth requests every moderation scope required by the desktop rail', 
 
   expect(kick.origin + kick.pathname).toBe('https://id.kick.com/oauth/authorize')
   const kickScopes = kick.searchParams.get('scope')?.split(' ') ?? []
-  expect(kickScopes).toEqual(
-    expect.arrayContaining(['moderation:chat_message:manage', 'moderation:ban']),
-  )
+  expect(kickScopes).toEqual([
+    'user:read',
+    'channel:read',
+    'chat:write',
+    'events:subscribe',
+    'moderation:chat_message:manage',
+    'moderation:ban',
+  ])
 })

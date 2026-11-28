@@ -407,6 +407,11 @@ The [architecture map](architecture.md) describes the current system. This log r
 - **Decision:** Shared moderation timeout policy owns the Twitch and Kick bounds in seconds and the conversion to whole Kick minutes. Commands, direct moderation services, preset validation, and UI checks use the same bounds. Preset values, provider-specific errors, and UI affordances keep their separate behavior.
 - **Safeguard:** Provider fixtures pin the inclusive boundaries and Kick's upward rounding. Settings help and search terms use the same numeric policy rather than duplicating it in copy.
 
+### Round 82 — Give hosted Kick moderation scopes one owner
+
+- **Decision:** Hosted Kick OAuth and moderation entry points use the same scope definitions. The rail requires both capabilities; each write requires only its operation's scope. The legacy OAuth grant, provider calls, and endpoint-specific errors are unchanged.
+- **Safeguard:** Offline fixtures pin the exact ordered desktop OAuth scope list, the rail's two-scope requirement, and slash-command error precedence and status.
+
 ## Next investigations
 
 | Priority | Area                                | Evidence and next slice                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |

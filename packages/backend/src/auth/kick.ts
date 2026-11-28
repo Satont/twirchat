@@ -4,6 +4,7 @@ import { logger } from '@twirchat/shared/logger'
 import { generateCodeChallenge, generateCodeVerifier, generateState } from '@twirchat/shared/pkce'
 import { z } from 'zod'
 
+import { KICK_MODERATION_SCOPES } from '../api/moderation/kick-scopes.ts'
 import { config } from '../config.ts'
 import { AccountStore, KickOAuthSessionStore } from '../db/index.ts'
 import { connectionManager } from '../ws/connection-manager.ts'
@@ -45,8 +46,13 @@ export function buildKickAuthUrl(
     code_challenge_method: 'S256',
     redirect_uri: redirectUri,
     response_type: 'code',
-    scope:
-      'user:read channel:read chat:write events:subscribe moderation:chat_message:manage moderation:ban',
+    scope: [
+      'user:read',
+      'channel:read',
+      'chat:write',
+      'events:subscribe',
+      ...KICK_MODERATION_SCOPES,
+    ].join(' '),
     state,
   })
 

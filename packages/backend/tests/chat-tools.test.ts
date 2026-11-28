@@ -64,10 +64,14 @@ describe('Kick commands', () => {
     await service.execute({ ...kick, text: '/delete msg-id' })
     expect(required(calls[0]).url.toString()).toBe('https://api.kick.com/public/v1/chat/msg-id')
     expect(required(calls[0]).init.method).toBe('DELETE')
-    await expect(service.execute({ ...kick, text: '/slow 20' })).rejects.toThrow('unavailable')
-    await expect(service.execute({ ...kick, text: '/ban target' })).rejects.toThrow(
-      'moderation:ban',
-    )
+    await expect(service.execute({ ...kick, scopes: [], text: '/slow 20' })).rejects.toMatchObject({
+      status: 400,
+      message: '/slow is unavailable through the Kick public API.',
+    })
+    await expect(service.execute({ ...kick, text: '/ban' })).rejects.toMatchObject({
+      status: 403,
+      message: 'Reconnect kick to grant moderation:ban.',
+    })
     await expect(
       service.execute({ ...kick, scopes: ['moderation:ban'], text: '/timeout target -5' }),
     ).rejects.toThrow('Invalid timeout duration')

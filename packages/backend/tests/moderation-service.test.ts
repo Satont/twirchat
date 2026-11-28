@@ -40,16 +40,38 @@ function createService() {
 }
 
 describe('Kick moderation service', () => {
-  test('does not enable a watched Kick rail without both action scopes', async () => {
-    const { service } = createService()
-
+  test('requires both Kick scopes for the rail but only the action scope for a write', async () => {
+    const { service, kick } = createService()
+    const input = { ...baseInput, platform: literal('kick') }
+    const deleteScope = 'moderation:chat_message:manage'
+    const banScope = 'moderation:ban'
+    const incompleteCapabilities = await Promise.all(
+      [[], [deleteScope], [banScope]].map((scopes) =>
+        service.getCapabilities({ ...input, scopes }),
+      ),
+    )
+    expect(incompleteCapabilities).toEqual([
+      { canModerate: false },
+      { canModerate: false },
+      { canModerate: false },
+    ])
     await expect(
-      service.getCapabilities({
-        ...baseInput,
-        platform: 'kick',
-        scopes: ['moderation:ban'],
-      }),
-    ).resolves.toEqual({ canModerate: false })
+      service.getCapabilities({ ...input, scopes: [deleteScope, banScope] }),
+    ).resolves.toEqual({
+      canModerate: true,
+    })
+
+    const deletion = { ...input, action: literal('delete_message'), messageId: 'message-id' }
+    await expect(service.execute({ ...deletion, scopes: [banScope] })).rejects.toThrow(
+      'moderation: reconnect kick to grant moderation:chat_message:manage',
+    )
+    expect(kick.deleteMessage).not.toHaveBeenCalled()
+    await service.execute({ ...deletion, scopes: [deleteScope] })
+    expect(kick.deleteMessage).toHaveBeenCalledWith('token', 'message-id')
+    await expect(
+      service.execute({ ...input, action: 'ban', targetUserId: '77', scopes: [deleteScope] }),
+    ).rejects.toThrow('moderation: reconnect kick to grant moderation:ban')
+    expect(kick.banUser).not.toHaveBeenCalled()
   })
 
   test('converts rail seconds to valid Kick minutes and preserves a permanent ban', async () => {
@@ -59,7 +81,7 @@ describe('Kick moderation service', () => {
       channelSlug: 'creator',
       platform: literal('kick'),
       platformUserId: '42',
-      scopes: ['moderation:chat_message:manage', 'moderation:ban'],
+      scopes: ['moderation:ban'],
     }
 
     await service.execute({

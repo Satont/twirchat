@@ -83,7 +83,7 @@ export async function banUser(kickToken: string, request: KickBanRequest): Promi
   }
 }
 
-/** Delete one Kick chat message with the `moderation:chat_message:manage` scope. */
+/** Delete one Kick chat message with a moderator's access token. */
 export async function deleteMessage(
   kickToken: string,
   messageId: string,
