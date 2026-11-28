@@ -59,15 +59,7 @@ export function buildKickAuthUrl(
   return { url: `${KICK_AUTH_URL}?${params.toString()}` }
 }
 
-/**
- * Exchange an authorization code for tokens.
- * The desktop provides the codeVerifier it generated during PKCE setup.
- */
-export async function exchangeKickCode(
-  code: string,
-  codeVerifier: string,
-  redirectUri: string,
-): Promise<KickExchangeResponse> {
+async function requestKickCodeGrant(code: string, codeVerifier: string, redirectUri: string) {
   const res = await fetch(KICK_TOKEN_URL, {
     body: new URLSearchParams({
       grant_type: 'authorization_code',
@@ -86,6 +78,19 @@ export async function exchangeKickCode(
     throw new Error(`Kick token exchange failed: ${res.status} ${body}`)
   }
 
+  return res
+}
+
+/**
+ * Exchange an authorization code for tokens.
+ * The desktop provides the codeVerifier it generated during PKCE setup.
+ */
+export async function exchangeKickCode(
+  code: string,
+  codeVerifier: string,
+  redirectUri: string,
+): Promise<KickExchangeResponse> {
+  const res = await requestKickCodeGrant(code, codeVerifier, redirectUri)
   const data = z
     .object({
       access_token: z.string(),
@@ -167,25 +172,7 @@ export async function handleKickCallback(code: string, state: string): Promise<v
     throw new Error('Invalid or expired OAuth state')
   }
 
-  // Exchange code for tokens
-  const tokenRes = await fetch(KICK_TOKEN_URL, {
-    body: new URLSearchParams({
-      grant_type: 'authorization_code',
-      client_id: config.KICK_CLIENT_ID,
-      client_secret: config.KICK_CLIENT_SECRET,
-      redirect_uri: config.KICK_REDIRECT_URI,
-      code,
-      code_verifier: session.codeVerifier,
-    }),
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    method: 'POST',
-  })
-
-  if (!tokenRes.ok) {
-    const body = await tokenRes.text()
-    throw new Error(`Kick token exchange failed: ${tokenRes.status} ${body}`)
-  }
-
+  const tokenRes = await requestKickCodeGrant(code, session.codeVerifier, config.KICK_REDIRECT_URI)
   const tokens = kickTokenSchema.parse(await tokenRes.json())
 
   // Fetch user info

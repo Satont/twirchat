@@ -1,8 +1,10 @@
-import { afterEach, expect, test } from 'bun:test'
+import { afterEach, expect, spyOn, test } from 'bun:test'
 
 import type { Platform } from '@twirchat/shared'
 
-import { exchangeKickCode } from '../src/auth/kick'
+import { exchangeKickCode, handleKickCallback } from '../src/auth/kick'
+import { config } from '../src/config'
+import { KickOAuthSessionStore } from '../src/db/index'
 import { authRoutes } from '../src/routes/auth'
 import { getEmoteSetById, getUserByConnection } from '../src/seventv/client'
 import { sevenTVEventEmoteValueSchema, sevenTVEventSchema } from '../src/seventv/event-schemas'
@@ -55,6 +57,75 @@ test('OAuth token responses require actual string credentials rather than a clai
     preconnect: originalFetch.preconnect,
   })
   await expect(exchangeKickCode('code', 'verifier', 'http://local/callback')).rejects.toThrow()
+})
+
+test('Kick code exchanges send the same grant form but retain distinct response requirements', async () => {
+  const consume = spyOn(KickOAuthSessionStore, 'consume').mockResolvedValue({
+    clientSecret: 'fixture-client',
+    codeVerifier: 'legacy verifier +',
+  })
+  const requests: {
+    url: unknown
+    method: string | undefined
+    contentType: string | null
+    body: string
+  }[] = []
+  let rejected = false
+  globalThis.fetch = Object.assign(
+    async (url: Parameters<typeof fetch>[0], init?: RequestInit) => {
+      if (!(init?.body instanceof URLSearchParams)) throw new Error('Expected a Kick form body')
+      requests.push({
+        url,
+        method: init.method,
+        contentType: new Headers(init.headers).get('content-type'),
+        body: init.body.toString(),
+      })
+      return rejected
+        ? new Response('fixture rejection', { status: 403 })
+        : Response.json({ access_token: 'fixture-token' })
+    },
+    { preconnect: originalFetch.preconnect },
+  )
+  const desktopRedirect = 'http://localhost:43891/fixture/callback'
+  const desktopVerifier = 'desktop verifier +'
+  try {
+    expect(await exchangeKickCode('code +', desktopVerifier, desktopRedirect)).toEqual({
+      accessToken: 'fixture-token',
+      expiresIn: undefined,
+      refreshToken: undefined,
+      scope: [],
+    })
+    await expect(handleKickCallback('code +', 'state')).rejects.toMatchObject({ name: 'ZodError' })
+    rejected = true
+    await expect(exchangeKickCode('code +', desktopVerifier, desktopRedirect)).rejects.toThrow(
+      'Kick token exchange failed: 403 fixture rejection',
+    )
+    await expect(handleKickCallback('code +', 'state')).rejects.toThrow(
+      'Kick token exchange failed: 403 fixture rejection',
+    )
+    expect(requests).toEqual(
+      [
+        { redirectUri: desktopRedirect, verifier: desktopVerifier },
+        { redirectUri: config.KICK_REDIRECT_URI, verifier: 'legacy verifier +' },
+        { redirectUri: desktopRedirect, verifier: desktopVerifier },
+        { redirectUri: config.KICK_REDIRECT_URI, verifier: 'legacy verifier +' },
+      ].map(({ redirectUri, verifier }) => ({
+        url: 'https://id.kick.com/oauth/token',
+        method: 'POST',
+        contentType: 'application/x-www-form-urlencoded',
+        body: new URLSearchParams([
+          ['grant_type', 'authorization_code'],
+          ['client_id', config.KICK_CLIENT_ID],
+          ['client_secret', config.KICK_CLIENT_SECRET],
+          ['redirect_uri', redirectUri],
+          ['code', 'code +'],
+          ['code_verifier', verifier],
+        ]).toString(),
+      })),
+    )
+  } finally {
+    consume.mockRestore()
+  }
 })
 
 test('7TV events verify nested image files and retain typed event variants', () => {

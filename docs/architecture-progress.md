@@ -442,6 +442,11 @@ The [architecture map](architecture.md) describes the current system. This log r
 - **Decision:** Device code initiation and all Twitch token-validation callers use shared endpoint constants. Desktop OAuth, web sessions, and hosted donation identity retain separate request policies, response contracts, and cache behavior.
 - **Safeguard:** Endpoint lint covers both exact paths and query template prefixes without claiming unrelated OAuth routes. Offline fixtures keep independent literal endpoints and exercise the existing caller contracts.
 
+### Round 89 — Share the hosted Kick authorization-code request
+
+- **Decision:** The current and legacy Kick flows share the authorization-code form POST and provider HTTP error handling. Each flow still owns its redirect URI, token response schema, and post-exchange behavior. Refresh and application grants are unchanged.
+- **Safeguard:** An offline fixture compares both forms, including PKCE encoding and parameter order, and pins both the shared HTTP error and the stricter legacy token contract.
+
 ## Next investigations
 
 | Priority | Area                                | Evidence and next slice                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
