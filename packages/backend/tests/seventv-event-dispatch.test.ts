@@ -582,8 +582,8 @@ test('a shared set keeps routing to each channel until its last viewer leaves', 
     expect(received).toEqual(['both:dispatch-twitch'])
     manager.cleanupClient('both')
     expect(unsubscribe.mock.calls).toEqual([
-      ['emote_set.update', { object_id: setId }],
-      ['emote_set.delete', { object_id: setId }],
+      ['emote_set.update', setId],
+      ['emote_set.delete', setId],
     ])
   } finally {
     manager.cleanupClient('both')
@@ -986,8 +986,8 @@ test('a confirmed missing active set clears the catalog and keeps the user subsc
       { viewer: 'viewer', message: { type: 'seventv_emote_set', ...channel, emotes: [] } },
     ])
     expect(unsubscribe.mock.calls).toEqual([
-      ['emote_set.update', { object_id: setId }],
-      ['emote_set.delete', { object_id: setId }],
+      ['emote_set.update', setId],
+      ['emote_set.delete', setId],
     ])
     expect(events.subscriptionCount).toBe(1)
     await manager.subscribeClient('late-viewer', [channel], () => true)

@@ -347,6 +347,11 @@ The [architecture map](architecture.md) describes the current system. This log r
 - **Safeguard:** Dispatch fixtures use independent caches. A regression test pins two managers using the same channel key with different catalogs: each dispatch mutates only its own catalog without a provider fetch. Socket lifetime tests use the production cache and manager together, and the cache test pins expiry equality and stale reads before a sweep.
 - **Verification:** After the local runner recovered, the full Bun gates and 31 isolated cache, EventAPI, and WebSocket lifetime tests passed. Independent review also verified that the isolation test detects either manager using the other's cache.
 
+### Round 70 — Model hosted EventAPI subscriptions by event and object
+
+- **Decision:** The EventAPI client accepts a supported dispatch type and an exact object ID. It owns the `object_id` filter and keeps one ordered registry keyed by the pair. Subscribe, unsubscribe, and replay use the same encoder, without changing the wire commands.
+- **Safeguard:** Loopback sessions cover replay order, duplicate operations, and independent update and delete interests for the same object ID.
+
 ## Next investigations
 
 | Priority | Area                                | Evidence and next slice                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |

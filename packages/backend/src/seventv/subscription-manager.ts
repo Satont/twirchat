@@ -15,8 +15,8 @@ import type { SevenTVEventClient } from './event-client'
 import type { EmoteSetDeleteEvent, UserUpdateEvent, SevenTVEvent } from './event-schemas'
 
 const log = logger('seventv:manager')
-const emoteSetEvents = ['emote_set.update', 'emote_set.delete']
-const userEvents = ['user.update']
+const emoteSetEvents: readonly SevenTVEvent['type'][] = ['emote_set.update', 'emote_set.delete']
+const userEvents: readonly SevenTVEvent['type'][] = ['user.update']
 const BACKFILL_CONCURRENCY = 3
 const BACKFILL_REQUEST_TIMEOUT_MS = 10_000
 interface SubscriptionRequest {
@@ -421,7 +421,7 @@ export class SevenTVSubscriptionManager {
     index: Map<string, Set<ChannelSubscription>>,
     id: string,
     channel: ChannelSubscription,
-    events: readonly string[],
+    events: readonly SevenTVEvent['type'][],
   ): void {
     const existing = index.get(id)
     if (existing) {
@@ -429,7 +429,7 @@ export class SevenTVSubscriptionManager {
       return
     }
     index.set(id, new Set([channel]))
-    for (const type of events) this.eventClient.subscribe(type, { object_id: id })
+    for (const type of events) this.eventClient.subscribe(type, id)
     if (!this.eventClient.isConnected) {
       this.eventClient
         .connect()
@@ -441,12 +441,12 @@ export class SevenTVSubscriptionManager {
     index: Map<string, Set<ChannelSubscription>>,
     id: string,
     channel: ChannelSubscription,
-    events: readonly string[],
+    events: readonly SevenTVEvent['type'][],
   ): void {
     const channels = index.get(id)
     if (!channels?.delete(channel) || channels.size !== 0) return
     index.delete(id)
-    for (const type of events) this.eventClient.unsubscribe(type, { object_id: id })
+    for (const type of events) this.eventClient.unsubscribe(type, id)
   }
 
   private handleEvent(event: SevenTVEvent): void {

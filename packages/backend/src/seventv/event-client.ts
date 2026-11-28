@@ -1,12 +1,14 @@
 import { logger } from '@twirchat/shared/logger'
 import { z } from 'zod'
 
-import type { SevenTVEvent, SevenTVEventMessage, SevenTVHello } from './event-schemas'
+import type { SevenTVEvent, SevenTVHello } from './event-schemas'
 import { sevenTVEventMessageSchema, sevenTVHelloSchema, sevenTVEventSchema } from './event-schemas'
 
 const log = logger('seventv:event')
 
 const SEVENTV_EVENT_API_URL = 'wss://events.7tv.io/v3'
+
+type EventType = SevenTVEvent['type']
 
 export class SevenTVEventClient {
   private ws: WebSocket | null = null
@@ -23,7 +25,7 @@ export class SevenTVEventClient {
   private readonly maxReconnectDelay = 30_000
   private readonly baseReconnectDelay = 1000
 
-  private subscriptions = new Map<string, { type: string; condition: Record<string, string> }>()
+  private subscriptions = new Map<string, { type: EventType; objectId: string }>()
 
   onEvent: ((event: SevenTVEvent) => void) | null = null
   onConnected: ((reconnected: boolean) => void) | null = null
@@ -213,8 +215,8 @@ export class SevenTVEventClient {
     this.startHeartbeat()
 
     // 7TV v3 acknowledges RESUME but does not restore subscriptions.
-    for (const { type, condition } of this.subscriptions.values()) {
-      this.sendSubscribe(type, condition)
+    for (const { type, objectId } of this.subscriptions.values()) {
+      this.sendSubscription(35, type, objectId)
     }
 
     this.reconnectAttempts = 0
@@ -241,39 +243,26 @@ export class SevenTVEventClient {
     }, checkInterval)
   }
 
-  subscribe(type: string, condition: Record<string, string>): void {
-    const subId = `${type}:${JSON.stringify(condition)}`
+  subscribe(type: EventType, objectId: string): void {
+    const key = `${type}:${objectId}`
+    if (this.subscriptions.has(key)) return
 
-    if (this.subscriptions.has(subId)) {
-      return // Already subscribed
-    }
-
-    this.subscriptions.set(subId, { condition, type })
-
-    if (this.receivedHello && this.isConnected) {
-      this.sendSubscribe(type, condition)
-    }
+    this.subscriptions.set(key, { type, objectId })
+    this.sendSubscription(35, type, objectId)
   }
 
-  unsubscribe(type: string, condition: Record<string, string>): void {
-    const subId = `${type}:${JSON.stringify(condition)}`
-    if (!this.subscriptions.delete(subId)) return
-    this.send({ op: 36, d: { condition, type } })
+  unsubscribe(type: EventType, objectId: string): void {
+    if (!this.subscriptions.delete(`${type}:${objectId}`)) return
+    this.sendSubscription(36, type, objectId)
   }
 
-  private sendSubscribe(type: string, condition: Record<string, string>): void {
-    const payload = {
-      d: { condition, type },
-      op: 35,
-    }
-    log.info('Sending subscribe', { condition, payload: JSON.stringify(payload), type })
-    this.send(payload)
-  }
-
-  private send(message: SevenTVEventMessage): void {
-    if (this.receivedHello && this.ws?.readyState === WebSocket.OPEN) {
-      this.ws.send(JSON.stringify(message))
-    }
+  private sendSubscription(op: 35 | 36, type: EventType, objectId: string): void {
+    if (!this.receivedHello || this.ws?.readyState !== WebSocket.OPEN) return
+    const condition = { object_id: objectId }
+    const d = { condition, type }
+    const payload = JSON.stringify(op === 35 ? { d, op } : { op, d })
+    if (op === 35) log.info('Sending subscribe', { condition, payload, type })
+    this.ws.send(payload)
   }
 
   private scheduleReconnect(closeCode?: number): void {
