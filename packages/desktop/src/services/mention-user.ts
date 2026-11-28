@@ -1,3 +1,4 @@
+import { TWITCH_USER_ID_PATTERN } from '@twirchat/shared/twitch-identity'
 import type { Platform } from '@twirchat/shared/types'
 import { z } from 'zod'
 
@@ -50,7 +51,7 @@ export async function resolveMentionUser(
       .object({
         user: z
           .object({
-            id: z.string().regex(/^\d+$/),
+            id: z.string().regex(TWITCH_USER_ID_PATTERN),
             login: z.string().min(1),
             display_name: z.string().optional(),
             profile_image_url: z.string().optional(),

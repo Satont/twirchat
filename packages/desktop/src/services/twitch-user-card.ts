@@ -3,6 +3,7 @@ import type {
   UserCardMetadataRequest,
   UserCardSubscriptionDurationField,
 } from '@twirchat/shared/protocol'
+import { isTwitchUserId } from '@twirchat/shared/twitch-identity'
 import { z } from 'zod'
 
 import { type TwitchUserHelix, createTwitchUserHelix } from '../auth/twitch-user-token'
@@ -160,7 +161,7 @@ export async function loadTwitchUserCardDetails(
     }
   const [auth, broadcasterId] = await Promise.all([
     createTwitchUserHelix(accessToken),
-    /^\d+$/.test(channel)
+    isTwitchUserId(channel)
       ? Promise.resolve(channel)
       : resolveTwitchChannel(channel).then((value) => value.platformUserId),
   ])

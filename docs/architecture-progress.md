@@ -427,6 +427,11 @@ The [architecture map](architecture.md) describes the current system. This log r
 - **Decision:** Hosted profile roles and both emote catalog paths use the shared Twitch ID predicate. Emote catalogs normalize before classifying and the profile role lookup classifies its raw slug; their existing prefix behavior stays distinct.
 - **Safeguard:** Fixtures pin leading zeros and the exact provider query for a numeric slug with and without `#`. The shared catalog test also pins bypassing the user lookup for a normalized numeric channel.
 
+### Round 86 — Unify desktop Twitch lookup ID checks
+
+- **Decision:** Desktop mention and Helix user schemas use the shared numeric ID pattern without changing their Zod diagnostics. User-card channel dispatch and badge fallback use the shared predicate, without sharing feature-specific normalization or routing.
+- **Safeguard:** Fixtures pin malformed Helix ID diagnostics, numeric login routing, leading-zero preservation, and badge fallback.
+
 ## Next investigations
 
 | Priority | Area                                | Evidence and next slice                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |

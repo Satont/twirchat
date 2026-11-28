@@ -38,6 +38,22 @@ describe('getTwitchChatters', () => {
     expect(lookup).toHaveBeenCalledTimes(1)
   })
 
+  test('rejects a malformed Twitch ID from the Helix lookup', async () => {
+    globalThis.fetch = Object.assign(
+      mock(async () => Response.json({ data: [{ id: '123\n' }] })),
+      { preconnect: originalFetch.preconnect },
+    )
+    await expect(resolveTwitchUserId('streamer', credentials)).rejects.toMatchObject({
+      issues: [
+        expect.objectContaining({
+          code: 'invalid_format',
+          pattern: '/^\\d+$/',
+          path: ['data', 0, 'id'],
+        }),
+      ],
+    })
+  })
+
   test('returns 404 when the broadcaster cannot be resolved', async () => {
     globalThis.fetch = Object.assign(
       mock(async () => Response.json({ data: [] })),

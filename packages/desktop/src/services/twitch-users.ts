@@ -1,5 +1,9 @@
 import { TWITCH_HELIX_BASE } from '@twirchat/shared/constants'
-import { TWITCH_LOGIN_PATTERN, isTwitchUserId } from '@twirchat/shared/twitch-identity'
+import {
+  TWITCH_LOGIN_PATTERN,
+  TWITCH_USER_ID_PATTERN,
+  isTwitchUserId,
+} from '@twirchat/shared/twitch-identity'
 import { z } from 'zod'
 
 export interface TwitchUserCredentials {
@@ -33,7 +37,7 @@ export async function resolveTwitchUserId(
   if (!response.ok) throw new Error(`Twitch user lookup failed (HTTP ${response.status}).`)
 
   const result = z
-    .object({ data: z.array(z.object({ id: z.string().regex(/^\d+$/) })) })
+    .object({ data: z.array(z.object({ id: z.string().regex(TWITCH_USER_ID_PATTERN) })) })
     .parse(await response.json())
   return result.data[0]?.id ?? null
 }

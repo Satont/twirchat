@@ -1,4 +1,4 @@
-import { TWITCH_LOGIN_PATTERN } from '@twirchat/shared/twitch-identity'
+import { TWITCH_LOGIN_PATTERN, isTwitchUserId } from '@twirchat/shared/twitch-identity'
 import type { Badge } from '@twirchat/shared/types'
 import { z } from 'zod'
 
@@ -30,7 +30,7 @@ export interface TwitchUserBadgesRequest {
 
 function channelLogin(value?: string): string | undefined {
   const login = twitchLogin.safeParse(value).data
-  return login && !/^\d+$/.test(login) ? login : undefined
+  return login && !isTwitchUserId(login) ? login : undefined
 }
 
 export async function getTwitchUserBadges(
