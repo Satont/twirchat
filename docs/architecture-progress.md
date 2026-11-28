@@ -382,6 +382,11 @@ The [architecture map](architecture.md) describes the current system. This log r
 - **Decision:** The shared identity module owns the lowercase login pattern and the unbounded numeric user ID predicate. Hosted and desktop callers retain their normalization and lookup policies. In particular, decorated numeric names still use the login query and the two resolvers keep their different handling of nested URL prefixes. Case-insensitive checks and feature-specific limits are unchanged.
 - **Safeguard:** Resolver tests pin the existing prefix behavior and distinguish an exact numeric ID from an all-digit login with an `@` prefix.
 
+### Round 77 — Make profile source routing explicit
+
+- **Decision:** The hosted profile service selects Helix or public transport at each call site, instead of inferring credentials from a URL prefix. Helix targets are relative to the shared base. Public sources still use plain fetch; deadlines, optional pronoun 404 handling, and partial results are unchanged.
+- **Safeguard:** The profile fixture records the two transports independently and pins all eight URLs and their request signals, including the Helix attempt timeout.
+
 ## Next investigations
 
 | Priority | Area                                | Evidence and next slice                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |

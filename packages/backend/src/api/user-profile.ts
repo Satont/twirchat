@@ -15,12 +15,16 @@ export function createUserProfileService(
     helix: fetchTwitchHelixWithAppToken,
   },
 ) {
-  async function json(url: string, missingAllowed = false): Promise<unknown> {
+  async function json(
+    source: 'helix' | 'public',
+    target: string,
+    missingAllowed = false,
+  ): Promise<unknown> {
     const timeoutMs = 12_000
     const signal = AbortSignal.timeout(timeoutMs)
-    const response = await (url.startsWith('https://api.twitch.tv/')
-      ? deps.helix(url, { signal, timeoutMs })
-      : deps.fetch(url, { signal }))
+    const response = await (source === 'helix'
+      ? deps.helix(`${TWITCH_HELIX_BASE}/${target}`, { signal, timeoutMs })
+      : deps.fetch(target, { signal }))
     if (response.status === 404 && missingAllowed) return null
     if (!response.ok) throw new Error(`Source returned HTTP ${response.status}.`)
     return response.json()
@@ -57,7 +61,7 @@ export function createUserProfileService(
           }),
         ),
       })
-      .parse(await json(`${TWITCH_HELIX_BASE}/users?id=${id}`))
+      .parse(await json('helix', `users?id=${id}`))
     const user = userResponse.data?.[0]
     if (!user) throw new Error('Twitch user was not found.')
     Object.assign(result, {
@@ -80,7 +84,7 @@ export function createUserProfileService(
               }),
             ),
           })
-          .parse(await json(`${TWITCH_HELIX_BASE}/streams?user_id=${id}`))
+          .parse(await json('helix', `streams?user_id=${id}`))
         const stream = response.data?.[0]
         if (stream)
           result.live = {
@@ -93,13 +97,13 @@ export function createUserProfileService(
       section('lastLive', async () => {
         const response = z
           .object({ data: z.array(z.object({ created_at: z.string() })) })
-          .parse(await json(`${TWITCH_HELIX_BASE}/videos?user_id=${id}&type=archive&first=1`))
+          .parse(await json('helix', `videos?user_id=${id}&type=archive&first=1`))
         result.lastLive = response.data?.[0]?.created_at
       }),
       section('color', async () => {
         const response = z
           .object({ data: z.array(z.object({ color: z.string() })) })
-          .parse(await json(`${TWITCH_HELIX_BASE}/chat/color?user_id=${id}`))
+          .parse(await json('helix', `chat/color?user_id=${id}`))
         result.color = response.data?.[0]?.color
       }),
       section('pronouns', async () => {
@@ -108,6 +112,7 @@ export function createUserProfileService(
           .nullable()
           .parse(
             await json(
+              'public',
               `https://api.pronouns.alejo.io/v1/users/${encodeURIComponent(user.login)}`,
               true,
             ),
@@ -115,7 +120,7 @@ export function createUserProfileService(
         if (!profile?.pronoun_id) return
         const definitions = z
           .record(z.string(), z.object({ subject: z.string(), object: z.string() }))
-          .parse(await json('https://api.pronouns.alejo.io/v1/pronouns'))
+          .parse(await json('public', 'https://api.pronouns.alejo.io/v1/pronouns'))
         result.pronouns = [profile.pronoun_id, profile.alt_pronoun_id]
           .filter((key): key is string => !!key)
           .map((key) => {
@@ -125,7 +130,7 @@ export function createUserProfileService(
           .join(' / ')
       }),
       section('nameHistory', async () => {
-        const history = await json(`https://logs.zonian.dev/namehistory/${id}`)
+        const history = await json('public', `https://logs.zonian.dev/namehistory/${id}`)
         if (!Array.isArray(history)) throw new Error('Name history returned an invalid response.')
         result.nameHistory = history
           .filter((entry) => typeof entry?.user_login === 'string')
@@ -145,7 +150,8 @@ export function createUserProfileService(
           .object({ data: z.array(z.object({ id: z.string() })) })
           .parse(
             await json(
-              `${TWITCH_HELIX_BASE}/users?${/^\d+$/.test(input.channelSlug) ? 'id' : 'login'}=${encodeURIComponent(input.channelSlug.replace(/^#/, ''))}`,
+              'helix',
+              `users?${/^\d+$/.test(input.channelSlug) ? 'id' : 'login'}=${encodeURIComponent(input.channelSlug.replace(/^#/, ''))}`,
             ),
           )
         const broadcaster = channel.data?.[0]?.id

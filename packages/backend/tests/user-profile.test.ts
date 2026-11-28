@@ -3,13 +3,13 @@ import { describe, expect, test } from 'bun:test'
 import { createUserProfileService } from '../src/api/user-profile'
 import { literal, required } from './literal'
 
-function fixture(failSection = '') {
-  const calls: { url: URL; init?: RequestInit }[] = []
-  async function request(url: string, init?: RequestInit) {
+function fixture(failSection = '', failureStatus = 403) {
+  const calls: { url: URL; transport: 'helix' | 'public'; init?: RequestInit }[] = []
+  async function request(transport: 'helix' | 'public', url: string, init?: RequestInit) {
     const parsed = new URL(url)
-    calls.push({ url: parsed, init })
+    calls.push({ url: parsed, transport, init })
     if (parsed.pathname.includes(failSection) && failSection)
-      return new Response('', { status: 403 })
+      return new Response('', { status: failureStatus })
     if (parsed.pathname === '/helix/users')
       return Response.json({
         data: [
@@ -52,7 +52,14 @@ function fixture(failSection = '') {
       ])
     throw new Error(`Unexpected source ${parsed}`)
   }
-  return { calls, service: createUserProfileService({ fetch: request, helix: request }) }
+  const service = createUserProfileService({
+    fetch: (url, init) => request('public', url, init),
+    helix: (url, init) => {
+      expect(init?.timeoutMs).toBe(12_000)
+      return request('helix', url, init)
+    },
+  })
+  return { calls, service }
 }
 const input = {
   platform: literal('twitch'),
@@ -73,6 +80,24 @@ describe('user profile sources', () => {
     })
     expect(result.errors.map(({ section }) => section).toSorted()).toEqual(['followers', 'roles'])
     expect(result.nameHistory?.map((entry) => entry.login)).toEqual(['viewer', 'oldname'])
+    const urlsFor = (transport: 'helix' | 'public') =>
+      calls
+        .filter((call) => call.transport === transport)
+        .map((call) => call.url.href)
+        .toSorted()
+    expect(urlsFor('helix')).toEqual([
+      'https://api.twitch.tv/helix/chat/color?user_id=200',
+      'https://api.twitch.tv/helix/streams?user_id=200',
+      'https://api.twitch.tv/helix/users?id=200',
+      'https://api.twitch.tv/helix/users?login=creator',
+      'https://api.twitch.tv/helix/videos?user_id=200&type=archive&first=1',
+    ])
+    expect(urlsFor('public')).toEqual([
+      'https://api.pronouns.alejo.io/v1/pronouns',
+      'https://api.pronouns.alejo.io/v1/users/viewer',
+      'https://logs.zonian.dev/namehistory/200',
+    ])
+    for (const { init } of calls) expect(init?.signal).toBeInstanceOf(AbortSignal)
     expect(
       required(calls.find((call) => call.url.hostname === 'logs.zonian.dev')).init?.headers,
     ).toBeUndefined()
@@ -86,6 +111,23 @@ describe('user profile sources', () => {
     expect(result.live).toBeUndefined()
     expect(result.color).toBe('#123456')
     expect(result.errors).toContainEqual({ section: 'live', message: 'Source returned HTTP 403.' })
+  })
+  test('a missing pronoun profile skips definitions without a section error', async () => {
+    const { service, calls } = fixture('/v1/users/viewer', 404)
+    const result = await service(input)
+    expect(result.pronouns).toBeUndefined()
+    expect(result.errors.some(({ section }) => section === 'pronouns')).toBe(false)
+    expect(calls.some(({ url }) => url.pathname === '/v1/pronouns')).toBe(false)
+  })
+  test('a missing name history still reports a section error', async () => {
+    const { service } = fixture('/namehistory/200', 404)
+    const result = await service(input)
+    expect(result.nameHistory).toBeUndefined()
+    expect(result.errors).toContainEqual({
+      section: 'nameHistory',
+      message: 'Source returned HTTP 404.',
+    })
+    expect(result.login).toBe('viewer')
   })
   test('validates numeric IDs before external requests', async () => {
     const { service, calls } = fixture()
