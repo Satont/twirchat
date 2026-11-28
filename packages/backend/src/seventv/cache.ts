@@ -16,7 +16,7 @@ interface CacheEntry {
   expiresAt: number
 }
 
-const CATALOG_TTL_MS = 5 * 60 * 1000
+export const CATALOG_TTL_MS = 5 * 60 * 1000
 
 export class SevenTVCache {
   private cache = new Map<SevenTVChannelKey, CacheEntry>()
@@ -55,7 +55,3 @@ export class SevenTVCache {
     }
   }
 }
-
-export const sevenTVCache = new SevenTVCache()
-
-setInterval(() => sevenTVCache.cleanup(), CATALOG_TTL_MS)

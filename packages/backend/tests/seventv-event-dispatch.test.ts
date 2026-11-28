@@ -1,9 +1,9 @@
-import { afterEach, expect, spyOn, test } from 'bun:test'
+import { expect, spyOn, test } from 'bun:test'
 
 import type { BackendToDesktopMessage, Platform } from '@twirchat/shared'
 import { z } from 'zod'
 
-import { sevenTVCache } from '../src/seventv/cache'
+import { SevenTVCache } from '../src/seventv/cache'
 import { sevenTVChannelKey } from '../src/seventv/channel-key'
 import { SevenTVEventClient } from '../src/seventv/event-client'
 import { sevenTVEventMessageSchema, sevenTVEventSchema } from '../src/seventv/event-schemas'
@@ -101,11 +101,6 @@ const switchTo = (id: string, events: SevenTVEventClient) =>
       },
     }),
   )
-
-afterEach(() => {
-  sevenTVCache.invalidate(sevenTVChannelKey('kick', 'dispatch-kick'))
-  sevenTVCache.invalidate(sevenTVChannelKey('twitch', 'dispatch-twitch'))
-})
 
 test('7TV object change fields validate emote contents for insert, remove and update', () => {
   const valid = [
@@ -225,9 +220,10 @@ test('real object dispatches update both platform caches and attribute chat noti
       },
     },
   })
+  const cache = new SevenTVCache()
   const events = new SevenTVEventClient(`ws://127.0.0.1:${server.port}`)
   const received: Array<{ client: string; message: BackendToDesktopMessage }> = []
-  const manager = new SevenTVSubscriptionManager(events, (client, message) =>
+  const manager = new SevenTVSubscriptionManager(events, cache, (client, message) =>
     received.push({ client, message }),
   )
   const channels: Array<{ platform: Platform; channelId: string; client: string }> = [
@@ -236,7 +232,7 @@ test('real object dispatches update both platform caches and attribute chat noti
   ]
   try {
     for (const channel of channels) {
-      sevenTVCache.set(sevenTVChannelKey(channel.platform, channel.channelId), {
+      cache.set(sevenTVChannelKey(channel.platform, channel.channelId), {
         id: setId,
         name: 'Fixture set',
         emotes: new Map(),
@@ -265,9 +261,7 @@ test('real object dispatches update both platform caches and attribute chat noti
     await until(() => received.length === 4)
     for (const channel of channels) {
       expect(
-        sevenTVCache
-          .get(sevenTVChannelKey(channel.platform, channel.channelId))
-          ?.emotes.get('RAGEY'),
+        cache.get(sevenTVChannelKey(channel.platform, channel.channelId))?.emotes.get('RAGEY'),
       ).toMatchObject({
         id: emote.id,
         alias: 'RAGEY',
@@ -308,9 +302,7 @@ test('real object dispatches update both platform caches and attribute chat noti
     await until(() => received.length === 8)
     for (const channel of channels) {
       expect(
-        sevenTVCache
-          .get(sevenTVChannelKey(channel.platform, channel.channelId))
-          ?.emotes.has('RAGEY'),
+        cache.get(sevenTVChannelKey(channel.platform, channel.channelId))?.emotes.has('RAGEY'),
       ).toBe(false)
       expect(received.findLast((entry) => entry.client === channel.client)?.message).toMatchObject({
         type: 'seventv_system_message',
@@ -328,10 +320,13 @@ test('real object dispatches update both platform caches and attribute chat noti
 })
 
 test('7TV GraphQL catalogs publish canonical emote fields and exact aliases', async () => {
+  const cache = new SevenTVCache()
   const events = new SevenTVEventClient()
   const connect = spyOn(events, 'connect').mockResolvedValue(undefined)
   const received: BackendToDesktopMessage[] = []
-  const manager = new SevenTVSubscriptionManager(events, (_, message) => received.push(message))
+  const manager = new SevenTVSubscriptionManager(events, cache, (_, message) =>
+    received.push(message),
+  )
   const images = ['4x.webp', '2x.GIF'].map((file) => ({
     url: `https://cdn.7tv.app/emote/provider-id/${file}`,
     mime: 'image',
@@ -405,6 +400,7 @@ test('7TV GraphQL catalogs publish canonical emote fields and exact aliases', as
 })
 
 test('mixed 7TV field changes rename the set and preserve exact emote aliases', async () => {
+  const cache = new SevenTVCache()
   const events = new SevenTVEventClient()
   const connect = spyOn(events, 'connect').mockResolvedValue(undefined)
   const channel = { platform: 'kick', channelId: 'dispatch-kick' } satisfies {
@@ -413,9 +409,11 @@ test('mixed 7TV field changes rename the set and preserve exact emote aliases', 
   }
   const key = sevenTVChannelKey(channel.platform, channel.channelId)
   const received: BackendToDesktopMessage[] = []
-  const manager = new SevenTVSubscriptionManager(events, (_, message) => received.push(message))
+  const manager = new SevenTVSubscriptionManager(events, cache, (_, message) =>
+    received.push(message),
+  )
   try {
-    sevenTVCache.set(key, { id: setId, name: 'Old', emotes: new Map() })
+    cache.set(key, { id: setId, name: 'Old', emotes: new Map() })
     await manager.subscribeClient('viewer', [channel], () => true)
     dispatch(events)
     received.length = 0
@@ -442,7 +440,7 @@ test('mixed 7TV field changes rename the set and preserve exact emote aliases', 
         emote: { alias: 'Ragey' },
       },
     ])
-    const snapshot = sevenTVCache.get(key)
+    const snapshot = cache.get(key)
     expect(snapshot?.name).toBe('New')
     expect(snapshot?.emotes.has('RAGEY')).toBe(false)
     expect(snapshot?.emotes.get('Ragey')?.alias).toBe('Ragey')
@@ -452,19 +450,69 @@ test('mixed 7TV field changes rename the set and preserve exact emote aliases', 
   }
 })
 
+test('separate 7TV managers use only their injected catalog cache', async () => {
+  const channel = { platform: 'kick', channelId: 'dispatch-kick' } satisfies {
+    platform: Platform
+    channelId: string
+  }
+  const key = sevenTVChannelKey(channel.platform, channel.channelId)
+  const firstCache = new SevenTVCache()
+  const secondCache = new SevenTVCache()
+  firstCache.set(key, { id: setId, name: 'First', emotes: new Map() })
+  secondCache.set(key, { id: 'second-set', name: 'Second', emotes: new Map() })
+  const firstEvents = new SevenTVEventClient()
+  const secondEvents = new SevenTVEventClient()
+  const firstConnect = spyOn(firstEvents, 'connect').mockResolvedValue(undefined)
+  const secondConnect = spyOn(secondEvents, 'connect').mockResolvedValue(undefined)
+  const first = new SevenTVSubscriptionManager(firstEvents, firstCache, () => {})
+  const second = new SevenTVSubscriptionManager(secondEvents, secondCache, () => {})
+  const lookup = spyOn(globalThis, 'fetch').mockRejectedValue(
+    new Error('Unexpected catalog lookup'),
+  )
+  try {
+    await first.subscribeClient('viewer', [channel], () => true)
+    await second.subscribeClient('viewer', [channel], () => true)
+    dispatch(firstEvents)
+    expect(firstCache.get(key)?.emotes.has(emote.name)).toBe(true)
+    expect(secondCache.get(key)?.emotes.has(emote.name)).toBe(false)
+
+    secondEvents.onEvent?.(
+      sevenTVEventSchema.parse({
+        type: 'emote_set.update',
+        body: {
+          id: 'second-set',
+          pushed: [{ ...pushed, value: { ...emote, name: 'SecondAlias' } }],
+        },
+      }),
+    )
+    expect(secondCache.get(key)?.emotes.has('SecondAlias')).toBe(true)
+    expect(firstCache.get(key)?.emotes.has('SecondAlias')).toBe(false)
+    expect(lookup).not.toHaveBeenCalled()
+  } finally {
+    lookup.mockRestore()
+    first.cleanupClient('viewer')
+    second.cleanupClient('viewer')
+    firstConnect.mockRestore()
+    secondConnect.mockRestore()
+  }
+})
+
 test('identical channel IDs on different platforms keep separate snapshots and viewers', async () => {
+  const cache = new SevenTVCache()
   const events = new SevenTVEventClient()
   const connect = spyOn(events, 'connect').mockResolvedValue(undefined)
   const received: BackendToDesktopMessage[] = []
-  const manager = new SevenTVSubscriptionManager(events, (_, message) => received.push(message))
+  const manager = new SevenTVSubscriptionManager(events, cache, (_, message) =>
+    received.push(message),
+  )
   const channelId = 'same:Viewer'
   try {
-    sevenTVCache.set(sevenTVChannelKey('kick', channelId), {
+    cache.set(sevenTVChannelKey('kick', channelId), {
       id: setId,
       name: 'Kick set',
       emotes: new Map(),
     })
-    sevenTVCache.set(sevenTVChannelKey('twitch', channelId), {
+    cache.set(sevenTVChannelKey('twitch', channelId), {
       id: 'other-set',
       name: 'Twitch set',
       emotes: new Map(),
@@ -488,19 +536,16 @@ test('identical channel IDs on different platforms keep separate snapshots and v
       { type: 'seventv_emote_added', platform: 'kick', channelId },
       { type: 'seventv_system_message', platform: 'kick', channelId, action: 'added' },
     ])
-    expect(sevenTVCache.get(sevenTVChannelKey('kick', channelId))?.emotes.has('RAGEY')).toBe(true)
-    expect(sevenTVCache.get(sevenTVChannelKey('twitch', channelId))?.emotes.has('RAGEY')).toBe(
-      false,
-    )
+    expect(cache.get(sevenTVChannelKey('kick', channelId))?.emotes.has('RAGEY')).toBe(true)
+    expect(cache.get(sevenTVChannelKey('twitch', channelId))?.emotes.has('RAGEY')).toBe(false)
   } finally {
     manager.cleanupClient('both')
-    sevenTVCache.invalidate(sevenTVChannelKey('kick', channelId))
-    sevenTVCache.invalidate(sevenTVChannelKey('twitch', channelId))
     connect.mockRestore()
   }
 })
 
 test('a shared set keeps routing to each channel until its last viewer leaves', async () => {
+  const cache = new SevenTVCache()
   const events = new SevenTVEventClient()
   const connect = spyOn(events, 'connect').mockResolvedValue(undefined)
   const unsubscribe = spyOn(events, 'unsubscribe')
@@ -513,12 +558,12 @@ test('a shared set keeps routing to each channel until its last viewer leaves', 
     channelId: string
   }
   const received: string[] = []
-  const manager = new SevenTVSubscriptionManager(events, (client, message) => {
+  const manager = new SevenTVSubscriptionManager(events, cache, (client, message) => {
     if (message.type === 'seventv_emote_added') received.push(`${client}:${message.channelId}`)
   })
   try {
     for (const { platform, channelId } of [first, second]) {
-      sevenTVCache.set(sevenTVChannelKey(platform, channelId), {
+      cache.set(sevenTVChannelKey(platform, channelId), {
         id: setId,
         name: 'Shared',
         emotes: new Map(),
@@ -549,6 +594,7 @@ test('a shared set keeps routing to each channel until its last viewer leaves', 
 })
 
 test('set switches retain existing updates until the latest lookup commits', async () => {
+  const cache = new SevenTVCache()
   const events = new SevenTVEventClient()
   const connect = spyOn(events, 'connect').mockResolvedValue(undefined)
   const unsubscribe = spyOn(events, 'unsubscribe')
@@ -584,7 +630,7 @@ test('set switches retain existing updates until the latest lookup commits', asy
     },
     { preconnect: originalFetch.preconnect },
   )
-  const manager = new SevenTVSubscriptionManager(events, (client, message) =>
+  const manager = new SevenTVSubscriptionManager(events, cache, (client, message) =>
     received.push({ client, message }),
   )
   try {
@@ -623,7 +669,7 @@ test('set switches retain existing updates until the latest lookup commits', asy
     )
     stale.resolve(result('stale'))
     await Bun.sleep(0)
-    expect(sevenTVCache.get(sevenTVChannelKey('kick', channel.channelId))?.id).toBe('latest')
+    expect(cache.get(sevenTVChannelKey('kick', channel.channelId))?.id).toBe('latest')
     expect(
       received.filter(
         ({ message }) =>
@@ -653,6 +699,7 @@ test('set switches retain existing updates until the latest lookup commits', asy
 })
 
 test('duplicate active-set switches keep the lookup that already owns the target', async () => {
+  const cache = new SevenTVCache()
   const events = new SevenTVEventClient()
   const connect = spyOn(events, 'connect').mockResolvedValue(undefined)
   const pending = Promise.withResolvers<Response>()
@@ -661,7 +708,7 @@ test('duplicate active-set switches keep the lookup that already owns the target
     .mockReturnValueOnce(pending.promise)
     .mockResolvedValue(new Response(null, { status: 503 }))
   const messages: BackendToDesktopMessage[] = []
-  const manager = new SevenTVSubscriptionManager(events, (_viewer, message) =>
+  const manager = new SevenTVSubscriptionManager(events, cache, (_viewer, message) =>
     messages.push(message),
   )
   const channel = { platform: 'kick', channelId: 'dispatch-kick' } satisfies {
@@ -675,7 +722,7 @@ test('duplicate active-set switches keep the lookup that already owns the target
     switchTo('next', events)
     pending.resolve(result('next'))
     await Bun.sleep(0)
-    expect(sevenTVCache.get(sevenTVChannelKey('kick', channel.channelId))?.id).toBe('next')
+    expect(cache.get(sevenTVChannelKey('kick', channel.channelId))?.id).toBe('next')
     expect(lookup).toHaveBeenCalledTimes(2)
     expect(messages).toEqual([
       { type: 'seventv_emote_set', ...channel, emotes: [] },
@@ -690,6 +737,7 @@ test('duplicate active-set switches keep the lookup that already owns the target
 })
 
 test('returning to the active set retires the pending lookup for the same future target', async () => {
+  const cache = new SevenTVCache()
   const events = new SevenTVEventClient()
   const connect = spyOn(events, 'connect').mockResolvedValue(undefined)
   const retired = Promise.withResolvers<Response>()
@@ -699,7 +747,7 @@ test('returning to the active set retires the pending lookup for the same future
     .mockReturnValueOnce(retired.promise)
     .mockReturnValueOnce(current.promise)
   const messages: BackendToDesktopMessage[] = []
-  const manager = new SevenTVSubscriptionManager(events, (_viewer, message) =>
+  const manager = new SevenTVSubscriptionManager(events, cache, (_viewer, message) =>
     messages.push(message),
   )
   try {
@@ -720,14 +768,14 @@ test('returning to the active set retires the pending lookup for the same future
     retired.resolve(result('next'))
     await Bun.sleep(0)
     expect(messages).toEqual([])
-    expect(sevenTVCache.get(sevenTVChannelKey('kick', 'dispatch-kick'))?.id).toBe('initial')
+    expect(cache.get(sevenTVChannelKey('kick', 'dispatch-kick'))?.id).toBe('initial')
     current.resolve(result('next'))
     await until(() => messages.length >= 2)
     expect(messages.map(({ type }) => type)).toEqual([
       'seventv_emote_set',
       'seventv_system_message',
     ])
-    expect(sevenTVCache.get(sevenTVChannelKey('kick', 'dispatch-kick'))?.id).toBe('next')
+    expect(cache.get(sevenTVChannelKey('kick', 'dispatch-kick'))?.id).toBe('next')
   } finally {
     retired.resolve(result('next'))
     current.resolve(result('next'))
@@ -738,9 +786,10 @@ test('returning to the active set retires the pending lookup for the same future
 })
 
 test('a pending set read belongs to the channel until its final viewer leaves', async () => {
+  const cache = new SevenTVCache()
   const events = new SevenTVEventClient()
   const connect = spyOn(events, 'connect').mockResolvedValue(undefined)
-  const manager = new SevenTVSubscriptionManager(events, () => {})
+  const manager = new SevenTVSubscriptionManager(events, cache, () => {})
   const pending = Promise.withResolvers<Response>()
   const lookup = spyOn(globalThis, 'fetch')
     .mockResolvedValueOnce(connectionSnapshot('initial'))
@@ -761,9 +810,7 @@ test('a pending set read belongs to the channel until its final viewer leaves', 
     expect(events.subscriptionCount).toBe(0)
     pending.resolve(result('next'))
     await Bun.sleep(0)
-    expect(sevenTVCache.get(sevenTVChannelKey(channel.platform, channel.channelId))?.id).toBe(
-      'initial',
-    )
+    expect(cache.get(sevenTVChannelKey(channel.platform, channel.channelId))?.id).toBe('initial')
   } finally {
     pending.resolve(result('next'))
     manager.cleanupClient('first')
@@ -800,6 +847,7 @@ test('reconnect refreshes retained viewers quietly and does not overwrite a newe
       },
     },
   })
+  const cache = new SevenTVCache()
   const events = new SevenTVEventClient(`ws://127.0.0.1:${server.port}`)
   const channel = {
     platform: 'twitch',
@@ -811,7 +859,7 @@ test('reconnect refreshes retained viewers quietly and does not overwrite a newe
     platformUserId: string
   }
   const messages: BackendToDesktopMessage[] = []
-  const manager = new SevenTVSubscriptionManager(events, (_viewer, message) =>
+  const manager = new SevenTVSubscriptionManager(events, cache, (_viewer, message) =>
     messages.push(message),
   )
   const stale = Promise.withResolvers<Response>()
@@ -846,7 +894,7 @@ test('reconnect refreshes retained viewers quietly and does not overwrite a newe
     hello(secondSocket, 'second')
     await until(() => commands.length >= 10 && messages.length > 0)
     expect(messages.map(({ type }) => type)).toEqual(['seventv_emote_set'])
-    expect(sevenTVCache.get(sevenTVChannelKey('twitch', channel.channelId))?.id).toBe(setId)
+    expect(cache.get(sevenTVChannelKey('twitch', channel.channelId))?.id).toBe(setId)
     expect(
       commands.slice(-4).map((raw) => sevenTVEventMessageSchema.parse(JSON.parse(raw))),
     ).toEqual([
@@ -866,9 +914,9 @@ test('reconnect refreshes retained viewers quietly and does not overwrite a newe
     await until(() => messages.length > 0)
     expect(lookup).toHaveBeenCalledTimes(4)
     expect(messages.map(({ type }) => type)).toEqual(['seventv_emote_set'])
-    expect(sevenTVCache.get(sevenTVChannelKey('twitch', channel.channelId))?.id).toBe(setId)
+    expect(cache.get(sevenTVChannelKey('twitch', channel.channelId))?.id).toBe(setId)
     expect([
-      ...(sevenTVCache.get(sevenTVChannelKey('twitch', channel.channelId))?.emotes.keys() ?? []),
+      ...(cache.get(sevenTVChannelKey('twitch', channel.channelId))?.emotes.keys() ?? []),
     ]).toEqual(['missed-during-outage', emote.name])
   } finally {
     events.disconnect()
@@ -880,9 +928,10 @@ test('reconnect refreshes retained viewers quietly and does not overwrite a newe
 })
 
 test('a cold channel without an active set does not acquire upstream interests', async () => {
+  const cache = new SevenTVCache()
   const events = new SevenTVEventClient()
   const connect = spyOn(events, 'connect').mockResolvedValue(undefined)
-  const manager = new SevenTVSubscriptionManager(events, () => {})
+  const manager = new SevenTVSubscriptionManager(events, cache, () => {})
   const lookup = spyOn(globalThis, 'fetch').mockResolvedValueOnce(connectionSnapshot(null))
   try {
     await manager.subscribeClient(
@@ -894,7 +943,7 @@ test('a cold channel without an active set does not acquire upstream interests',
     expect(connect).not.toHaveBeenCalled()
     expect(events.subscriptionCount).toBe(0)
     expect(manager.getStats().connectedClients).toBe(0)
-    expect(sevenTVCache.get(sevenTVChannelKey('kick', 'dispatch-kick'))).toBeUndefined()
+    expect(cache.get(sevenTVChannelKey('kick', 'dispatch-kick'))).toBeUndefined()
   } finally {
     manager.cleanupClient('viewer')
     connect.mockRestore()
@@ -903,6 +952,7 @@ test('a cold channel without an active set does not acquire upstream interests',
 })
 
 test('a confirmed missing active set clears the catalog and keeps the user subscription', async () => {
+  const cache = new SevenTVCache()
   const events = new SevenTVEventClient()
   const connect = spyOn(events, 'connect').mockResolvedValue(undefined)
   const unsubscribe = spyOn(events, 'unsubscribe')
@@ -911,7 +961,7 @@ test('a confirmed missing active set clears the catalog and keeps the user subsc
     channelId: string
   }
   const received: Array<{ viewer: string; message: BackendToDesktopMessage }> = []
-  const manager = new SevenTVSubscriptionManager(events, (viewer, message) =>
+  const manager = new SevenTVSubscriptionManager(events, cache, (viewer, message) =>
     received.push({ viewer, message }),
   )
   const lookup = spyOn(globalThis, 'fetch').mockResolvedValueOnce(
@@ -959,9 +1009,7 @@ test('a confirmed missing active set clears the catalog and keeps the user subsc
       }),
     )
     await until(() => events.subscriptionCount === 3)
-    expect(sevenTVCache.get(sevenTVChannelKey(channel.platform, channel.channelId))?.id).toBe(
-      'restored',
-    )
+    expect(cache.get(sevenTVChannelKey(channel.platform, channel.channelId))?.id).toBe('restored')
     expect(
       received
         .filter(({ message }) => message.type === 'seventv_emote_set')
@@ -979,6 +1027,7 @@ test('a confirmed missing active set clears the catalog and keeps the user subsc
 test.each(['stale response', 'failed read'])(
   'a delayed join keeps the newer detached channel after a %s',
   async (outcome) => {
+    const cache = new SevenTVCache()
     const events = new SevenTVEventClient()
     const connect = spyOn(events, 'connect').mockResolvedValue(undefined)
     const channel = { platform: 'kick', channelId: 'dispatch-kick' } satisfies {
@@ -991,15 +1040,15 @@ test.each(['stale response', 'failed read'])(
       .mockReturnValueOnce(stale.promise)
       .mockResolvedValueOnce(connectionSnapshot('replacement', ['NewAlias']))
     const delivered: BackendToDesktopMessage[] = []
-    const manager = new SevenTVSubscriptionManager(events, (viewer, message) => {
+    const manager = new SevenTVSubscriptionManager(events, cache, (viewer, message) => {
       if (viewer === 'delayed') delivered.push(message)
     })
     const join = (viewer: string) => manager.subscribeClient(viewer, [channel], () => true)
     const expire = () => {
-      const snapshot = sevenTVCache.get(sevenTVChannelKey(channel.platform, channel.channelId))
+      const snapshot = cache.get(sevenTVChannelKey(channel.platform, channel.channelId))
       if (!snapshot) throw new Error('Expected a cached snapshot')
-      sevenTVCache.set(sevenTVChannelKey(channel.platform, channel.channelId), snapshot, -1)
-      sevenTVCache.cleanup()
+      cache.set(sevenTVChannelKey(channel.platform, channel.channelId), snapshot, -1)
+      cache.cleanup()
     }
     try {
       await join('initial')
@@ -1007,7 +1056,7 @@ test.each(['stale response', 'failed read'])(
       const delayed = join('delayed')
       manager.cleanupClient('initial')
       await join('replacement')
-      expect(sevenTVCache.get(sevenTVChannelKey(channel.platform, channel.channelId))?.id).toBe(
+      expect(cache.get(sevenTVChannelKey(channel.platform, channel.channelId))?.id).toBe(
         'replacement',
       )
       manager.cleanupClient('replacement')
@@ -1025,7 +1074,7 @@ test.each(['stale response', 'failed read'])(
           emotes: [expect.objectContaining({ alias: 'NewAlias' })],
         },
       ])
-      expect(sevenTVCache.get(sevenTVChannelKey(channel.platform, channel.channelId))?.id).toBe(
+      expect(cache.get(sevenTVChannelKey(channel.platform, channel.channelId))?.id).toBe(
         outcome === 'stale response' ? undefined : 'replacement',
       )
       expect(manager.getStats()).toMatchObject({ connectedClients: 1, emoteSetSubscriptions: 1 })
@@ -1039,9 +1088,10 @@ test.each(['stale response', 'failed read'])(
 )
 
 test('reattaching the same snapshot does not invalidate a newer join lookup', async () => {
+  const cache = new SevenTVCache()
   const events = new SevenTVEventClient()
   const connect = spyOn(events, 'connect').mockResolvedValue(undefined)
-  const manager = new SevenTVSubscriptionManager(events, () => {})
+  const manager = new SevenTVSubscriptionManager(events, cache, () => {})
   const first = Promise.withResolvers<Response>()
   const second = Promise.withResolvers<Response>()
   const lookup = spyOn(globalThis, 'fetch')
@@ -1052,7 +1102,7 @@ test('reattaching the same snapshot does not invalidate a newer join lookup', as
     manager.subscribeClient(viewer, [{ platform: 'kick', channelId: 'dispatch-kick' }], () => true)
   try {
     await join('initial')
-    sevenTVCache.invalidate(sevenTVChannelKey('kick', 'dispatch-kick'))
+    cache.invalidate(sevenTVChannelKey('kick', 'dispatch-kick'))
     const reattach = join('reattach')
     events.onEvent?.(
       sevenTVEventSchema.parse({ type: 'emote_set.update', body: { id: setId, pushed: [pushed] } }),
@@ -1064,7 +1114,7 @@ test('reattaching the same snapshot does not invalidate a newer join lookup', as
     manager.cleanupClient('reattach')
     second.resolve(connectionSnapshot('fresh'))
     await refresh
-    expect(sevenTVCache.get(sevenTVChannelKey('kick', 'dispatch-kick'))?.id).toBe('fresh')
+    expect(cache.get(sevenTVChannelKey('kick', 'dispatch-kick'))?.id).toBe('fresh')
   } finally {
     first.resolve(connectionSnapshot('stale'))
     second.resolve(connectionSnapshot('fresh'))
@@ -1075,6 +1125,7 @@ test('reattaching the same snapshot does not invalidate a newer join lookup', as
 })
 
 test('an expired active set refreshes for all viewers when another joins', async () => {
+  const cache = new SevenTVCache()
   const events = new SevenTVEventClient()
   const connect = spyOn(events, 'connect').mockResolvedValue(undefined)
   const channel = { platform: 'kick', channelId: 'dispatch-kick' } satisfies {
@@ -1096,7 +1147,7 @@ test('an expired active set refreshes for all viewers when another joins', async
       },
     }),
   )
-  const manager = new SevenTVSubscriptionManager(events, (client, message) => {
+  const manager = new SevenTVSubscriptionManager(events, cache, (client, message) => {
     if (message.type === 'seventv_emote_set') received.push(client)
   })
   try {
@@ -1105,16 +1156,14 @@ test('an expired active set refreshes for all viewers when another joins', async
       name: 'Expired',
       emotes: new Map(),
     }
-    sevenTVCache.set(sevenTVChannelKey(channel.platform, channel.channelId), snapshot)
+    cache.set(sevenTVChannelKey(channel.platform, channel.channelId), snapshot)
     await manager.subscribeClient('viewer', [channel], () => true)
-    sevenTVCache.set(sevenTVChannelKey(channel.platform, channel.channelId), snapshot, -1)
+    cache.set(sevenTVChannelKey(channel.platform, channel.channelId), snapshot, -1)
     received.length = 0
     await manager.subscribeClient('joiner', [channel], () => true)
     expect(lookup).toHaveBeenCalledTimes(1)
     expect(received).toEqual(['viewer', 'joiner'])
-    expect(sevenTVCache.get(sevenTVChannelKey(channel.platform, channel.channelId))?.id).toBe(
-      'refreshed',
-    )
+    expect(cache.get(sevenTVChannelKey(channel.platform, channel.channelId))?.id).toBe('refreshed')
     expect(manager.getStats()).toMatchObject({ connectedClients: 2, emoteSetSubscriptions: 1 })
   } finally {
     for (const client of ['viewer', 'joiner']) manager.cleanupClient(client)

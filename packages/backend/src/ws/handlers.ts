@@ -8,6 +8,7 @@ import { ClientStore } from '../db/index.ts'
 import { AccountStore } from '../db/index.ts'
 import { verifyDonationShareIdentity } from '../donations/share-identity.ts'
 import { createDonationShareRelay } from '../donations/share-relay.ts'
+import { CATALOG_TTL_MS, SevenTVCache } from '../seventv/cache'
 import { SevenTVEventClient } from '../seventv/event-client'
 import { SevenTVSubscriptionManager } from '../seventv/subscription-manager'
 import { YouTubeChatRelay } from '../youtube/relay.ts'
@@ -31,9 +32,13 @@ export const donationShareRelay = createDonationShareRelay({
   },
 })
 
+export const sevenTVCache = new SevenTVCache()
+setInterval(() => sevenTVCache.cleanup(), CATALOG_TTL_MS)
+
 export const sevenTVEventClient = new SevenTVEventClient()
 export const sevenTVManager = new SevenTVSubscriptionManager(
   sevenTVEventClient,
+  sevenTVCache,
   (client, message) => {
     connectionManager.send(client, message)
   },

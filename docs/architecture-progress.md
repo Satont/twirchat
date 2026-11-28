@@ -341,6 +341,12 @@ The [architecture map](architecture.md) describes the current system. This log r
 - **Decision:** The WebSocket handlers compose one EventAPI client and subscription manager with a required delivery callback. Importing the manager or image proxy no longer creates or configures the production EventAPI client. Remove the 7TV barrel once all callers import the actual owners.
 - **Safeguard:** Dispatch tests own their EventAPI clients; the loopback case verifies subscriptions and dispatches on the same socket. Desktop socket lifetime tests exercise the production composition and retain replacement and cancellation coverage.
 
+### Round 66 — Give the hosted 7TV cache and sweep an explicit owner
+
+- **Decision:** The hosted WebSocket composition creates the catalog cache and schedules its sweep. The subscription manager requires that cache at construction, and importing the cache or manager no longer starts a timer. The process still sweeps every five minutes; stale reads and snapshot identity are unchanged.
+- **Safeguard:** Dispatch fixtures use independent caches. A regression test pins two managers using the same channel key with different catalogs: each dispatch mutates only its own catalog without a provider fetch. Socket lifetime tests use the production cache and manager together, and the cache test pins expiry equality and stale reads before a sweep.
+- **Verification:** After the local runner recovered, the full Bun gates and 31 isolated cache, EventAPI, and WebSocket lifetime tests passed. Independent review also verified that the isolation test detects either manager using the other's cache.
+
 ## Next investigations
 
 | Priority | Area                                | Evidence and next slice                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |

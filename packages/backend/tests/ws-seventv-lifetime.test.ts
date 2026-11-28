@@ -4,13 +4,13 @@ import type { DesktopToBackendMessage } from '@twirchat/shared'
 import { z } from 'zod'
 
 import { ClientStore } from '../src/db'
-import { sevenTVCache } from '../src/seventv/cache'
 import { sevenTVChannelKey } from '../src/seventv/channel-key'
 import type { WsData } from '../src/ws/connection-manager'
 import {
   handleWsClose,
   handleWsMessage,
   handleWsOpen,
+  sevenTVCache,
   sevenTVEventClient,
   sevenTVManager,
 } from '../src/ws/handlers'

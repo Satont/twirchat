@@ -2,7 +2,7 @@ import type { Platform, BackendToDesktopMessage, SevenTVEmote } from '@twirchat/
 import { logger } from '@twirchat/shared/logger'
 
 import { isTwitchUserId, resolveTwitchUserId } from '../api/twitch-users.ts'
-import { sevenTVCache, type CachedEmoteSet } from './cache'
+import type { CachedEmoteSet, SevenTVCache } from './cache'
 import { sevenTVChannelKey, type SevenTVChannelKey } from './channel-key'
 import { getEmoteSetById, getUserByConnection, type SevenTVGraphQLEmoteSet } from './client'
 import {
@@ -53,6 +53,7 @@ export class SevenTVSubscriptionManager {
 
   constructor(
     private readonly eventClient: SevenTVEventClient,
+    private readonly cache: SevenTVCache,
     private readonly sendToClient: (clientSecret: string, message: BackendToDesktopMessage) => void,
   ) {
     eventClient.onEvent = (event) => this.handleEvent(event)
@@ -192,13 +193,13 @@ export class SevenTVSubscriptionManager {
 
     const active = this.channels.get(channelKey)
     if (active?.clients.has(clientSecret)) return
-    if (active && (active.switchRequest || !sevenTVCache.isExpired(channelKey))) {
+    if (active && (active.switchRequest || !this.cache.isExpired(channelKey))) {
       this.attachClient(clientSecret, active)
       return
     }
-    const cached = sevenTVCache.get(channelKey)
+    const cached = this.cache.get(channelKey)
     let emoteSet = cached
-    if (!cached || sevenTVCache.isExpired(channelKey)) {
+    if (!cached || this.cache.isExpired(channelKey)) {
       const cohort: JoinLookups = this.joinLookups.get(channelKey) ?? { pending: 0 }
       cohort.pending++
       this.joinLookups.set(channelKey, cohort)
@@ -227,15 +228,15 @@ export class SevenTVSubscriptionManager {
           this.attachClient(clientSecret, current)
           return
         }
-        const latest = sevenTVCache.get(channelKey)
+        const latest = this.cache.get(channelKey)
         emoteSet =
           newerRetiredSnapshot() ??
-          (latest && latest !== cached && !sevenTVCache.isExpired(channelKey)
+          (latest && latest !== cached && !this.cache.isExpired(channelKey)
             ? latest
             : (fetched ?? latest ?? baseline?.emoteSet))
         // A fresh channel with no set does not consume a user subscription slot.
         if (emoteSet === fetched && fetched?.id === null && !cached && !active) return
-        if (fetched && emoteSet === fetched) sevenTVCache.set(channelKey, fetched)
+        if (fetched && emoteSet === fetched) this.cache.set(channelKey, fetched)
       } catch (error) {
         if (!isCurrent()) return
         const current = this.channels.get(channelKey)
@@ -244,9 +245,9 @@ export class SevenTVSubscriptionManager {
           return
         }
         log.error('Failed to fetch emote set', { channelId, channelKey, error: String(error) })
-        const latest = sevenTVCache.get(channelKey)
+        const latest = this.cache.get(channelKey)
         emoteSet = newerRetiredSnapshot() ?? latest
-        if (!latest || sevenTVCache.isExpired(channelKey)) {
+        if (!latest || this.cache.isExpired(channelKey)) {
           const fallback = emoteSet ?? cached
           if (fallback) this.sendEmoteSetToClient(clientSecret, platform, channelId, fallback)
           return
@@ -697,7 +698,7 @@ export class SevenTVSubscriptionManager {
     const previous = channel.emoteSet
     channel.revision++
     channel.emoteSet = emoteSet
-    sevenTVCache.set(channel.key, emoteSet)
+    this.cache.set(channel.key, emoteSet)
     if (previous.id !== emoteSet.id) {
       if (previous.id !== null)
         this.release(this.emoteSetSubscriptions, previous.id, channel, emoteSetEvents)
