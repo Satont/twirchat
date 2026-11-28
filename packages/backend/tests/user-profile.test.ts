@@ -3,7 +3,12 @@ import { describe, expect, test } from 'bun:test'
 import { createUserProfileService } from '../src/api/user-profile'
 import { literal, required } from './literal'
 
-function fixture(failSection = '', failureStatus = 403) {
+const defaultHistory = [
+  { user_login: 'oldname', first_timestamp: '2020-01-01', last_timestamp: '2023-01-01' },
+  { user_login: 'viewer', first_timestamp: '2023-01-02', last_timestamp: '2026-11-01' },
+]
+
+function fixture(failSection = '', failureStatus = 403, nameHistory: unknown = defaultHistory) {
   const calls: { url: URL; transport: 'helix' | 'public'; init?: RequestInit }[] = []
   async function request(transport: 'helix' | 'public', url: string, init?: RequestInit) {
     const parsed = new URL(url)
@@ -45,11 +50,7 @@ function fixture(failSection = '', failureStatus = 403) {
         hehim: { subject: 'He', object: 'Him' },
         theythem: { subject: 'They', object: 'Them' },
       })
-    if (parsed.pathname === '/namehistory/200')
-      return Response.json([
-        { user_login: 'oldname', first_timestamp: '2020-01-01', last_timestamp: '2023-01-01' },
-        { user_login: 'viewer', first_timestamp: '2023-01-02', last_timestamp: '2026-11-01' },
-      ])
+    if (parsed.pathname === '/namehistory/200') return Response.json(nameHistory)
     throw new Error(`Unexpected source ${parsed}`)
   }
   const service = createUserProfileService({
@@ -126,6 +127,43 @@ describe('user profile sources', () => {
     expect(result.errors).toContainEqual({
       section: 'nameHistory',
       message: 'Source returned HTTP 404.',
+    })
+    expect(result.login).toBe('viewer')
+  })
+  test('name history keeps the last 50 valid logins in reverse source order', async () => {
+    const history = Array.from({ length: 52 }, (_, index) => ({ user_login: `name${index}` }))
+    const { service } = fixture('', 403, [...history, null, { user_login: 123 }])
+    const result = await service(input)
+    expect(result.nameHistory?.map(({ login }) => login)).toEqual(
+      Array.from({ length: 50 }, (_, index) => `name${51 - index}`),
+    )
+    expect(result.errors.some(({ section }) => section === 'nameHistory')).toBe(false)
+  })
+  test('name history omits malformed timestamps without dropping valid logins', async () => {
+    const { service } = fixture('', 403, [
+      { user_login: 'older', first_timestamp: 123, last_timestamp: '2023-01-01' },
+      {
+        user_login: 'newer',
+        first_timestamp: '2024-01-01',
+        last_timestamp: { date: '2025-01-01' },
+      },
+      { user_login: 'latest', first_timestamp: null },
+    ])
+    const result = await service(input)
+    expect(result.nameHistory).toEqual([
+      { login: 'latest' },
+      { login: 'newer', firstSeen: '2024-01-01' },
+      { login: 'older', lastSeen: '2023-01-01' },
+    ])
+    expect(result.errors.some(({ section }) => section === 'nameHistory')).toBe(false)
+  })
+  test('a non-array history response fails only that section', async () => {
+    const { service } = fixture('', 403, { data: [] })
+    const result = await service(input)
+    expect(result.nameHistory).toBeUndefined()
+    expect(result.errors).toContainEqual({
+      section: 'nameHistory',
+      message: 'Name history returned an invalid response.',
     })
     expect(result.login).toBe('viewer')
   })

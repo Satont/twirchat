@@ -387,6 +387,11 @@ The [architecture map](architecture.md) describes the current system. This log r
 - **Decision:** The hosted profile service selects Helix or public transport at each call site, instead of inferring credentials from a URL prefix. Helix targets are relative to the shared base. Public sources still use plain fetch; deadlines, optional pronoun 404 handling, and partial results are unchanged.
 - **Safeguard:** The profile fixture records the two transports independently and pins all eight URLs and their request signals, including the Helix attempt timeout.
 
+### Round 78 — Validate the public profile name history at ingress
+
+- **Decision:** The hosted profile service validates the public response as an array and validates each row before projecting it into the shared profile contract. Invalid logins are skipped, malformed optional timestamp values are treated as absent, and existing string values are preserved. The service still returns up to 50 valid rows in reverse source order and rejects a non-array response only for this section.
+- **Safeguard:** Profile fixtures pin the row limit, order, partial recovery, and rejection of non-array replies.
+
 ## Next investigations
 
 | Priority | Area                                | Evidence and next slice                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |

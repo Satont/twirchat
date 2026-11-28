@@ -4,6 +4,13 @@ import { z } from 'zod'
 
 import { fetchTwitchHelixWithAppToken } from './app-credentials'
 
+const nameHistorySchema = z.array(z.unknown())
+const nameHistoryEntrySchema = z.object({
+  user_login: z.string(),
+  first_timestamp: z.string().optional().catch(undefined),
+  last_timestamp: z.string().optional().catch(undefined),
+})
+
 export interface UserProfileDependencies {
   fetch(url: string, init?: RequestInit): Promise<Response>
   helix(url: string, init?: Parameters<typeof fetchTwitchHelixWithAppToken>[1]): Promise<Response>
@@ -130,19 +137,21 @@ export function createUserProfileService(
           .join(' / ')
       }),
       section('nameHistory', async () => {
-        const history = await json('public', `https://logs.zonian.dev/namehistory/${id}`)
-        if (!Array.isArray(history)) throw new Error('Name history returned an invalid response.')
-        result.nameHistory = history
-          .filter((entry) => typeof entry?.user_login === 'string')
-          .slice(-50)
-          .reverse()
-          .map(
-            (entry: { user_login: string; first_timestamp?: string; last_timestamp?: string }) => ({
-              login: entry.user_login,
-              firstSeen: entry.first_timestamp,
-              lastSeen: entry.last_timestamp,
-            }),
-          )
+        const history = nameHistorySchema.safeParse(
+          await json('public', `https://logs.zonian.dev/namehistory/${id}`),
+        )
+        if (!history.success) throw new Error('Name history returned an invalid response.')
+        const entries: NonNullable<UserProfileSnapshot['nameHistory']> = []
+        for (let index = history.data.length - 1; index >= 0 && entries.length < 50; index--) {
+          const entry = nameHistoryEntrySchema.safeParse(history.data[index])
+          if (!entry.success) continue
+          entries.push({
+            login: entry.data.user_login,
+            firstSeen: entry.data.first_timestamp,
+            lastSeen: entry.data.last_timestamp,
+          })
+        }
+        result.nameHistory = entries
       }),
       section('roles', async () => {
         if (!input.channelSlug) return
