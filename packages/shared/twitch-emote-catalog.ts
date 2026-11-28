@@ -1,4 +1,5 @@
 import type { EmoteCatalogEntry } from './protocol'
+import { isTwitchUserId } from './twitch-identity'
 
 export class EmoteCatalogError extends Error {
   constructor(
@@ -128,7 +129,7 @@ export function createTwitchEmoteCatalog() {
       return parseTwitchEmoteResponse(response)
     }
     const task = (async () => {
-      let channelId = /^\d+$/.test(channel) ? channel : ''
+      let channelId: string = isTwitchUserId(channel) ? channel : ''
       if (channel && !channelId)
         channelId = string(row(list((await request('users', { login: channel })).data)[0]).id)
       if (channel && !channelId) throw new EmoteCatalogError('Twitch channel was not found.', 404)

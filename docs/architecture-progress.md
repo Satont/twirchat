@@ -422,6 +422,11 @@ The [architecture map](architecture.md) describes the current system. This log r
 - **Decision:** The hosted profile route and service use the shared raw Twitch ID predicate. The route owns its request schema and channel-slug constraint; the service still rejects invalid direct calls before fetching providers. Neither boundary normalizes valid IDs.
 - **Safeguard:** Offline route fixtures pin authentication before body reads, the body-length boundary, schema rejection, and the existing 502 handling for malformed JSON or service failure.
 
+### Round 85 — Share the ID rule for Twitch channel lookups
+
+- **Decision:** Hosted profile roles and both emote catalog paths use the shared Twitch ID predicate. Emote catalogs normalize before classifying and the profile role lookup classifies its raw slug; their existing prefix behavior stays distinct.
+- **Safeguard:** Fixtures pin leading zeros and the exact provider query for a numeric slug with and without `#`. The shared catalog test also pins bypassing the user lookup for a normalized numeric channel.
+
 ## Next investigations
 
 | Priority | Area                                | Evidence and next slice                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |

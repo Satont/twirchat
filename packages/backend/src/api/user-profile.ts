@@ -161,7 +161,7 @@ export function createUserProfileService(
           .parse(
             await json(
               'helix',
-              `users?${/^\d+$/.test(input.channelSlug) ? 'id' : 'login'}=${encodeURIComponent(input.channelSlug.replace(/^#/, ''))}`,
+              `users?${isTwitchUserId(input.channelSlug) ? 'id' : 'login'}=${encodeURIComponent(input.channelSlug.replace(/^#/, ''))}`,
             ),
           )
         const broadcaster = channel.data?.[0]?.id

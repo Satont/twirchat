@@ -106,6 +106,15 @@ describe('user profile sources', () => {
       required(calls.find((call) => call.url.hostname === 'api.pronouns.alejo.io')).init?.headers,
     ).toBeUndefined()
   })
+  test.each([
+    ['0042', '?id=0042'],
+    ['#0042', '?login=0042'],
+  ])('preserves the role lookup parameter for %s', async (channelSlug, query) => {
+    const { service, calls } = fixture()
+    await service({ ...input, channelSlug })
+    expect(calls.map(({ url }) => url.href)).toContain(`https://api.twitch.tv/helix/users${query}`)
+  })
+
   test('partial source failure preserves other data and does not invent an offline state', async () => {
     const { service } = fixture('/helix/streams')
     const result = await service(input)

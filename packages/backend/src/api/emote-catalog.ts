@@ -4,7 +4,7 @@ import {
   EmoteCatalogError,
   parseTwitchEmoteResponse,
 } from '@twirchat/shared/twitch-emote-catalog'
-import { TWITCH_LOGIN_PATTERN } from '@twirchat/shared/twitch-identity'
+import { TWITCH_LOGIN_PATTERN, isTwitchUserId } from '@twirchat/shared/twitch-identity'
 import { z } from 'zod'
 
 import { fetchTwitchHelixWithAppToken } from './app-credentials'
@@ -37,7 +37,7 @@ export function createEmoteCatalogService(
     const task = (async () => {
       const body = await parseTwitchEmoteResponse(
         await appFetch(
-          `${TWITCH_HELIX_BASE}/users?${/^\d+$/.test(slug) ? 'id' : 'login'}=${encodeURIComponent(slug)}`,
+          `${TWITCH_HELIX_BASE}/users?${isTwitchUserId(slug) ? 'id' : 'login'}=${encodeURIComponent(slug)}`,
         ),
       )
       const user = z

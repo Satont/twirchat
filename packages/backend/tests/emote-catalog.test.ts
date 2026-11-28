@@ -50,8 +50,8 @@ describe('native Twitch emote catalog', () => {
       calls.push(url)
       return json({ data: [] })
     })
-    await expect(service.resolveTwitchChannel('42')).rejects.toThrow('not found')
-    expect(calls).toEqual(['https://api.twitch.tv/helix/users?id=42'])
+    await expect(service.resolveTwitchChannel(' #0042 ')).rejects.toThrow('not found')
+    expect(calls).toEqual(['https://api.twitch.tv/helix/users?id=0042'])
   })
   test('builds actual animated CDN templates and categorizes available user emotes', () => {
     expect(

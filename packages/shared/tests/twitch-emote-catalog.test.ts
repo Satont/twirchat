@@ -101,6 +101,22 @@ describe('Twitch emote access', () => {
     ])
   })
 
+  test('uses a prefixed numeric channel ID directly without a login lookup', async () => {
+    const catalog = createTwitchEmoteCatalog()
+    const calls: string[] = []
+    await catalog({
+      channelSlug: ' #0042 ',
+      source: {
+        kind: 'app',
+        fetch: async (path) => {
+          calls.push(path)
+          return json(body([]))
+        },
+      },
+    })
+    expect(calls).toEqual(['chat/emotes/global', 'chat/emotes?broadcaster_id=0042'])
+  })
+
   test('does not lock the broadcaster own channel emotes', async () => {
     const catalog = createTwitchEmoteCatalog()
     const emotes = await catalog({
