@@ -1,3 +1,4 @@
+import { parseSlashCommand } from '@twirchat/shared/channel-tools'
 import type { Platform } from '@twirchat/shared/types'
 
 import type { Store } from '../../state/create-store'
@@ -152,11 +153,9 @@ function isLocalCommand(value: string): value is LocalCommandName {
 }
 
 export function parseComposerCommand(text: string): ComposerCommand | null {
-  const match = text.trim().match(/^\/([a-z]+)(?:\s+([\s\S]*))?$/i)
-  if (!match) return null
-  const name = match[1]?.toLowerCase()
-  if (!name || !isLocalCommand(name)) return null
-  return { name, argument: match[2]?.trim() ?? '' }
+  const parsed = parseSlashCommand(text)
+  if (!parsed || !isLocalCommand(parsed.name)) return null
+  return { name: parsed.name, argument: parsed.argument }
 }
 
 export interface ComposerHistoryMatch {

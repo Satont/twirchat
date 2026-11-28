@@ -79,6 +79,20 @@ export const PLATFORM_COMMAND_NAMES = defineCommandNames([
 
 export type PlatformCommandName = (typeof PLATFORM_COMMAND_NAMES)[number]
 
+export function isPlatformCommandName(name: string): name is PlatformCommandName {
+  return PLATFORM_COMMAND_NAMES.some((command) => command === name)
+}
+
+export function parseSlashCommand(text: string): { name: string; argument: string } | null {
+  const match = text.trim().match(/^\/([a-z]+)(?:\s+([\s\S]*))?$/i)
+  const name = match?.[1]?.toLowerCase()
+  return name ? { name, argument: match?.[2]?.trim() ?? '' } : null
+}
+
+export function splitCommandArguments(argument: string): string[] {
+  return argument ? argument.split(/\s+/) : []
+}
+
 export interface PlatformCommandResult {
   message?: string
 }

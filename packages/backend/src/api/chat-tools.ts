@@ -2,7 +2,9 @@ import {
   ChatToolsError,
   parseCommandDuration,
   parseCommandInteger,
-  PLATFORM_COMMAND_NAMES,
+  isPlatformCommandName,
+  parseSlashCommand,
+  splitCommandArguments,
   type PlatformCommandResult,
 } from '@twirchat/shared/channel-tools'
 import { KICK_API_BASE } from '@twirchat/shared/constants'
@@ -52,10 +54,6 @@ function requireScope(input: ChatToolsInput, scopes: readonly string[]): void {
   if (scopes.length && !scopes.some((scope) => input.scopes.includes(scope))) {
     throw new ChatToolsError(`Reconnect ${input.platform} to grant ${scopes.join(' or ')}.`, 403)
   }
-}
-
-function words(argument: string): string[] {
-  return argument ? argument.split(/\s+/) : []
 }
 
 function requireArguments(
@@ -116,13 +114,13 @@ export function createChatToolsService(dependencies: ChatToolsDependencies = def
       assertInput(input)
       if (typeof input.text !== 'string' || input.text.length > 12000)
         throw new ChatToolsError('Command is too long.')
-      const parsed = input.text.trim().match(/^\/([a-z]+)(?:\s+([\s\S]*))?$/i)
-      const name = parsed?.[1]?.toLowerCase()
-      if (!name || !PLATFORM_COMMAND_NAMES.some((command) => command === name))
+      const parsed = parseSlashCommand(input.text)
+      if (!parsed || !isPlatformCommandName(parsed.name))
         throw new ChatToolsError('Unknown platform command. It was not sent to chat.')
+      const { name, argument } = parsed
       if (!isKickCommand(name))
         throw new ChatToolsError(`/${name} is unavailable through the Kick public API.`)
-      const args = words(parsed?.[2]?.trim() ?? '')
+      const args = splitCommandArguments(argument)
       requireScope(input, [name === 'delete' ? 'moderation:chat_message:manage' : 'moderation:ban'])
       if (name === 'delete') {
         requireArguments(args, 1, 1, '/delete message-id')

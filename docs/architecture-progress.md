@@ -397,6 +397,11 @@ The [architecture map](architecture.md) describes the current system. This log r
 - **Decision:** The shared channel-tools module owns decimal integer parsing, compound duration parsing, and the command error class. Hosted Kick and desktop Twitch commands pass their own bounds and retain provider-specific unit conversion and request behavior. Error consumers import the class from its owner.
 - **Safeguard:** Shared tests pin accepted syntax, inclusive bounds, safe integer rejection, and validation errors. Existing command suites cover each provider's request contract.
 
+### Round 80 — Share strict slash-command syntax
+
+- **Decision:** Local composer commands and both platform executors parse complete slash commands through the shared channel-tools module. The parser keeps free-form arguments intact; only callers that need positional arguments split them into words. Platform membership uses the canonical command list, while local membership, provider capabilities, and prefix-based routing remain separate.
+- **Safeguard:** Shared tests pin case folding, whitespace, empty arguments, and rejection of malformed commands. Composer and platform suites still exercise their respective execution and routing policies.
+
 ## Next investigations
 
 | Priority | Area                                | Evidence and next slice                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |

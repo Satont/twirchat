@@ -1,6 +1,27 @@
 import { expect, test } from 'bun:test'
 
-import { ChatToolsError, parseCommandDuration, parseCommandInteger } from '../channel-tools'
+import {
+  ChatToolsError,
+  isPlatformCommandName,
+  parseCommandDuration,
+  parseCommandInteger,
+  parseSlashCommand,
+  splitCommandArguments,
+} from '../channel-tools'
+
+test('slash syntax preserves free-form arguments and keeps command membership separate', () => {
+  const argument = 'target\tfirst  line\nsecond line'
+  expect(parseSlashCommand(` \t/TIMEOUT  ${argument}  `)).toEqual({ name: 'timeout', argument })
+  expect(splitCommandArguments(argument)).toEqual(['target', 'first', 'line', 'second', 'line'])
+  expect(parseSlashCommand('/pause  ')).toEqual({ name: 'pause', argument: '' })
+  expect(splitCommandArguments('')).toEqual([])
+  expect(isPlatformCommandName('timeout')).toBe(true)
+  expect(isPlatformCommandName('pause')).toBe(false)
+  expect(isPlatformCommandName('constructor')).toBe(false)
+  for (const text of ['', 'timeout', '//timeout', '/timeout1', '/timeout! target', '/ſlow']) {
+    expect(parseSlashCommand(text)).toBeNull()
+  }
+})
 
 test('command integers require decimal digits and enforce inclusive safe bounds', () => {
   expect(parseCommandInteger('000', 'count', 180, 0)).toBe(0)

@@ -2,7 +2,9 @@ import {
   ChatToolsError,
   parseCommandDuration,
   parseCommandInteger,
-  PLATFORM_COMMAND_NAMES,
+  isPlatformCommandName,
+  parseSlashCommand,
+  splitCommandArguments,
   type PlatformCommandName,
   type PlatformCommandResult,
   type RoomState,
@@ -16,10 +18,6 @@ export interface ChatToolsInput extends TwitchUserCredentials {
   channelSlug: string
   platformUserId: string
   scopes: readonly string[]
-}
-
-function isPlatformCommand(value: string): value is PlatformCommandName {
-  return Object.hasOwn(TWITCH_SCOPES, value)
 }
 
 const TWITCH_SCOPES: Record<PlatformCommandName, readonly string[]> = {
@@ -96,10 +94,6 @@ function requireScope(input: ChatToolsInput, scopes: readonly string[]): void {
   if (scopes.length && !scopes.some((scope) => input.scopes.includes(scope))) {
     throw new ChatToolsError(`Reconnect Twitch to grant ${scopes.join(' or ')}.`, 403)
   }
-}
-
-function words(argument: string): string[] {
-  return argument ? argument.split(/\s+/) : []
 }
 
 function requireArguments(
@@ -227,14 +221,11 @@ export function createChatToolsService(dependencies: ChatToolsDependencies = def
       assertInput(input)
       if (typeof input.text !== 'string' || input.text.length > 12000)
         throw new ChatToolsError('Command is too long.')
-      const parsed = input.text.trim().match(/^\/([a-z]+)(?:\s+([\s\S]*))?$/i)
-      const name = parsed?.[1]?.toLowerCase()
-      if (name !== undefined && !isPlatformCommand(name))
+      const parsed = parseSlashCommand(input.text)
+      if (!parsed || !isPlatformCommandName(parsed.name))
         throw new ChatToolsError('Unknown platform command. It was not sent to chat.')
-      if (!name || !PLATFORM_COMMAND_NAMES.includes(name))
-        throw new ChatToolsError('Unknown platform command. It was not sent to chat.')
-      const argument = parsed?.[2]?.trim() ?? ''
-      const args = words(argument)
+      const { name, argument } = parsed
+      const args = splitCommandArguments(argument)
       const usage = `/${name}`
 
       requireScope(input, TWITCH_SCOPES[name])
