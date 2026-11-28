@@ -25,7 +25,9 @@ export const APP_NAME = process.env['APP_NAME'] ?? 'TwirChat'
 // Platform-specific constants (not secrets, just API endpoints)
 export const TWITCH_ANON_PREFIX = 'justinfan'
 
-export const KICK_API_BASE = 'https://api.kick.com/public/v1'
+const KICK_PUBLIC_API_ROOT = 'https://api.kick.com/public'
+export const KICK_API_BASE = `${KICK_PUBLIC_API_ROOT}/v1`
+export const KICK_API_V2_BASE = `${KICK_PUBLIC_API_ROOT}/v2`
 export const KICK_AUTH_URL = 'https://id.kick.com/oauth/authorize'
 export const KICK_TOKEN_URL = 'https://id.kick.com/oauth/token'
 

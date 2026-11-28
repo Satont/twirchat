@@ -1,5 +1,5 @@
 import type { KickBuildUrlResponse, KickExchangeResponse } from '@twirchat/shared'
-import { KICK_AUTH_URL, KICK_TOKEN_URL } from '@twirchat/shared/constants'
+import { KICK_API_BASE, KICK_AUTH_URL, KICK_TOKEN_URL } from '@twirchat/shared/constants'
 import { logger } from '@twirchat/shared/logger'
 import { generateCodeChallenge, generateCodeVerifier, generateState } from '@twirchat/shared/pkce'
 import { z } from 'zod'
@@ -183,7 +183,7 @@ export async function handleKickCallback(code: string, state: string): Promise<v
   const tokens = kickTokenSchema.parse(await tokenRes.json())
 
   // Fetch user info
-  const userRes = await fetch('https://api.kick.com/public/v1/user', {
+  const userRes = await fetch(`${KICK_API_BASE}/user`, {
     headers: {
       Authorization: `Bearer ${tokens.access_token}`,
       'Client-ID': config.KICK_CLIENT_ID,

@@ -1,4 +1,9 @@
-import { KICK_TOKEN_URL, TWITCH_TOKEN_URL } from '@twirchat/shared/constants'
+import {
+  KICK_API_BASE,
+  KICK_API_V2_BASE,
+  KICK_TOKEN_URL,
+  TWITCH_TOKEN_URL,
+} from '@twirchat/shared/constants'
 import { logger } from '@twirchat/shared/logger'
 import { z } from 'zod'
 
@@ -128,13 +133,16 @@ export async function fetchTwitchHelixWithAppToken(
   return request(await waitForTwitchAppGrant(signal))
 }
 
-export async function createKickRead(): Promise<(path: `/public/${string}`) => Promise<Response>> {
+export async function createKickRead(
+  version: 'v1' | 'v2' = 'v1',
+): Promise<(path: `/${string}`) => Promise<Response>> {
+  const base = version === 'v1' ? KICK_API_BASE : KICK_API_V2_BASE
   const signal = AbortSignal.timeout(KICK_READ_TIMEOUT_MS)
   const { token } = await kickGrants.get()
   signal.throwIfAborted()
   const headers = { Authorization: `Bearer ${token}`, 'Client-ID': config.KICK_CLIENT_ID }
   return async (path) => {
     signal.throwIfAborted()
-    return fetch(`https://api.kick.com${path}`, { headers, signal })
+    return fetch(`${base}${path}`, { headers, signal })
   }
 }

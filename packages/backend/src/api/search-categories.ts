@@ -45,8 +45,8 @@ async function searchTwitchCategories(query: string): Promise<CategorySearchResu
 // ----------------------------------------------------------------
 
 async function searchKickCategories(query: string): Promise<CategorySearchResult[]> {
-  const read = await createKickRead()
-  const res = await read(`/public/v2/categories?name=${encodeURIComponent(query)}&limit=25`)
+  const read = await createKickRead('v2')
+  const res = await read(`/categories?name=${encodeURIComponent(query)}&limit=25`)
 
   if (!res.ok) {
     throw new Error(`Kick categories search failed: ${res.status}`)

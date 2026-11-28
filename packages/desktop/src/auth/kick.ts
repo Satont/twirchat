@@ -1,5 +1,5 @@
 import type { KickBuildUrlRequest, KickExchangeRequest } from '@twirchat/shared'
-import { KICK_REDIRECT_URI } from '@twirchat/shared/constants'
+import { KICK_API_BASE, KICK_REDIRECT_URI } from '@twirchat/shared/constants'
 import { logger } from '@twirchat/shared/logger'
 import { generateCodeChallenge, generateCodeVerifier, generateState } from '@twirchat/shared/pkce'
 /**
@@ -157,7 +157,7 @@ export async function handleKickCallback(
   const tokens = exchangedTokenSchema.parse(await exchangeRes.json())
 
   // Fetch user info from Kick API
-  const userRes = await fetch('https://api.kick.com/public/v1/users', {
+  const userRes = await fetch(`${KICK_API_BASE}/users`, {
     headers: { Authorization: `Bearer ${tokens.accessToken}` },
     signal,
   })

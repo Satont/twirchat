@@ -362,6 +362,11 @@ The [architecture map](architecture.md) describes the current system. This log r
 - **Decision:** Hosted Kick user authorization and hosted Twitch and Kick application grants import the same endpoint constants as the rest of the workspace. Sharing the destination does not merge the grants, credential owners, or retry policies.
 - **Safeguard:** OAuth and grant fixtures pin the existing destination URLs independently of the production constants.
 
+### Round 73 — Give the Kick public REST base one owner
+
+- **Decision:** Desktop and hosted callers build Kick public REST URLs from the shared root and explicit API versions. Channel reads still use v1; category search still uses v2. OAuth, web chatroom lookup, and webhook callback destinations remain separate, as do request policies and the existing `/user` and `/users` paths.
+- **Safeguard:** Mocked requests pin the full channel and category read URLs and keep their deadline checks. OAuth, moderation, and command fixtures continue asserting literal destinations independently of the shared base.
+
 ## Next investigations
 
 | Priority | Area                                | Evidence and next slice                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |

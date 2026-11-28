@@ -223,7 +223,7 @@ async function fetchKickChannelStatus(
   channel: ChannelStatusRequest,
   read: Awaited<ReturnType<typeof createKickRead>>,
 ): Promise<ChannelStatus> {
-  const res = await read(`/public/v1/channels?slug=${encodeURIComponent(channel.channelLogin)}`)
+  const res = await read(`/channels?slug=${encodeURIComponent(channel.channelLogin)}`)
 
   if (!res.ok) {
     log.warn('Kick channel fetch failed', { channel: channel.channelLogin, status: res.status })

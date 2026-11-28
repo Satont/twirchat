@@ -84,7 +84,7 @@ async function getTwitchStreamStatus(channelId: string): Promise<StreamStatusRes
 
 async function getKickStreamStatus(channelSlug: string): Promise<StreamStatusResponse> {
   const read = await createKickRead()
-  const res = await read(`/public/v1/channels?slug=${encodeURIComponent(channelSlug)}`)
+  const res = await read(`/channels?slug=${encodeURIComponent(channelSlug)}`)
 
   if (!res.ok) {
     throw new Error(`Kick channels API failed: ${res.status}`)

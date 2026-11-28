@@ -1,4 +1,5 @@
 import { PLATFORM_COMMAND_NAMES, type PlatformCommandResult } from '@twirchat/shared/channel-tools'
+import { KICK_API_BASE } from '@twirchat/shared/constants'
 import { z } from 'zod'
 
 import { handleKickChatroom } from './kick-chatroom'
@@ -109,7 +110,7 @@ export function createChatToolsService(dependencies: ChatToolsDependencies = def
     method: string,
     body?: unknown,
   ): Promise<void> {
-    const url = `https://api.kick.com/public/v1/${path}`
+    const url = `${KICK_API_BASE}/${path}`
     const response = await dependencies.fetch(url, {
       method,
       headers: {

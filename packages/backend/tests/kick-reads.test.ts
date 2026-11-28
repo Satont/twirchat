@@ -58,14 +58,17 @@ test('single status and category reads use separate operation deadlines', async 
   const timeout = spyOn(AbortSignal, 'timeout').mockImplementation((ms) =>
     ms === 20_000 ? (deadlines.shift() ?? originalTimeout(ms)) : originalTimeout(ms),
   )
-  const signals: (AbortSignal | null | undefined)[] = []
-  mockKickReads(async (_url, init) => {
-    signals.push(init?.signal)
+  const reads: { url: string; signal: AbortSignal | null | undefined }[] = []
+  mockKickReads(async (url, init) => {
+    reads.push({ url: url.href, signal: init?.signal })
     return Response.json({ data: [] })
   })
   expect(await handleStreamStatus(singleUrl)).toEqual({ isLive: false, title: '' })
   expect(await handleSearchCategories(searchUrl)).toEqual({ categories: [] })
-  expect(signals).toEqual([first.signal, second.signal])
+  expect(reads).toEqual([
+    { url: 'https://api.kick.com/public/v1/channels?slug=channel', signal: first.signal },
+    { url: 'https://api.kick.com/public/v2/categories?name=games&limit=25', signal: second.signal },
+  ])
   expect(timeout.mock.calls.filter(([ms]) => ms === 20_000)).toHaveLength(2)
 })
 

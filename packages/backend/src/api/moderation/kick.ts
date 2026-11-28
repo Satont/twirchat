@@ -1,3 +1,4 @@
+import { KICK_API_BASE } from '@twirchat/shared/constants'
 import { logger } from '@twirchat/shared/logger'
 /**
  * Kick Public API moderation client.
@@ -25,7 +26,7 @@ export async function banUser(kickToken: string, request: KickBanRequest): Promi
   const isPermanent = request.duration === undefined
 
   try {
-    const response = await fetch('https://api.kick.com/public/v1/moderation/bans', {
+    const response = await fetch(`${KICK_API_BASE}/moderation/bans`, {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${kickToken}`,
@@ -88,13 +89,10 @@ export async function deleteMessage(
   messageId: string,
 ): Promise<DeleteMessageResult> {
   try {
-    const response = await fetch(
-      `https://api.kick.com/public/v1/chat/${encodeURIComponent(messageId)}`,
-      {
-        method: 'DELETE',
-        headers: { Authorization: `Bearer ${kickToken}` },
-      },
-    )
+    const response = await fetch(`${KICK_API_BASE}/chat/${encodeURIComponent(messageId)}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${kickToken}` },
+    })
 
     if (!response.ok) {
       const message = await readErrorMessage(response)

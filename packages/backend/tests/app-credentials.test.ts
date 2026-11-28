@@ -18,7 +18,7 @@ async function getHelixAuthorization(): Promise<unknown> {
 
 async function getKickReadHeaders(): Promise<unknown> {
   const read = await createKickRead()
-  return (await read('/public/v1/channels')).json()
+  return (await read('/channels')).json()
 }
 
 function kickReadResponse(init: RequestInit | undefined): Response {
@@ -263,7 +263,7 @@ test('Kick passes through a read 401 without retrying or evicting its app grant'
     )
 
   const read = await createKickRead()
-  expect(await read('/public/v1/channels')).toBe(unauthorized)
+  expect(await read('/channels')).toBe(unauthorized)
   expect(fetch.mock.calls.map(([input]) => fetchUrl(input))).toEqual([kickTokenUrl, kickReadUrl])
   expect(await getKickReadHeaders()).toEqual({
     Authorization: 'Bearer kick-retained',
