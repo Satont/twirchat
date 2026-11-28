@@ -17,14 +17,11 @@ import { TWITCH_HELIX_BASE } from '@twirchat/shared/constants'
  *   - One request per channel (Kick API doesn't support bulk slug lookup)
  */
 import { logger } from '@twirchat/shared/logger'
+import { isTwitchUserId } from '@twirchat/shared/twitch-identity'
 import { z } from 'zod'
 
 import { fetchTwitchHelixWithAppToken, createKickRead } from './app-credentials.ts'
-import {
-  isTwitchUserId,
-  normalizeTwitchLogin,
-  resolveTwitchUserIdsByLogin,
-} from './twitch-users.ts'
+import { normalizeTwitchLogin, resolveTwitchUserIdsByLogin } from './twitch-users.ts'
 
 const log = logger('channels-status')
 const MAX_REQUEST_BODY_BYTES = 64 * 1024

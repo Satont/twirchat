@@ -1,0 +1,9 @@
+export const TWITCH_LOGIN_PATTERN = /^[a-z0-9_]{1,25}$/
+
+const TWITCH_USER_ID_PATTERN = /^\d+$/u
+
+type TwitchUserId = string & { readonly __brand: 'TwitchUserId' }
+
+export function isTwitchUserId(id: string | undefined | null): id is TwitchUserId {
+  return typeof id === 'string' && TWITCH_USER_ID_PATTERN.test(id)
+}

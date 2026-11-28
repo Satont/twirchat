@@ -1,3 +1,4 @@
+import { TWITCH_LOGIN_PATTERN } from '@twirchat/shared/twitch-identity'
 import type { UserProfileRequest, UserProfileSnapshot } from '@twirchat/shared/user-profile'
 import { z } from 'zod'
 
@@ -22,7 +23,7 @@ export async function getTwitchUserBanner(
   request: (url: string, init: RequestInit) => Promise<Response> = fetch,
 ): Promise<string | undefined> {
   const user = login?.trim().toLowerCase()
-  if (!user || !/^[a-z0-9_]{1,25}$/.test(user)) return undefined
+  if (!user || !TWITCH_LOGIN_PATTERN.test(user)) return undefined
   const response = await request('https://gql.twitch.tv/gql', {
     method: 'POST',
     credentials: 'omit',

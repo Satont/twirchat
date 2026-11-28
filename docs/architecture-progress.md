@@ -377,6 +377,11 @@ The [architecture map](architecture.md) describes the current system. This log r
 - **Decision:** Hosted and desktop requests compose Helix URLs from `TWITCH_HELIX_BASE`. Resource paths, query encoding, credential sources, and retry policies stay with their callers. The profile service's existing transport selection still uses the Twitch API origin.
 - **Safeguard:** The endpoint lint rule recognizes the Helix path boundary, without banning the bare Twitch API origin or unrelated paths. Mocked request tests continue to pin independent literal URLs.
 
+### Round 76 — Share equivalent Twitch identity syntax
+
+- **Decision:** The shared identity module owns the lowercase login pattern and the unbounded numeric user ID predicate. Hosted and desktop callers retain their normalization and lookup policies. In particular, decorated numeric names still use the login query and the two resolvers keep their different handling of nested URL prefixes. Case-insensitive checks and feature-specific limits are unchanged.
+- **Safeguard:** Resolver tests pin the existing prefix behavior and distinguish an exact numeric ID from an all-digit login with an `@` prefix.
+
 ## Next investigations
 
 | Priority | Area                                | Evidence and next slice                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |

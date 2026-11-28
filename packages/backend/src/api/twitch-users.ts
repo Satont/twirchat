@@ -1,4 +1,5 @@
 import { TWITCH_HELIX_BASE } from '@twirchat/shared/constants'
+import { TWITCH_LOGIN_PATTERN, isTwitchUserId } from '@twirchat/shared/twitch-identity'
 import { z } from 'zod'
 
 import { fetchTwitchHelixWithAppToken } from './app-credentials.ts'
@@ -13,9 +14,6 @@ export interface HelixUserProfile extends HelixUser {
   profile_image_url?: string
 }
 
-const TWITCH_LOGIN_RE = /^[a-z0-9_]{1,25}$/
-const TWITCH_USER_ID_RE = /^\d+$/
-
 export function normalizeTwitchLogin(login: string): string | null {
   const normalized = login
     .trim()
@@ -26,15 +24,11 @@ export function normalizeTwitchLogin(login: string): string | null {
     .replace(/^twitch\.tv\//, '')
     .replace(/\/+$/, '')
 
-  if (!TWITCH_LOGIN_RE.test(normalized)) {
+  if (!TWITCH_LOGIN_PATTERN.test(normalized)) {
     return null
   }
 
   return normalized
-}
-
-export function isTwitchUserId(id: string | undefined | null): id is string {
-  return Boolean(id && TWITCH_USER_ID_RE.test(id))
 }
 
 export async function resolveTwitchUserId(

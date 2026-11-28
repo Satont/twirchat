@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, it, mock } from 'bun:test'
 
+import { isTwitchUserId } from '@twirchat/shared/twitch-identity'
+
 import {
   fetchTwitchUserById,
   fetchTwitchUserByLogin,
-  isTwitchUserId,
   normalizeTwitchLogin,
   resolveTwitchUserId,
   resolveTwitchUserIdsByLogin,
@@ -22,6 +23,7 @@ describe('twitch-users helpers', () => {
     expect(normalizeTwitchLogin('https://www.twitch.tv/Satont/')).toBe('satont')
     expect(normalizeTwitchLogin(' @XQC ')).toBe('xqc')
     expect(normalizeTwitchLogin('https://www.twitch.tv/XQC/')).toBe('xqc')
+    expect(normalizeTwitchLogin('https://www.twitch.tv/https://twitch.tv/XQC')).toBe('xqc')
   })
 
   it('accepts existing short logins and the maximum supported length', () => {

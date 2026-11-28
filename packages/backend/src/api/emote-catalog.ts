@@ -4,6 +4,7 @@ import {
   EmoteCatalogError,
   parseTwitchEmoteResponse,
 } from '@twirchat/shared/twitch-emote-catalog'
+import { TWITCH_LOGIN_PATTERN } from '@twirchat/shared/twitch-identity'
 import { z } from 'zod'
 
 import { fetchTwitchHelixWithAppToken } from './app-credentials'
@@ -25,7 +26,7 @@ export function createEmoteCatalogService(
   const identityPending = new Map<string, Promise<{ platformUserId: string; login: string }>>()
   const resolveChannel = (channel: string): Promise<{ platformUserId: string; login: string }> => {
     const slug = channel.trim().replace(/^#/, '').toLowerCase()
-    if (!/^[a-z0-9_]{1,25}$/.test(slug))
+    if (!TWITCH_LOGIN_PATTERN.test(slug))
       return Promise.reject(new EmoteCatalogError('Invalid Twitch channel.'))
     const cached = channelIdentities.get(slug)
     if (cached && cached.expires > Date.now()) return Promise.resolve(cached.value)

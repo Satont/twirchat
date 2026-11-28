@@ -4,6 +4,7 @@ import { isAbsolute, join } from 'node:path'
 
 import { normalizeMessageChannel } from '@twirchat/shared/message-identity'
 import type { TwitchHistorySource } from '@twirchat/shared/twitch-history'
+import { TWITCH_LOGIN_PATTERN } from '@twirchat/shared/twitch-identity'
 import type { NormalizedChatMessage } from '@twirchat/shared/types'
 
 import {
@@ -123,7 +124,7 @@ export function createTwitchHistoryRuntime(options: TwitchHistoryRuntimeOptions)
       ...new Set(
         (query.channelId ? [query.channelId] : options.channels())
           .map((channel) => normalizeMessageChannel('twitch', channel))
-          .filter((channel) => /^[a-z0-9_]{1,25}$/u.test(channel)),
+          .filter((channel) => TWITCH_LOGIN_PATTERN.test(channel)),
       ),
     ]
     let remote: NormalizedChatMessage[] = []

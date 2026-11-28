@@ -1,7 +1,8 @@
 import type { Platform, BackendToDesktopMessage, SevenTVEmote } from '@twirchat/shared'
 import { logger } from '@twirchat/shared/logger'
+import { isTwitchUserId } from '@twirchat/shared/twitch-identity'
 
-import { isTwitchUserId, resolveTwitchUserId } from '../api/twitch-users.ts'
+import { resolveTwitchUserId } from '../api/twitch-users.ts'
 import type { CachedEmoteSet, SevenTVCache } from './cache'
 import { sevenTVChannelKey, type SevenTVChannelKey } from './channel-key'
 import { getEmoteSetById, getUserByConnection, type SevenTVGraphQLEmoteSet } from './client'

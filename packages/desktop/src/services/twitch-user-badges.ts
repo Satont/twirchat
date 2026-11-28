@@ -1,13 +1,10 @@
+import { TWITCH_LOGIN_PATTERN } from '@twirchat/shared/twitch-identity'
 import type { Badge } from '@twirchat/shared/types'
 import { z } from 'zod'
 
 // Twitch's persisted web operation, also used by Vanity Tester (src/providers/Twitch.js).
 const VIEWER_CARD_HASH = '80c53fe04c79a6414484104ea573c28d6a8436e031a235fc6908de63f51c74fd'
-const twitchLogin = z
-  .string()
-  .trim()
-  .toLowerCase()
-  .regex(/^[a-z0-9_]{1,25}$/)
+const twitchLogin = z.string().trim().toLowerCase().regex(TWITCH_LOGIN_PATTERN)
 
 const earnedBadgeSchema = z.object({
   setID: z.string().min(1),
