@@ -3,7 +3,7 @@ import { describe, test, expect } from 'bun:test'
 import type { LayoutNode, SplitNode } from '@twirchat/shared/types'
 
 import { required } from '../../../../tests/fixture-values'
-import { countPanels } from '../../../services/layout-capacity'
+import { countPanels } from '../../../services/layout-panels'
 import {
   findNodeById,
   findParentOfNode,

@@ -152,6 +152,31 @@ test('panel capacity allows 64 panes but rejects further splits and oversized sa
   expect(await backend.api.getWatchedChannelsLayout({ tabId })).toEqual(full)
 })
 
+test('panel assignment skips split nodes even when a saved ID is shared', async () => {
+  const tabId = 'legacy-layout'
+  const layout: WatchedChannelsLayout = {
+    version: 2,
+    root: {
+      type: 'split',
+      id: 'shared-id',
+      direction: 'horizontal',
+      flex: 100,
+      children: [pane('shared-id'), pane('neighbor')],
+    },
+  }
+  await backend.api.setWatchedChannelsLayout({ tabId, layout })
+  await backend.api.assignChannelToPanel({ tabId, panelId: 'shared-id', channelId: 'new-channel' })
+  const saved = required(await backend.api.getWatchedChannelsLayout({ tabId }))
+  expect(getAllPanels(saved.root).map(({ content }) => content)).toEqual([
+    { type: 'watched', channelId: 'new-channel' },
+    { type: 'watched', channelId: 'neighbor' },
+  ])
+  await expect(
+    backend.api.assignChannelToPanel({ tabId, panelId: 'missing', channelId: null }),
+  ).rejects.toThrow(/^Panel not found$/u)
+  expect(await backend.api.getWatchedChannelsLayout({ tabId })).toEqual(saved)
+})
+
 async function install(layout: WatchedChannelsLayout) {
   const tabId = await createEmptyChatTab(backend)
   await backend.api.setWatchedChannelsLayout({ tabId, layout })

@@ -657,6 +657,11 @@ The [architecture map](architecture.md) describes the current system. This log r
 - **Decision:** `services/layout-capacity.ts` owns leaf counting and the 64-panel limit. The bridge rejects splitting a full layout, and the store rejects saving oversized layouts, retaining their separate error messages and check order. Remove unused alternate counters and `canAddPanel` methods. The independent feed source limit is unchanged.
 - **Safeguard:** A nested layout fixture splits from 63 to 64 panels, checks both rejection messages, and verifies that rejected splits and saves leave the persisted layout intact.
 
+### Round 132 — Share panel-only lookup across layout mutations
+
+- **Decision:** `services/layout-panels.ts` owns the panel counter, capacity, and panel-only lookup. Splitting, channel assignment, and account assignment now use the same lookup. Remove the persistence store's duplicate traversal. General node lookup remains separate because it also matches split nodes.
+- **Safeguard:** A SQLite-backed fixture checks that channel assignment still finds a panel when an ancestor split has the same ID, and that a missing panel leaves the saved layout unchanged.
+
 ## Next investigations
 
 | Priority | Area                                | Evidence and next slice                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |

@@ -6,7 +6,7 @@ import type {
 } from '@twirchat/shared/types'
 import { z } from 'zod'
 
-import { countPanels, MAX_LAYOUT_PANELS } from '../../services/layout-capacity'
+import { countPanels, findPanelById, MAX_LAYOUT_PANELS } from '../../services/layout-panels'
 import { readSettingValue, writeSettingValue } from '../../store/settings-kv'
 import { WatchedChannelsLayoutStore } from '../../store/watched-channels-layout-store'
 
@@ -33,17 +33,6 @@ export interface LayoutApi {
 }
 
 // ── Layout tree surgery (ported from src/bun/index.ts) ─────────────────────
-
-function findNodeById(node: LayoutNode, id: string): PanelNode | null {
-  if (node.type === 'panel' && node.id === id) return node
-  if (node.type === 'split') {
-    for (const child of node.children) {
-      const found = findNodeById(child, id)
-      if (found) return found
-    }
-  }
-  return null
-}
 
 function findParentOfNode(
   root: LayoutNode,
@@ -111,8 +100,8 @@ export function createLayoutApi(onUiStateSaved?: (key: string, value: string) =>
         throw new Error(`Maximum panel limit reached (${MAX_LAYOUT_PANELS})`)
       }
 
-      const panel = findNodeById(layout.root, panelId)
-      if (!panel || panel.type !== 'panel') {
+      const panel = findPanelById(layout.root, panelId)
+      if (!panel) {
         throw new Error('Panel not found')
       }
 
@@ -186,8 +175,8 @@ export function createLayoutApi(onUiStateSaved?: (key: string, value: string) =>
     assignChannelToPanel: async ({ tabId, panelId, channelId }) => {
       const layout = WatchedChannelsLayoutStore.get(tabId)
 
-      const panel = findNodeById(layout.root, panelId)
-      if (!panel || panel.type !== 'panel') {
+      const panel = findPanelById(layout.root, panelId)
+      if (!panel) {
         throw new Error('Panel not found')
       }
 

@@ -101,6 +101,7 @@ import {
   type JeetbotCommandsOptions,
   type JeetbotCommandTarget,
 } from '../../services/jeetbot-commands'
+import { findPanelById } from '../../services/layout-panels'
 import {
   resolveMentionUserCached,
   type MentionUser,
@@ -1514,7 +1515,7 @@ export function createDesktopApi(ctx: DesktopApiContext): DesktopApi {
 
     setPanelAccount: async ({ tabId, panelId, accountId }) => {
       const layout = WatchedChannelsLayoutStore.get(tabId)
-      const panel = WatchedChannelsLayoutStore.getPanelNode(layout, panelId)
+      const panel = findPanelById(layout.root, panelId)
       if (panel?.content.type !== 'watched') throw new Error(t('runtime.api.chatNoLongerSaved'))
       const channelId = panel.content.channelId
       const channel = watchedChannelManager.getAll().find((candidate) => candidate.id === channelId)

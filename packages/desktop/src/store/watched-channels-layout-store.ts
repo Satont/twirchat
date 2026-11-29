@@ -1,6 +1,6 @@
-import type { LayoutNode, PanelNode, WatchedChannelsLayout } from '@twirchat/shared/types'
+import type { LayoutNode, WatchedChannelsLayout } from '@twirchat/shared/types'
 
-import { countPanels, MAX_LAYOUT_PANELS } from '../services/layout-capacity'
+import { countPanels, MAX_LAYOUT_PANELS } from '../services/layout-panels'
 import { watchedChannelsLayoutSchema } from '../services/persisted-schemas'
 import { getAllPanels, retainAvailableFeedSources } from '../views/main/utils/layout-tree'
 import { getDb } from './db'
@@ -143,19 +143,5 @@ export const WatchedChannelsLayoutStore = {
       }
       if (changed) this.set(tabId, layout)
     }
-  },
-
-  getPanelNode(layout: WatchedChannelsLayout, panelId: string): PanelNode | null {
-    const find = (node: LayoutNode): PanelNode | null => {
-      if (node.type === 'panel' && node.id === panelId) return node
-      if (node.type === 'split') {
-        for (const child of node.children) {
-          const found = find(child)
-          if (found) return found
-        }
-      }
-      return null
-    }
-    return find(layout.root)
   },
 }
