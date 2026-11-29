@@ -6,7 +6,7 @@ import type {
 } from '@twirchat/shared/types'
 import { z } from 'zod'
 
-import { getDb } from '../../store/db'
+import { readSettingValue, writeSettingValue } from '../../store/settings-kv'
 import { WatchedChannelsLayoutStore } from '../../store/watched-channels-layout-store'
 
 export interface LayoutApi {
@@ -69,22 +69,10 @@ function countPanels(node: LayoutNode): number {
   return node.children.reduce((sum, child) => sum + countPanels(child), 0)
 }
 
-function readSetting(key: string): string | null {
-  const row = getDb()
-    .query<{ value: string }, [string]>('SELECT value FROM settings WHERE key = ?')
-    .get(key)
-  return row?.value ?? null
-}
-
-function writeSetting(key: string, value: string): void {
-  getDb().run(
-    'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
-    [key, value],
-  )
-}
+const TAB_CHANNEL_IDS_KEY = 'tab_channel_ids'
 
 export function readUiState(key: string): string | null {
-  return readSetting(`gpuix_ui_${key}`)
+  return readSettingValue(`gpuix_ui_${key}`)
 }
 
 export function createLayoutApi(onUiStateSaved?: (key: string, value: string) => void): LayoutApi {
@@ -92,29 +80,22 @@ export function createLayoutApi(onUiStateSaved?: (key: string, value: string) =>
     getUiState: async ({ key }) => readUiState(key),
 
     setUiState: async ({ key, value }) => {
-      writeSetting(`gpuix_ui_${key}`, value)
+      writeSettingValue({ key: `gpuix_ui_${key}`, value })
       onUiStateSaved?.(key, value)
     },
 
     getTabChannelIds: async () => {
-      const db = getDb()
-      const row = db
-        .query<{ value: string }, [string]>('SELECT value FROM settings WHERE key = ?')
-        .get('tab_channel_ids')
-      if (!row) return null
+      const value = readSettingValue(TAB_CHANNEL_IDS_KEY)
+      if (value === null) return null
       try {
-        return z.array(z.string()).parse(JSON.parse(row.value))
+        return z.array(z.string()).parse(JSON.parse(value))
       } catch {
         return null
       }
     },
 
     setTabChannelIds: async ({ ids }) => {
-      const db = getDb()
-      db.run(
-        'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
-        ['tab_channel_ids', JSON.stringify(ids)],
-      )
+      writeSettingValue({ key: TAB_CHANNEL_IDS_KEY, value: JSON.stringify(ids) })
     },
 
     getWatchedChannelsLayout: async ({ tabId }) => {

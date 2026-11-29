@@ -622,6 +622,11 @@ The [architecture map](architecture.md) describes the current system. This log r
 - **Decision:** `store/settings-kv.ts` owns parameterized text reads and upserts for release notes, skipped update hashes, and user preferences. Feature modules still own their keys, serialization, validation, and failure behavior. Do not route typed app settings or history and provider paths through this change.
 - **Safeguard:** Offline feature suites cover release cache fallback, missing versus empty acknowledgements, note durability, invalid moderation edits, and update behavior. No key or table migration.
 
+### Round 125 — Route layout bridge preferences through the settings store
+
+- **Decision:** The layout bridge uses `store/settings-kv.ts` for generic UI preference values and tab channel IDs. Keep the existing keys, layout-owned tab ID validation, and callback after a successful write. Layout tree storage and mutation are unchanged.
+- **Safeguard:** Real SQLite fixtures check missing and empty UI preferences, callback ordering, malformed tab IDs, and the legacy JSON representation with order and duplicates preserved.
+
 ## Next investigations
 
 | Priority | Area                                | Evidence and next slice                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
