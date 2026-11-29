@@ -527,6 +527,11 @@ The [architecture map](architecture.md) describes the current system. This log r
 - **Decision:** Replace the duplicate GPUIX topology and obsolete Wails contract description with links to the architecture map and the actual desktop entry point, window manager, and in-process bridge. Keep detailed native behavior and QA guidance in the GPUIX guide.
 - **Safeguard:** Verify links and inbound anchors, and check the description against the consumer contract and runtime ownership. No runtime behavior changes.
 
+### Round 106 — Check architecture and onboarding links offline
+
+- **Decision:** Check checkout-relative Markdown link targets in the architecture map and contributor entry points. Use Bun's Markdown parser to distinguish links from examples. External URLs, site-root URLs, and historical documents are outside this check.
+- **Safeguard:** `bun run check` reports missing and out-of-checkout paths by source guide and link. It does not validate fragments: Bun and GitHub generate different heading IDs for some headings.
+
 ## Next investigations
 
 | Priority | Area                                | Evidence and next slice                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
