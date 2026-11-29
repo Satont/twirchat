@@ -14,14 +14,6 @@ import {
 } from '../../services/translation'
 import { decryptAsync, encryptAsync } from '../../store/crypto'
 import { getDb } from '../../store/db'
-export type {
-  TranslationSettings,
-  TranslationSettingsView,
-  TranslationProvider,
-  TranslationRequest,
-  TranslationResult,
-  TranslationLanguage,
-}
 const SETTINGS_KEY = 'translation_settings_v1'
 const keyFor = (provider: TranslationProvider) => `secret:translation:${provider}`
 const contexts = new WeakMap<
@@ -76,10 +68,10 @@ function settingsView(database: Database): TranslationSettingsView {
   )
   return { settings: readSettings(database), credentials }
 }
-export async function getTranslationSettings(): Promise<TranslationSettingsView> {
+async function getTranslationSettings(): Promise<TranslationSettingsView> {
   return settingsView(getDb())
 }
-export async function saveTranslationSettings(
+async function saveTranslationSettings(
   value: TranslationSettings,
 ): Promise<TranslationSettingsView> {
   const settings = validateTranslationSettings(value)
@@ -90,7 +82,7 @@ export async function saveTranslationSettings(
   context().service.clearCache()
   return getTranslationSettings()
 }
-export async function setTranslationCredential({
+async function setTranslationCredential({
   provider,
   key,
 }: {
@@ -114,7 +106,7 @@ export async function setTranslationCredential({
   state.service.clearCache()
   return settingsView(database)
 }
-export async function removeTranslationCredential({
+async function removeTranslationCredential({
   provider,
 }: {
   provider: TranslationProvider
@@ -128,10 +120,10 @@ export async function removeTranslationCredential({
   state.service.clearCache()
   return settingsView(database)
 }
-export async function translateText(request: TranslationRequest): Promise<TranslationResult> {
+async function translateText(request: TranslationRequest): Promise<TranslationResult> {
   return context().service.translate(request, readSettings())
 }
-export async function getTranslationLanguages({
+async function getTranslationLanguages({
   provider,
 }: { provider?: TranslationProvider } = {}): Promise<TranslationLanguage[]> {
   const settings = readSettings()
@@ -139,3 +131,14 @@ export async function getTranslationLanguages({
   validateProvider(selected)
   return context().service.languages(selected, settings)
 }
+
+export const translationApi = {
+  getTranslationSettings,
+  saveTranslationSettings,
+  setTranslationCredential,
+  removeTranslationCredential,
+  translateText,
+  getTranslationLanguages,
+}
+
+export type TranslationApi = typeof translationApi

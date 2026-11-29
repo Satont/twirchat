@@ -202,15 +202,7 @@ import { createLayoutApi, type LayoutApi } from './layout-api'
 import { obsRemoteApi } from './obs-remote'
 import { readCachedReleaseNotes, writeCachedReleaseNotes } from './release-notes-cache'
 import { createStreamerModeApi, type StreamerModeApi } from './streamer-mode-api'
-import * as translation from './translation'
-import type {
-  TranslationSettings,
-  TranslationSettingsView,
-  TranslationProvider,
-  TranslationRequest,
-  TranslationResult,
-  TranslationLanguage,
-} from './translation'
+import { translationApi, type TranslationApi } from './translation'
 import type { TwitchHistoryRuntime } from './twitch-history'
 import type { Updater } from './updater'
 import {
@@ -247,7 +239,7 @@ interface AuthRequest {
   windowScope: string
 }
 
-export interface DesktopApi extends DonationsApi, LayoutApi, StreamerModeApi {
+export interface DesktopApi extends DonationsApi, LayoutApi, StreamerModeApi, TranslationApi {
   obsRemote: typeof obsRemoteApi
   reconnectChat(params: { watchedChannelId?: string; platform?: Platform }): Promise<void>
   reloadChatEmotes(params: {
@@ -271,19 +263,6 @@ export interface DesktopApi extends DonationsApi, LayoutApi, StreamerModeApi {
   disconnectTwirImageUploader(): Promise<ImageUploaderSettings>
   readClipboardUploadFile(path: string): Promise<ClipboardUploadImage | null>
   uploadClipboardImage(request: ClipboardImageUpload): Promise<ImageUploadResult>
-  getTranslationSettings(): Promise<TranslationSettingsView>
-  saveTranslationSettings(settings: TranslationSettings): Promise<TranslationSettingsView>
-  setTranslationCredential(params: {
-    provider: TranslationProvider
-    key: string
-  }): Promise<TranslationSettingsView>
-  removeTranslationCredential(params: {
-    provider: TranslationProvider
-  }): Promise<TranslationSettingsView>
-  translateText(request: TranslationRequest): Promise<TranslationResult>
-  getTranslationLanguages(params?: {
-    provider?: TranslationProvider
-  }): Promise<TranslationLanguage[]>
   getChatHistory(query: ChatHistoryQuery): Promise<UserChatHistoryPage>
   getChatLoggingSettings(): Promise<ChatLoggingSettings>
   saveChatLoggingSettings(settings: ChatLoggingSettings): Promise<void>
@@ -1203,12 +1182,7 @@ export function createDesktopApi(ctx: DesktopApiContext): DesktopApi {
     disconnectTwirImageUploader: imageUploader.disconnectTwirImageUploader,
     readClipboardUploadFile,
     uploadClipboardImage: imageUploader.uploadClipboardImage,
-    getTranslationSettings: translation.getTranslationSettings,
-    saveTranslationSettings: translation.saveTranslationSettings,
-    setTranslationCredential: translation.setTranslationCredential,
-    removeTranslationCredential: translation.removeTranslationCredential,
-    translateText: translation.translateText,
-    getTranslationLanguages: translation.getTranslationLanguages,
+    ...translationApi,
     getChatHistory: (query) => ctx.twitchHistory?.query(query) ?? readChatHistory(query),
     getChatLoggingSettings: () => readChatLoggingSettings(),
     saveChatLoggingSettings: (settings) => writeChatLoggingSettings(settings),

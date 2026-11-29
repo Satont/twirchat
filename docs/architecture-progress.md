@@ -532,6 +532,11 @@ The [architecture map](architecture.md) describes the current system. This log r
 - **Decision:** Check checkout-relative Markdown link targets in the architecture map and contributor entry points. Use Bun's Markdown parser to distinguish links from examples. External URLs, site-root URLs, and historical documents are outside this check.
 - **Safeguard:** `bun run check` reports missing and out-of-checkout paths by source guide and link. It does not validate fragments: Bun and GitHub generate different heading IDs for some headings.
 
+### Round 107 — Compose the desktop translation capability at its owner
+
+- **Decision:** The translation bridge exports its six operations as a capability. `DesktopApi` derives the translation methods from that capability instead of redeclaring and forwarding each method. Consumers still use the same flat API; translation settings, credentials, and provider policy are unchanged.
+- **Safeguard:** An offline fixture exercises all six operations through the composed API with in-memory SQLite, including credential setup and removal and a local Morse translation.
+
 ## Next investigations
 
 | Priority | Area                                | Evidence and next slice                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
