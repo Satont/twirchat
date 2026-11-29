@@ -21,7 +21,7 @@ import { t } from '../../i18n'
 import { RELEASE_REPOSITORY_URL } from '../../release-urls'
 import { getDbPath } from '../../runtime-config'
 import { prepareLinuxUpdateLocator } from '../../services/linux-update-runtime'
-import { getDb } from '../../store/db'
+import { readSettingValue, writeSettingValue } from '../../store/settings-kv'
 import type { DesktopEvents } from './events'
 
 const log = logger('updater')
@@ -41,20 +41,6 @@ export interface Updater {
   download(): Promise<{ success: boolean; error?: string }>
   apply(): Promise<void>
   skip(hash: string): Promise<void>
-}
-
-function getSkippedHash(): string | null {
-  const row = getDb()
-    .query<{ value: string }, [string]>('SELECT value FROM settings WHERE key = ?')
-    .get(SKIPPED_UPDATE_KEY)
-  return row?.value ?? null
-}
-
-function setSkippedHash(hash: string): void {
-  getDb().run(
-    'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
-    [SKIPPED_UPDATE_KEY, hash],
-  )
 }
 
 type UpdaterManager = Pick<
@@ -97,8 +83,8 @@ const defaultRuntime: UpdaterRuntime = {
     })
     return new UpdateManager(new GithubSource(RELEASE_REPOSITORY_URL), undefined, locator)
   },
-  getSkippedHash,
-  setSkippedHash,
+  getSkippedHash: () => readSettingValue(SKIPPED_UPDATE_KEY),
+  setSkippedHash: (hash) => writeSettingValue({ key: SKIPPED_UPDATE_KEY, value: hash }),
 }
 
 export function createUpdater(

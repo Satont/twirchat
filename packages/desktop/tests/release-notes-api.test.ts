@@ -23,6 +23,8 @@ test('desktop changelog reads and replaces the raw last seen version', async () 
         .query<{ value: string }, [string]>('SELECT value FROM settings WHERE key = ?')
         .get('gpuix_last_seen_version'),
     ).toEqual({ value: '2.0.0-rc.1' })
+    await api.setLastSeenVersion({ version: '' })
+    expect(await api.getLastSeenVersion()).toBe('')
   } finally {
     database.close()
   }

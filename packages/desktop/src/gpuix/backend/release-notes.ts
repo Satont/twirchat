@@ -3,7 +3,7 @@ import { z } from 'zod'
 
 import { shouldReuseCachedReleaseNotes } from '../../changelog-config'
 import { releaseNotesApiUrl, releasePageUrl } from '../../release-urls'
-import { getDb } from '../../store/db'
+import { readSettingValue, writeSettingValue } from '../../store/settings-kv'
 
 const log = logger('gpuix-backend')
 
@@ -20,22 +20,8 @@ const cachedReleaseNotesSchema = z.object({
 
 type CachedReleaseNotes = z.infer<typeof cachedReleaseNotesSchema>
 
-function readSetting(key: string): string | null {
-  const row = getDb()
-    .query<{ value: string }, [string]>('SELECT value FROM settings WHERE key = ?')
-    .get(key)
-  return row?.value ?? null
-}
-
-function writeSetting(key: string, value: string): void {
-  getDb().run(
-    'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
-    [key, value],
-  )
-}
-
 function readCachedReleaseNotes(version: string): CachedReleaseNotes | null {
-  const value = readSetting(CACHE_KEY)
+  const value = readSettingValue(CACHE_KEY)
   if (value === null) return null
 
   try {
@@ -80,7 +66,7 @@ async function getReleaseNotes({
       publishedAt: release.published_at ?? '',
       htmlUrl: release.html_url ?? releasePageUrl(version),
     }
-    if (notes.releaseNotes) writeSetting(CACHE_KEY, JSON.stringify(notes))
+    if (notes.releaseNotes) writeSettingValue({ key: CACHE_KEY, value: JSON.stringify(notes) })
     return notes
   } catch (error) {
     log.warn('Could not load release notes', { version, error: String(error) })
@@ -91,10 +77,10 @@ async function getReleaseNotes({
 export const releaseNotesApi = {
   getReleaseNotes,
   async getLastSeenVersion(): Promise<string | null> {
-    return readSetting(LAST_SEEN_VERSION_KEY)
+    return readSettingValue(LAST_SEEN_VERSION_KEY)
   },
   async setLastSeenVersion({ version }: { version: string }): Promise<void> {
-    writeSetting(LAST_SEEN_VERSION_KEY, version)
+    writeSettingValue({ key: LAST_SEEN_VERSION_KEY, value: version })
   },
 }
 

@@ -617,6 +617,11 @@ The [architecture map](architecture.md) describes the current system. This log r
 - **Decision:** The release notes bridge owns fetching notes and reading or writing the last seen version. Remove the acknowledgement methods from the layout capability; keep the same flat async desktop API and the existing SQLite key with its raw string value.
 - **Safeguard:** A headless API fixture covers a missing acknowledgement, reading an existing row, and replacing it without changing the storage format. Re-run the layout and changelog suites and the isolated native changelog scenario.
 
+### Round 124 — Share raw SQLite settings access for three desktop features
+
+- **Decision:** `store/settings-kv.ts` owns parameterized text reads and upserts for release notes, skipped update hashes, and user preferences. Feature modules still own their keys, serialization, validation, and failure behavior. Do not route typed app settings or history and provider paths through this change.
+- **Safeguard:** Offline feature suites cover release cache fallback, missing versus empty acknowledgements, note durability, invalid moderation edits, and update behavior. No key or table migration.
+
 ## Next investigations
 
 | Priority | Area                                | Evidence and next slice                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |

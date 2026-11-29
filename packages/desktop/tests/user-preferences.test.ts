@@ -27,6 +27,11 @@ describe('local user notes and moderation settings', () => {
   test('notes survive reopening and remain isolated by platform and numeric ID', async () => {
     const target = { platform: literal('twitch'), platformUserId: '123' }
     expect(await api.getUserNotes(target)).toBe('')
+    db.run('INSERT INTO settings (key, value) VALUES (?, ?)', [
+      'gpuix_ui_user_notes_twitch_123',
+      'Existing note',
+    ])
+    expect(await api.getUserNotes(target)).toBe('Existing note')
     await api.setUserNotes({
       ...target,
       text: '# Note\nПривет **world**\n<script>literal</script>',
