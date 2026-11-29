@@ -5,6 +5,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
  */
 
 import { APP_VERSION } from '../../build-info'
+import { shouldPreviewChangelog } from '../../changelog-config'
 import {
   isPluginPlatform,
   isPluginWatchedChannel,
@@ -366,8 +367,7 @@ export function App() {
     let mounted = true
     runUiTask(
       loadPendingChangelog(APP_VERSION, backend.api, {
-        preview:
-          process.env.TWIRCHAT_CHANGELOG_PREVIEW === '1' && process.env.NODE_ENV !== 'production',
+        preview: shouldPreviewChangelog(),
       }).then((changelog) => {
         if (!mounted || !changelog) return
         setChangelogData(changelog)

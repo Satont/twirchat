@@ -607,6 +607,11 @@ The [architecture map](architecture.md) describes the current system. This log r
 - **Decision:** One pure desktop module owns the release repository and constructs the GitHub API and public release URLs. Both updater constructors, release notes retrieval and fallback, and the changelog action use it. Preserve the caller-specific version and the API response's `html_url` override.
 - **Safeguard:** Keep literal expectations in the release notes test and isolated changelog fixture. Run matched offline release/updater tests and the isolated native changelog scenario.
 
+### Round 122 — Centralize changelog preview configuration
+
+- **Decision:** One desktop module interprets the preview flag for both changelog presentation and release notes caching. Presentation still disables preview in production; cache reuse still honors the raw flag unless refresh is requested. Keep the direct `process.env.NODE_ENV` expression so the release build can replace it.
+- **Safeguard:** The release notes fixture verifies cache reuse and forced refresh with production `NODE_ENV`. Verify the release build substitution and repeat the isolated native changelog scenario.
+
 ## Next investigations
 
 | Priority | Area                                | Evidence and next slice                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |

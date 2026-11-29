@@ -1,6 +1,7 @@
 import { logger } from '@twirchat/shared'
 import { z } from 'zod'
 
+import { shouldReuseCachedReleaseNotes } from '../../changelog-config'
 import { releaseNotesApiUrl, releasePageUrl } from '../../release-urls'
 import { getDb } from '../../store/db'
 
@@ -54,8 +55,7 @@ export async function getReleaseNotes({
 }): Promise<CachedReleaseNotes | null> {
   const cached = readCachedReleaseNotes(version)
   // Preview remounts must not burn the unauthenticated GitHub API limit.
-  const preview = process.env.TWIRCHAT_CHANGELOG_PREVIEW === '1'
-  if (preview && cached && process.env.TWIRCHAT_RELEASE_NOTES_REFRESH !== '1') return cached
+  if (cached && shouldReuseCachedReleaseNotes()) return cached
 
   const url = releaseNotesApiUrl(version)
   try {

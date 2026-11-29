@@ -10,6 +10,7 @@ test('desktop release notes reuse a versioned cache in preview and on fetch fail
   const database = initDb(':memory:')
   const preview = process.env.TWIRCHAT_CHANGELOG_PREVIEW
   const refresh = process.env.TWIRCHAT_RELEASE_NOTES_REFRESH
+  const nodeEnv = process.env.NODE_ENV
   const { preconnect } = globalThis.fetch
   const fetchMock = spyOn(globalThis, 'fetch').mockImplementation(
     Object.assign(
@@ -21,6 +22,7 @@ test('desktop release notes reuse a versioned cache in preview and on fetch fail
   )
   try {
     const api = createDesktopApiFixture('release-notes-test')
+    process.env.NODE_ENV = 'production'
     process.env.TWIRCHAT_CHANGELOG_PREVIEW = '1'
     delete process.env.TWIRCHAT_RELEASE_NOTES_REFRESH
     fetchMock.mockResolvedValueOnce(Response.json({ tag_name: `v${version}`, body: 'Changes' }))
@@ -48,6 +50,8 @@ test('desktop release notes reuse a versioned cache in preview and on fetch fail
     expect(fetchMock).toHaveBeenCalledTimes(3)
   } finally {
     fetchMock.mockRestore()
+    if (nodeEnv === undefined) delete process.env.NODE_ENV
+    else process.env.NODE_ENV = nodeEnv
     if (preview === undefined) delete process.env.TWIRCHAT_CHANGELOG_PREVIEW
     else process.env.TWIRCHAT_CHANGELOG_PREVIEW = preview
     if (refresh === undefined) delete process.env.TWIRCHAT_RELEASE_NOTES_REFRESH
