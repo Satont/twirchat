@@ -16,14 +16,6 @@ import type {
   PlatformStatusInfo,
 } from '@twirchat/shared/types'
 
-export interface UserAlias {
-  platform: Platform
-  platformUserId: string
-  alias: string
-  createdAt: number
-  updatedAt: number
-}
-
 export interface UserChatHistoryCursor {
   createdAt: number
   id: string

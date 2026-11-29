@@ -1,6 +1,7 @@
 import type { Platform } from '@twirchat/shared/types'
 
 import { platformSchema } from '../services/persisted-schemas'
+import type { UserAlias } from '../shared/user-alias'
 import { getDb } from './db'
 
 interface DbRow {
@@ -9,14 +10,6 @@ interface DbRow {
   alias: string
   created_at: number
   updated_at: number
-}
-
-export interface UserAlias {
-  platform: Platform
-  platformUserId: string
-  alias: string
-  createdAt: number
-  updatedAt: number
 }
 
 function mapRow(row: DbRow): UserAlias {

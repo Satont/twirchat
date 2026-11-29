@@ -1,4 +1,3 @@
-import type { UserAlias } from '@gpuix/backend/api'
 import { runUiTask } from '@gpuix/hooks/run-ui-task'
 import { usePopupHotkeys, scrollPopupPage } from '@gpuix/hooks/use-popup-hotkeys'
 import { useT } from '@gpuix/hooks/use-translation'
@@ -100,8 +99,7 @@ export function UserCardDialog({
   // Get alias from store - this will update when alias is changed in Notes tab
   const storeAlias = useStoreSelector(aliasesStore, (store) => {
     const alias = store.find(
-      (a: UserAlias) =>
-        a.platform === target.platform && a.platformUserId === target.platformUserId,
+      (a) => a.platform === target.platform && a.platformUserId === target.platformUserId,
     )
     return alias?.alias
   })

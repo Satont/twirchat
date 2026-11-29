@@ -146,6 +146,7 @@ import type { TwitchUserCredentials } from '../../services/twitch-users'
 import { getTwitchViewerList } from '../../services/twitch-viewer-list'
 import { updateTwitchStream } from '../../services/update-stream'
 import { sevenTVService } from '../../seventv'
+import type { UserAlias } from '../../shared/user-alias'
 import { AccountStore, ChannelStore, MessageStore, SettingsStore } from '../../store'
 import {
   TwitchPointsSessionStore,
@@ -190,14 +191,6 @@ import { userPreferencesApi, type UserPreferencesApi } from './user-preferences'
 
 const log = logger('gpuix-backend')
 const platformCommands = new Set<string>(PLATFORM_COMMAND_NAMES)
-
-export interface UserAlias {
-  platform: Platform
-  platformUserId: string
-  alias: string
-  createdAt: number
-  updatedAt: number
-}
 
 type UpdateStreamInput = Omit<UpdateStreamRequest, 'platform' | 'userAccessToken'> & {
   platform: 'twitch' | 'kick'

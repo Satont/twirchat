@@ -572,6 +572,11 @@ The [architecture map](architecture.md) describes the current system. This log r
 - **Decision:** The updater bridge owns app version and the four update actions. It adapts only the consumer operations and derives check and download result types from the updater. Automatic checks, package installation, and release notes keep their existing owners.
 - **Safeguard:** Offline tests exercise the composed API with and without an updater, preserving the fallback results, service receiver, skip hash, and rejection propagation.
 
+### Round 115 — Give desktop user aliases one data contract
+
+- **Decision:** Define the alias record once in desktop shared code. The SQLite store, desktop API, and presentation state consume the same type without importing a storage or bridge implementation for the DTO. Remove the unused alias type from the retired RPC module.
+- **Safeguard:** A headless API fixture reads an existing SQLite row, checks timestamp and field mapping, and verifies that updates preserve the creation timestamp and exact alias text. Empty input and explicit deletion retain their existing behavior.
+
 ## Next investigations
 
 | Priority | Area                                | Evidence and next slice                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
