@@ -8,11 +8,14 @@ import { z } from 'zod'
 import { getDbPath } from '../../runtime-config'
 import { formatChatTranscript } from '../../services/chat-transcript'
 import { platformSchema } from '../../services/persisted-schemas'
-import type { ChatHistoryQuery, UserChatHistoryPage } from '../../shared/chat-history'
+import type {
+  ChatHistoryQuery,
+  ChatLoggingSettings,
+  UserChatHistoryPage,
+} from '../../shared/chat-history'
 import { getDb } from '../../store/db'
 import { MessageStore } from '../../store/message-store'
 import { createChatFileLogger } from './chat-logging'
-import type { ChatLoggingSettings } from './chat-logging-settings'
 
 const SETTINGS_KEY = 'chat_logging_v1'
 export function defaultChatLoggingSettings(): ChatLoggingSettings {

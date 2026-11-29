@@ -592,6 +592,11 @@ The [architecture map](architecture.md) describes the current system. This log r
 - **Decision:** `shared/chat-history.ts` owns the query alongside the cursor and page. The store, bridge, and history panel import it directly; the backend no longer re-exports a store type. Filters, pagination, and persistence behavior are unchanged.
 - **Safeguard:** Run matched offline history tests and workspace type checks. The import-boundary fixture continues to reject a presentation dependency on a real persistence-owned type.
 
+### Round 119 — Share chat logging settings at the history boundary
+
+- **Decision:** Move `ChatLoggingSettings` beside the history query, cursor, and page. The settings editor, recorder, and file logger import the same contract directly; remove the old backend-only type module. Defaults, validation, and the persisted settings key stay with the recorder.
+- **Safeguard:** Compare the settings interface to the baseline and run matched offline logging and history tests. No runtime imports, persistence changes, or rendering changes.
+
 ## Next investigations
 
 | Priority | Area                                | Evidence and next slice                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |

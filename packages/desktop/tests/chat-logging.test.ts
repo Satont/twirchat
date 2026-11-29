@@ -11,7 +11,7 @@ import {
   validateChatLoggingSettings,
 } from '../src/gpuix/backend/chat-history'
 import { createChatFileLogger } from '../src/gpuix/backend/chat-logging'
-import type { ChatLoggingSettings } from '../src/gpuix/backend/chat-logging-settings'
+import type { ChatLoggingSettings } from '../src/shared/chat-history'
 import { required } from './fixture-values'
 
 let directory = ''

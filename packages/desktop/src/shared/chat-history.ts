@@ -31,3 +31,15 @@ export interface UserChatHistoryPage {
     error?: string
   }
 }
+
+export interface ChatLoggingSettings {
+  twitchHistoryEnabled: boolean
+  enabled: boolean
+  directory: string
+  channels: { platform: Platform; channelId: string }[]
+  timestamps: boolean
+  rotation: 'daily' | 'session'
+  maxFileBytes: number
+  maxMessages: number
+  maxAgeDays: number
+}
