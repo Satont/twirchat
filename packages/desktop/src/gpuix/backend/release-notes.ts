@@ -9,6 +9,7 @@ const log = logger('gpuix-backend')
 
 // Only the most recently fetched version is cached.
 const CACHE_KEY = 'gpuix_release_notes_cache'
+const LAST_SEEN_VERSION_KEY = 'gpuix_last_seen_version'
 
 const cachedReleaseNotesSchema = z.object({
   version: z.string(),
@@ -19,26 +20,31 @@ const cachedReleaseNotesSchema = z.object({
 
 type CachedReleaseNotes = z.infer<typeof cachedReleaseNotesSchema>
 
-function readCachedReleaseNotes(version: string): CachedReleaseNotes | null {
+function readSetting(key: string): string | null {
   const row = getDb()
     .query<{ value: string }, [string]>('SELECT value FROM settings WHERE key = ?')
-    .get(CACHE_KEY)
-  if (!row) return null
+    .get(key)
+  return row?.value ?? null
+}
+
+function writeSetting(key: string, value: string): void {
+  getDb().run(
+    'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
+    [key, value],
+  )
+}
+
+function readCachedReleaseNotes(version: string): CachedReleaseNotes | null {
+  const value = readSetting(CACHE_KEY)
+  if (value === null) return null
 
   try {
-    const parsed = cachedReleaseNotesSchema.safeParse(JSON.parse(row.value))
+    const parsed = cachedReleaseNotesSchema.safeParse(JSON.parse(value))
     if (!parsed.success || parsed.data.version !== version) return null
     return parsed.data
   } catch {
     return null
   }
-}
-
-function writeCachedReleaseNotes(notes: CachedReleaseNotes): void {
-  getDb().run(
-    'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
-    [CACHE_KEY, JSON.stringify(notes)],
-  )
 }
 
 const githubReleaseSchema = z.object({
@@ -48,7 +54,7 @@ const githubReleaseSchema = z.object({
   html_url: z.string().nullable().optional(),
 })
 
-export async function getReleaseNotes({
+async function getReleaseNotes({
   version,
 }: {
   version: string
@@ -74,10 +80,22 @@ export async function getReleaseNotes({
       publishedAt: release.published_at ?? '',
       htmlUrl: release.html_url ?? releasePageUrl(version),
     }
-    if (notes.releaseNotes) writeCachedReleaseNotes(notes)
+    if (notes.releaseNotes) writeSetting(CACHE_KEY, JSON.stringify(notes))
     return notes
   } catch (error) {
     log.warn('Could not load release notes', { version, error: String(error) })
     return cached
   }
 }
+
+export const releaseNotesApi = {
+  getReleaseNotes,
+  async getLastSeenVersion(): Promise<string | null> {
+    return readSetting(LAST_SEEN_VERSION_KEY)
+  },
+  async setLastSeenVersion({ version }: { version: string }): Promise<void> {
+    writeSetting(LAST_SEEN_VERSION_KEY, version)
+  },
+}
+
+export type ReleaseNotesApi = typeof releaseNotesApi

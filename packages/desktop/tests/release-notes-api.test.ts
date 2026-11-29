@@ -6,6 +6,28 @@ import { createDesktopApiFixture } from './desktop-api-fixture'
 const version = '1.2.3'
 const releaseUrl = 'https://api.github.com/repos/Satont/twirchat/releases/tags/v1.2.3'
 
+test('desktop changelog reads and replaces the raw last seen version', async () => {
+  const database = initDb(':memory:')
+  try {
+    const api = createDesktopApiFixture('changelog-version-test')
+    expect(await api.getLastSeenVersion()).toBeNull()
+    database.run('INSERT INTO settings (key, value) VALUES (?, ?)', [
+      'gpuix_last_seen_version',
+      '1.0.0',
+    ])
+    expect(await api.getLastSeenVersion()).toBe('1.0.0')
+    await api.setLastSeenVersion({ version: '2.0.0-rc.1' })
+    expect(await api.getLastSeenVersion()).toBe('2.0.0-rc.1')
+    expect(
+      database
+        .query<{ value: string }, [string]>('SELECT value FROM settings WHERE key = ?')
+        .get('gpuix_last_seen_version'),
+    ).toEqual({ value: '2.0.0-rc.1' })
+  } finally {
+    database.close()
+  }
+})
+
 test('desktop release notes reuse a versioned cache in preview and on fetch failure', async () => {
   const database = initDb(':memory:')
   const preview = process.env.TWIRCHAT_CHANGELOG_PREVIEW

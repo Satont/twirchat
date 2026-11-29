@@ -13,10 +13,6 @@ export interface LayoutApi {
   /** GPUIX-only: generic UI preference stored in the settings KV table. */
   getUiState(params: { key: string }): Promise<string | null>
   setUiState(this: void, params: { key: string; value: string }): Promise<void>
-  /** Get the last seen app version (for update changelog). */
-  getLastSeenVersion(): Promise<string | null>
-  /** Set the last seen app version. */
-  setLastSeenVersion(params: { version: string }): Promise<void>
   getTabChannelIds(): Promise<string[] | null>
   setTabChannelIds(params: { ids: string[] }): Promise<void>
   getWatchedChannelsLayout(params: { tabId: string }): Promise<WatchedChannelsLayout | null>
@@ -73,8 +69,6 @@ function countPanels(node: LayoutNode): number {
   return node.children.reduce((sum, child) => sum + countPanels(child), 0)
 }
 
-const LAST_SEEN_VERSION_KEY = 'gpuix_last_seen_version'
-
 function readSetting(key: string): string | null {
   const row = getDb()
     .query<{ value: string }, [string]>('SELECT value FROM settings WHERE key = ?')
@@ -93,14 +87,6 @@ export function readUiState(key: string): string | null {
   return readSetting(`gpuix_ui_${key}`)
 }
 
-export function getLastSeenVersion(): string | null {
-  return readSetting(LAST_SEEN_VERSION_KEY)
-}
-
-export function setLastSeenVersion(version: string): void {
-  writeSetting(LAST_SEEN_VERSION_KEY, version)
-}
-
 export function createLayoutApi(onUiStateSaved?: (key: string, value: string) => void): LayoutApi {
   return {
     getUiState: async ({ key }) => readUiState(key),
@@ -109,10 +95,6 @@ export function createLayoutApi(onUiStateSaved?: (key: string, value: string) =>
       writeSetting(`gpuix_ui_${key}`, value)
       onUiStateSaved?.(key, value)
     },
-
-    getLastSeenVersion: async () => getLastSeenVersion(),
-
-    setLastSeenVersion: async ({ version }) => setLastSeenVersion(version),
 
     getTabChannelIds: async () => {
       const db = getDb()

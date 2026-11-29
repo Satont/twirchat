@@ -181,7 +181,7 @@ import type { DesktopEvents } from './events'
 import { imageUploaderApi, type ImageUploaderApi } from './image-uploader'
 import { createLayoutApi, type LayoutApi } from './layout-api'
 import { obsRemoteApi } from './obs-remote'
-import { getReleaseNotes } from './release-notes'
+import { releaseNotesApi, type ReleaseNotesApi } from './release-notes'
 import { createStreamerModeApi, type StreamerModeApi } from './streamer-mode-api'
 import { translationApi, type TranslationApi } from './translation'
 import type { TwitchHistoryRuntime } from './twitch-history'
@@ -208,6 +208,7 @@ export interface DesktopApi
     DonationsApi,
     ImageUploaderApi,
     LayoutApi,
+    ReleaseNotesApi,
     StreamerModeApi,
     TranslationApi,
     UpdaterApi,
@@ -388,7 +389,6 @@ export interface DesktopApi
   getChatters(params: { targets: ChattersTarget[] }): Promise<{ results: ChannelChatters[] }>
   openExternalUrl(params: { url: string }): Promise<void>
   getChatImagePreview(url: string, signal: AbortSignal): Promise<ChatImagePreview | undefined>
-  getReleaseNotes: typeof getReleaseNotes
   /** GPUIX-only: write to the system clipboard (GPUIX exposes no clipboard API). */
   copyText(params: { text: string }): Promise<void>
   readClipboard(): Promise<string>
@@ -1421,7 +1421,7 @@ export function createDesktopApi(ctx: DesktopApiContext): DesktopApi {
       getPaintNameImage(name, paint, fontSize, fontFamily),
 
     ...createUpdaterApi(updater),
-    getReleaseNotes,
+    ...releaseNotesApi,
 
     getWatchedChannels: async () => {
       const builtin = watchedChannelManager.getAll()
