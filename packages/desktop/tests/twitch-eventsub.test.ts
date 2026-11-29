@@ -423,20 +423,24 @@ describe('Twitch EventSub lifecycle', () => {
     const f = fixture()
     await f.client.watch('creator', true)
     const original = required(f.sockets[0])
+    expect(original.url).toBe('wss://eventsub.wss.twitch.tv/ws')
     original.welcome()
     await settle()
+    const reconnectUrl = 'wss://eventsub.wss.twitch.tv/ws?reconnect=fixture'
     original.message('session_reconnect', {
       session: {
         id: 'session',
         status: 'reconnecting',
         keepalive_timeout_seconds: null,
-        reconnect_url: 'wss://eventsub.wss.twitch.tv/ws?reconnect=secret',
+        reconnect_url: reconnectUrl,
         connected_at: '2026-11-02T00:00:00Z',
       },
     })
     expect(original.closed).toBe(false)
     expect(f.sockets).toHaveLength(2)
-    required(f.sockets[1]).welcome('migrated')
+    const replacement = required(f.sockets[1])
+    expect(replacement.url).toBe(reconnectUrl)
+    replacement.welcome('migrated')
     expect(original.closed).toBe(true)
     await settle()
     expect(f.registrations).toHaveLength(2)

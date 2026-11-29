@@ -497,6 +497,11 @@ The [architecture map](architecture.md) describes the current system. This log r
 - **Decision:** Desktop Twitch user OAuth and Channel Points use the same classifier for an invalid refresh token. Only HTTP 400 or 401 with the normalized provider message qualifies. YouTube refresh, the stored-account rotation fence, and Android TV credential handling remain separate.
 - **Safeguard:** An offline fixture runs both Twitch refresh flows against matching and nonmatching status and body combinations and verifies their typed errors.
 
+### Round 100 — Derive the Twitch EventSub reconnect destination policy
+
+- **Decision:** Derive the expected scheme and hostname from the EventSub service's initial endpoint instead of maintaining duplicate literals. Reconnect URLs are still passed through unchanged after the existing checks; socket lifecycle and subscriptions are unchanged.
+- **Safeguard:** Offline fixtures pin the initial address, the exact migration address sent to the socket factory, and rejection of foreign destinations.
+
 ## Next investigations
 
 | Priority | Area                                | Evidence and next slice                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |

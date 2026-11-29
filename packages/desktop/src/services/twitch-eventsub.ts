@@ -63,6 +63,7 @@ type Envelope = {
   }
 }
 const SOCKET_URL = 'wss://eventsub.wss.twitch.tv/ws'
+const { protocol: socketProtocol, hostname: socketHostname } = new URL(SOCKET_URL)
 
 function channelKey(channelSlug: string): string {
   return channelSlug.trim().replace(/^#/, '').toLowerCase()
@@ -173,7 +174,7 @@ export class TwitchEventSubClient {
   private connect(url: string, migration = false): void {
     if (this.stopped) return
     const parsed = new URL(url)
-    if (parsed.protocol !== 'wss:' || parsed.hostname !== 'eventsub.wss.twitch.tv') {
+    if (parsed.protocol !== socketProtocol || parsed.hostname !== socketHostname) {
       this.dependencies.status({
         status: 'error',
         message: t('misc.twitchEventSub.invalidReconnectUrl'),
