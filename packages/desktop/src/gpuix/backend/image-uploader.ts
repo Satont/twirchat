@@ -12,6 +12,7 @@ import { runInBackground } from '../../services/background-task'
 import {
   DEFAULT_IMAGE_UPLOADER_SETTINGS,
   ImageUploadHttpError,
+  readClipboardUploadFile,
   twirImageUploaderSettings,
   uploadClipboardImage as uploadImage,
   uploadTwirClipboardImage,
@@ -216,3 +217,14 @@ export async function uploadClipboardImage({
     throw error
   }
 }
+
+export const imageUploaderApi = {
+  getImageUploaderSettings,
+  saveImageUploaderSettings,
+  connectTwirImageUploader: (params: { signal: AbortSignal }) => connectTwirImageUploader(params),
+  disconnectTwirImageUploader,
+  readClipboardUploadFile,
+  uploadClipboardImage,
+}
+
+export type ImageUploaderApi = typeof imageUploaderApi

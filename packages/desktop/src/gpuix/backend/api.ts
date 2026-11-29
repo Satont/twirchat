@@ -101,13 +101,6 @@ import {
   type FossabotCommandTarget,
 } from '../../services/fossabot-commands'
 import {
-  readClipboardUploadFile,
-  type ClipboardImageUpload,
-  type ClipboardUploadImage,
-  type ImageUploaderSettings,
-  type ImageUploadResult,
-} from '../../services/image-uploader'
-import {
   createJeetbotCommandsClient,
   type JeetbotCommand,
   type JeetbotCommandsOptions,
@@ -197,7 +190,7 @@ import {
 import type { ChatLoggingSettings } from './chat-logging-settings'
 import { createDonationsApi, type DonationsApi } from './donations-api'
 import type { DesktopEvents } from './events'
-import * as imageUploader from './image-uploader'
+import { imageUploaderApi, type ImageUploaderApi } from './image-uploader'
 import { createLayoutApi, type LayoutApi } from './layout-api'
 import { obsRemoteApi } from './obs-remote'
 import { readCachedReleaseNotes, writeCachedReleaseNotes } from './release-notes-cache'
@@ -239,7 +232,8 @@ interface AuthRequest {
   windowScope: string
 }
 
-export interface DesktopApi extends DonationsApi, LayoutApi, StreamerModeApi, TranslationApi {
+export interface DesktopApi
+  extends DonationsApi, ImageUploaderApi, LayoutApi, StreamerModeApi, TranslationApi {
   obsRemote: typeof obsRemoteApi
   reconnectChat(params: { watchedChannelId?: string; platform?: Platform }): Promise<void>
   reloadChatEmotes(params: {
@@ -257,12 +251,6 @@ export interface DesktopApi extends DonationsApi, LayoutApi, StreamerModeApi, Tr
   setProviderActiveChannel(
     params: { platform: Platform; channelId: string; channelSlug?: string } | null,
   ): Promise<void>
-  getImageUploaderSettings(): Promise<ImageUploaderSettings>
-  saveImageUploaderSettings(settings: ImageUploaderSettings): Promise<ImageUploaderSettings>
-  connectTwirImageUploader(params: { signal: AbortSignal }): Promise<ImageUploaderSettings>
-  disconnectTwirImageUploader(): Promise<ImageUploaderSettings>
-  readClipboardUploadFile(path: string): Promise<ClipboardUploadImage | null>
-  uploadClipboardImage(request: ClipboardImageUpload): Promise<ImageUploadResult>
   getChatHistory(query: ChatHistoryQuery): Promise<UserChatHistoryPage>
   getChatLoggingSettings(): Promise<ChatLoggingSettings>
   saveChatLoggingSettings(settings: ChatLoggingSettings): Promise<void>
@@ -1175,13 +1163,8 @@ export function createDesktopApi(ctx: DesktopApiContext): DesktopApi {
     setProviderActiveChannel: async (params) => {
       ctx.providerRuntime?.setActiveChannel(params)
     },
-    getImageUploaderSettings: imageUploader.getImageUploaderSettings,
     ...createDonationsApi(ctx.donations),
-    saveImageUploaderSettings: imageUploader.saveImageUploaderSettings,
-    connectTwirImageUploader: imageUploader.connectTwirImageUploader,
-    disconnectTwirImageUploader: imageUploader.disconnectTwirImageUploader,
-    readClipboardUploadFile,
-    uploadClipboardImage: imageUploader.uploadClipboardImage,
+    ...imageUploaderApi,
     ...translationApi,
     getChatHistory: (query) => ctx.twitchHistory?.query(query) ?? readChatHistory(query),
     getChatLoggingSettings: () => readChatLoggingSettings(),

@@ -537,6 +537,11 @@ The [architecture map](architecture.md) describes the current system. This log r
 - **Decision:** The translation bridge exports its six operations as a capability. `DesktopApi` derives the translation methods from that capability instead of redeclaring and forwarding each method. Consumers still use the same flat API; translation settings, credentials, and provider policy are unchanged.
 - **Safeguard:** An offline fixture exercises all six operations through the composed API with in-memory SQLite, including credential setup and removal and a local Morse translation.
 
+### Round 108 — Compose clipboard upload operations at their bridge owner
+
+- **Decision:** The image uploader bridge composes all six clipboard upload methods, including the existing file reader. `DesktopApi` keeps the same flat methods and one-argument Twir connect contract. The test-only browser launcher remains available to direct implementation tests, not through the bridge.
+- **Safeguard:** Offline fixtures exercise the composed API with in-memory SQLite and preserve Twir sign-in, cancellation, upload, and disconnect coverage. A type check pins the public connect argument count.
+
 ## Next investigations
 
 | Priority | Area                                | Evidence and next slice                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
