@@ -72,6 +72,7 @@ import { AccountStore, ChannelStore, SettingsStore } from '../../store'
 import { getClientSecret } from '../../store/client-secret'
 import { getDb } from '../../store/db'
 import { initDb } from '../../store/db'
+import { readSettingValue, writeSettingValue } from '../../store/settings-kv'
 import { createTwitchBadgeCatalogStore } from '../../store/twitch-badge-catalog-store'
 import {
   TwitchPointsSessionStore,
@@ -103,6 +104,7 @@ import { createTwitchHistoryRuntime } from './twitch-history'
 import { createUpdater } from './updater'
 
 const log = logger('gpuix-backend')
+const STREAMER_MODE_SETTINGS_KEY = 'gpuix_ui_streamer_mode_v1'
 const isHomeTwitchChannel = (channel: string) =>
   AccountStore.findByPlatform('twitch')?.username.toLowerCase() === channel
 
@@ -430,34 +432,24 @@ function boot(scheduleUpdateExit?: () => void): DesktopRuntime {
     reconnectWatched: (id) => watchedChannelManager.reconnect(id),
     reloadEmotes: (platform, channel, kind) => providerRuntime.reload(platform, channel, kind),
     readPlayerSettings: () => {
-      const row = getDb()
-        .query<{ value: string }, [string]>('SELECT value FROM settings WHERE key = ?')
-        .get(`gpuix_ui_${PLAYER_SETTINGS_KEY}`)
-      return row
-        ? validatePlayerSettings(JSON.parse(row.value))
-        : structuredClone(DEFAULT_PLAYER_SETTINGS)
+      const value = readSettingValue(`gpuix_ui_${PLAYER_SETTINGS_KEY}`)
+      return value === null
+        ? structuredClone(DEFAULT_PLAYER_SETTINGS)
+        : validatePlayerSettings(JSON.parse(value))
     },
     writePlayerSettings: (settings) => {
-      getDb().run(
-        'INSERT INTO settings (key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',
-        [`gpuix_ui_${PLAYER_SETTINGS_KEY}`, JSON.stringify(settings)],
-      )
+      writeSettingValue({ key: `gpuix_ui_${PLAYER_SETTINGS_KEY}`, value: JSON.stringify(settings) })
     },
     openBrowser: (url) => openBrowser(url),
     spawnPlayer: spawnChannelPlayer,
   })
   const streamerMode = createStreamerModeService({
     read: () => {
-      const row = getDb()
-        .query<{ value: string }, [string]>('SELECT value FROM settings WHERE key=?')
-        .get('gpuix_ui_streamer_mode_v1')
-      return row ? JSON.parse(row.value) : null
+      const value = readSettingValue(STREAMER_MODE_SETTINGS_KEY)
+      return value === null ? null : JSON.parse(value)
     },
     write: (value) => {
-      getDb().run(
-        'INSERT INTO settings (key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',
-        ['gpuix_ui_streamer_mode_v1', JSON.stringify(value)],
-      )
+      writeSettingValue({ key: STREAMER_MODE_SETTINGS_KEY, value: JSON.stringify(value) })
     },
     publish: (status) => events.emit('streamer_mode_changed', status),
   })

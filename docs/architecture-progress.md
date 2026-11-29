@@ -632,6 +632,11 @@ The [architecture map](architecture.md) describes the current system. This log r
 - **Decision:** Translation reads and writes `translation_settings_v1` through `store/settings-kv.ts`. The read primitive also accepts the database already captured by the caller, so an in-flight credential update still reads settings from its original database. Credential storage, validation, and cache invalidation stay with translation.
 - **Safeguard:** Real SQLite fixtures pin the legacy key and serialized value, defaults for an empty value, rejection for malformed JSON, and isolation when the active database changes during credential encryption.
 
+### Round 127 — Remove player and streamer-mode SQL from desktop composition
+
+- **Decision:** The runtime uses `store/settings-kv.ts` for player and streamer-mode settings. Keep the persisted keys, player validation, and streamer-mode initialization and error handling at their current boundaries. Do not merge the two settings policies or change the services' lifecycle.
+- **Safeguard:** Run the channel actions and streamer-mode suites. Exercise the real runtime against a seeded SQLite profile in the isolated QA launcher, checking both legacy keys, updates, and rejection of an empty player value.
+
 ## Next investigations
 
 | Priority | Area                                | Evidence and next slice                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
