@@ -467,6 +467,11 @@ The [architecture map](architecture.md) describes the current system. This log r
 - **Decision:** Desktop decoders for hosted Kick start, exchange, and refresh are checked against their shared response types. The refresh decoder owns its stricter field checks directly, instead of extending an exchange-derived schema and replacing every field. Exchange remains permissive and refresh still ignores unrelated fields such as `scope`.
 - **Safeguard:** The offline refresh fixture pins ignoring `scope` while retaining token validation and expiry conversion. Type checks catch drift between the three decoders and their DTOs.
 
+### Round 94 — Share PKCE challenge query fields
+
+- **Decision:** The shared PKCE module owns the challenge field and its S256 method. Hosted Kick, desktop PKCE sessions, and Twir upload authorization keep their own query order, provider parameters, redirect handling, and session lifecycle.
+- **Safeguard:** The RFC 7636 vector now checks both query fields. Existing offline flow fixtures continue to cover challenge and verifier correspondence, authorization parameters, and callback behavior.
+
 ## Next investigations
 
 | Priority | Area                                | Evidence and next slice                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |

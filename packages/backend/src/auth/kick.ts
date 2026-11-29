@@ -1,7 +1,12 @@
 import type { KickBuildUrlResponse, KickExchangeResponse } from '@twirchat/shared'
 import { KICK_API_BASE, KICK_AUTH_URL, KICK_TOKEN_URL } from '@twirchat/shared/constants'
 import { logger } from '@twirchat/shared/logger'
-import { generateCodeChallenge, generateCodeVerifier, generateState } from '@twirchat/shared/pkce'
+import {
+  codeChallengeParams,
+  generateCodeChallenge,
+  generateCodeVerifier,
+  generateState,
+} from '@twirchat/shared/pkce'
 import { z } from 'zod'
 
 import { KICK_MODERATION_SCOPES } from '../api/moderation/kick-scopes.ts'
@@ -57,8 +62,7 @@ function kickAuthorizationUrl({
 }: KickAuthorizationUrlInput): string {
   const params = new URLSearchParams({
     client_id: config.KICK_CLIENT_ID,
-    code_challenge: codeChallenge,
-    code_challenge_method: 'S256',
+    ...codeChallengeParams(codeChallenge),
     redirect_uri: redirectUri,
     response_type: 'code',
     scope: scopes.join(' '),

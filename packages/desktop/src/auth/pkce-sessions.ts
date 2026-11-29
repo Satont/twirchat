@@ -1,4 +1,9 @@
-import { generateCodeChallenge, generateCodeVerifier, generateState } from '@twirchat/shared/pkce'
+import {
+  codeChallengeParams,
+  generateCodeChallenge,
+  generateCodeVerifier,
+  generateState,
+} from '@twirchat/shared/pkce'
 
 import { t } from '../i18n'
 
@@ -34,8 +39,7 @@ export function createPkceSessions() {
       const params = new URLSearchParams({
         ...extra,
         client_id: clientId,
-        code_challenge: generateCodeChallenge(codeVerifier),
-        code_challenge_method: 'S256',
+        ...codeChallengeParams(generateCodeChallenge(codeVerifier)),
         redirect_uri: redirectUri,
         response_type: 'code',
         scope: scopes.join(' '),

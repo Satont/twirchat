@@ -1,6 +1,11 @@
 import { describe, expect, test } from 'bun:test'
 
-import { generateCodeChallenge, generateCodeVerifier, generateState } from '@twirchat/shared/pkce'
+import {
+  codeChallengeParams,
+  generateCodeChallenge,
+  generateCodeVerifier,
+  generateState,
+} from '@twirchat/shared/pkce'
 
 describe('PKCE utilities', () => {
   test('generates an unpadded base64url verifier from 64 bytes', () => {
@@ -8,9 +13,11 @@ describe('PKCE utilities', () => {
   })
 
   test('matches the RFC 7636 S256 example', () => {
-    expect(generateCodeChallenge('dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk')).toBe(
-      'E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM',
-    )
+    const challenge = generateCodeChallenge('dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk')
+    expect([...new URLSearchParams(codeChallengeParams(challenge))]).toEqual([
+      ['code_challenge', 'E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM'],
+      ['code_challenge_method', 'S256'],
+    ])
   })
 
   test('generateState returns hex string of 32 chars', () => {
