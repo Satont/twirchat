@@ -34,6 +34,13 @@ test('pane resize uses measured pixel size and preserves neighboring flex totals
   expect(resizedPair([20, 30, 50], 0, -10000, 500)).toEqual([9, 41, 50])
   expect(resizedPair([50, 50], 0, 100, 0)).toEqual([50, 50])
 })
+test('pane resize leaves the drag-start snapshot unchanged across updates', () => {
+  const original = [20, 30, 50]
+  expect(resizedPair(original, 1, 100, 400)).toEqual([20, 50, 30])
+  expect(resizedPair(original, 1, -50, 400)).toEqual([20, 20, 60])
+  expect(original).toEqual([20, 30, 50])
+})
+
 test('docking collapses the old split while preserving its parent allocation and all panes', () => {
   const original = fixture()
   const moved = required(dockPanel(original, 'b', 'a', 'bottom'))

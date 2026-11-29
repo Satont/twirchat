@@ -647,6 +647,11 @@ The [architecture map](architecture.md) describes the current system. This log r
 - **Decision:** Remove the unused `ChatLayoutStore`, its internal export, and the tests that exercise only that store. Active layouts still use `WatchedChannelsLayoutStore`. Keep the standalone SQLite `chat_layout` row untouched and preserve the separate `AppSettings.chatLayout` schema and merge behavior.
 - **Safeguard:** A real SQLite fixture verifies that editing app settings preserves an embedded legacy layout without modifying the standalone row. Run the active layout and store suites before and after removal.
 
+### Round 130 — Test the live pane resize implementation
+
+- **Decision:** Remove the retired split-view suite, which tested helpers and sample layouts defined entirely inside the test file. Keep the shared legacy layout contract and SQLite compatibility fixture from round 129.
+- **Safeguard:** Test the real GPUIX `resizedPair` operation with two deltas from the same drag-start snapshot, verifying that the untouched pane and the original snapshot keep their weights. Existing docking, layout actions, and persistence suites still exercise the live implementation.
+
 ## Next investigations
 
 | Priority | Area                                | Evidence and next slice                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
