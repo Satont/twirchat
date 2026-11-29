@@ -462,6 +462,11 @@ The [architecture map](architecture.md) describes the current system. This log r
 - **Decision:** The three current Kick OAuth paths live with their shared request and response contracts. The backend registers routes from those paths and checks each ingress schema against its request type. Desktop callers use the same paths; legacy and loopback endpoints remain separate.
 - **Safeguard:** Offline fixtures retain literal route expectations and verify the exact 400 response for malformed JSON, null, and invalid fields across the three endpoints.
 
+### Round 93 — Check desktop Kick response decoders against the wire types
+
+- **Decision:** Desktop decoders for hosted Kick start, exchange, and refresh are checked against their shared response types. The refresh decoder owns its stricter field checks directly, instead of extending an exchange-derived schema and replacing every field. Exchange remains permissive and refresh still ignores unrelated fields such as `scope`.
+- **Safeguard:** The offline refresh fixture pins ignoring `scope` while retaining token validation and expiry conversion. Type checks catch drift between the three decoders and their DTOs.
+
 ## Next investigations
 
 | Priority | Area                                | Evidence and next slice                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |

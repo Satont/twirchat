@@ -31,7 +31,7 @@ import {
   type KickRefreshContext,
   type KickRefreshEntry,
 } from './kick-refresh'
-import { authUrlSchema, exchangedTokenSchema } from './response-schemas'
+import { kickAuthUrlSchema, kickExchangedTokenSchema } from './response-schemas'
 
 const log = logger('auth-kick')
 
@@ -97,7 +97,7 @@ export async function getKickAuthUrl(codeChallenge: string, state: string): Prom
     throw new Error(`Kick auth URL request failed: ${res.status} ${body}`)
   }
 
-  const data = authUrlSchema.parse(await res.json())
+  const data = kickAuthUrlSchema.parse(await res.json())
   return data.url
 }
 
@@ -155,7 +155,7 @@ export async function handleKickCallback(
     throw new Error(`Kick token exchange failed: ${exchangeRes.status} ${body}`)
   }
 
-  const tokens = exchangedTokenSchema.parse(await exchangeRes.json())
+  const tokens = kickExchangedTokenSchema.parse(await exchangeRes.json())
 
   // Fetch user info from Kick API
   const userRes = await fetch(`${KICK_API_BASE}/users`, {
