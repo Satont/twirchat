@@ -2,6 +2,7 @@ import type { KickBuildUrlRequest, KickExchangeRequest } from '@twirchat/shared'
 import { KICK_API_BASE, KICK_REDIRECT_URI } from '@twirchat/shared/constants'
 import { logger } from '@twirchat/shared/logger'
 import { generateCodeChallenge, generateCodeVerifier, generateState } from '@twirchat/shared/pkce'
+import { KICK_AUTH_HTTP } from '@twirchat/shared/protocol'
 /**
  * Kick OAuth — desktop side (PKCE flow).
  *
@@ -81,7 +82,7 @@ export function prepareKickAuth(): { codeChallenge: string; state: string } {
  * Returns the URL to open in browser.
  */
 export async function getKickAuthUrl(codeChallenge: string, state: string): Promise<string> {
-  const res = await backendFetch(`/api/auth/kick/start`, {
+  const res = await backendFetch(KICK_AUTH_HTTP.start, {
     body: JSON.stringify({
       codeChallenge,
       state,
@@ -138,7 +139,7 @@ export async function handleKickCallback(
   pendingSessions.delete(state)
 
   // Exchange code for tokens via backend proxy
-  const exchangeRes = await backendFetch(`/api/auth/kick/exchange`, {
+  const exchangeRes = await backendFetch(KICK_AUTH_HTTP.exchange, {
     body: JSON.stringify({
       code,
       codeVerifier: session.codeVerifier,

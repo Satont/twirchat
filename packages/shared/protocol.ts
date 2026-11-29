@@ -154,7 +154,13 @@ export type DesktopToBackendMessage =
 // HTTP API — запросы от desktop к backend
 // ============================================================
 
-/** POST /api/auth/kick/start — получить URL для OAuth */
+export const KICK_AUTH_HTTP = Object.freeze({
+  start: '/api/auth/kick/start',
+  exchange: '/api/auth/kick/exchange',
+  refresh: '/api/auth/kick/refresh',
+})
+
+/** Legacy hosted Kick OAuth start request. */
 export interface AuthStartRequest {
   clientSecret: string
 }

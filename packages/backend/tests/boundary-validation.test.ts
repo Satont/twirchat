@@ -41,14 +41,34 @@ test('OAuth request boundaries reject malformed JSON and wrong field types befor
     },
     { preconnect: originalFetch.preconnect },
   )
-  for (const route of [authRoutes['/api/auth/kick/exchange']]) {
-    for (const body of ['{', 'null', '{"code":42,"codeVerifier":"v","redirectUri":"r"}']) {
-      const response = await route.POST(
-        new Request('http://local/exchange', { method: 'POST', body }),
-      )
-      expect(response.status).toBe(400)
-    }
-  }
+  const invalidRequests = [
+    {
+      route: authRoutes['/api/auth/kick/start'],
+      body: '{"codeChallenge":"","state":"s","redirectUri":"r"}',
+      error: 'codeChallenge, state, and redirectUri are required',
+    },
+    {
+      route: authRoutes['/api/auth/kick/exchange'],
+      body: '{"code":42,"codeVerifier":"v","redirectUri":"r"}',
+      error: 'code, codeVerifier, and redirectUri are required',
+    },
+    {
+      route: authRoutes['/api/auth/kick/refresh'],
+      body: '{"refreshToken":null}',
+      error: 'refreshToken is required',
+    },
+  ]
+  await Promise.all(
+    invalidRequests.flatMap(({ route, body, error }) =>
+      ['{', 'null', body].map(async (value) => {
+        const response = await route.POST(
+          new Request('http://local', { method: 'POST', body: value }),
+        )
+        expect(response.status).toBe(400)
+        expect(await response.json()).toEqual({ error })
+      }),
+    ),
+  )
   expect(calls).toBe(0)
 })
 

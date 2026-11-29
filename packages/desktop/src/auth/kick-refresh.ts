@@ -1,4 +1,5 @@
 import type { KickRefreshRequest } from '@twirchat/shared'
+import { KICK_AUTH_HTTP } from '@twirchat/shared/protocol'
 import { z } from 'zod'
 
 import { t } from '../i18n'
@@ -181,7 +182,7 @@ export async function requestKickRefresh(
 ): Promise<KickRefreshReply> {
   let response: Response
   try {
-    response = await fetcher('/api/auth/kick/refresh', {
+    response = await fetcher(KICK_AUTH_HTTP.refresh, {
       body: JSON.stringify({ refreshToken: stored.refreshToken } satisfies KickRefreshRequest),
       headers: { 'Content-Type': 'application/json' },
       method: 'POST',

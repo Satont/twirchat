@@ -457,6 +457,11 @@ The [architecture map](architecture.md) describes the current system. This log r
 - **Decision:** Current and legacy Kick flows share authorization query construction and the base scope list. Only the current flow adds event and moderation scopes. The legacy flow still creates and persists its own PKCE session before returning its URL.
 - **Safeguard:** Offline fixtures pin both sets of ordered query parameters, each redirect and scope grant, and the legacy URL's correspondence to the persisted PKCE state and verifier.
 
+### Round 92 — Share the current hosted Kick HTTP paths
+
+- **Decision:** The three current Kick OAuth paths live with their shared request and response contracts. The backend registers routes from those paths and checks each ingress schema against its request type. Desktop callers use the same paths; legacy and loopback endpoints remain separate.
+- **Safeguard:** Offline fixtures retain literal route expectations and verify the exact 400 response for malformed JSON, null, and invalid fields across the three endpoints.
+
 ## Next investigations
 
 | Priority | Area                                | Evidence and next slice                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
