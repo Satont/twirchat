@@ -522,6 +522,11 @@ The [architecture map](architecture.md) describes the current system. This log r
 - **Decision:** Replace the backend contributor guide's duplicate inventory and obsolete SQL and WebSocket examples with links to the server composition, wire schemas, PostgreSQL stores, and manifest. Keep route-specific authentication, webhook verification, and compatibility rules explicit.
 - **Safeguard:** Verify local links, anchors, and referenced scripts against their sources. This slice changes documentation only.
 
+### Round 105 — Link GPUIX runtime guidance to the current bridge
+
+- **Decision:** Replace the duplicate GPUIX topology and obsolete Wails contract description with links to the architecture map and the actual desktop entry point, window manager, and in-process bridge. Keep detailed native behavior and QA guidance in the GPUIX guide.
+- **Safeguard:** Verify links and inbound anchors, and check the description against the consumer contract and runtime ownership. No runtime behavior changes.
+
 ## Next investigations
 
 | Priority | Area                                | Evidence and next slice                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |

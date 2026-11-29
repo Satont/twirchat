@@ -1,61 +1,15 @@
 # TwirChat — GPUIX desktop app
 
-React + [GPUIX](https://gpuix.dev) port of the TwirChat desktop UI. GPUIX renders
-React directly onto GPUI (Zed's GPU framework) — **no Electron, no webview, no DOM**,
-one Bun process for everything.
-
-```bash
-bun run dev              # bun --hot src/gpuix/main.tsx (remounts React on save)
-bun run start            # plain run
-bun run typecheck        # desktop, GPUIX and test configurations
-```
+[GPUIX](https://gpuix.dev) renders React on GPUI (Zed's GPU framework) in the same Bun process as the local desktop runtime. Native views have no DOM or webview. See the [desktop contributor guide](../../AGENTS.md) for commands and the [architecture map](../../../../docs/architecture.md) for package boundaries, the hosted service, and the OBS overlay.
 
 ## Architecture
 
-```
-┌─────────────────────────── one Bun process ───────────────────────────┐
-│                                                                       │
-│  src/gpuix/main.tsx                                                   │
-│    │                                                                  │
-│    ├─ getDesktopBackend()          (globalThis singleton, hot-safe)   │
-│    │    src/gpuix/backend/server.ts                                   │
-│    │    │                                                             │
-│    │    ├─ src/store/*            SQLite (bun:sqlite)                 │
-│    │    ├─ src/platforms/*        Twitch / Kick / YouTube adapters    │
-│    │    ├─ src/chat/aggregator.ts dedup + 7TV enrichment              │
-│    │    ├─ src/watched-channels/* watched-channel manager             │
-│    │    ├─ src/seventv/*          7TV emote service                   │
-│    │    ├─ src/backend-connection.ts  WS to the backend service       │
-│    │    ├─ src/overlay-server.ts  OBS HTTP+WS (prod 45823/dev 55823)  │
-│    │    └─ src/auth/*             PKCE OAuth + local callback server  │
-│    │                                                                  │
-│    ├─ { api, events }   ← "the backend" (see below)                   │
-│    │                                                                  │
-│    └─ render(<App/>)   React → GPUI (native window, no browser)       │
-│         src/gpuix/components/*                                        │
-│                                                                       │
-└───────────────────────────────────────────────────────────────────────┘
-```
+### The in-process bridge
 
-### The "backend" (RPC boundary)
-
-With Electrobun/Wails the UI lived in a separate webview process, so every call
-crossed an RPC bridge. GPUIX has **no second process**, so the backend is an
-in-process facade with exactly the same shape as the Wails gateway:
-
-- `src/gpuix/backend/api.ts` — `DesktopApi`: every request method the Vue app's
-  `desktopApi.request.*` had (same names/params), implemented directly against
-  the TypeScript stores/adapters/managers. Moderation/chatters/avatar logic is
-  ported back from the Go bridge (`internal/bridge/*.go`) to TS.
-- `src/gpuix/backend/events.ts` — `DesktopEventMap` typed emitter, same event
-  names as Wails (`chat_message`, `platform_status`, `watched_channel_message`, …).
-- `src/gpuix/backend-context.ts` — React side: `useBackend()` +
-  `useBackendEvent(name, handler)`. Components never import stores/adapters
-  directly — only the facade — so a real transport (WS/IPC) could replace the
-  in-process one without touching UI code.
-- `src/gpuix/backend/server.ts` — boots all of it once per process and pins the
-  instance on `globalThis` so `bun --hot` remounts React without reconnecting
-  Twitch/Kick/WS.
+- The [desktop entry point](main.tsx) obtains the process-wide runtime from [`getDesktopBackend`](backend/server.ts) and mounts the native windows through the [window manager](window-manager.tsx).
+- The UI uses [`DesktopBackend`](backend/contract.ts) through [`useBackend` and `useBackendEvent`](backend-context.ts). The contract exposes request methods, event subscriptions, and optional plugin controls. Event emission and runtime disposal are not part of the UI contract.
+- Request implementations in [`DesktopApi`](backend/api.ts) delegate to the desktop runtime. Views do not import persistence stores or platform adapters directly. See the [enforced import boundaries](../../../../docs/architecture.md#dependency-and-runtime-map).
+- Development HMR can remount the React roots without restarting the process-wide runtime or dropping chat connections. Process shutdown is a separate lifecycle.
 
 ### State
 
