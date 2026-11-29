@@ -3,6 +3,7 @@ declare const WebSocket: typeof globalThis.WebSocket & {
 }
 import type { BackendToDesktopMessage, DesktopToBackendMessage } from '@twirchat/shared'
 import { logger } from '@twirchat/shared/logger'
+import { DESKTOP_CLIENT_SECRET_HEADER } from '@twirchat/shared/protocol'
 
 import { getBackendWsUrl } from './runtime-config'
 import { backendToDesktopMessageSchema } from './services/persisted-schemas'
@@ -109,7 +110,7 @@ export class BackendConnection {
 
     const ws = new WebSocket(backendWsUrl, {
       headers: {
-        'X-Client-Secret': this.clientSecret,
+        [DESKTOP_CLIENT_SECRET_HEADER]: this.clientSecret,
       },
     })
     const listeners = new AbortController()

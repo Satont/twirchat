@@ -1,4 +1,5 @@
 import { logger } from '@twirchat/shared/logger'
+import { DESKTOP_CLIENT_SECRET_HEADER } from '@twirchat/shared/protocol'
 import { sql } from 'bun'
 
 import { handleTwitchBadges } from './api/twitch-badges.ts'
@@ -52,7 +53,7 @@ const server = Bun.serve<WsData>({
     }
 
     if (url.pathname === '/ws') {
-      const secret = req.headers.get('X-Client-Secret')
+      const secret = req.headers.get(DESKTOP_CLIENT_SECRET_HEADER)
       if (!secret) {
         return json({ error: 'Missing X-Client-Secret' }, 401)
       }

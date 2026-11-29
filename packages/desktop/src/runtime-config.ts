@@ -6,6 +6,8 @@
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
+import { DESKTOP_CLIENT_SECRET_HEADER } from '@twirchat/shared/protocol'
+
 export interface RuntimeConfig {
   backendUrl: string
   backendWsUrl: string
@@ -72,7 +74,7 @@ export function backendFetch(path: string, options: RequestInit = {}): Promise<R
     ...options,
     headers: {
       ...Object.fromEntries(new Headers(options.headers).entries()),
-      ...(clientSecret ? { 'X-Client-Secret': clientSecret } : {}),
+      ...(clientSecret ? { [DESKTOP_CLIENT_SECRET_HEADER]: clientSecret } : {}),
     },
   })
 }

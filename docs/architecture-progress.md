@@ -472,6 +472,11 @@ The [architecture map](architecture.md) describes the current system. This log r
 - **Decision:** The shared PKCE module owns the challenge field and its S256 method. Hosted Kick, desktop PKCE sessions, and Twir upload authorization keep their own query order, provider parameters, redirect handling, and session lifecycle.
 - **Safeguard:** The RFC 7636 vector now checks both query fields. Existing offline flow fixtures continue to cover challenge and verifier correspondence, authorization parameters, and callback behavior.
 
+### Round 95 — Share the hosted desktop credential header name
+
+- **Decision:** The shared protocol defines the desktop credential header for both HTTP and WebSocket. Client injection and server extraction use that name without sharing authentication policy. WebSocket still checks the credential format; HTTP routes retain their existing requirements. Provider tokens and legacy Kick request body fields are separate.
+- **Safeguard:** Offline fixtures keep the literal header as an independent wire expectation on desktop requests, hosted ingress, and provider relay isolation.
+
 ## Next investigations
 
 | Priority | Area                                | Evidence and next slice                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |

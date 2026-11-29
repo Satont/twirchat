@@ -16,6 +16,8 @@ import type { YouTubeChatRelayEvent } from './youtube-chat'
  * channel_join / channel_leave / send_message are handled locally by adapters.
  */
 
+export const DESKTOP_CLIENT_SECRET_HEADER = 'X-Client-Secret'
+
 export interface SevenTVEmote {
   id: string
   alias: string
