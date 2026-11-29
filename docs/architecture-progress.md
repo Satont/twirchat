@@ -447,6 +447,11 @@ The [architecture map](architecture.md) describes the current system. This log r
 - **Decision:** The current and legacy Kick flows share the authorization-code form POST and provider HTTP error handling. Each flow still owns its redirect URI, token response schema, and post-exchange behavior. Refresh and application grants are unchanged.
 - **Safeguard:** An offline fixture compares both forms, including PKCE encoding and parameter order, and pins both the shared HTTP error and the stricter legacy token contract.
 
+### Round 90 — Derive hosted Kick account token schemas
+
+- **Decision:** Define Kick account token field types once and derive the current exchange and refresh schemas from the legacy response shape. The legacy callback still requires a complete response; exchange validates an optional scope, while refresh intentionally ignores it. Application grant validation stays separate.
+- **Safeguard:** The offline response fixture verifies that the same invalid scope is ignored by refresh but rejected by exchange. The legacy callback fixture continues to reject incomplete token responses.
+
 ## Next investigations
 
 | Priority | Area                                | Evidence and next slice                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |

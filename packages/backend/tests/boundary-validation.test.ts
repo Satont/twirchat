@@ -2,7 +2,7 @@ import { afterEach, expect, spyOn, test } from 'bun:test'
 
 import type { Platform } from '@twirchat/shared'
 
-import { exchangeKickCode, handleKickCallback } from '../src/auth/kick'
+import { exchangeKickCode, handleKickCallback, refreshKickToken } from '../src/auth/kick'
 import { config } from '../src/config'
 import { KickOAuthSessionStore } from '../src/db/index'
 import { authRoutes } from '../src/routes/auth'
@@ -95,7 +95,12 @@ test('Kick code exchanges send the same grant form but retain distinct response 
       refreshToken: undefined,
       scope: [],
     })
-    await expect(handleKickCallback('code +', 'state')).rejects.toMatchObject({ name: 'ZodError' })
+    await expect(handleKickCallback('code +', 'state')).rejects.toMatchObject({
+      name: 'ZodError',
+      issues: ['refresh_token', 'expires_in', 'token_type', 'scope'].map((field) =>
+        expect.objectContaining({ code: 'invalid_type', path: [field] }),
+      ),
+    })
     rejected = true
     await expect(exchangeKickCode('code +', desktopVerifier, desktopRedirect)).rejects.toThrow(
       'Kick token exchange failed: 403 fixture rejection',
@@ -126,6 +131,23 @@ test('Kick code exchanges send the same grant form but retain distinct response 
   } finally {
     consume.mockRestore()
   }
+})
+
+test('Kick refresh ignores scope while exchange validates it', async () => {
+  globalThis.fetch = Object.assign(
+    async () => Response.json({ access_token: 'fixture-token', scope: ['chat:write'] }),
+    { preconnect: originalFetch.preconnect },
+  )
+  await expect(refreshKickToken('fixture-refresh')).resolves.toEqual({
+    accessToken: 'fixture-token',
+    expiresIn: undefined,
+    refreshToken: undefined,
+  })
+  await expect(exchangeKickCode('code', 'verifier', 'http://local/callback')).rejects.toMatchObject(
+    {
+      issues: [expect.objectContaining({ code: 'invalid_type', path: ['scope'] })],
+    },
+  )
 })
 
 test('7TV events verify nested image files and retain typed event variants', () => {

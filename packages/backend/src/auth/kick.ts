@@ -12,13 +12,17 @@ import { subscribeKickEvents } from './kick-subscriptions.ts'
 
 const log = logger('kick-auth')
 
-const kickTokenSchema = z.object({
+const legacyKickTokenSchema = z.object({
   access_token: z.string(),
   refresh_token: z.string(),
   expires_in: z.number(),
   token_type: z.string(),
   scope: z.string(),
 })
+const kickExchangeTokenSchema = legacyKickTokenSchema
+  .omit({ token_type: true })
+  .partial({ refresh_token: true, expires_in: true, scope: true })
+const kickRefreshTokenSchema = kickExchangeTokenSchema.omit({ scope: true })
 const kickUserSchema = z.object({
   data: z.array(
     z.object({
@@ -91,14 +95,7 @@ export async function exchangeKickCode(
   redirectUri: string,
 ): Promise<KickExchangeResponse> {
   const res = await requestKickCodeGrant(code, codeVerifier, redirectUri)
-  const data = z
-    .object({
-      access_token: z.string(),
-      refresh_token: z.string().optional(),
-      expires_in: z.number().optional(),
-      scope: z.string().optional(),
-    })
-    .parse(await res.json())
+  const data = kickExchangeTokenSchema.parse(await res.json())
 
   return {
     accessToken: data.access_token,
@@ -151,13 +148,7 @@ export async function refreshKickToken(
     throw new Error(`Kick token refresh failed: ${res.status} ${body}`)
   }
 
-  const data = z
-    .object({
-      access_token: z.string(),
-      refresh_token: z.string().optional(),
-      expires_in: z.number().optional(),
-    })
-    .parse(await res.json())
+  const data = kickRefreshTokenSchema.parse(await res.json())
 
   return {
     accessToken: data.access_token,
@@ -173,7 +164,7 @@ export async function handleKickCallback(code: string, state: string): Promise<v
   }
 
   const tokenRes = await requestKickCodeGrant(code, session.codeVerifier, config.KICK_REDIRECT_URI)
-  const tokens = kickTokenSchema.parse(await tokenRes.json())
+  const tokens = legacyKickTokenSchema.parse(await tokenRes.json())
 
   // Fetch user info
   const userRes = await fetch(`${KICK_API_BASE}/user`, {
