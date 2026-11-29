@@ -21,7 +21,9 @@ import {
 test('release backend websocket follows the configured HTTP endpoint', () => {
   expect(backendWebSocketUrl('https://chat.twir.app')).toBe('wss://chat.twir.app/ws')
   expect(backendWebSocketUrl('http://127.0.0.1:3000/')).toBe('ws://127.0.0.1:3000/ws')
-  expect(backendWebSocketUrl('https://example.com/chat/')).toBe('wss://example.com/chat/ws')
+  expect(backendWebSocketUrl('https://example.com/chat/?token=fixture#fragment')).toBe(
+    'wss://example.com/chat/ws',
+  )
   expect(backendWebSocketUrl('https://example.com', 'wss://custom.example/socket')).toBe(
     'wss://custom.example/socket',
   )

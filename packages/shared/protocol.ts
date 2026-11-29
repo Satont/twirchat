@@ -17,6 +17,7 @@ import type { YouTubeChatRelayEvent } from './youtube-chat'
  */
 
 export const DESKTOP_CLIENT_SECRET_HEADER = 'X-Client-Secret'
+export const DESKTOP_WEBSOCKET_PATH = '/ws'
 
 export interface SevenTVEmote {
   id: string

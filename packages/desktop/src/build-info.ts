@@ -4,6 +4,8 @@
  * 'dev' / the CHATRIX_BACKEND_URL env var / localhost.
  */
 
+import { DESKTOP_WEBSOCKET_PATH } from '@twirchat/shared/protocol'
+
 declare const __APP_VERSION__: string | undefined
 declare const __BACKEND_URL__: string | undefined
 
@@ -13,7 +15,7 @@ export function backendWebSocketUrl(backendUrl: string, override?: string): stri
   if (url.protocol !== 'https:' && url.protocol !== 'http:')
     throw new Error('Backend URL must use HTTP or HTTPS.')
   url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
-  url.pathname = `${url.pathname.replace(/\/$/u, '')}/ws`
+  url.pathname = `${url.pathname.replace(/\/$/u, '')}${DESKTOP_WEBSOCKET_PATH}`
   url.search = ''
   url.hash = ''
   return url.toString()

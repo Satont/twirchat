@@ -1,5 +1,5 @@
 import { logger } from '@twirchat/shared/logger'
-import { DESKTOP_CLIENT_SECRET_HEADER } from '@twirchat/shared/protocol'
+import { DESKTOP_CLIENT_SECRET_HEADER, DESKTOP_WEBSOCKET_PATH } from '@twirchat/shared/protocol'
 import { sql } from 'bun'
 
 import { handleTwitchBadges } from './api/twitch-badges.ts'
@@ -52,7 +52,7 @@ const server = Bun.serve<WsData>({
       return handleSevenTVImageProxy(req)
     }
 
-    if (url.pathname === '/ws') {
+    if (url.pathname === DESKTOP_WEBSOCKET_PATH) {
       const secret = req.headers.get(DESKTOP_CLIENT_SECRET_HEADER)
       if (!secret) {
         return json({ error: 'Missing X-Client-Secret' }, 401)
@@ -111,7 +111,7 @@ const server = Bun.serve<WsData>({
 log.info('TwirChat backend running', {
   url: `http://localhost:${server.port}`,
 })
-log.info('WebSocket endpoint', { url: `ws://localhost:${server.port}/ws` })
+log.info('WebSocket endpoint', { url: `ws://localhost:${server.port}${DESKTOP_WEBSOCKET_PATH}` })
 
 const SHUTDOWN_TIMEOUT_MS = 5000
 let shuttingDown = false

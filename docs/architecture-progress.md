@@ -477,6 +477,11 @@ The [architecture map](architecture.md) describes the current system. This log r
 - **Decision:** The shared protocol defines the desktop credential header for both HTTP and WebSocket. Client injection and server extraction use that name without sharing authentication policy. WebSocket still checks the credential format; HTTP routes retain their existing requirements. Provider tokens and legacy Kick request body fields are separate.
 - **Safeguard:** Offline fixtures keep the literal header as an independent wire expectation on desktop requests, hosted ingress, and provider relay isolation.
 
+### Round 96 — Share the hosted WebSocket path
+
+- **Decision:** The shared protocol owns the hosted desktop WebSocket path. The server uses it for upgrades and startup logging, and the desktop uses it for local defaults and release URL derivation. Explicit WebSocket overrides and provider sockets stay separate.
+- **Safeguard:** Offline fixtures keep literal URL expectations and cover deployment prefixes, query and fragment removal, explicit overrides, and actual loopback WebSocket connections.
+
 ## Next investigations
 
 | Priority | Area                                | Evidence and next slice                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
