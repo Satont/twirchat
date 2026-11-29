@@ -12,7 +12,8 @@ import { getYouTubeDesktopCredentials } from './client-config'
 import { postOAuthForm } from './oauth-form'
 import { createPkceSessions } from './pkce-sessions'
 import { createOAuthRefresher } from './refresh-token'
-import { expiresAt, oauthTokenSchema } from './response-schemas'
+import { oauthTokenSchema } from './response-schemas'
+import { tokenExpiresAt } from './token-expiry'
 
 const log = logger('auth-youtube')
 const sessions = createPkceSessions()
@@ -132,7 +133,7 @@ export async function handleYouTubeCallback(url: URL, signal?: AbortSignal) {
     accessToken: tokens.access_token,
     avatarUrl,
     displayName,
-    expiresAt: expiresAt(tokens.expires_in),
+    expiresAt: tokenExpiresAt(tokens.expires_in),
     id: `youtube:${userId}`,
     platform: 'youtube',
     platformUserId: userId,

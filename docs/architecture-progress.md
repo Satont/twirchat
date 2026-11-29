@@ -487,6 +487,11 @@ The [architecture map](architecture.md) describes the current system. This log r
 - **Decision:** A pure desktop endpoint module owns the local HTTP default and WebSocket URL derivation. Runtime defaults, embedded build metadata, and packaging use it. Packaging no longer loads ambient runtime metadata just to derive a URL; environment precedence and runtime override handling remain unchanged.
 - **Safeguard:** Offline fixtures pin the local HTTP and WebSocket defaults, prefixed endpoint derivation, and override behavior.
 
+### Round 98 — Share desktop account token expiry conversion
+
+- **Decision:** Desktop OAuth flows use one conversion from a relative lifetime in seconds to an account expiry in epoch seconds. Each flow still decides which lifetimes are valid or absent. Kick exchange treats zero as absent, Kick refresh still requires a positive integer when present, and millisecond-based caches and services remain separate.
+- **Safeguard:** Offline fixtures cover clock rounding, zero and missing expiry, and confirm that a zero-lifetime Kick exchange still stores no expiry.
+
 ## Next investigations
 
 | Priority | Area                                | Evidence and next slice                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |

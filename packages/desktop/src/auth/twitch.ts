@@ -11,7 +11,8 @@ import {
 import { AccountStore } from '../store/account-store'
 import { getTwitchDesktopClientId } from './client-config'
 import { createOAuthRefresher, OAuthRefreshError } from './refresh-token'
-import { expiresAt, oauthTokenSchema } from './response-schemas'
+import { oauthTokenSchema } from './response-schemas'
+import { tokenExpiresAt } from './token-expiry'
 import { pollDeviceToken, requestDeviceCode, type TwitchDeviceAttempt } from './twitch-device-code'
 import { TwitchTokenValidationError, validateTwitchUserToken } from './twitch-user-token'
 
@@ -120,7 +121,7 @@ export async function connectTwitchDevice(attempt: TwitchDeviceAttempt, signal: 
     avatarUrl: profile?.profile_image_url ?? undefined,
     accessToken: tokens.access_token,
     refreshToken: tokens.refresh_token,
-    expiresAt: expiresAt(validation.expiresIn),
+    expiresAt: tokenExpiresAt(validation.expiresIn),
     scopes: validation.scopes,
   })
   log.info('Account signed in', { platform: 'twitch' })

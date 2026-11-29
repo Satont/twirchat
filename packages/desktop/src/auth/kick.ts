@@ -32,6 +32,7 @@ import {
   type KickRefreshEntry,
 } from './kick-refresh'
 import { kickAuthUrlSchema, kickExchangedTokenSchema } from './response-schemas'
+import { tokenExpiresAt } from './token-expiry'
 
 const log = logger('auth-kick')
 
@@ -188,7 +189,7 @@ export async function handleKickCallback(
   const user = userData.data[0]
   if (!user) throw new Error('Kick user response was empty.')
 
-  const expiresAt = tokens.expiresIn ? Math.floor(Date.now() / 1000) + tokens.expiresIn : undefined
+  const expiresAt = tokenExpiresAt(tokens.expiresIn || undefined)
 
   signal?.throwIfAborted()
   AccountStore.upsert({

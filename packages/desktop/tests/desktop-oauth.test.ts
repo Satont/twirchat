@@ -402,7 +402,11 @@ test('Kick callback exchanges its PKCE code and returns the loopback success pag
       expect(new Bun.CryptoHasher('sha256').update(body.codeVerifier).digest('base64url')).toBe(
         codeChallenge,
       )
-      return Response.json({ accessToken: 'kick-access', refreshToken: 'kick-refresh' })
+      return Response.json({
+        accessToken: 'kick-access',
+        refreshToken: 'kick-refresh',
+        expiresIn: 0,
+      })
     }
     if (url === 'https://api.kick.com/public/v1/users') {
       expect(new Headers(init?.headers).get('Authorization')).toBe('Bearer kick-access')
@@ -415,6 +419,10 @@ test('Kick callback exchanges its PKCE code and returns the loopback success pag
   callback.search = new URLSearchParams({ code: 'kick-code', state }).toString()
   await expectSuccessPage(await handleAuthCallback(new Request(callback)), 'Kick')
   expect(AccountStore.findByPlatform('kick')?.id).toBe('kick:42')
+  expect(AccountStore.getTokens('kick:42')).toMatchObject({
+    accessToken: 'kick-access',
+    expiresAt: undefined,
+  })
   expect(ChannelStore.findByPlatform('kick')).toEqual(['kick login'])
 })
 

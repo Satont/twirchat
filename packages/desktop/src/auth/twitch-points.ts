@@ -4,7 +4,8 @@ import type { z } from 'zod'
 import { t } from '../i18n'
 import { postOAuthForm } from './oauth-form'
 import { OAuthRefreshError } from './refresh-token'
-import { expiresAt, hasOAuthErrorMessage, oauthTokenSchema } from './response-schemas'
+import { hasOAuthErrorMessage, oauthTokenSchema } from './response-schemas'
+import { tokenExpiresAt } from './token-expiry'
 import { pollDeviceToken, requestDeviceCode, type TwitchDeviceAttempt } from './twitch-device-code'
 import { validateTwitchUserToken } from './twitch-user-token'
 
@@ -93,7 +94,7 @@ async function validatePointsToken(
     userId: validation.userId,
     username: validation.login,
     clientId: validation.clientId,
-    expiresAt: expiresAt(validation.expiresIn || tokens.expires_in),
+    expiresAt: tokenExpiresAt(validation.expiresIn || tokens.expires_in),
     refreshToken: tokens.refresh_token,
   }
 }

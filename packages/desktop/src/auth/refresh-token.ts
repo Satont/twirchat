@@ -3,7 +3,8 @@ import { logger } from '@twirchat/shared/logger'
 import { t } from '../i18n'
 import { AccountStore } from '../store/account-store'
 import { postOAuthForm } from './oauth-form'
-import { expiresAt, hasOAuthErrorMessage, oauthTokenSchema } from './response-schemas'
+import { hasOAuthErrorMessage, oauthTokenSchema } from './response-schemas'
+import { tokenExpiresAt } from './token-expiry'
 
 const log = logger('oauth')
 
@@ -73,7 +74,7 @@ export function createOAuthRefresher(
       accountId,
       data.access_token,
       data.refresh_token ?? stored.refreshToken,
-      expiresAt(data.expires_in),
+      tokenExpiresAt(data.expires_in),
     )
     return data.access_token
   }

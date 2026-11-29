@@ -4,6 +4,7 @@ import { z } from 'zod'
 
 import { t } from '../i18n'
 import { kickBackendFailure } from '../platforms/kick/retry'
+import { tokenExpiresAt } from './token-expiry'
 
 const kickRefreshedTokenSchema = z.toZod<KickRefreshResponse>()(
   z.object({
@@ -230,9 +231,6 @@ export async function requestKickRefresh(
   return {
     accessToken: parsed.data.accessToken,
     refreshToken: parsed.data.refreshToken,
-    expiresAt:
-      parsed.data.expiresIn === undefined
-        ? undefined
-        : Math.floor(now() / 1000) + parsed.data.expiresIn,
+    expiresAt: tokenExpiresAt(parsed.data.expiresIn, now),
   }
 }
