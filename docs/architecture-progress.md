@@ -662,6 +662,10 @@ The [architecture map](architecture.md) describes the current system. This log r
 - **Decision:** `services/layout-panels.ts` owns the panel counter, capacity, and panel-only lookup. Splitting, channel assignment, and account assignment now use the same lookup. Remove the persistence store's duplicate traversal. General node lookup remains separate because it also matches split nodes.
 - **Safeguard:** A SQLite-backed fixture checks that channel assignment still finds a panel when an ancestor split has the same ID, and that a missing panel leaves the saved layout unchanged.
 
+## Acceptance checkpoint
+
+PR #285 passes the [matched acceptance benchmark](benchmarks/2026-11-29-architecture-acceptance/report.md) against `main`. All required CI checks passed on the measured code. This closes the broad refactor pass; the investigations below are optional follow-ups, not acceptance criteria.
+
 ## Next investigations
 
 | Priority | Area                                | Evidence and next slice                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
