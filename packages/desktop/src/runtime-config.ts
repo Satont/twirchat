@@ -6,7 +6,9 @@
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
-import { DESKTOP_CLIENT_SECRET_HEADER, DESKTOP_WEBSOCKET_PATH } from '@twirchat/shared/protocol'
+import { DESKTOP_CLIENT_SECRET_HEADER } from '@twirchat/shared/protocol'
+
+import { backendWebSocketUrl, DEFAULT_BACKEND_URL } from './backend-endpoints'
 
 export interface RuntimeConfig {
   backendUrl: string
@@ -23,8 +25,8 @@ function getDefaultDbPath(nodeEnv: string): string {
 }
 
 const defaultConfig: RuntimeConfig = {
-  backendUrl: 'http://127.0.0.1:3000',
-  backendWsUrl: `ws://127.0.0.1:3000${DESKTOP_WEBSOCKET_PATH}`,
+  backendUrl: DEFAULT_BACKEND_URL,
+  backendWsUrl: backendWebSocketUrl(DEFAULT_BACKEND_URL),
   clientSecret: '',
   dbPath: getDefaultDbPath('production'),
   nodeEnv: 'production',

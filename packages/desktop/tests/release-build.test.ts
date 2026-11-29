@@ -11,12 +11,18 @@ import {
   releaseBuildPaths,
   sameFileSystemPath,
 } from '../scripts/build-release'
-import { backendWebSocketUrl } from '../src/build-info'
+import { backendWebSocketUrl } from '../src/backend-endpoints'
+import { getBackendUrl, getBackendWsUrl } from '../src/runtime-config'
 import {
   GPUIX_NATIVE_API_VERSION,
   GPUI_SOURCE_REVISION,
   GPUIX_SOURCE_REVISION,
 } from '../src/services/native-runtime'
+
+test('desktop runtime defaults to the local hosted HTTP and WebSocket endpoints', () => {
+  expect(getBackendUrl()).toBe('http://127.0.0.1:3000')
+  expect(getBackendWsUrl()).toBe('ws://127.0.0.1:3000/ws')
+})
 
 test('release backend websocket follows the configured HTTP endpoint', () => {
   expect(backendWebSocketUrl('https://chat.twir.app')).toBe('wss://chat.twir.app/ws')

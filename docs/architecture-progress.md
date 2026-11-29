@@ -482,6 +482,11 @@ The [architecture map](architecture.md) describes the current system. This log r
 - **Decision:** The shared protocol owns the hosted desktop WebSocket path. The server uses it for upgrades and startup logging, and the desktop uses it for local defaults and release URL derivation. Explicit WebSocket overrides and provider sockets stay separate.
 - **Safeguard:** Offline fixtures keep literal URL expectations and cover deployment prefixes, query and fragment removal, explicit overrides, and actual loopback WebSocket connections.
 
+### Round 97 — Separate desktop endpoint derivation from build metadata
+
+- **Decision:** A pure desktop endpoint module owns the local HTTP default and WebSocket URL derivation. Runtime defaults, embedded build metadata, and packaging use it. Packaging no longer loads ambient runtime metadata just to derive a URL; environment precedence and runtime override handling remain unchanged.
+- **Safeguard:** Offline fixtures pin the local HTTP and WebSocket defaults, prefixed endpoint derivation, and override behavior.
+
 ## Next investigations
 
 | Priority | Area                                | Evidence and next slice                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |

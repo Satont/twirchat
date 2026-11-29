@@ -5,7 +5,7 @@ import { join, resolve } from 'node:path'
 
 import { z } from 'zod'
 
-import { backendWebSocketUrl } from '../src/build-info'
+import { backendWebSocketUrl } from '../src/backend-endpoints'
 import {
   GPUIX_NATIVE_API_VERSION,
   validateNativeRuntimeManifest,

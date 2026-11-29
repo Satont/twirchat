@@ -4,22 +4,10 @@
  * 'dev' / the CHATRIX_BACKEND_URL env var / localhost.
  */
 
-import { DESKTOP_WEBSOCKET_PATH } from '@twirchat/shared/protocol'
+import { backendWebSocketUrl, DEFAULT_BACKEND_URL } from './backend-endpoints'
 
 declare const __APP_VERSION__: string | undefined
 declare const __BACKEND_URL__: string | undefined
-
-export function backendWebSocketUrl(backendUrl: string, override?: string): string {
-  if (override) return override
-  const url = new URL(backendUrl)
-  if (url.protocol !== 'https:' && url.protocol !== 'http:')
-    throw new Error('Backend URL must use HTTP or HTTPS.')
-  url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
-  url.pathname = `${url.pathname.replace(/\/$/u, '')}${DESKTOP_WEBSOCKET_PATH}`
-  url.search = ''
-  url.hash = ''
-  return url.toString()
-}
 
 export const APP_VERSION: string =
   typeof __APP_VERSION__ === 'string' && __APP_VERSION__.length > 0
@@ -29,7 +17,7 @@ export const APP_VERSION: string =
 export const BACKEND_URL: string =
   typeof __BACKEND_URL__ === 'string' && __BACKEND_URL__.length > 0
     ? __BACKEND_URL__
-    : (process.env.CHATRIX_BACKEND_URL ?? 'http://127.0.0.1:3000')
+    : (process.env.CHATRIX_BACKEND_URL ?? DEFAULT_BACKEND_URL)
 
 export const BACKEND_WS_URL = backendWebSocketUrl(BACKEND_URL, process.env.CHATRIX_BACKEND_WS_URL)
 
