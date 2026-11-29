@@ -562,6 +562,11 @@ The [architecture map](architecture.md) describes the current system. This log r
 - **Decision:** A dedicated bridge owns history queries, user-history filters, transcript export, and logging controls. It selects the configured Twitch history runtime or the existing local operations. Keep recent-message refresh, mention lookup, recording, and storage unchanged.
 - **Safeguard:** Existing offline SQLite and Twitch history fixtures exercise the composed API for local fallback, saved settings, log flush, user pagination, provider failure metadata, and transcript export.
 
+### Round 113 — Give release notes one owner
+
+- **Decision:** The release notes module owns GitHub retrieval, response parsing, preview policy, and the one-entry SQLite cache. The desktop API exposes its function directly and derives the signature from it. Keep the warning category and persisted cache format unchanged.
+- **Safeguard:** An offline desktop API fixture pins the request, preview cache hit, forced refresh, malformed-response fallback, and a miss for a different version. Existing changelog tests continue to cover presentation policy.
+
 ## Next investigations
 
 | Priority | Area                                | Evidence and next slice                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
