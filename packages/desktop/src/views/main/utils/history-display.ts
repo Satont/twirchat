@@ -2,7 +2,7 @@ import { chatMessageIdentity, normalizeMessageChannel } from '@twirchat/shared/m
 import type { NormalizedChatMessage, Platform } from '@twirchat/shared/types'
 
 import { getLanguage, t } from '../../../i18n'
-import type { UserChatHistoryPage } from '../../../shared/rpc'
+import type { UserChatHistoryPage } from '../../../shared/chat-history'
 import { sanitizeDisplayText, truncateGraphemes } from '../../shared/utils/display-text'
 import { mergeChatMessageSnapshot } from './chat-message-buffer'
 

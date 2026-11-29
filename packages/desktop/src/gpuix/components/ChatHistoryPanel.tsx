@@ -7,7 +7,7 @@ import type {
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { formatChatTranscript } from '../../services/chat-transcript'
-import type { UserChatHistoryCursor, UserChatHistoryPage } from '../../shared/rpc'
+import type { UserChatHistoryCursor, UserChatHistoryPage } from '../../shared/chat-history'
 import {
   HISTORY_DISPLAY_LIMIT,
   formatHistoryTimestamp,

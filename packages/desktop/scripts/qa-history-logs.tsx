@@ -11,7 +11,7 @@ import { z } from 'zod'
 import type { DesktopApi } from '../src/gpuix/backend/api'
 import type { NativeWindowControls } from '../src/gpuix/native-window'
 import { assertGuiQaEnvironment } from '../src/services/gui-qa'
-import type { UserChatHistoryPage } from '../src/shared/rpc'
+import type { UserChatHistoryPage } from '../src/shared/chat-history'
 
 assertGuiQaEnvironment()
 await import('../src/gpuix/native-bootstrap')

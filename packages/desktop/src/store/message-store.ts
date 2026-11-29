@@ -4,7 +4,7 @@ import { chatMessageIdentity, normalizeMessageChannel } from '@twirchat/shared/m
 import type { NormalizedChatMessage, Platform } from '@twirchat/shared/types'
 
 import { normalizedChatMessageSchema } from '../services/persisted-schemas'
-import type { UserChatHistoryCursor, UserChatHistoryPage } from '../shared/rpc'
+import type { UserChatHistoryCursor, UserChatHistoryPage } from '../shared/chat-history'
 import { getDb } from './db'
 import { reconcileTwitchHistoryEchoes } from './twitch-history-echoes'
 

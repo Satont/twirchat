@@ -582,6 +582,11 @@ The [architecture map](architecture.md) describes the current system. This log r
 - **Decision:** Desktop auth publishes a single typed sign-in notification. The GPUIX runtime forwards it to the existing `auth_success` event; auth no longer requires adapters for unrelated chat, emote, or update events. Account activation and loopback routing keep their existing owners.
 - **Safeguard:** Offline OAuth fixtures cover provider callbacks and shutdown, plus the ordering of channel persistence, awaited account follow-up, and success notification. An abort during follow-up suppresses the notification.
 
+### Round 117 — Retire the last desktop RPC module name
+
+- **Decision:** The history cursor and page types now live in `shared/chat-history.ts`. All storage, bridge, display, test, and QA imports point to that contract; no RPC compatibility module is needed. Remove the unused ambient `three` declarations left by Electrobun.
+- **Safeguard:** Compare the moved contract byte-for-byte and run the desktop type checks and offline history suites. This slice changes no runtime logic, cursor fields, or persisted data.
+
 ## Next investigations
 
 | Priority | Area                                | Evidence and next slice                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |

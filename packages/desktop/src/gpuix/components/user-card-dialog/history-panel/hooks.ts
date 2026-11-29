@@ -1,4 +1,4 @@
-import type { UserChatHistoryCursor, UserChatHistoryPage } from '@desktop/shared/rpc'
+import type { UserChatHistoryCursor, UserChatHistoryPage } from '@desktop/shared/chat-history'
 import { useBackend, useBackendEvent } from '@gpuix/backend-context'
 import { errorText } from '@gpuix/components/user-card/format'
 import { runUiTask } from '@gpuix/hooks/run-ui-task'

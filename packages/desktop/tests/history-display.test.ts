@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 
 import type { NormalizedChatMessage } from '@twirchat/shared/types'
 
-import type { UserChatHistoryPage } from '../src/shared/rpc'
+import type { UserChatHistoryPage } from '../src/shared/chat-history'
 import {
   HISTORY_DISPLAY_LIMIT,
   appendLiveHistoryMessage,

@@ -1,6 +1,6 @@
 import type { Platform } from '@twirchat/shared/types'
 
-import type { UserChatHistoryCursor, UserChatHistoryPage } from '../../shared/rpc'
+import type { UserChatHistoryCursor, UserChatHistoryPage } from '../../shared/chat-history'
 import {
   exportChatHistory,
   flushChatLogs,
