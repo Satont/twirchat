@@ -637,6 +637,11 @@ The [architecture map](architecture.md) describes the current system. This log r
 - **Decision:** The runtime uses `store/settings-kv.ts` for player and streamer-mode settings. Keep the persisted keys, player validation, and streamer-mode initialization and error handling at their current boundaries. Do not merge the two settings policies or change the services' lifecycle.
 - **Safeguard:** Run the channel actions and streamer-mode suites. Exercise the real runtime against a seeded SQLite profile in the isolated QA launcher, checking both legacy keys, updates, and rejection of an empty player value.
 
+### Round 128 — Retire the unused single-window frame store
+
+- **Decision:** Remove the retired Electrobun frame store, its internal export, and tests that instantiate it directly. GPUIX already restores bounds and supported windows through its session store. Leave the legacy `window_state` row untouched for older binaries; do not add a fallback or migration.
+- **Safeguard:** Verify there are no runtime callers of the old store and rerun the active window session suites and isolated native windows scenario.
+
 ## Next investigations
 
 | Priority | Area                                | Evidence and next slice                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |

@@ -42,6 +42,10 @@ HMR replaces the React roots, context providers, event handlers and hotkey obser
 with the current module graph. Native windows, the backend and named state remain
 alive. A window-manager runtime-version upgrade requires one ordinary app restart.
 
+The [window manager](window-manager.tsx) persists bounds and restorable windows
+through the desktop bridge. The [session codec](../services/window-session.ts)
+validates the saved session before restore.
+
 ### Virtual scroll
 
 `virtua`'s VList is replaced by the **native `<virtual-list>`**:
@@ -137,8 +141,6 @@ served by `src/overlay-server.ts` (started by the GPUIX backend too).
   before the first layout: a family missing then has already fallen back.
 - **Emote insertion appends at the end** — the native textarea doesn't expose
   the caret position.
-- **Window frame persistence** (`WindowStateStore`) is not wired — GPUIX
-  `render()` takes only width/height at startup.
 - Clipboard write goes through `backend.api.copyText` (pbcopy/wl-copy/xclip),
   since GPUIX exposes no clipboard API.
 - **Keyboard defaults (gpuix 0.11)**: Tab/Shift+Tab move focus, and a
