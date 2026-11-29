@@ -1,8 +1,10 @@
+import type { Database } from 'bun:sqlite'
+
 import { getDb } from './db'
 
-export function readSettingValue(key: string): string | null {
+export function readSettingValue(key: string, database: Database = getDb()): string | null {
   return (
-    getDb().query<{ value: string }, [string]>('SELECT value FROM settings WHERE key = ?').get(key)
+    database.query<{ value: string }, [string]>('SELECT value FROM settings WHERE key = ?').get(key)
       ?.value ?? null
   )
 }

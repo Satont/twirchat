@@ -627,6 +627,11 @@ The [architecture map](architecture.md) describes the current system. This log r
 - **Decision:** The layout bridge uses `store/settings-kv.ts` for generic UI preference values and tab channel IDs. Keep the existing keys, layout-owned tab ID validation, and callback after a successful write. Layout tree storage and mutation are unchanged.
 - **Safeguard:** Real SQLite fixtures check missing and empty UI preferences, callback ordering, malformed tab IDs, and the legacy JSON representation with order and duplicates preserved.
 
+### Round 126 — Share translation settings storage
+
+- **Decision:** Translation reads and writes `translation_settings_v1` through `store/settings-kv.ts`. The read primitive also accepts the database already captured by the caller, so an in-flight credential update still reads settings from its original database. Credential storage, validation, and cache invalidation stay with translation.
+- **Safeguard:** Real SQLite fixtures pin the legacy key and serialized value, defaults for an empty value, rejection for malformed JSON, and isolation when the active database changes during credential encryption.
+
 ## Next investigations
 
 | Priority | Area                                | Evidence and next slice                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |

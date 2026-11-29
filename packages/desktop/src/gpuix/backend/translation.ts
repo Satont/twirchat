@@ -14,6 +14,8 @@ import {
 } from '../../services/translation'
 import { decryptAsync, encryptAsync } from '../../store/crypto'
 import { getDb } from '../../store/db'
+import { readSettingValue, writeSettingValue } from '../../store/settings-kv'
+
 const SETTINGS_KEY = 'translation_settings_v1'
 const keyFor = (provider: TranslationProvider) => `secret:translation:${provider}`
 const contexts = new WeakMap<
@@ -53,9 +55,7 @@ function context(database = getDb()) {
   return previous
 }
 function readSettings(database = getDb()): TranslationSettings {
-  const raw = database
-    .query<{ value: string }, [string]>('SELECT value FROM settings WHERE key = ?')
-    .get(SETTINGS_KEY)?.value
+  const raw = readSettingValue(SETTINGS_KEY, database)
   return raw
     ? validateTranslationSettings(JSON.parse(raw))
     : structuredClone(DEFAULT_TRANSLATION_SETTINGS)
@@ -75,10 +75,7 @@ async function saveTranslationSettings(
   value: TranslationSettings,
 ): Promise<TranslationSettingsView> {
   const settings = validateTranslationSettings(value)
-  getDb().run(
-    'INSERT INTO settings (key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',
-    [SETTINGS_KEY, JSON.stringify(settings)],
-  )
+  writeSettingValue({ key: SETTINGS_KEY, value: JSON.stringify(settings) })
   context().service.clearCache()
   return getTranslationSettings()
 }
