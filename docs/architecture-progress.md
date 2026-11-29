@@ -452,6 +452,11 @@ The [architecture map](architecture.md) describes the current system. This log r
 - **Decision:** Define Kick account token field types once and derive the current exchange and refresh schemas from the legacy response shape. The legacy callback still requires a complete response; exchange validates an optional scope, while refresh intentionally ignores it. Application grant validation stays separate.
 - **Safeguard:** The offline response fixture verifies that the same invalid scope is ignored by refresh but rejected by exchange. The legacy callback fixture continues to reject incomplete token responses.
 
+### Round 91 — Share hosted Kick authorization URL construction
+
+- **Decision:** Current and legacy Kick flows share authorization query construction and the base scope list. Only the current flow adds event and moderation scopes. The legacy flow still creates and persists its own PKCE session before returning its URL.
+- **Safeguard:** Offline fixtures pin both sets of ordered query parameters, each redirect and scope grant, and the legacy URL's correspondence to the persisted PKCE state and verifier.
+
 ## Next investigations
 
 | Priority | Area                                | Evidence and next slice                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
