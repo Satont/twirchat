@@ -2,6 +2,11 @@ import { expect, test } from 'bun:test'
 
 import type { Account, Platform } from '@twirchat/shared/types'
 
+import { BackendConnection } from '../src/backend-connection'
+import { ChatAggregator } from '../src/chat/aggregator'
+import { createDesktopApi } from '../src/gpuix/backend/api'
+import { createDesktopEvents } from '../src/gpuix/backend/events'
+import { t } from '../src/i18n'
 import { createAccountSessions } from '../src/services/account-sessions'
 import {
   channelPlayerUrl,
@@ -10,6 +15,7 @@ import {
   playerArguments,
   validatePlayerSettings,
 } from '../src/services/channel-actions'
+import { WatchedChannelManager } from '../src/watched-channels/manager'
 import { required } from './fixture-values'
 
 const account = (platform: Platform): Account => ({
@@ -63,6 +69,50 @@ function fixture() {
     commands,
   }
 }
+
+function desktopApi(channelActions?: ReturnType<typeof createChannelActions>) {
+  return createDesktopApi({
+    aggregator: new ChatAggregator(),
+    backendConn: new BackendConnection('channel-actions-test'),
+    currentStatuses: new Map(),
+    events: createDesktopEvents(),
+    watchedChannelManager: new WatchedChannelManager(),
+    channelActions,
+    openBrowser() {
+      throw new Error('This fixture does not open a browser.')
+    },
+  })
+}
+
+test('desktop channel actions retain their flat methods and settings envelope', async () => {
+  const f = fixture()
+  const api = desktopApi(f.actions)
+  await api.reconnectChat({ watchedChannelId: 'watched-id' })
+  await api.reloadChatEmotes({ platform: 'kick', channelSlug: 'fixture' })
+  await api.openChannelPlayer({ platform: 'kick', channelSlug: 'fixture', mode: 'browser' })
+  const settings = await api.getPlayerSettings()
+  settings.custom.executable = 'fixture-player'
+  await api.savePlayerSettings({ settings })
+  expect(await api.getPlayerSettings()).toEqual(settings)
+  expect(f.watched).toEqual(['watched-id'])
+  expect(f.reloaded).toEqual([['kick', 'fixture', 'channel']])
+  expect(f.urls).toEqual(['https://kick.com/fixture'])
+})
+
+test('missing desktop channel actions reject with operation-specific messages', async () => {
+  const api = desktopApi()
+  await expect(api.reconnectChat({})).rejects.toThrow(t('runtime.api.reconnectUnavailable'))
+  await expect(api.reloadChatEmotes({ platform: 'kick', channelSlug: 'fixture' })).rejects.toThrow(
+    t('runtime.api.emoteReloadUnavailable'),
+  )
+  await expect(
+    api.openChannelPlayer({ platform: 'kick', channelSlug: 'fixture', mode: 'browser' }),
+  ).rejects.toThrow(t('runtime.api.channelPlayersUnavailable'))
+  await expect(api.getPlayerSettings()).rejects.toThrow(t('runtime.api.playerSettingsUnavailable'))
+  await expect(api.savePlayerSettings({ settings: DEFAULT_PLAYER_SETTINGS })).rejects.toThrow(
+    t('runtime.api.playerSettingsUnavailable'),
+  )
+})
 
 test('reconnect targets only exact watched channel or selected active own platforms', async () => {
   const f = fixture()

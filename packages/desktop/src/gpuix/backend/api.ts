@@ -69,7 +69,7 @@ import { forgetTwitchSendLimiter } from '../../platforms/twitch/send-limiter'
 import type { PluginTransportInfo } from '../../plugins/api'
 import { backendFetch } from '../../runtime-config'
 import type { AccountSessions } from '../../services/account-sessions'
-import type { ChannelActions, PlayerSettings } from '../../services/channel-actions'
+import type { ChannelActions } from '../../services/channel-actions'
 import { channelAccount, platformAccount } from '../../services/chat-accounts'
 import {
   createChatImagePreviewCache,
@@ -174,6 +174,7 @@ import {
   kickChatroomSchema,
   kickChattersSchema,
 } from './api-schemas'
+import { createChannelActionsApi, type ChannelActionsApi } from './channel-actions-api'
 import {
   getChatHistory as readChatHistory,
   getChatLoggingSettings as readChatLoggingSettings,
@@ -225,6 +226,7 @@ interface AuthRequest {
 
 export interface DesktopApi
   extends
+    ChannelActionsApi,
     DonationsApi,
     ImageUploaderApi,
     LayoutApi,
@@ -232,19 +234,6 @@ export interface DesktopApi
     TranslationApi,
     UserPreferencesApi {
   obsRemote: typeof obsRemoteApi
-  reconnectChat(params: { watchedChannelId?: string; platform?: Platform }): Promise<void>
-  reloadChatEmotes(params: {
-    platform: Platform
-    channelSlug: string
-    kind?: 'channel' | 'subscriber'
-  }): Promise<void>
-  openChannelPlayer(params: {
-    platform: Platform
-    channelSlug: string
-    mode: 'browser' | 'custom' | 'streamlink'
-  }): Promise<void>
-  getPlayerSettings(): Promise<PlayerSettings>
-  savePlayerSettings(params: { settings: PlayerSettings }): Promise<void>
   setProviderActiveChannel(
     params: { platform: Platform; channelId: string; channelSlug?: string } | null,
   ): Promise<void>
@@ -1120,26 +1109,7 @@ export function createDesktopApi(ctx: DesktopApiContext): DesktopApi {
       await ctx.twitchActivityRefresh?.watch(channelSlug, watch)
     },
     ...createStreamerModeApi(ctx.streamerMode),
-    reconnectChat: async (params) => {
-      if (!ctx.channelActions) throw new Error(t('runtime.api.reconnectUnavailable'))
-      return ctx.channelActions.reconnectChat(params)
-    },
-    reloadChatEmotes: async (params) => {
-      if (!ctx.channelActions) throw new Error(t('runtime.api.emoteReloadUnavailable'))
-      return ctx.channelActions.reloadChatEmotes(params)
-    },
-    openChannelPlayer: async (params) => {
-      if (!ctx.channelActions) throw new Error(t('runtime.api.channelPlayersUnavailable'))
-      return ctx.channelActions.openChannelPlayer(params)
-    },
-    getPlayerSettings: async () => {
-      if (!ctx.channelActions) throw new Error(t('runtime.api.playerSettingsUnavailable'))
-      return ctx.channelActions.getPlayerSettings()
-    },
-    savePlayerSettings: async ({ settings }) => {
-      if (!ctx.channelActions) throw new Error(t('runtime.api.playerSettingsUnavailable'))
-      return ctx.channelActions.savePlayerSettings(settings)
-    },
+    ...createChannelActionsApi(ctx.channelActions),
     getAccounts: async () => AccountStore.findAllActive(),
     getSavedAccounts: async () => AccountStore.findAllSaved(),
     setActiveAccount: async ({ platform, accountId }) => {

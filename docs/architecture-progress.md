@@ -547,6 +547,11 @@ The [architecture map](architecture.md) describes the current system. This log r
 - **Decision:** The user preferences module owns the four async notes and moderation settings methods. `DesktopApi` composes them directly instead of redeclaring and forwarding them. SQLite keys, validation, and the flat consumer contract stay unchanged.
 - **Safeguard:** The existing persistence fixtures now exercise the composed API, including reopening the database, isolating notes by platform and user, and rejecting invalid edits without overwriting saved values.
 
+### Round 110 — Isolate the desktop channel actions bridge
+
+- **Decision:** Compose reconnect, emote reload, and player operations from a single bridge to the channel actions service. Derive pass-through inputs from the service and keep the flat consumer API, async settings read, save envelope, and operation-specific unavailable errors.
+- **Safeguard:** Offline tests exercise the composed API with real channel actions and inert launch dependencies, both with and without the service configured.
+
 ## Next investigations
 
 | Priority | Area                                | Evidence and next slice                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
