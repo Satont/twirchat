@@ -1,7 +1,7 @@
 export {
   finishDesktopSignIn,
   startAuthServer,
-  setAuthServerRpcSender,
+  setDesktopSignInNotifier,
   setOnAuthSuccessCallback,
 } from './server'
 export { getKickAuthUrl, prepareKickAuth } from './kick'

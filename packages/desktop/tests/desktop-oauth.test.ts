@@ -13,7 +13,14 @@ import {
 } from '@twirchat/shared/constants'
 
 import { prepareKickAuth } from '../src/auth/kick'
-import { handleAuthCallback, setOnAuthSuccessCallback, startAuthServer } from '../src/auth/server'
+import {
+  finishDesktopSignIn,
+  handleAuthCallback,
+  setDesktopSignInNotifier,
+  setOnAuthSuccessCallback,
+  startAuthServer,
+  type DesktopSignInNotification,
+} from '../src/auth/server'
 import {
   connectTwitchDevice,
   refreshTwitchToken,
@@ -591,6 +598,46 @@ test('OAuth shutdown preserves credentials committed before delayed account foll
     await callback.listener.stop()
   }
 })
+
+test.each([false, true])(
+  'desktop sign-in notifies after follow-up (aborted: %s)',
+  async (aborted) => {
+    const entered = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    const controller = new AbortController()
+    const notifications: DesktopSignInNotification[] = []
+    setDesktopSignInNotifier((notification) => {
+      notifications.push(notification)
+    })
+    setOnAuthSuccessCallback(async () => {
+      entered.resolve()
+      await release.promise
+    })
+    const signIn = finishDesktopSignIn(
+      'twitch',
+      { channelSlug: 'streamer', username: 'streamer', displayName: 'Streamer' },
+      controller.signal,
+    )
+    // Observe both outcomes immediately, including a failure before follow-up starts.
+    const settled = Promise.allSettled([signIn])
+    try {
+      await Promise.race([entered.promise, settled])
+      expect(ChannelStore.findByPlatform('twitch')).toEqual(['streamer'])
+      expect(notifications).toEqual([])
+      if (aborted) controller.abort()
+      release.resolve()
+      expect(await settled).toMatchObject([{ status: aborted ? 'rejected' : 'fulfilled' }])
+      expect(notifications).toEqual(
+        aborted ? [] : [{ platform: 'twitch', username: 'streamer', displayName: 'Streamer' }],
+      )
+    } finally {
+      release.resolve()
+      await settled
+      setOnAuthSuccessCallback(null)
+      setDesktopSignInNotifier(null)
+    }
+  },
+)
 
 test('desktop OAuth loopback escapes callback failures and keeps unknown routes unhandled', async () => {
   const callback = new URL(KICK_REDIRECT_URI)

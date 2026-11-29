@@ -577,6 +577,11 @@ The [architecture map](architecture.md) describes the current system. This log r
 - **Decision:** Define the alias record once in desktop shared code. The SQLite store, desktop API, and presentation state consume the same type without importing a storage or bridge implementation for the DTO. Remove the unused alias type from the retired RPC module.
 - **Safeguard:** A headless API fixture reads an existing SQLite row, checks timestamp and field mapping, and verifies that updates preserve the creation timestamp and exact alias text. Empty input and explicit deletion retain their existing behavior.
 
+### Round 116 — Remove the retired webview sender from desktop sign-in
+
+- **Decision:** Desktop auth publishes a single typed sign-in notification. The GPUIX runtime forwards it to the existing `auth_success` event; auth no longer requires adapters for unrelated chat, emote, or update events. Account activation and loopback routing keep their existing owners.
+- **Safeguard:** Offline OAuth fixtures cover provider callbacks and shutdown, plus the ordering of channel persistence, awaited account follow-up, and success notification. An abort during follow-up suppresses the notification.
+
 ## Next investigations
 
 | Priority | Area                                | Evidence and next slice                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |

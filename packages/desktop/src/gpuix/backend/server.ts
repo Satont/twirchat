@@ -27,7 +27,7 @@ import type {
  * React tree without re-booting (and re-connecting) the whole backend.
  */
 
-import { setAuthServerRpcSender, setOnAuthSuccessCallback, startAuthServer } from '../../auth'
+import { setDesktopSignInNotifier, setOnAuthSuccessCallback, startAuthServer } from '../../auth'
 import { checkTwitchSession } from '../../auth/twitch'
 import { BackendConnection } from '../../backend-connection'
 import { APP_ENV, BACKEND_URL, BACKEND_WS_URL } from '../../build-info'
@@ -420,27 +420,7 @@ function boot(scheduleUpdateExit?: () => void): DesktopRuntime {
     }
   })
 
-  // Auth server pushes into the event bus through a WebviewSender-shaped adapter.
-  const forward = <K extends keyof import('./events').DesktopEventMap>(
-    name: K,
-  ): ((payload: import('./events').DesktopEventMap[K]) => void) => {
-    return (payload) => events.emit(name, payload)
-  }
-  setAuthServerRpcSender({
-    chat_message: forward('chat_message'),
-    chat_event: forward('chat_event'),
-    platform_status: forward('platform_status'),
-    auth_url: forward('auth_url'),
-    auth_success: forward('auth_success'),
-    auth_error: forward('auth_error'),
-    update_status: forward('update_status'),
-    watched_channel_message: forward('watched_channel_message'),
-    watched_channel_status: forward('watched_channel_status'),
-    channel_emotes_set: forward('channel_emotes_set'),
-    channel_emote_added: forward('channel_emote_added'),
-    channel_emote_removed: forward('channel_emote_removed'),
-    channel_emote_updated: forward('channel_emote_updated'),
-  })
+  setDesktopSignInNotifier((notification) => events.emit('auth_success', notification))
 
   const authServer = startAuthServer()
 

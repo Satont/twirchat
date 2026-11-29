@@ -2,7 +2,6 @@ import { AUTH_SERVER_PORT } from '@twirchat/shared/constants'
 import { logger } from '@twirchat/shared/logger'
 import type { Platform } from '@twirchat/shared/types'
 
-import type { WebviewSender } from '../shared/rpc'
 import { AccountStore } from '../store/account-store'
 import { ChannelStore } from '../store/channel-store'
 import { handleKickCallback } from './kick'
@@ -12,7 +11,15 @@ import { handleYouTubeCallback } from './youtube'
 const log = logger('auth-server')
 
 const AUTH_SHUTDOWN_GRACE_MS = 2000
-let sendToView: WebviewSender | null = null
+
+export interface DesktopSignInNotification {
+  platform: Platform
+  username: string
+  displayName: string
+}
+
+type SignInNotifier = (notification: DesktopSignInNotification) => void
+let notifySignIn: SignInNotifier | null = null
 type AuthSuccessCallback = (
   platform: Platform,
   channelSlug: string,
@@ -22,8 +29,8 @@ type AuthSuccessCallback = (
 
 let onAuthSuccessCallback: AuthSuccessCallback | null = null
 
-export function setAuthServerRpcSender(sender: WebviewSender): void {
-  sendToView = sender
+export function setDesktopSignInNotifier(notifier: SignInNotifier | null): void {
+  notifySignIn = notifier
 }
 
 export function setOnAuthSuccessCallback(callback: AuthSuccessCallback | null): void {
@@ -48,7 +55,7 @@ export async function finishDesktopSignIn(
     signal,
   )
   signal?.throwIfAborted()
-  sendToView?.auth_success({ platform, username, displayName })
+  notifySignIn?.({ platform, username, displayName })
 }
 
 export async function handleAuthCallback(req: Request, signal?: AbortSignal): Promise<Response> {
