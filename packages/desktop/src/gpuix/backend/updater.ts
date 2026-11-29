@@ -18,6 +18,7 @@ import type { UpdateInfo } from 'velopack'
 
 import { APP_VERSION } from '../../build-info'
 import { t } from '../../i18n'
+import { RELEASE_REPOSITORY_URL } from '../../release-urls'
 import { getDbPath } from '../../runtime-config'
 import { prepareLinuxUpdateLocator } from '../../services/linux-update-runtime'
 import { getDb } from '../../store/db'
@@ -25,7 +26,6 @@ import type { DesktopEvents } from './events'
 
 const log = logger('updater')
 
-const GITHUB_REPO_URL = 'https://github.com/Satont/twirchat'
 const AUTO_CHECK_INTERVAL_MS = 10 * 60 * 1000
 const SKIPPED_UPDATE_KEY = 'gpuix_ui_skipped_update_sha256'
 
@@ -84,7 +84,7 @@ export interface UpdaterRuntime {
 
 const defaultRuntime: UpdaterRuntime = {
   version: APP_VERSION,
-  createManager: () => new UpdateManager(new GithubSource(GITHUB_REPO_URL)),
+  createManager: () => new UpdateManager(new GithubSource(RELEASE_REPOSITORY_URL)),
   prepareApplyManager: async (manager) => {
     if (process.platform !== 'linux') return manager
     const appImage = process.env.APPIMAGE
@@ -95,7 +95,7 @@ const defaultRuntime: UpdaterRuntime = {
       runtimeDirectory: join(dirname(getDbPath()), 'update-runtime'),
       packagesDirectory: join('/var/tmp/velopack', manager.getAppId(), 'packages'),
     })
-    return new UpdateManager(new GithubSource(GITHUB_REPO_URL), undefined, locator)
+    return new UpdateManager(new GithubSource(RELEASE_REPOSITORY_URL), undefined, locator)
   },
   getSkippedHash,
   setSkippedHash,

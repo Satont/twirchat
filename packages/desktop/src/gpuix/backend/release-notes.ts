@@ -1,6 +1,7 @@
 import { logger } from '@twirchat/shared'
 import { z } from 'zod'
 
+import { releaseNotesApiUrl, releasePageUrl } from '../../release-urls'
 import { getDb } from '../../store/db'
 
 const log = logger('gpuix-backend')
@@ -56,7 +57,7 @@ export async function getReleaseNotes({
   const preview = process.env.TWIRCHAT_CHANGELOG_PREVIEW === '1'
   if (preview && cached && process.env.TWIRCHAT_RELEASE_NOTES_REFRESH !== '1') return cached
 
-  const url = `https://api.github.com/repos/Satont/twirchat/releases/tags/v${version}`
+  const url = releaseNotesApiUrl(version)
   try {
     const res = await fetch(url, {
       headers: {
@@ -71,7 +72,7 @@ export async function getReleaseNotes({
       version: release.tag_name?.replace(/^v/u, '') ?? version,
       releaseNotes: release.body ?? '',
       publishedAt: release.published_at ?? '',
-      htmlUrl: release.html_url ?? `https://github.com/Satont/twirchat/releases/tag/v${version}`,
+      htmlUrl: release.html_url ?? releasePageUrl(version),
     }
     if (notes.releaseNotes) writeCachedReleaseNotes(notes)
     return notes

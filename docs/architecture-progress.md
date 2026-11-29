@@ -602,6 +602,11 @@ The [architecture map](architecture.md) describes the current system. This log r
 - **Decision:** The transcript writer owns path validation and the file collision error. Twitch export uses its preflight before collecting provider history; the writer still opens the destination exclusively to handle collisions after preflight. Local export keeps its existing flush and write order.
 - **Safeguard:** Offline tests check that relative paths, paths containing NUL, and existing files fail before a provider request. A second fixture creates the destination during provider collection and verifies that exclusive creation rejects the export without removing the file.
 
+### Round 121 — Share desktop release URL construction
+
+- **Decision:** One pure desktop module owns the release repository and constructs the GitHub API and public release URLs. Both updater constructors, release notes retrieval and fallback, and the changelog action use it. Preserve the caller-specific version and the API response's `html_url` override.
+- **Safeguard:** Keep literal expectations in the release notes test and isolated changelog fixture. Run matched offline release/updater tests and the isolated native changelog scenario.
+
 ## Next investigations
 
 | Priority | Area                                | Evidence and next slice                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
