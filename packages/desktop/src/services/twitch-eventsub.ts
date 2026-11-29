@@ -15,6 +15,7 @@ import {
   parseTwitchAutoModEvent,
   type TwitchAutoModEvent,
 } from './twitch-automod'
+import { eventSubChannelKey } from './twitch-eventsub-channel-key'
 import { buildTwitchModerationNotice } from './twitch-moderation-notice'
 
 export interface EventSubSocket {
@@ -65,10 +66,6 @@ type Envelope = {
 const SOCKET_URL = 'wss://eventsub.wss.twitch.tv/ws'
 const { protocol: socketProtocol, hostname: socketHostname } = new URL(SOCKET_URL)
 
-function channelKey(channelSlug: string): string {
-  return channelSlug.trim().replace(/^#/, '').toLowerCase()
-}
-
 /** One connection per account. Server migrations retain subscriptions; ordinary disconnects rebuild them. */
 export class TwitchEventSubClient {
   private socket: EventSubSocket | null = null
@@ -102,7 +99,7 @@ export class TwitchEventSubClient {
   /** Whether Channel Moderate notifications (which name the acting moderator) are live here. */
   hasModerationEvents(channelSlug: string): boolean {
     if (!this.sessionId) return false
-    return (this.subscriptions.get(channelKey(channelSlug)) ?? []).some(
+    return (this.subscriptions.get(eventSubChannelKey(channelSlug)) ?? []).some(
       (subscription) => subscription.type === 'channel.moderate',
     )
   }
@@ -128,7 +125,7 @@ export class TwitchEventSubClient {
   }
 
   async watch(channelSlug: string, watch: boolean): Promise<void> {
-    const key = channelKey(channelSlug)
+    const key = eventSubChannelKey(channelSlug)
     if (!key) return
     const count = this.channels.get(key) ?? 0
     if (watch) {

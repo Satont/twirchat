@@ -502,6 +502,11 @@ The [architecture map](architecture.md) describes the current system. This log r
 - **Decision:** Derive the expected scheme and hostname from the EventSub service's initial endpoint instead of maintaining duplicate literals. Reconnect URLs are still passed through unchanged after the existing checks; socket lifecycle and subscriptions are unchanged.
 - **Safeguard:** Offline fixtures pin the initial address, the exact migration address sent to the socket factory, and rejection of foreign destinations.
 
+### Round 101 — Share Twitch EventSub channel key normalization
+
+- **Decision:** The EventSub client and account coordinator share the same watch and moderation lookup key: trim whitespace, remove one leading `#`, and lowercase. The coordinator's ownership check still takes an exact key, and the active account's own username still follows its original path.
+- **Safeguard:** Offline fixtures verify that padded aliases share a watch, that moderation lookup removes only one `#`, and that aliases do not pass the exact ownership check.
+
 ## Next investigations
 
 | Priority | Area                                | Evidence and next slice                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |

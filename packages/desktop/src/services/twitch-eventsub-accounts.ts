@@ -2,6 +2,7 @@ import type { Account } from '@twirchat/shared/types'
 
 import { runInBackground } from './background-task'
 import type { TwitchEventSubClient } from './twitch-eventsub'
+import { eventSubChannelKey } from './twitch-eventsub-channel-key'
 
 type TwitchAccount = Pick<Account, 'id' | 'username' | 'platformUserId'>
 type EventSubClient = Pick<
@@ -95,14 +96,14 @@ export function createTwitchEventSubAccounts(dependencies: Dependencies) {
       return channelOwners.get(channelSlug) === accountId
     },
     hasModerationEvents(channelSlug: string): boolean {
-      const channel = channelSlug.trim().replace(/^#/, '').toLowerCase()
+      const channel = eventSubChannelKey(channelSlug)
       if (!channel) return false
       const accountId = channelOwners.get(channel)
       const client = accountId ? clients.get(accountId)?.client : undefined
       return client?.hasModerationEvents(channel) ?? false
     },
     watch(channelSlug: string, watch: boolean): void {
-      const channel = channelSlug.trim().replace(/^#/, '').toLowerCase()
+      const channel = eventSubChannelKey(channelSlug)
       if (stopped || !channel) return
       const count = watches.get(channel) ?? 0
       if (watch) {

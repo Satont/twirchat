@@ -229,7 +229,8 @@ describe('Twitch EventSub lifecycle', () => {
     const socket = required(f.sockets[0])
     socket.welcome()
     await settle()
-    expect(f.client.hasModerationEvents('creator')).toBe(true)
+    expect(f.client.hasModerationEvents('  #Creator  ')).toBe(true)
+    expect(f.client.hasModerationEvents('##Creator')).toBe(false)
     await f.client.watch('creator', false)
     expect(f.client.hasModerationEvents('creator')).toBe(false)
   })
@@ -616,7 +617,7 @@ test('routes watched channels to their selected account and closes unused altern
   })
 
   router.watch('friend', true)
-  router.watch('#Friend', true)
+  router.watch('  #Friend  ', true)
   const primaryConnection = required(connections[0]).fixture
   const primarySocket = required(primaryConnection.sockets[0])
   primarySocket.welcome('primary')
@@ -631,6 +632,7 @@ test('routes watched channels to their selected account and closes unused altern
   router.refresh()
   expect(router.ownsChannel(first.id, 'friend')).toBe(false)
   expect(router.ownsChannel(second.id, 'friend')).toBe(true)
+  expect(router.ownsChannel(second.id, '  #Friend  ')).toBe(false)
   expect(cleared).toEqual(['friend'])
   primarySocket.message('notification', hold('friend'))
   expect(primaryConnection.autoMod.filter((event) => event.type === 'hold')).toEqual([])
