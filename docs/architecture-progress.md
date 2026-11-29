@@ -542,6 +542,11 @@ The [architecture map](architecture.md) describes the current system. This log r
 - **Decision:** The image uploader bridge composes all six clipboard upload methods, including the existing file reader. `DesktopApi` keeps the same flat methods and one-argument Twir connect contract. The test-only browser launcher remains available to direct implementation tests, not through the bridge.
 - **Safeguard:** Offline fixtures exercise the composed API with in-memory SQLite and preserve Twir sign-in, cancellation, upload, and disconnect coverage. A type check pins the public connect argument count.
 
+### Round 109 — Compose the desktop user preferences capability
+
+- **Decision:** The user preferences module owns the four async notes and moderation settings methods. `DesktopApi` composes them directly instead of redeclaring and forwarding them. SQLite keys, validation, and the flat consumer contract stay unchanged.
+- **Safeguard:** The existing persistence fixtures now exercise the composed API, including reopening the database, isolating notes by platform and user, and rejecting invalid edits without overwriting saved values.
+
 ## Next investigations
 
 | Priority | Area                                | Evidence and next slice                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |

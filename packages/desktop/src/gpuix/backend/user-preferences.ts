@@ -29,24 +29,36 @@ function noteKey(params: { platform: Platform; platformUserId: string }): string
     throw new Error('A valid platform and user ID are required.')
   return `user_notes_${params.platform}_${params.platformUserId}`
 }
-export function getUserNotes(params: { platform: Platform; platformUserId: string }): string {
+async function getUserNotes(params: {
+  platform: Platform
+  platformUserId: string
+}): Promise<string> {
   return read(noteKey(params)) ?? ''
 }
-export function setUserNotes(params: {
+async function setUserNotes(params: {
   platform: Platform
   platformUserId: string
   text: string
-}): void {
+}): Promise<void> {
   if (typeof params.text !== 'string' || params.text.length > 50000)
     throw new Error('Notes may contain at most 50000 characters.')
   write(noteKey(params), params.text)
 }
-export function getModerationSettings(): ModerationSettings {
+async function getModerationSettings(): Promise<ModerationSettings> {
   const value = read('moderation_settings_v1')
   return value === null
     ? structuredClone(DEFAULT_MODERATION_SETTINGS)
     : validateModerationSettings(JSON.parse(value))
 }
-export function saveModerationSettings(settings: ModerationSettings): void {
+async function saveModerationSettings(settings: ModerationSettings): Promise<void> {
   write('moderation_settings_v1', JSON.stringify(validateModerationSettings(settings)))
 }
+
+export const userPreferencesApi = {
+  getUserNotes,
+  setUserNotes,
+  getModerationSettings,
+  saveModerationSettings,
+}
+
+export type UserPreferencesApi = typeof userPreferencesApi

@@ -41,11 +41,7 @@ import type {
   PlatformStatusInfo,
   WatchedChannel,
 } from '@twirchat/shared/types'
-import type {
-  ModerationSettings,
-  UserProfileRequest,
-  UserProfileSnapshot,
-} from '@twirchat/shared/user-profile'
+import type { UserProfileRequest, UserProfileSnapshot } from '@twirchat/shared/user-profile'
 import { z } from 'zod'
 
 import {
@@ -198,12 +194,7 @@ import { createStreamerModeApi, type StreamerModeApi } from './streamer-mode-api
 import { translationApi, type TranslationApi } from './translation'
 import type { TwitchHistoryRuntime } from './twitch-history'
 import type { Updater } from './updater'
-import {
-  getUserNotes,
-  setUserNotes,
-  getModerationSettings,
-  saveModerationSettings,
-} from './user-preferences'
+import { userPreferencesApi, type UserPreferencesApi } from './user-preferences'
 
 const log = logger('gpuix-backend')
 const platformCommands = new Set<string>(PLATFORM_COMMAND_NAMES)
@@ -233,7 +224,13 @@ interface AuthRequest {
 }
 
 export interface DesktopApi
-  extends DonationsApi, ImageUploaderApi, LayoutApi, StreamerModeApi, TranslationApi {
+  extends
+    DonationsApi,
+    ImageUploaderApi,
+    LayoutApi,
+    StreamerModeApi,
+    TranslationApi,
+    UserPreferencesApi {
   obsRemote: typeof obsRemoteApi
   reconnectChat(params: { watchedChannelId?: string; platform?: Platform }): Promise<void>
   reloadChatEmotes(params: {
@@ -379,10 +376,6 @@ export interface DesktopApi
   getUserCardMetadata(params: UserCardMetadataRequest): Promise<UserCardMetadataResponse>
   getUserProfile(params: UserProfileRequest): Promise<UserProfileSnapshot>
   getTwitchUserBadges(params: TwitchUserBadgesRequest): Promise<Badge[]>
-  getUserNotes(params: { platform: Platform; platformUserId: string }): Promise<string>
-  setUserNotes(params: { platform: Platform; platformUserId: string; text: string }): Promise<void>
-  getModerationSettings(): Promise<ModerationSettings>
-  saveModerationSettings(settings: ModerationSettings): Promise<void>
   getStatuses(): Promise<PlatformStatusInfo[]>
   resolveMentionUser(params: MentionUserRequest): Promise<MentionUser | null>
   getChannelEmotes(params: { platform: Platform; channelId: string }): Promise<EmoteCatalogEntry[]>
@@ -1484,10 +1477,7 @@ export function createDesktopApi(ctx: DesktopApiContext): DesktopApi {
       return bannerUrl ? { ...enriched, bannerUrl } : enriched
     },
     getTwitchUserBadges: (params) => getTwitchUserBadges(params),
-    getUserNotes: async (params) => getUserNotes(params),
-    setUserNotes: async (params) => setUserNotes(params),
-    getModerationSettings: async () => getModerationSettings(),
-    saveModerationSettings: async (settings) => saveModerationSettings(settings),
+    ...userPreferencesApi,
 
     getUserCardMetadata: async ({ platform, platformUserId, username, channelId, channelSlug }) => {
       const request = { platform, platformUserId, username, channelId, channelSlug }
