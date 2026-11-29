@@ -517,6 +517,11 @@ The [architecture map](architecture.md) describes the current system. This log r
 - **Decision:** The desktop contributor guide points to the architecture map, native UI guide, manifest, and feature entry points instead of duplicating a source tree and command implementations. Native QA isolation, the UI/runtime boundary, and the YouTube gRPC requirement remain explicit.
 - **Safeguard:** Verify every local link and anchor, check documented scripts against the manifest, and run the workspace gates. No source or build behavior changes.
 
+### Round 104 — Link the hosted contributor guide to runtime owners
+
+- **Decision:** Replace the backend contributor guide's duplicate inventory and obsolete SQL and WebSocket examples with links to the server composition, wire schemas, PostgreSQL stores, and manifest. Keep route-specific authentication, webhook verification, and compatibility rules explicit.
+- **Safeguard:** Verify local links, anchors, and referenced scripts against their sources. This slice changes documentation only.
+
 ## Next investigations
 
 | Priority | Area                                | Evidence and next slice                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
