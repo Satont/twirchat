@@ -492,6 +492,11 @@ The [architecture map](architecture.md) describes the current system. This log r
 - **Decision:** Desktop OAuth flows use one conversion from a relative lifetime in seconds to an account expiry in epoch seconds. Each flow still decides which lifetimes are valid or absent. Kick exchange treats zero as absent, Kick refresh still requires a positive integer when present, and millisecond-based caches and services remain separate.
 - **Safeguard:** Offline fixtures cover clock rounding, zero and missing expiry, and confirm that a zero-lifetime Kick exchange still stores no expiry.
 
+### Round 99 — Share Twitch refresh rejection classification
+
+- **Decision:** Desktop Twitch user OAuth and Channel Points use the same classifier for an invalid refresh token. Only HTTP 400 or 401 with the normalized provider message qualifies. YouTube refresh, the stored-account rotation fence, and Android TV credential handling remain separate.
+- **Safeguard:** An offline fixture runs both Twitch refresh flows against matching and nonmatching status and body combinations and verifies their typed errors.
+
 ## Next investigations
 
 | Priority | Area                                | Evidence and next slice                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |

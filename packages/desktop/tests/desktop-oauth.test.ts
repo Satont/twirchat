@@ -253,6 +253,37 @@ test('Twitch Channel Points refresh rejects another identity and preserves an un
   })
 })
 
+test.each([
+  { status: 400, body: { message: ' Invalid Refresh Token ' }, invalid: true },
+  { status: 401, body: { message: 'invalid refresh token' }, invalid: true },
+  { status: 403, body: { message: 'invalid refresh token' }, invalid: false },
+  { status: 400, body: { error: 'invalid refresh token' }, invalid: false },
+])(
+  'both Twitch refresh flows classify HTTP $status with $body as invalid=$invalid',
+  async ({ status, body, invalid }) => {
+    AccountStore.upsert({
+      id: 'twitch:42',
+      platform: 'twitch',
+      platformUserId: '42',
+      username: 'viewer',
+      displayName: 'Viewer',
+      accessToken: 'old',
+      refreshToken: 'fixture-refresh',
+    })
+    mockFetch(async (url) => {
+      expect(url).toBe(TWITCH_TOKEN_URL)
+      return Response.json(body, { status })
+    })
+    const expected = { name: 'OAuthRefreshError', status, invalidRefreshToken: invalid }
+    await Promise.all([
+      expect(refreshTwitchToken('twitch:42')).rejects.toMatchObject(expected),
+      expect(
+        refreshTwitchPointsDevice({ userId: '42', refreshToken: 'fixture-refresh' }),
+      ).rejects.toMatchObject(expected),
+    ])
+  },
+)
+
 test('Twitch refresh is serialized and persists the rotated public-client token', async () => {
   AccountStore.upsert({
     id: 'twitch:42',

@@ -30,3 +30,10 @@ export async function hasOAuthErrorMessage(response: Response, message: string):
   const parsed = oauthErrorSchema.safeParse(payload)
   return parsed.success && parsed.data.message.trim().toLowerCase() === message
 }
+
+export async function isTwitchInvalidRefreshToken(response: Response): Promise<boolean> {
+  return (
+    (response.status === 400 || response.status === 401) &&
+    (await hasOAuthErrorMessage(response, 'invalid refresh token'))
+  )
+}
