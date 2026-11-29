@@ -147,7 +147,6 @@ import type { TwitchUserCredentials } from '../../services/twitch-users'
 import { getTwitchViewerList } from '../../services/twitch-viewer-list'
 import { updateTwitchStream } from '../../services/update-stream'
 import { sevenTVService } from '../../seventv'
-import type { UserChatHistoryCursor, UserChatHistoryPage } from '../../shared/rpc'
 import { AccountStore, ChannelStore, MessageStore, SettingsStore } from '../../store'
 import {
   TwitchPointsSessionStore,
@@ -175,16 +174,8 @@ import {
   kickChattersSchema,
 } from './api-schemas'
 import { createChannelActionsApi, type ChannelActionsApi } from './channel-actions-api'
-import {
-  getChatHistory as readChatHistory,
-  getChatLoggingSettings as readChatLoggingSettings,
-  saveChatLoggingSettings as writeChatLoggingSettings,
-  exportChatHistory as writeChatHistoryExport,
-  getChatLoggingStatus as readChatLoggingStatus,
-  flushChatLogs as flushRecordedChatLogs,
-  type ChatHistoryQuery,
-} from './chat-history'
-import type { ChatLoggingSettings } from './chat-logging-settings'
+import { getChatHistory as readChatHistory } from './chat-history'
+import { createChatHistoryApi, type ChatHistoryApi } from './chat-history-api'
 import { createDonationsApi, type DonationsApi } from './donations-api'
 import type { DesktopEvents } from './events'
 import { imageUploaderApi, type ImageUploaderApi } from './image-uploader'
@@ -227,6 +218,7 @@ interface AuthRequest {
 export interface DesktopApi
   extends
     ChannelActionsApi,
+    ChatHistoryApi,
     DonationsApi,
     ImageUploaderApi,
     LayoutApi,
@@ -237,15 +229,6 @@ export interface DesktopApi
   setProviderActiveChannel(
     params: { platform: Platform; channelId: string; channelSlug?: string } | null,
   ): Promise<void>
-  getChatHistory(query: ChatHistoryQuery): Promise<UserChatHistoryPage>
-  getChatLoggingSettings(): Promise<ChatLoggingSettings>
-  saveChatLoggingSettings(settings: ChatLoggingSettings): Promise<void>
-  exportChatHistory(params: {
-    query: ChatHistoryQuery
-    path: string
-  }): Promise<{ path: string; count: number; history?: UserChatHistoryPage['history'] }>
-  getChatLoggingStatus(): Promise<{ error: string | null; queued: number }>
-  flushChatLogs(): Promise<void>
   getTwitchActivities(params: {
     channelSlug: string
     sections?: TwitchActivitySnapshotPart[]
@@ -354,14 +337,6 @@ export interface DesktopApi
   }): Promise<SearchCategoriesResponse>
   getChannelsStatus(params: { channels: ChannelStatusRequest[] }): Promise<ChannelsStatusResponse>
   getRecentMessages(params?: { limit?: number }): Promise<NormalizedChatMessage[]>
-  getUserChatHistory(params: {
-    platform: Platform
-    platformUserId: string
-    channelId?: string
-    username?: string
-    limit?: number
-    cursor?: UserChatHistoryCursor
-  }): Promise<UserChatHistoryPage>
   getUserCardMetadata(params: UserCardMetadataRequest): Promise<UserCardMetadataResponse>
   getUserProfile(params: UserProfileRequest): Promise<UserProfileSnapshot>
   getTwitchUserBadges(params: TwitchUserBadgesRequest): Promise<Badge[]>
@@ -1129,13 +1104,7 @@ export function createDesktopApi(ctx: DesktopApiContext): DesktopApi {
     ...createDonationsApi(ctx.donations),
     ...imageUploaderApi,
     ...translationApi,
-    getChatHistory: (query) => ctx.twitchHistory?.query(query) ?? readChatHistory(query),
-    getChatLoggingSettings: () => readChatLoggingSettings(),
-    saveChatLoggingSettings: (settings) => writeChatLoggingSettings(settings),
-    exportChatHistory: (params) =>
-      ctx.twitchHistory?.export(params) ?? writeChatHistoryExport(params),
-    getChatLoggingStatus: () => readChatLoggingStatus(),
-    flushChatLogs: () => flushRecordedChatLogs(),
+    ...createChatHistoryApi(ctx.twitchHistory),
 
     getSettings: async () => SettingsStore.get(),
 
@@ -1409,18 +1378,6 @@ export function createDesktopApi(ctx: DesktopApiContext): DesktopApi {
           ?.refresh(account.username)
           .catch((error) => log.debug('Twitch history unavailable', { error: String(error) }))
       return MessageStore.getRecent(params?.limit ?? 100)
-    },
-
-    getUserChatHistory: async ({
-      platform,
-      platformUserId,
-      channelId,
-      username,
-      limit,
-      cursor,
-    }) => {
-      const query = { platform, channelId, authorId: platformUserId, limit: limit ?? 50, cursor }
-      return ctx.twitchHistory?.query(query, username) ?? readChatHistory(query)
     },
 
     getUserProfile: async (params) => {

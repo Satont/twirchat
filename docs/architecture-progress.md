@@ -557,6 +557,11 @@ The [architecture map](architecture.md) describes the current system. This log r
 - **Decision:** Five headless suites use one fixture to instantiate the real desktop API with inert dependencies. Each suite retains its own database, mocks, and assertions; native QA retains its specialized setup.
 - **Safeguard:** Run the same 26 tests before and after the migration in an isolated network namespace. The fixture still rejects attempts to open an external application.
 
+### Round 112 — Compose the desktop chat history capability
+
+- **Decision:** A dedicated bridge owns history queries, user-history filters, transcript export, and logging controls. It selects the configured Twitch history runtime or the existing local operations. Keep recent-message refresh, mention lookup, recording, and storage unchanged.
+- **Safeguard:** Existing offline SQLite and Twitch history fixtures exercise the composed API for local fallback, saved settings, log flush, user pagination, provider failure metadata, and transcript export.
+
 ## Next investigations
 
 | Priority | Area                                | Evidence and next slice                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |

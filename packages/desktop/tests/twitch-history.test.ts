@@ -18,6 +18,7 @@ import { parseTwitchBadgeCatalog } from '../src/platforms/twitch/badge-data'
 import { createTwitchHistoryClient, parseTwitchHistoryLine } from '../src/services/twitch-history'
 import { getDb, initDb } from '../src/store/db'
 import { MessageStore } from '../src/store/message-store'
+import { createDesktopApiFixture } from './desktop-api-fixture'
 
 const time = Date.parse('2026-11-03T01:00:00Z')
 const raw = (id: string, text = 'same', extra = '') =>
@@ -194,7 +195,8 @@ test('backend provider failure is explicit while local logs remain readable', as
   })
   const runtime = createTwitchHistoryRuntime({ channels: () => ['channel'], client })
   cleanups.push(() => runtime.dispose())
-  const page = await runtime.query({ platform: 'twitch', channelId: 'channel' })
+  const api = createDesktopApiFixture('twitch-history-test', { twitchHistory: runtime })
+  const page = await api.getChatHistory({ platform: 'twitch', channelId: 'channel' })
   expect(page.messages.map((item) => item.id)).toEqual(['local'])
   expect(page.history).toMatchObject({
     partial: true,
@@ -476,7 +478,12 @@ test('external transcript export pages into isolated SQLite without replacing gl
   })
   cleanups.push(() => runtime.dispose())
   const path = join(directory ?? '', 'transcript.txt')
-  const result = await runtime.export({ query: { platform: 'twitch', channelId: 'channel' }, path })
+  const api = createDesktopApiFixture('twitch-history-test', { twitchHistory: runtime })
+  const result = await api.exportChatHistory({
+    query: { platform: 'twitch', channelId: 'channel' },
+    path,
+  })
+  expect(result.history).toMatchObject({ partial: false, truncated: false })
   expect(getDb()).toBe(db)
   expect(result.count).toBe(3)
   expect(pages).toBe(2)

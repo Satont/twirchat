@@ -8,15 +8,13 @@ import type { NormalizedChatMessage } from '@twirchat/shared/types'
 
 import {
   defaultChatLoggingSettings,
-  exportChatHistory,
   flushChatLogs,
   getChatHistory,
-  getChatLoggingSettings,
   recordChatMessage,
-  saveChatLoggingSettings,
 } from '../src/gpuix/backend/chat-history'
 import { getDb, initDb } from '../src/store/db'
 import { MessageStore, type ChatHistoryQuery } from '../src/store/message-store'
+import { createDesktopApiFixture } from './desktop-api-fixture'
 import { required } from './fixture-values'
 
 function message(
@@ -345,12 +343,13 @@ describe('durable chat history', () => {
 
   test('recording coalesces persistence, deduplicates shared events and restores saved retention settings', async () => {
     setup()
+    const api = createDesktopApiFixture('chat-history-test')
     const settings = {
       ...defaultChatLoggingSettings(),
       directory: join(directory, 'logs'),
       maxMessages: 20,
     }
-    await saveChatLoggingSettings(settings)
+    await api.saveChatLoggingSettings(settings)
     const incoming = message('queued')
     recordChatMessage(incoming)
     recordChatMessage(incoming)
@@ -358,9 +357,9 @@ describe('durable chat history', () => {
       getDb().query<{ total: number }, []>('SELECT COUNT(*) AS total FROM chat_messages').get()
         ?.total,
     ).toBe(0)
-    expect((await getChatHistory({})).messages).toHaveLength(1)
+    expect((await api.getChatHistory({})).messages).toHaveLength(1)
     const reloaded = setup()
-    expect(await getChatLoggingSettings()).toEqual(settings)
+    expect(await api.getChatLoggingSettings()).toEqual(settings)
     expect(
       reloaded.query<{ total: number }, []>('SELECT COUNT(*) AS total FROM chat_messages').get()
         ?.total,
@@ -369,16 +368,18 @@ describe('durable chat history', () => {
 
   test('enabled recording writes watched-source history and one file line per provider identity', async () => {
     setup()
+    const api = createDesktopApiFixture('chat-history-test')
     const settings = {
       ...defaultChatLoggingSettings(),
       enabled: true,
       directory: join(directory, 'logs'),
     }
-    await saveChatLoggingSettings(settings)
+    await api.saveChatLoggingSettings(settings)
     const incoming = message('watched', { channelId: 'watched-channel' })
     recordChatMessage(incoming)
     recordChatMessage({ ...incoming })
-    await flushChatLogs()
+    await api.flushChatLogs()
+    expect(await api.getChatLoggingStatus()).toEqual({ error: null, queued: 0 })
     expect((await getChatHistory({ channelId: 'watched-channel' })).messages).toHaveLength(1)
     const paths = await Array.fromAsync(new Bun.Glob('**/*.log').scan({ cwd: settings.directory }))
     expect(paths).toHaveLength(1)
@@ -389,6 +390,7 @@ describe('durable chat history', () => {
 
   test('streams chronological transcript exports across multiple pages and never overwrites a file', async () => {
     setup()
+    const api = createDesktopApiFixture('chat-history-test')
     MessageStore.saveMany(
       Array.from({ length: 620 }, (_, index) =>
         message(`m-${String(index).padStart(3, '0')}`, {
@@ -397,12 +399,17 @@ describe('durable chat history', () => {
       ),
     )
     const path = join(directory, 'export', 'transcript.txt')
-    expect(await exportChatHistory({ query: {}, path })).toEqual({ path, count: 620 })
+    expect(await api.exportChatHistory({ query: {}, path })).toEqual({ path, count: 620 })
+    const userPage = await api.getUserChatHistory({ platform: 'twitch', platformUserId: 'author' })
+    expect(userPage.messages).toHaveLength(50)
+    expect(userPage.hasMore).toBe(true)
     const lines = (await Bun.file(path).text()).trim().split('\n')
     expect(lines).toHaveLength(620)
     expect(lines[0]).toEndWith('m-000')
     expect(lines.at(-1)).toEndWith('m-619')
-    await expect(exportChatHistory({ query: {}, path })).rejects.toThrow('already exists')
-    await expect(exportChatHistory({ query: {}, path: 'relative.txt' })).rejects.toThrow('absolute')
+    await expect(api.exportChatHistory({ query: {}, path })).rejects.toThrow('already exists')
+    await expect(api.exportChatHistory({ query: {}, path: 'relative.txt' })).rejects.toThrow(
+      'absolute',
+    )
   })
 })

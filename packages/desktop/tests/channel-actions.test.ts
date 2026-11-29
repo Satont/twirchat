@@ -68,7 +68,7 @@ function fixture() {
 
 test('desktop channel actions retain their flat methods and settings envelope', async () => {
   const f = fixture()
-  const api = createDesktopApiFixture('channel-actions-test', f.actions)
+  const api = createDesktopApiFixture('channel-actions-test', { channelActions: f.actions })
   await api.reconnectChat({ watchedChannelId: 'watched-id' })
   await api.reloadChatEmotes({ platform: 'kick', channelSlug: 'fixture' })
   await api.openChannelPlayer({ platform: 'kick', channelSlug: 'fixture', mode: 'browser' })
