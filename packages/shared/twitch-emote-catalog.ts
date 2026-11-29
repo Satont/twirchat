@@ -1,5 +1,5 @@
 import type { EmoteCatalogEntry } from './protocol'
-import { isTwitchUserId } from './twitch-identity'
+import { isTwitchUserId, normalizeTwitchChannel } from './twitch-identity'
 
 export class EmoteCatalogError extends Error {
   constructor(
@@ -110,7 +110,7 @@ export function createTwitchEmoteCatalog() {
     source: CatalogSource
     force?: boolean
   }): Promise<EmoteCatalogEntry[]> => {
-    const channel = input.channelSlug.trim().replace(/^#/, '').toLowerCase()
+    const channel = normalizeTwitchChannel(input.channelSlug)
     if (channel && !/^[a-z0-9_]{1,30}$/.test(channel))
       return Promise.reject(new EmoteCatalogError('Enter a valid Twitch channel name or ID.'))
     const { source } = input

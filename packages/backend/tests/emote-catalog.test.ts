@@ -53,6 +53,25 @@ describe('native Twitch emote catalog', () => {
     await expect(service.resolveTwitchChannel(' #0042 ')).rejects.toThrow('not found')
     expect(calls).toEqual(['https://api.twitch.tv/helix/users?id=0042'])
   })
+  test('normalizes catalog aliases without sharing the identity lookup length limit', async () => {
+    const calls: string[] = []
+    const login = 'abcdefghijklmnopqrstuvwxyz'
+    const service = createEmoteCatalogService(async (url) => {
+      calls.push(url)
+      return json(url.includes('/users?') ? { data: [{ id: '42' }] } : body('Emote'))
+    })
+    const catalog = await service.getTwitchEmotes({ channelSlug: ` #${login.toUpperCase()} ` })
+    expect(await service.getTwitchEmotes({ channelSlug: login })).toBe(catalog)
+    await expect(service.resolveTwitchChannel(` #${login.toUpperCase()} `)).rejects.toThrow(
+      'Invalid Twitch channel',
+    )
+    expect(calls).toEqual([
+      `https://api.twitch.tv/helix/users?login=${login}`,
+      'https://api.twitch.tv/helix/chat/emotes/global',
+      'https://api.twitch.tv/helix/chat/emotes?broadcaster_id=42',
+    ])
+  })
+
   test('builds actual animated CDN templates and categorizes available user emotes', () => {
     expect(
       parseTwitchEmoteCatalog(

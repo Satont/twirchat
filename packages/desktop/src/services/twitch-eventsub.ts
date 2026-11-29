@@ -4,6 +4,7 @@ import type {
   TwitchEventSubscription,
   TwitchWhisper,
 } from '@twirchat/shared/twitch-activities'
+import { normalizeTwitchChannel } from '@twirchat/shared/twitch-identity'
 import type { NormalizedChatMessage } from '@twirchat/shared/types'
 import { z } from 'zod'
 
@@ -15,7 +16,6 @@ import {
   parseTwitchAutoModEvent,
   type TwitchAutoModEvent,
 } from './twitch-automod'
-import { eventSubChannelKey } from './twitch-eventsub-channel-key'
 import { buildTwitchModerationNotice } from './twitch-moderation-notice'
 
 export interface EventSubSocket {
@@ -99,7 +99,7 @@ export class TwitchEventSubClient {
   /** Whether Channel Moderate notifications (which name the acting moderator) are live here. */
   hasModerationEvents(channelSlug: string): boolean {
     if (!this.sessionId) return false
-    return (this.subscriptions.get(eventSubChannelKey(channelSlug)) ?? []).some(
+    return (this.subscriptions.get(normalizeTwitchChannel(channelSlug)) ?? []).some(
       (subscription) => subscription.type === 'channel.moderate',
     )
   }
@@ -125,7 +125,7 @@ export class TwitchEventSubClient {
   }
 
   async watch(channelSlug: string, watch: boolean): Promise<void> {
-    const key = eventSubChannelKey(channelSlug)
+    const key = normalizeTwitchChannel(channelSlug)
     if (!key) return
     const count = this.channels.get(key) ?? 0
     if (watch) {

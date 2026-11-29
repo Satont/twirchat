@@ -507,6 +507,11 @@ The [architecture map](architecture.md) describes the current system. This log r
 - **Decision:** The EventSub client and account coordinator share the same watch and moderation lookup key: trim whitespace, remove one leading `#`, and lowercase. The coordinator's ownership check still takes an exact key, and the active account's own username still follows its original path.
 - **Safeguard:** Offline fixtures verify that padded aliases share a watch, that moderation lookup removes only one `#`, and that aliases do not pass the exact ownership check.
 
+### Round 102 — Share Twitch catalog and EventSub channel normalization
+
+- **Decision:** Shared Twitch identity owns trimming, stripping one leading `#`, and lowercasing for the catalog, hosted catalog identity lookup, and existing EventSub watch and moderation lookups. Each caller retains its own validation, numeric-ID handling, and cache or subscription policy. Exact EventSub ownership is unchanged.
+- **Safeguard:** Offline fixtures cover catalog alias cache reuse, a 26-character alias accepted by the catalog but rejected by hosted identity lookup, numeric IDs with leading zeros, and EventSub alias handling.
+
 ## Next investigations
 
 | Priority | Area                                | Evidence and next slice                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
