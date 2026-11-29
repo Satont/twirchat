@@ -36,9 +36,12 @@
     "import/no-nodejs-modules": "off",
     "import/prefer-default-export": "off",
     "import/group-exports": "off",
+    "import/no-cycle": ["error", { "ignoreTypes": false }],
     "no-useless-constructor": "off",
+    "project-quality/workspace-import-boundaries": "error",
     "project-quality/no-type-assertions": "error",
     "project-quality/no-local-type-declarations": "error",
+    "project-quality/no-inline-provider-endpoints": "error",
     "typescript/no-explicit-any": "error",
     "typescript/no-non-null-assertion": "warn",
     "typescript/ban-ts-comment": [

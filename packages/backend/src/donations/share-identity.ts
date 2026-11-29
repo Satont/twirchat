@@ -1,3 +1,4 @@
+import { KICK_API_BASE, TWITCH_VALIDATE_URL } from '@twirchat/shared/constants'
 import type { DonationShareChannel, DonationShareIdentity } from '@twirchat/shared/donations'
 import { z } from 'zod'
 
@@ -16,7 +17,7 @@ export async function verifyDonationShareIdentity(
 ): Promise<DonationShareChannel | null> {
   try {
     if (identity.platform === 'twitch') {
-      const response = await fetcher('https://id.twitch.tv/oauth2/validate', {
+      const response = await fetcher(TWITCH_VALIDATE_URL, {
         redirect: 'error',
         headers: { Authorization: `OAuth ${identity.accessToken}` },
         signal: AbortSignal.timeout(VERIFY_TIMEOUT_MS),
@@ -26,7 +27,7 @@ export async function verifyDonationShareIdentity(
       return { platform: 'twitch', channel: login.toLowerCase() }
     }
     // Without slug or broadcaster filters Kick returns the token owner's channel.
-    const response = await fetcher('https://api.kick.com/public/v1/channels', {
+    const response = await fetcher(`${KICK_API_BASE}/channels`, {
       redirect: 'error',
       headers: { Authorization: `Bearer ${identity.accessToken}` },
       signal: AbortSignal.timeout(VERIFY_TIMEOUT_MS),

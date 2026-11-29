@@ -7,7 +7,7 @@ import type {
   WatchedPaneSource,
 } from '@twirchat/shared/types'
 
-import { t } from '../../../gpuix/i18n'
+import { t } from '../../../i18n'
 import type { DesktopWatchedChannel } from '../../../watched-channels/plugin-channel-types'
 
 const MIN_FLEX = 0
@@ -104,19 +104,6 @@ export function getAllSplits(root: LayoutNode): SplitNode[] {
   }
   traverse(root)
   return splits
-}
-
-export function countPanels(root: LayoutNode): number {
-  let count = 0
-  const traverse = (node: LayoutNode) => {
-    if (node.type === 'panel') {
-      count++
-    } else if (node.type === 'split' && node.children) {
-      node.children.forEach(traverse)
-    }
-  }
-  traverse(root)
-  return count
 }
 
 export function getNodePath(root: LayoutNode, targetId: string): number[] | null {
@@ -221,8 +208,4 @@ export function getMainPanel(root: LayoutNode): PanelNode | null {
 export function getWatchedPanels(root: LayoutNode): PanelNode[] {
   const panels = getAllPanels(root)
   return panels.filter((p) => p.content.type === 'watched')
-}
-
-export function canAddPanel(root: LayoutNode, maxPanels: number): boolean {
-  return countPanels(root) < maxPanels
 }

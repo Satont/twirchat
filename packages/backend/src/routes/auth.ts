@@ -1,10 +1,14 @@
 import type {
   AuthStartResponse,
+  KickBuildUrlRequest,
   KickBuildUrlResponse,
+  KickExchangeRequest,
   KickExchangeResponse,
+  KickRefreshRequest,
   KickRefreshResponse,
 } from '@twirchat/shared'
 import { logger } from '@twirchat/shared/logger'
+import { KICK_AUTH_HTTP } from '@twirchat/shared/protocol'
 import { z } from 'zod'
 
 import {
@@ -18,17 +22,21 @@ import { ClientStore } from '../db/index.ts'
 import { json } from './utils.ts'
 
 const log = logger('auth')
-const buildUrlSchema = z.object({
-  codeChallenge: z.string().min(1),
-  state: z.string().min(1),
-  redirectUri: z.string().min(1),
-})
-const exchangeSchema = z.object({
-  code: z.string().min(1),
-  codeVerifier: z.string().min(1),
-  redirectUri: z.string().min(1),
-})
-const refreshSchema = z.object({ refreshToken: z.string().min(1) })
+const buildUrlSchema = z.toZod<KickBuildUrlRequest>()(
+  z.object({
+    codeChallenge: z.string().min(1),
+    state: z.string().min(1),
+    redirectUri: z.string().min(1),
+  }),
+)
+const exchangeSchema = z.toZod<KickExchangeRequest>()(
+  z.object({
+    code: z.string().min(1),
+    codeVerifier: z.string().min(1),
+    redirectUri: z.string().min(1),
+  }),
+)
+const refreshSchema = z.toZod<KickRefreshRequest>()(z.object({ refreshToken: z.string().min(1) }))
 const legacyStartSchema = z.object({ clientSecret: z.string().min(1) })
 
 export const authRoutes = {
@@ -36,7 +44,7 @@ export const authRoutes = {
   // Kick OAuth — HTTP-based flow (new)
   // ============================================================
 
-  '/api/auth/kick/start': {
+  [KICK_AUTH_HTTP.start]: {
     async POST(req: Request) {
       const parsed = buildUrlSchema.safeParse(await req.json().catch(() => undefined))
       if (!parsed.success) {
@@ -53,7 +61,7 @@ export const authRoutes = {
     },
   },
 
-  '/api/auth/kick/exchange': {
+  [KICK_AUTH_HTTP.exchange]: {
     async POST(req: Request) {
       const parsed = exchangeSchema.safeParse(await req.json().catch(() => undefined))
       if (!parsed.success) {
@@ -70,7 +78,7 @@ export const authRoutes = {
     },
   },
 
-  '/api/auth/kick/refresh': {
+  [KICK_AUTH_HTTP.refresh]: {
     async POST(req: Request) {
       const parsed = refreshSchema.safeParse(await req.json().catch(() => undefined))
       if (!parsed.success) {

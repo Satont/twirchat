@@ -1,11 +1,22 @@
 import {
-  PLATFORM_COMMAND_NAMES,
+  ChatToolsError,
+  parseCommandDuration,
+  parseCommandInteger,
+  isPlatformCommandName,
+  parseSlashCommand,
+  splitCommandArguments,
   type PlatformCommandName,
   type PlatformCommandResult,
   type RoomState,
 } from '@twirchat/shared/channel-tools'
+import { TWITCH_HELIX_BASE } from '@twirchat/shared/constants'
+import { TWITCH_TIMEOUT } from '@twirchat/shared/moderation-timeout'
 import { z } from 'zod'
 
+import {
+  TWITCH_MANAGE_CHAT_MESSAGES_SCOPE,
+  TWITCH_MANAGE_BANNED_USERS_SCOPE,
+} from './moderation/twitch-scopes'
 import { resolveTwitchUserId, type TwitchUserCredentials } from './twitch-users'
 
 export interface ChatToolsInput extends TwitchUserCredentials {
@@ -14,26 +25,13 @@ export interface ChatToolsInput extends TwitchUserCredentials {
   scopes: readonly string[]
 }
 
-export class ChatToolsError extends Error {
-  constructor(
-    message: string,
-    readonly status = 400,
-  ) {
-    super(message)
-  }
-}
-
-function isPlatformCommand(value: string): value is PlatformCommandName {
-  return Object.hasOwn(TWITCH_SCOPES, value)
-}
-
 const TWITCH_SCOPES: Record<PlatformCommandName, readonly string[]> = {
-  ban: ['moderator:manage:banned_users'],
-  timeout: ['moderator:manage:banned_users'],
-  unban: ['moderator:manage:banned_users'],
-  untimeout: ['moderator:manage:banned_users'],
-  delete: ['moderator:manage:chat_messages'],
-  clear: ['moderator:manage:chat_messages'],
+  ban: [TWITCH_MANAGE_BANNED_USERS_SCOPE],
+  timeout: [TWITCH_MANAGE_BANNED_USERS_SCOPE],
+  unban: [TWITCH_MANAGE_BANNED_USERS_SCOPE],
+  untimeout: [TWITCH_MANAGE_BANNED_USERS_SCOPE],
+  delete: [TWITCH_MANAGE_CHAT_MESSAGES_SCOPE],
+  clear: [TWITCH_MANAGE_CHAT_MESSAGES_SCOPE],
   slow: ['moderator:manage:chat_settings'],
   slowoff: ['moderator:manage:chat_settings'],
   followers: ['moderator:manage:chat_settings'],
@@ -103,30 +101,6 @@ function requireScope(input: ChatToolsInput, scopes: readonly string[]): void {
   }
 }
 
-function positiveInteger(value: string, label: string, maximum: number, minimum = 1): number {
-  if (!/^\d+$/.test(value)) throw new ChatToolsError(`${label} must be an integer.`)
-  const number = Number(value)
-  if (!Number.isSafeInteger(number) || number < minimum || number > maximum) {
-    throw new ChatToolsError(`${label} must be between ${minimum} and ${maximum}.`)
-  }
-  return number
-}
-
-function duration(value: string, label: string, maximum: number, minimum = 1): number {
-  if (/^\d+$/.test(value)) return positiveInteger(value, label, maximum, minimum)
-  if (!/^(?:\d+[smhdw])+$/i.test(value))
-    throw new ChatToolsError(`Invalid ${label}. Use seconds or 10m / 1h.`)
-  let seconds = 0
-  const units: Record<string, number> = { s: 1, m: 60, h: 3600, d: 86400, w: 604800 }
-  for (const part of value.matchAll(/(\d+)([smhdw])/gi))
-    seconds += Number(part[1]) * (units[(part[2] ?? '').toLowerCase()] ?? 0)
-  return positiveInteger(String(seconds), label, maximum, minimum)
-}
-
-function words(argument: string): string[] {
-  return argument ? argument.split(/\s+/) : []
-}
-
 function requireArguments(
   args: string[],
   minimum: 2,
@@ -187,7 +161,7 @@ export function createChatToolsService(dependencies: ChatToolsDependencies = def
     query: Record<string, string> = {},
     body?: unknown,
   ): Promise<Record<string, unknown>> {
-    const url = new URL(`https://api.twitch.tv/helix/${path}`)
+    const url = new URL(`${TWITCH_HELIX_BASE}/${path}`)
     for (const [key, value] of Object.entries(query)) url.searchParams.set(key, value)
     const response = await dependencies.fetch(url.toString(), {
       method,
@@ -252,14 +226,11 @@ export function createChatToolsService(dependencies: ChatToolsDependencies = def
       assertInput(input)
       if (typeof input.text !== 'string' || input.text.length > 12000)
         throw new ChatToolsError('Command is too long.')
-      const parsed = input.text.trim().match(/^\/([a-z]+)(?:\s+([\s\S]*))?$/i)
-      const name = parsed?.[1]?.toLowerCase()
-      if (name !== undefined && !isPlatformCommand(name))
+      const parsed = parseSlashCommand(input.text)
+      if (!parsed || !isPlatformCommandName(parsed.name))
         throw new ChatToolsError('Unknown platform command. It was not sent to chat.')
-      if (!name || !PLATFORM_COMMAND_NAMES.includes(name))
-        throw new ChatToolsError('Unknown platform command. It was not sent to chat.')
-      const argument = parsed?.[2]?.trim() ?? ''
-      const args = words(argument)
+      const { name, argument } = parsed
+      const args = splitCommandArguments(argument)
       const usage = `/${name}`
 
       requireScope(input, TWITCH_SCOPES[name])
@@ -489,7 +460,12 @@ export function createChatToolsService(dependencies: ChatToolsDependencies = def
           const seconds =
             name === 'timeout'
               ? hasDuration
-                ? duration(args[1] ?? '', 'timeout duration', 1209600)
+                ? parseCommandDuration(
+                    args[1] ?? '',
+                    'timeout duration',
+                    TWITCH_TIMEOUT.maxSeconds,
+                    TWITCH_TIMEOUT.minSeconds,
+                  )
                 : 600
               : undefined
           const reason = args.slice(hasDuration ? 2 : 1).join(' ')
@@ -544,14 +520,15 @@ export function createChatToolsService(dependencies: ChatToolsDependencies = def
           const settings: Record<string, boolean | number> = {}
           if (name === 'slow') {
             settings.slow_mode = true
-            if (args[0]) settings.slow_mode_wait_time = duration(args[0], 'slow duration', 120, 3)
+            if (args[0])
+              settings.slow_mode_wait_time = parseCommandDuration(args[0], 'slow duration', 120, 3)
           } else if (name === 'slowoff') settings.slow_mode = false
           else if (name === 'followers') {
             settings.follower_mode = true
             if (args[0])
               settings.follower_mode_duration = /^\d+$/.test(args[0])
-                ? positiveInteger(args[0], 'follow duration in minutes', 129600, 0)
-                : Math.ceil(duration(args[0], 'follow duration', 7776000, 0) / 60)
+                ? parseCommandInteger(args[0], 'follow duration in minutes', 129600, 0)
+                : Math.ceil(parseCommandDuration(args[0], 'follow duration', 7776000, 0) / 60)
           } else if (name === 'followersoff') settings.follower_mode = false
           else if (name.startsWith('subscribers')) settings.subscriber_mode = name === 'subscribers'
           else if (name.startsWith('emoteonly')) settings.emote_mode = name === 'emoteonly'
@@ -571,7 +548,7 @@ export function createChatToolsService(dependencies: ChatToolsDependencies = def
           break
         case 'commercial': {
           requireArguments(args, 0, 1, '/commercial [30|60|90|120|150|180]')
-          const length = args[0] ? positiveInteger(args[0], 'commercial length', 180) : 30
+          const length = args[0] ? parseCommandInteger(args[0], 'commercial length', 180) : 30
           if (![30, 60, 90, 120, 150, 180].includes(length))
             throw new ChatToolsError(
               'Commercial length must be 30, 60, 90, 120, 150 or 180 seconds.',

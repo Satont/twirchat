@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, mock, test } from 'bun:test'
 
 import { getTwitchChatters } from '../src/services/twitch-chatters'
+import { resolveTwitchUserId } from '../src/services/twitch-users'
 import { fetchUrl } from './fixture-values'
 
 const originalFetch = globalThis.fetch
@@ -19,6 +20,38 @@ function resolvedUserResponse(): Response {
 describe('getTwitchChatters', () => {
   afterEach(() => {
     globalThis.fetch = originalFetch
+  })
+
+  test('desktop user lookup distinguishes raw IDs from decorated logins', async () => {
+    const lookup = mock(async (input: Parameters<typeof fetch>[0]) => {
+      expect(fetchUrl(input)).toBe('https://api.twitch.tv/helix/users?login=123')
+      return resolvedUserResponse()
+    })
+    globalThis.fetch = Object.assign(lookup, { preconnect: originalFetch.preconnect })
+
+    await expect(resolveTwitchUserId('00123', credentials)).resolves.toBe('00123')
+    await expect(
+      resolveTwitchUserId('https://www.twitch.tv/https://twitch.tv/streamer', credentials),
+    ).resolves.toBeNull()
+    expect(lookup).not.toHaveBeenCalled()
+    await expect(resolveTwitchUserId('@123', credentials)).resolves.toBe('123')
+    expect(lookup).toHaveBeenCalledTimes(1)
+  })
+
+  test('rejects a malformed Twitch ID from the Helix lookup', async () => {
+    globalThis.fetch = Object.assign(
+      mock(async () => Response.json({ data: [{ id: '123\n' }] })),
+      { preconnect: originalFetch.preconnect },
+    )
+    await expect(resolveTwitchUserId('streamer', credentials)).rejects.toMatchObject({
+      issues: [
+        expect.objectContaining({
+          code: 'invalid_format',
+          pattern: '/^\\d+$/',
+          path: ['data', 0, 'id'],
+        }),
+      ],
+    })
   })
 
   test('returns 404 when the broadcaster cannot be resolved', async () => {

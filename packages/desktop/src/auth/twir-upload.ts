@@ -1,6 +1,10 @@
+import {
+  codeChallengeParams,
+  generateCodeChallenge,
+  generateCodeVerifier,
+  generateState,
+} from '@twirchat/shared/pkce'
 import { z } from 'zod'
-
-import { generateCodeChallenge, generateCodeVerifier, generateState } from './pkce'
 
 const CLIENT_ID = 'egf1qr_loCDEMb01_s1DfKLu2cbX9Hg4XhrusaO8qS0'
 const RESOURCE = 'https://twir.app/api'
@@ -123,8 +127,7 @@ export async function authorizeTwirUpload({
     scope: SCOPE,
     resource: RESOURCE,
     state,
-    code_challenge: generateCodeChallenge(verifier),
-    code_challenge_method: 'S256',
+    ...codeChallengeParams(generateCodeChallenge(verifier)),
   }).toString()
   const cancel = () => callback.reject(cancellation.reason)
   cancellation.addEventListener('abort', cancel, { once: true })

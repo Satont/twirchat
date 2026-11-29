@@ -1,6 +1,7 @@
+import { ChatToolsError } from '@twirchat/shared/channel-tools'
 import { z } from 'zod'
 
-import { createChatToolsService, ChatToolsError, type ChatToolsInput } from '../api/chat-tools'
+import { createChatToolsService, type ChatToolsInput } from '../api/chat-tools'
 import { json, requireClient } from './utils'
 
 async function parseInput(req: Request): Promise<ChatToolsInput & { text: string }> {

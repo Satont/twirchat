@@ -7,10 +7,12 @@ import {
   TwirReconnectRequired,
   twirUploadTokens,
 } from '../../auth/twir-upload'
+import { t } from '../../i18n'
 import { runInBackground } from '../../services/background-task'
 import {
   DEFAULT_IMAGE_UPLOADER_SETTINGS,
   ImageUploadHttpError,
+  readClipboardUploadFile,
   twirImageUploaderSettings,
   uploadClipboardImage as uploadImage,
   uploadTwirClipboardImage,
@@ -21,7 +23,6 @@ import {
 } from '../../services/image-uploader'
 import { decryptAsync, encryptAsync } from '../../store/crypto'
 import { getDb } from '../../store/db'
-import { t } from '../i18n'
 import { browserCommand } from './open-url'
 
 const SETTINGS_KEY = 'secret:image-uploader'
@@ -216,3 +217,14 @@ export async function uploadClipboardImage({
     throw error
   }
 }
+
+export const imageUploaderApi = {
+  getImageUploaderSettings,
+  saveImageUploaderSettings,
+  connectTwirImageUploader: (params: { signal: AbortSignal }) => connectTwirImageUploader(params),
+  disconnectTwirImageUploader,
+  readClipboardUploadFile,
+  uploadClipboardImage,
+}
+
+export type ImageUploaderApi = typeof imageUploaderApi

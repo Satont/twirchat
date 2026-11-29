@@ -25,11 +25,17 @@ export const APP_NAME = process.env['APP_NAME'] ?? 'TwirChat'
 // Platform-specific constants (not secrets, just API endpoints)
 export const TWITCH_ANON_PREFIX = 'justinfan'
 
-export const KICK_API_BASE = 'https://api.kick.com/public/v1'
+const KICK_PUBLIC_API_ROOT = 'https://api.kick.com/public'
+export const KICK_API_BASE = `${KICK_PUBLIC_API_ROOT}/v1`
+export const KICK_API_V2_BASE = `${KICK_PUBLIC_API_ROOT}/v2`
 export const KICK_AUTH_URL = 'https://id.kick.com/oauth/authorize'
 export const KICK_TOKEN_URL = 'https://id.kick.com/oauth/token'
 
+export const TWITCH_HELIX_BASE = 'https://api.twitch.tv/helix'
+export const TWITCH_GQL_ENDPOINT = 'https://gql.twitch.tv/gql'
 export const TWITCH_TOKEN_URL = 'https://id.twitch.tv/oauth2/token'
+export const TWITCH_DEVICE_URL = 'https://id.twitch.tv/oauth2/device'
+export const TWITCH_VALIDATE_URL = 'https://id.twitch.tv/oauth2/validate'
 
 export const YOUTUBE_AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth'
 export const YOUTUBE_TOKEN_URL = 'https://oauth2.googleapis.com/token'
@@ -42,5 +48,4 @@ export const VKPLAY_SCOPES: readonly string[] = ['chat:message:send']
 
 // 7TV
 export const SEVENTV_GQL_ENDPOINT = 'https://7tv.io/v4/gql'
-export const SEVENTV_EVENT_API_URL = 'https://events.7tv.io/v3'
 export const SEVENTV_CDN_BASE = 'https://cdn.7tv.app/emote'

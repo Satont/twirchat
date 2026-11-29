@@ -11,13 +11,25 @@ import {
   releaseBuildPaths,
   sameFileSystemPath,
 } from '../scripts/build-release'
-import { backendWebSocketUrl } from '../src/build-info'
-import { GPUI_SOURCE_REVISION, GPUIX_SOURCE_REVISION } from '../src/services/native-runtime'
+import { backendWebSocketUrl } from '../src/backend-endpoints'
+import { getBackendUrl, getBackendWsUrl } from '../src/runtime-config'
+import {
+  GPUIX_NATIVE_API_VERSION,
+  GPUI_SOURCE_REVISION,
+  GPUIX_SOURCE_REVISION,
+} from '../src/services/native-runtime'
+
+test('desktop runtime defaults to the local hosted HTTP and WebSocket endpoints', () => {
+  expect(getBackendUrl()).toBe('http://127.0.0.1:3000')
+  expect(getBackendWsUrl()).toBe('ws://127.0.0.1:3000/ws')
+})
 
 test('release backend websocket follows the configured HTTP endpoint', () => {
   expect(backendWebSocketUrl('https://chat.twir.app')).toBe('wss://chat.twir.app/ws')
   expect(backendWebSocketUrl('http://127.0.0.1:3000/')).toBe('ws://127.0.0.1:3000/ws')
-  expect(backendWebSocketUrl('https://example.com/chat/')).toBe('wss://example.com/chat/ws')
+  expect(backendWebSocketUrl('https://example.com/chat/?token=fixture#fragment')).toBe(
+    'wss://example.com/chat/ws',
+  )
   expect(backendWebSocketUrl('https://example.com', 'wss://custom.example/socket')).toBe(
     'wss://custom.example/socket',
   )
@@ -58,7 +70,7 @@ test('signed native manifest keeps source provenance while describing final sign
   try {
     const path = join(directory, 'gpuix.node')
     const original = {
-      apiVersion: 3,
+      apiVersion: GPUIX_NATIVE_API_VERSION,
       upstreamSHA: GPUIX_SOURCE_REVISION,
       gpuiSHA: GPUI_SOURCE_REVISION,
       target: `${process.platform}-${process.arch}`,

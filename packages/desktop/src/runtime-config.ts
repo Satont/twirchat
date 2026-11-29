@@ -6,6 +6,10 @@
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
+import { DESKTOP_CLIENT_SECRET_HEADER } from '@twirchat/shared/protocol'
+
+import { backendWebSocketUrl, DEFAULT_BACKEND_URL } from './backend-endpoints'
+
 export interface RuntimeConfig {
   backendUrl: string
   backendWsUrl: string
@@ -21,8 +25,8 @@ function getDefaultDbPath(nodeEnv: string): string {
 }
 
 const defaultConfig: RuntimeConfig = {
-  backendUrl: 'http://127.0.0.1:3000',
-  backendWsUrl: 'ws://127.0.0.1:3000/ws',
+  backendUrl: DEFAULT_BACKEND_URL,
+  backendWsUrl: backendWebSocketUrl(DEFAULT_BACKEND_URL),
   clientSecret: '',
   dbPath: getDefaultDbPath('production'),
   nodeEnv: 'production',
@@ -72,7 +76,7 @@ export function backendFetch(path: string, options: RequestInit = {}): Promise<R
     ...options,
     headers: {
       ...Object.fromEntries(new Headers(options.headers).entries()),
-      ...(clientSecret ? { 'X-Client-Secret': clientSecret } : {}),
+      ...(clientSecret ? { [DESKTOP_CLIENT_SECRET_HEADER]: clientSecret } : {}),
     },
   })
 }

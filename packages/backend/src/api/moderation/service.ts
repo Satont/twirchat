@@ -1,4 +1,11 @@
+import { KICK_TIMEOUT, kickTimeoutMinutes } from '@twirchat/shared/moderation-timeout'
+
 import { handleKickChatroom } from '../kick-chatroom.ts'
+import {
+  KICK_DELETE_MESSAGE_SCOPE,
+  KICK_MANAGE_BANS_SCOPE,
+  KICK_MODERATION_SCOPES,
+} from './kick-scopes.ts'
 import * as Kick from './kick.ts'
 import type { BanResult, DeleteMessageResult, KickBanRequest, ModerationError } from './types.ts'
 
@@ -47,8 +54,6 @@ export interface ModerationService {
   getCapabilities(input: ModerationCapabilityInput): Promise<ModerationCapabilities>
 }
 
-const kickRailScopes = ['moderation:chat_message:manage', 'moderation:ban']
-
 const defaultDependencies: ModerationDependencies = {
   kick: Kick,
   async resolveKickBroadcasterUserId(channelSlug) {
@@ -64,7 +69,7 @@ export function createModerationService(
   return {
     async getCapabilities(input) {
       assertCapabilityInput(input)
-      return { canModerate: hasEveryScope(input.scopes, kickRailScopes) }
+      return { canModerate: KICK_MODERATION_SCOPES.every((scope) => input.scopes.includes(scope)) }
     },
 
     async execute(input) {
@@ -79,7 +84,7 @@ export function createModerationService(
       return dependencies.kick.banUser(input.accessToken, {
         broadcaster_user_id: broadcasterUserId,
         ...(input.action === 'timeout'
-          ? { duration: Math.ceil((input.durationSeconds ?? 0) / 60) }
+          ? { duration: kickTimeoutMinutes(input.durationSeconds ?? 0) }
           : {}),
         user_id: parsePositiveInteger(input.targetUserId, 'target user ID'),
       })
@@ -107,28 +112,24 @@ function assertModerationInput(input: ModerationInput): asserts input is Validat
     throw new Error('moderation: target user ID is required')
   if (
     input.action === 'timeout' &&
-    (!Number.isInteger(input.durationSeconds) || (input.durationSeconds ?? 0) < 60)
+    (!Number.isInteger(input.durationSeconds) ||
+      (input.durationSeconds ?? 0) < KICK_TIMEOUT.minSeconds)
   ) {
-    throw new Error(`moderation: timeout duration must be at least 60 seconds`)
+    throw new Error(
+      `moderation: timeout duration must be at least ${KICK_TIMEOUT.minSeconds} seconds`,
+    )
   }
-  if (input.action === 'timeout' && (input.durationSeconds ?? 0) > 604_800) {
+  if (input.action === 'timeout' && (input.durationSeconds ?? 0) > KICK_TIMEOUT.maxSeconds) {
     throw new Error('moderation: timeout duration exceeds the Kick maximum')
   }
 }
 
 function assertActionScope(input: ModerationInput): void {
-  const scope = requiredActionScope(input.action)
+  const scope =
+    input.action === 'delete_message' ? KICK_DELETE_MESSAGE_SCOPE : KICK_MANAGE_BANS_SCOPE
   if (!input.scopes.includes(scope)) {
     throw new Error(`moderation: reconnect ${input.platform} to grant ${scope}`)
   }
-}
-
-function requiredActionScope(action: ModerationAction): string {
-  return action === 'delete_message' ? 'moderation:chat_message:manage' : 'moderation:ban'
-}
-
-function hasEveryScope(granted: readonly string[], required: readonly string[]): boolean {
-  return required.every((scope) => granted.includes(scope))
 }
 
 function parsePositiveInteger(value: string, label: string): number {

@@ -18,7 +18,7 @@ describe('Twitch user banner', () => {
       expect(init.redirect).toBe('error')
       const headers = new Headers(init.headers)
       expect(headers.has('authorization')).toBe(false)
-      expect(headers.get('client-id')).toBeTruthy()
+      expect(headers.get('client-id')).toBe('kimne78kx3ncx6brgo4mv6wki5h1ko')
       expect(requestBody(init)).toEqual({
         query: 'query UserBanner($login: String!) { user(login: $login) { bannerImageURL } }',
         variables: { login: 'channel_owner' },

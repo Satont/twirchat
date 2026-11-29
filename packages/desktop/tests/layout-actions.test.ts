@@ -17,7 +17,6 @@ import {
 import { chatRulesStore } from '../src/gpuix/state/chat-rules'
 import {
   chatTabsStore,
-  closeChatTab,
   createChatFeedTab,
   createEmptyChatTab,
   restoreClosedChatTab,
@@ -25,12 +24,12 @@ import {
   validateChatTabs,
 } from '../src/gpuix/state/chat-tabs'
 import { registerChatWindow } from '../src/gpuix/state/chat-windows'
+import { closeChatTab } from '../src/gpuix/state/layout'
 import {
   cloneLayoutForWindow,
   cleanupWindowLayoutFocus,
   requestLayoutPanelFocus,
   focusLayoutPanel,
-  layoutStore,
   loadLayout,
   registerLayoutPanelFocus,
   removePanel,
@@ -39,6 +38,7 @@ import {
   setPanelSources,
   updateSplitFlexes,
 } from '../src/gpuix/state/layout'
+import { layoutStore } from '../src/gpuix/state/layout-state'
 import { getDb, initDb } from '../src/store/db'
 import { PluginWatchedChannelsStore } from '../src/store/plugin-watched-channels-store'
 import { WatchedChannelsLayoutStore } from '../src/store/watched-channels-layout-store'
@@ -106,6 +106,77 @@ const nested = (): WatchedChannelsLayout => ({
     ],
   },
 })
+test('panel capacity allows 64 panes but rejects further splits and oversized saves', async () => {
+  const tabId = 'full-layout'
+  const layout: WatchedChannelsLayout = {
+    version: 2,
+    root: {
+      type: 'split',
+      id: 'root',
+      direction: 'horizontal',
+      flex: 100,
+      children: [
+        {
+          type: 'split',
+          id: 'nested',
+          direction: 'horizontal',
+          flex: 50,
+          children: Array.from({ length: 62 }, (_, index) => ({
+            ...pane(`panel-${index}`),
+            flex: 100 / 62,
+          })),
+        },
+        pane('neighbor'),
+      ],
+    },
+  }
+  await backend.api.setWatchedChannelsLayout({ tabId, layout })
+  const { newPanel } = await backend.api.splitPanel({
+    tabId,
+    panelId: 'panel-0',
+    direction: 'horizontal',
+  })
+  const full = await backend.api.getWatchedChannelsLayout({ tabId })
+  expect(getAllPanels(required(full).root)).toHaveLength(64)
+  await expect(
+    backend.api.splitPanel({ tabId, panelId: newPanel.id, direction: 'vertical' }),
+  ).rejects.toThrow(/^Maximum panel limit reached \(64\)$/u)
+  expect(await backend.api.getWatchedChannelsLayout({ tabId })).toEqual(full)
+
+  const oversized = structuredClone(required(full))
+  if (oversized.root.type !== 'split') throw new Error('Expected a split root')
+  oversized.root.children.push(pane('excess'))
+  await expect(backend.api.setWatchedChannelsLayout({ tabId, layout: oversized })).rejects.toThrow(
+    /^Layout exceeds maximum panel limit of 64$/u,
+  )
+  expect(await backend.api.getWatchedChannelsLayout({ tabId })).toEqual(full)
+})
+
+test('panel assignment skips split nodes even when a saved ID is shared', async () => {
+  const tabId = 'legacy-layout'
+  const layout: WatchedChannelsLayout = {
+    version: 2,
+    root: {
+      type: 'split',
+      id: 'shared-id',
+      direction: 'horizontal',
+      flex: 100,
+      children: [pane('shared-id'), pane('neighbor')],
+    },
+  }
+  await backend.api.setWatchedChannelsLayout({ tabId, layout })
+  await backend.api.assignChannelToPanel({ tabId, panelId: 'shared-id', channelId: 'new-channel' })
+  const saved = required(await backend.api.getWatchedChannelsLayout({ tabId }))
+  expect(getAllPanels(saved.root).map(({ content }) => content)).toEqual([
+    { type: 'watched', channelId: 'new-channel' },
+    { type: 'watched', channelId: 'neighbor' },
+  ])
+  await expect(
+    backend.api.assignChannelToPanel({ tabId, panelId: 'missing', channelId: null }),
+  ).rejects.toThrow(/^Panel not found$/u)
+  expect(await backend.api.getWatchedChannelsLayout({ tabId })).toEqual(saved)
+})
+
 async function install(layout: WatchedChannelsLayout) {
   const tabId = await createEmptyChatTab(backend)
   await backend.api.setWatchedChannelsLayout({ tabId, layout })

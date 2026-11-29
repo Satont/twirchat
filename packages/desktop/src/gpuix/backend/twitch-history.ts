@@ -1,9 +1,10 @@
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { isAbsolute, join } from 'node:path'
+import { join } from 'node:path'
 
 import { normalizeMessageChannel } from '@twirchat/shared/message-identity'
 import type { TwitchHistorySource } from '@twirchat/shared/twitch-history'
+import { TWITCH_LOGIN_PATTERN } from '@twirchat/shared/twitch-identity'
 import type { NormalizedChatMessage } from '@twirchat/shared/types'
 
 import {
@@ -11,15 +12,16 @@ import {
   TwitchHistoryFailure,
   type TwitchHistoryClient,
 } from '../../services/twitch-history'
-import type { UserChatHistoryPage } from '../../shared/rpc'
+import type { ChatHistoryQuery, UserChatHistoryPage } from '../../shared/chat-history'
 import { getDb, openDatabase } from '../../store/db'
-import { MessageStore, type ChatHistoryQuery } from '../../store/message-store'
+import { MessageStore } from '../../store/message-store'
 import { mergeChatMessageSnapshot } from '../../views/main/utils/chat-message-buffer'
 import {
   exportChatHistory,
   flushChatHistory,
   getChatHistory,
   getChatLoggingSettings,
+  preflightTranscriptExport,
 } from './chat-history'
 
 export interface TwitchHistoryRuntimeOptions {
@@ -123,7 +125,7 @@ export function createTwitchHistoryRuntime(options: TwitchHistoryRuntimeOptions)
       ...new Set(
         (query.channelId ? [query.channelId] : options.channels())
           .map((channel) => normalizeMessageChannel('twitch', channel))
-          .filter((channel) => /^[a-z0-9_]{1,25}$/u.test(channel)),
+          .filter((channel) => TWITCH_LOGIN_PATTERN.test(channel)),
       ),
     ]
     let remote: NormalizedChatMessage[] = []
@@ -203,10 +205,7 @@ export function createTwitchHistoryRuntime(options: TwitchHistoryRuntimeOptions)
     },
     prepare,
     async export(params: { query: ChatHistoryQuery; path: string }) {
-      if (!isAbsolute(params.path) || params.path.includes('\0'))
-        throw new Error('Choose an absolute path for the transcript file.')
-      if (await Bun.file(params.path).exists())
-        throw new Error('That file already exists. Choose a new transcript filename.')
+      await preflightTranscriptExport(params.path)
       const settings = await getChatLoggingSettings()
       if (
         !settings.twitchHistoryEnabled ||

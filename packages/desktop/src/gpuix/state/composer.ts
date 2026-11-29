@@ -1,9 +1,10 @@
+import { parseSlashCommand } from '@twirchat/shared/channel-tools'
 import type { Platform } from '@twirchat/shared/types'
 
+import type { Store } from '../../state/create-store'
+import { createStore } from '../../state/create-store'
+import { persistentResource } from '../../state/persistent-resources'
 import { JEETBOT_RELOAD_COMMAND_NAME, TWIR_RELOAD_COMMAND_NAME } from '../commands'
-import type { Store } from './create-store'
-import { createStore } from './create-store'
-import { persistentResource } from './persistent-resources'
 
 export interface ComposerState {
   text: string
@@ -152,11 +153,9 @@ function isLocalCommand(value: string): value is LocalCommandName {
 }
 
 export function parseComposerCommand(text: string): ComposerCommand | null {
-  const match = text.trim().match(/^\/([a-z]+)(?:\s+([\s\S]*))?$/i)
-  if (!match) return null
-  const name = match[1]?.toLowerCase()
-  if (!name || !isLocalCommand(name)) return null
-  return { name, argument: match[2]?.trim() ?? '' }
+  const parsed = parseSlashCommand(text)
+  if (!parsed || !isLocalCommand(parsed.name)) return null
+  return { name: parsed.name, argument: parsed.argument }
 }
 
 export interface ComposerHistoryMatch {
@@ -220,7 +219,7 @@ export function composerTranslationMode(
   return state.translateOnSend === true && configured === 'off' ? 'send' : configured
 }
 
-declare module './persistent-resources' {
+declare module '../../state/persistent-resources' {
   interface PersistentResources {
     composers: Store<Map<string, ComposerState>>
     autoTranslationLanguages: Store<ReadonlyMap<string, string>>

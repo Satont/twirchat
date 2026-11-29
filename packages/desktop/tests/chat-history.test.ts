@@ -1,6 +1,6 @@
 import { Database } from 'bun:sqlite'
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -8,15 +8,14 @@ import type { NormalizedChatMessage } from '@twirchat/shared/types'
 
 import {
   defaultChatLoggingSettings,
-  exportChatHistory,
   flushChatLogs,
   getChatHistory,
-  getChatLoggingSettings,
   recordChatMessage,
-  saveChatLoggingSettings,
 } from '../src/gpuix/backend/chat-history'
+import type { ChatHistoryQuery } from '../src/shared/chat-history'
 import { getDb, initDb } from '../src/store/db'
-import { MessageStore, type ChatHistoryQuery } from '../src/store/message-store'
+import { MessageStore } from '../src/store/message-store'
+import { createDesktopApiFixture } from './desktop-api-fixture'
 import { required } from './fixture-values'
 
 function message(
@@ -78,6 +77,82 @@ function legacy(path: string, dataColumn = true): void {
 }
 
 describe('durable chat history', () => {
+  for (const mode of ['quit', 'write-error', 'update']) {
+    test(`desktop ${mode} drains buffered history before exiting`, async () => {
+      const writable = mode !== 'write-error'
+      const dbPath = join(directory, 'shutdown.sqlite')
+      const logPath = join(directory, 'logs')
+      if (!writable) writeFileSync(logPath, 'A file cannot hold logs')
+      const child = Bun.spawn(
+        [
+          process.execPath,
+          '--eval',
+          `
+          import { getDesktopBackend } from './src/gpuix/backend/server'
+          import { defaultChatLoggingSettings, recordChatMessage, saveChatLoggingSettings } from './src/gpuix/backend/chat-history'
+          import { createDesktopExit } from './src/services/desktop-exit'
+          import { exitAfterFlushingDiagnosticLogs } from './src/services/diagnostic-logging'
+          const owner = createDesktopExit({
+            closeWindows: async () => owner.quit(),
+            shutdown: () => backend.dispose(),
+            exit: exitAfterFlushingDiagnosticLogs,
+            updateDelayMs: 0,
+          })
+          const backend = getDesktopBackend(owner.scheduleUpdateExit)
+          await saveChatLoggingSettings({ ...defaultChatLoggingSettings(), enabled: true, timestamps: false, directory: ${JSON.stringify(logPath)} })
+          const message = ${JSON.stringify(message('last'))}
+          recordChatMessage({ ...message, timestamp: new Date(message.timestamp) })
+          if (${JSON.stringify(mode)} === 'update') owner.scheduleUpdateExit()
+          else owner.quit()
+        `,
+        ],
+        {
+          cwd: join(import.meta.dir, '..'),
+          env: {
+            ...process.env,
+            HOME: directory,
+            USERPROFILE: directory,
+            XDG_CONFIG_HOME: directory,
+            XDG_CACHE_HOME: directory,
+            XDG_DATA_HOME: directory,
+            DB_PATH: dbPath,
+            AUTH_SERVER_PORT: '0',
+            OVERLAY_SERVER_PORT: '0',
+            NODE_ENV: 'production',
+            LOG_LEVEL: 'warn',
+            TWIRCHAT_APP_VERSION: 'dev',
+            CHATRIX_BACKEND_URL: 'http://127.0.0.1:1',
+            CHATRIX_BACKEND_WS_URL: 'ws://127.0.0.1:1/ws',
+          },
+          stdout: 'pipe',
+          stderr: 'pipe',
+          signal: AbortSignal.timeout(3000),
+        },
+      )
+      const [code, stdout, stderr] = await Promise.all([
+        child.exited,
+        new Response(child.stdout).text(),
+        new Response(child.stderr).text(),
+      ])
+      if (code !== 0) throw new Error(`Desktop exit failed (${code}): ${stdout}\n${stderr}`)
+      const db = new Database(dbPath, { readonly: true })
+      try {
+        expect(db.query('SELECT id FROM chat_messages').all()).toEqual([{ id: 'last' }])
+      } finally {
+        db.close()
+      }
+      if (writable) {
+        const files = Array.from(
+          new Bun.Glob('**/*.log').scanSync({ cwd: logPath, absolute: true }),
+        )
+        expect(files).toHaveLength(1)
+        expect(await Bun.file(required(files[0])).text()).toBe('Алиса: ПРИВЕТ Мир last\n')
+      } else {
+        expect(stdout).toContain('Chat log flush failed during shutdown')
+      }
+    })
+  }
+
   test('migrates old identity keys atomically while preserving provider metadata', () => {
     const path = join(directory, 'legacy.sqlite')
     legacy(path)
@@ -269,12 +344,13 @@ describe('durable chat history', () => {
 
   test('recording coalesces persistence, deduplicates shared events and restores saved retention settings', async () => {
     setup()
+    const api = createDesktopApiFixture('chat-history-test')
     const settings = {
       ...defaultChatLoggingSettings(),
       directory: join(directory, 'logs'),
       maxMessages: 20,
     }
-    await saveChatLoggingSettings(settings)
+    await api.saveChatLoggingSettings(settings)
     const incoming = message('queued')
     recordChatMessage(incoming)
     recordChatMessage(incoming)
@@ -282,9 +358,9 @@ describe('durable chat history', () => {
       getDb().query<{ total: number }, []>('SELECT COUNT(*) AS total FROM chat_messages').get()
         ?.total,
     ).toBe(0)
-    expect((await getChatHistory({})).messages).toHaveLength(1)
+    expect((await api.getChatHistory({})).messages).toHaveLength(1)
     const reloaded = setup()
-    expect(await getChatLoggingSettings()).toEqual(settings)
+    expect(await api.getChatLoggingSettings()).toEqual(settings)
     expect(
       reloaded.query<{ total: number }, []>('SELECT COUNT(*) AS total FROM chat_messages').get()
         ?.total,
@@ -293,16 +369,18 @@ describe('durable chat history', () => {
 
   test('enabled recording writes watched-source history and one file line per provider identity', async () => {
     setup()
+    const api = createDesktopApiFixture('chat-history-test')
     const settings = {
       ...defaultChatLoggingSettings(),
       enabled: true,
       directory: join(directory, 'logs'),
     }
-    await saveChatLoggingSettings(settings)
+    await api.saveChatLoggingSettings(settings)
     const incoming = message('watched', { channelId: 'watched-channel' })
     recordChatMessage(incoming)
     recordChatMessage({ ...incoming })
-    await flushChatLogs()
+    await api.flushChatLogs()
+    expect(await api.getChatLoggingStatus()).toEqual({ error: null, queued: 0 })
     expect((await getChatHistory({ channelId: 'watched-channel' })).messages).toHaveLength(1)
     const paths = await Array.fromAsync(new Bun.Glob('**/*.log').scan({ cwd: settings.directory }))
     expect(paths).toHaveLength(1)
@@ -313,6 +391,7 @@ describe('durable chat history', () => {
 
   test('streams chronological transcript exports across multiple pages and never overwrites a file', async () => {
     setup()
+    const api = createDesktopApiFixture('chat-history-test')
     MessageStore.saveMany(
       Array.from({ length: 620 }, (_, index) =>
         message(`m-${String(index).padStart(3, '0')}`, {
@@ -321,12 +400,17 @@ describe('durable chat history', () => {
       ),
     )
     const path = join(directory, 'export', 'transcript.txt')
-    expect(await exportChatHistory({ query: {}, path })).toEqual({ path, count: 620 })
+    expect(await api.exportChatHistory({ query: {}, path })).toEqual({ path, count: 620 })
+    const userPage = await api.getUserChatHistory({ platform: 'twitch', platformUserId: 'author' })
+    expect(userPage.messages).toHaveLength(50)
+    expect(userPage.hasMore).toBe(true)
     const lines = (await Bun.file(path).text()).trim().split('\n')
     expect(lines).toHaveLength(620)
     expect(lines[0]).toEndWith('m-000')
     expect(lines.at(-1)).toEndWith('m-619')
-    await expect(exportChatHistory({ query: {}, path })).rejects.toThrow('already exists')
-    await expect(exportChatHistory({ query: {}, path: 'relative.txt' })).rejects.toThrow('absolute')
+    await expect(api.exportChatHistory({ query: {}, path })).rejects.toThrow('already exists')
+    await expect(api.exportChatHistory({ query: {}, path: 'relative.txt' })).rejects.toThrow(
+      'absolute',
+    )
   })
 })

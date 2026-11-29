@@ -1,20 +1,14 @@
-import type { LayoutNode, PanelNode, WatchedChannelsLayout } from '@twirchat/shared/types'
+import type { LayoutNode, WatchedChannelsLayout } from '@twirchat/shared/types'
 
+import { countPanels, MAX_LAYOUT_PANELS } from '../services/layout-panels'
 import { watchedChannelsLayoutSchema } from '../services/persisted-schemas'
 import { getAllPanels, retainAvailableFeedSources } from '../views/main/utils/layout-tree'
 import { getDb } from './db'
 import { PluginWatchedChannelsStore } from './plugin-watched-channels-store'
 import { WatchedChannelStore } from './watched-channels-store'
 
-const MAX_PANELS = 64
-
 function getKey(tabId: string): string {
   return `watched_tab_layout_v2_${tabId}`
-}
-
-function countPanels(node: LayoutNode): number {
-  if (node.type === 'panel') return 1
-  return node.children.reduce((sum, child) => sum + countPanels(child), 0)
 }
 
 function hasWatchedChannel(id: string): boolean {
@@ -55,8 +49,8 @@ function sanitizeTabLayout(layout: WatchedChannelsLayout, tabId: string): Watche
 
 function validateLayout(layout: WatchedChannelsLayout): void {
   const panelCount = countPanels(layout.root)
-  if (panelCount > MAX_PANELS) {
-    throw new Error(`Layout exceeds maximum panel limit of ${MAX_PANELS}`)
+  if (panelCount > MAX_LAYOUT_PANELS) {
+    throw new Error(`Layout exceeds maximum panel limit of ${MAX_LAYOUT_PANELS}`)
   }
 }
 
@@ -117,11 +111,6 @@ export const WatchedChannelsLayoutStore = {
     db.run('DELETE FROM settings WHERE key = ?', [getKey(tabId)])
   },
 
-  canAddPanel(tabId: string): boolean {
-    const layout = this.get(tabId)
-    return countPanels(layout.root) < MAX_PANELS
-  },
-
   cleanupRemovedChannel(channelId: string): void {
     const prefix = getKey('')
     const keys = getDb()
@@ -154,19 +143,5 @@ export const WatchedChannelsLayoutStore = {
       }
       if (changed) this.set(tabId, layout)
     }
-  },
-
-  getPanelNode(layout: WatchedChannelsLayout, panelId: string): PanelNode | null {
-    const find = (node: LayoutNode): PanelNode | null => {
-      if (node.type === 'panel' && node.id === panelId) return node
-      if (node.type === 'split') {
-        for (const child of node.children) {
-          const found = find(child)
-          if (found) return found
-        }
-      }
-      return null
-    }
-    return find(layout.root)
   },
 }

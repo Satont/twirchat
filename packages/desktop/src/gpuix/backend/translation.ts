@@ -14,14 +14,8 @@ import {
 } from '../../services/translation'
 import { decryptAsync, encryptAsync } from '../../store/crypto'
 import { getDb } from '../../store/db'
-export type {
-  TranslationSettings,
-  TranslationSettingsView,
-  TranslationProvider,
-  TranslationRequest,
-  TranslationResult,
-  TranslationLanguage,
-}
+import { readSettingValue, writeSettingValue } from '../../store/settings-kv'
+
 const SETTINGS_KEY = 'translation_settings_v1'
 const keyFor = (provider: TranslationProvider) => `secret:translation:${provider}`
 const contexts = new WeakMap<
@@ -61,9 +55,7 @@ function context(database = getDb()) {
   return previous
 }
 function readSettings(database = getDb()): TranslationSettings {
-  const raw = database
-    .query<{ value: string }, [string]>('SELECT value FROM settings WHERE key = ?')
-    .get(SETTINGS_KEY)?.value
+  const raw = readSettingValue(SETTINGS_KEY, database)
   return raw
     ? validateTranslationSettings(JSON.parse(raw))
     : structuredClone(DEFAULT_TRANSLATION_SETTINGS)
@@ -76,21 +68,18 @@ function settingsView(database: Database): TranslationSettingsView {
   )
   return { settings: readSettings(database), credentials }
 }
-export async function getTranslationSettings(): Promise<TranslationSettingsView> {
+async function getTranslationSettings(): Promise<TranslationSettingsView> {
   return settingsView(getDb())
 }
-export async function saveTranslationSettings(
+async function saveTranslationSettings(
   value: TranslationSettings,
 ): Promise<TranslationSettingsView> {
   const settings = validateTranslationSettings(value)
-  getDb().run(
-    'INSERT INTO settings (key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',
-    [SETTINGS_KEY, JSON.stringify(settings)],
-  )
+  writeSettingValue({ key: SETTINGS_KEY, value: JSON.stringify(settings) })
   context().service.clearCache()
   return getTranslationSettings()
 }
-export async function setTranslationCredential({
+async function setTranslationCredential({
   provider,
   key,
 }: {
@@ -114,7 +103,7 @@ export async function setTranslationCredential({
   state.service.clearCache()
   return settingsView(database)
 }
-export async function removeTranslationCredential({
+async function removeTranslationCredential({
   provider,
 }: {
   provider: TranslationProvider
@@ -128,10 +117,10 @@ export async function removeTranslationCredential({
   state.service.clearCache()
   return settingsView(database)
 }
-export async function translateText(request: TranslationRequest): Promise<TranslationResult> {
+async function translateText(request: TranslationRequest): Promise<TranslationResult> {
   return context().service.translate(request, readSettings())
 }
-export async function getTranslationLanguages({
+async function getTranslationLanguages({
   provider,
 }: { provider?: TranslationProvider } = {}): Promise<TranslationLanguage[]> {
   const settings = readSettings()
@@ -139,3 +128,14 @@ export async function getTranslationLanguages({
   validateProvider(selected)
   return context().service.languages(selected, settings)
 }
+
+export const translationApi = {
+  getTranslationSettings,
+  saveTranslationSettings,
+  setTranslationCredential,
+  removeTranslationCredential,
+  translateText,
+  getTranslationLanguages,
+}
+
+export type TranslationApi = typeof translationApi

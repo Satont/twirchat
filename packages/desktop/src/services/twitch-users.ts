@@ -1,3 +1,9 @@
+import { TWITCH_HELIX_BASE } from '@twirchat/shared/constants'
+import {
+  TWITCH_LOGIN_PATTERN,
+  TWITCH_USER_ID_PATTERN,
+  isTwitchUserId,
+} from '@twirchat/shared/twitch-identity'
 import { z } from 'zod'
 
 export interface TwitchUserCredentials {
@@ -10,7 +16,7 @@ export async function resolveTwitchUserId(
   credentials: TwitchUserCredentials,
   signal?: AbortSignal,
 ): Promise<string | null> {
-  if (/^\d+$/.test(identifier)) return identifier
+  if (isTwitchUserId(identifier)) return identifier
   const login = identifier
     .trim()
     .toLowerCase()
@@ -18,23 +24,20 @@ export async function resolveTwitchUserId(
     .replace(/^https?:\/\/(www\.)?twitch\.tv\//, '')
     .replace(/^twitch\.tv\//, '')
     .replace(/\/+$/, '')
-  if (!/^[a-z0-9_]{1,25}$/.test(login)) return null
+  if (!TWITCH_LOGIN_PATTERN.test(login)) return null
 
-  const response = await fetch(
-    `https://api.twitch.tv/helix/users?login=${encodeURIComponent(login)}`,
-    {
-      headers: {
-        Authorization: `Bearer ${credentials.accessToken}`,
-        'Client-Id': credentials.clientId,
-      },
-      redirect: 'error',
-      signal: signal ?? AbortSignal.timeout(15000),
+  const response = await fetch(`${TWITCH_HELIX_BASE}/users?login=${encodeURIComponent(login)}`, {
+    headers: {
+      Authorization: `Bearer ${credentials.accessToken}`,
+      'Client-Id': credentials.clientId,
     },
-  )
+    redirect: 'error',
+    signal: signal ?? AbortSignal.timeout(15000),
+  })
   if (!response.ok) throw new Error(`Twitch user lookup failed (HTTP ${response.status}).`)
 
   const result = z
-    .object({ data: z.array(z.object({ id: z.string().regex(/^\d+$/) })) })
+    .object({ data: z.array(z.object({ id: z.string().regex(TWITCH_USER_ID_PATTERN) })) })
     .parse(await response.json())
   return result.data[0]?.id ?? null
 }

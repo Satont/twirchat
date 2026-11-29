@@ -1,11 +1,12 @@
+import { TWITCH_LOGIN_PATTERN } from '@twirchat/shared/twitch-identity'
 import { z } from 'zod'
 
 import { TwitchTokenValidationError, validateTwitchUserToken } from '../auth/twitch-user-token'
+import type { TwitchViewerRole } from './chatters-types'
 import { getTwitchChatters, TwitchChattersError } from './twitch-chatters'
 
 const COMMUNITY_VIEWER_LIMIT = 1000
 const COMMUNITY_RESPONSE_LIMIT = 1024 * 1024
-const twitchLoginPattern = /^[a-z0-9_]{1,25}$/
 const logins = z.array(z.string()).optional()
 const communitySchema = z
   .object({
@@ -19,7 +20,6 @@ const communitySchema = z
   .refine(({ broadcasters, viewers }) => broadcasters !== undefined || viewers !== undefined)
 
 type CommunityChatters = z.infer<typeof communitySchema>
-export type TwitchViewerRole = 'broadcaster' | 'moderators' | 'vips' | 'bots' | 'chatters'
 
 const communityRoles: readonly [keyof CommunityChatters, TwitchViewerRole][] = [
   ['broadcasters', 'broadcaster'],
@@ -58,7 +58,7 @@ async function readCommunityResponse(response: Response): Promise<unknown> {
 
 async function getCommunityViewers(broadcasterLogin: string): Promise<TwitchViewer[]> {
   const login = broadcasterLogin.trim().toLowerCase()
-  if (!twitchLoginPattern.test(login)) throw new TwitchChattersError(404, 'Invalid Twitch login')
+  if (!TWITCH_LOGIN_PATTERN.test(login)) throw new TwitchChattersError(404, 'Invalid Twitch login')
 
   const params = new URLSearchParams({ login, limit: String(COMMUNITY_VIEWER_LIMIT) })
   const response = await fetch(`https://api.tackling.cc/twitch/Chatters?${params}`, {
@@ -75,7 +75,7 @@ async function getCommunityViewers(broadcasterLogin: string): Promise<TwitchView
     for (const entry of groups[group] ?? []) {
       if (viewers.size === COMMUNITY_VIEWER_LIMIT) return [...viewers.values()]
       const username = entry.trim().toLowerCase()
-      if (twitchLoginPattern.test(username) && !viewers.has(username)) {
+      if (TWITCH_LOGIN_PATTERN.test(username) && !viewers.has(username)) {
         viewers.set(username, { username, displayName: username, role })
       }
     }

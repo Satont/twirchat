@@ -1,8 +1,9 @@
 import { useTheme } from '@desktop/gpuix/theme-context'
+import { releasePageUrl } from '@desktop/release-urls'
 
-import { useBackend } from '../../backend/context'
+import { useBackend } from '../../backend-context'
 import { runUiTask } from '../../hooks/run-ui-task'
-import { useT } from '../../i18n'
+import { useT } from '../../hooks/use-translation'
 import { Icon } from '../ui'
 import { ACTIONS_PADDING, ACTIONS_PADDING_TOP } from './constants'
 
@@ -19,7 +20,7 @@ export function ChangelogActions({ version, onClose }: ChangelogActionsProps) {
   const handleGitHubClick = () => {
     runUiTask(
       backend.api.openExternalUrl({
-        url: `https://github.com/Satont/twirchat/releases/tag/v${version}`,
+        url: releasePageUrl(version),
       }),
     )
   }

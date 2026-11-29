@@ -1,12 +1,18 @@
 import { logger } from '@twirchat/shared'
-import { TWITCH_TOKEN_URL } from '@twirchat/shared/constants'
+import { TWITCH_HELIX_BASE, TWITCH_TOKEN_URL } from '@twirchat/shared/constants'
 import { z } from 'zod'
 
-import { t } from '../gpuix/i18n'
+import { t } from '../i18n'
+import {
+  TWITCH_MANAGE_CHAT_MESSAGES_SCOPE,
+  TWITCH_MANAGE_BANNED_USERS_SCOPE,
+  TWITCH_READ_CHAT_MESSAGES_SCOPE,
+} from '../services/moderation/twitch-scopes'
 import { AccountStore } from '../store/account-store'
 import { getTwitchDesktopClientId } from './client-config'
 import { createOAuthRefresher, OAuthRefreshError } from './refresh-token'
-import { expiresAt, oauthTokenSchema } from './response-schemas'
+import { oauthTokenSchema } from './response-schemas'
+import { tokenExpiresAt } from './token-expiry'
 import { pollDeviceToken, requestDeviceCode, type TwitchDeviceAttempt } from './twitch-device-code'
 import { TwitchTokenValidationError, validateTwitchUserToken } from './twitch-user-token'
 
@@ -25,8 +31,8 @@ export const TWITCH_SCOPES: readonly string[] = [
   'moderator:read:vips',
   'moderator:read:unban_requests',
   'moderator:read:chatters',
-  'moderator:manage:chat_messages',
-  'moderator:manage:banned_users',
+  TWITCH_MANAGE_CHAT_MESSAGES_SCOPE,
+  TWITCH_MANAGE_BANNED_USERS_SCOPE,
   'moderator:manage:chat_settings',
   'moderator:manage:announcements',
   'moderator:manage:shoutouts',
@@ -46,7 +52,7 @@ export const TWITCH_SCOPES: readonly string[] = [
   'channel:read:predictions',
   'channel:manage:predictions',
   'channel:manage:redemptions',
-  'moderator:read:chat_messages',
+  TWITCH_READ_CHAT_MESSAGES_SCOPE,
   'bits:read',
   'channel:manage:broadcast',
   'channel:read:editors',
@@ -81,7 +87,7 @@ export async function connectTwitchDevice(attempt: TwitchDeviceAttempt, signal: 
     throw new Error(t('runtime.auth.twitchClientMismatch'))
 
   const res = await fetch(
-    `https://api.twitch.tv/helix/users?id=${encodeURIComponent(validation.userId)}`,
+    `${TWITCH_HELIX_BASE}/users?id=${encodeURIComponent(validation.userId)}`,
     {
       headers: {
         Authorization: `Bearer ${tokens.access_token}`,
@@ -115,7 +121,7 @@ export async function connectTwitchDevice(attempt: TwitchDeviceAttempt, signal: 
     avatarUrl: profile?.profile_image_url ?? undefined,
     accessToken: tokens.access_token,
     refreshToken: tokens.refresh_token,
-    expiresAt: expiresAt(validation.expiresIn),
+    expiresAt: tokenExpiresAt(validation.expiresIn),
     scopes: validation.scopes,
   })
   log.info('Account signed in', { platform: 'twitch' })

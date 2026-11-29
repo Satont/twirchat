@@ -2,29 +2,21 @@ import type { Database } from 'bun:sqlite'
 import { mkdir, open, rm } from 'node:fs/promises'
 import { dirname, isAbsolute, join } from 'node:path'
 
-import type { NormalizedChatMessage, Platform } from '@twirchat/shared/types'
+import type { NormalizedChatMessage } from '@twirchat/shared/types'
 import { z } from 'zod'
 
 import { getDbPath } from '../../runtime-config'
+import { formatChatTranscript } from '../../services/chat-transcript'
 import { platformSchema } from '../../services/persisted-schemas'
-import type { UserChatHistoryPage } from '../../shared/rpc'
+import type {
+  ChatHistoryQuery,
+  ChatLoggingSettings,
+  UserChatHistoryPage,
+} from '../../shared/chat-history'
 import { getDb } from '../../store/db'
-import { MessageStore, type ChatHistoryQuery } from '../../store/message-store'
-import { formatChatTranscript } from '../chat-tools'
+import { MessageStore } from '../../store/message-store'
 import { createChatFileLogger } from './chat-logging'
 
-export type { ChatHistoryQuery }
-export interface ChatLoggingSettings {
-  twitchHistoryEnabled: boolean
-  enabled: boolean
-  directory: string
-  channels: { platform: Platform; channelId: string }[]
-  timestamps: boolean
-  rotation: 'daily' | 'session'
-  maxFileBytes: number
-  maxMessages: number
-  maxAgeDays: number
-}
 const SETTINGS_KEY = 'chat_logging_v1'
 export function defaultChatLoggingSettings(): ChatLoggingSettings {
   return {
@@ -225,6 +217,21 @@ export async function flushChatLogs(): Promise<void> {
   const status = await getChatLoggingStatus()
   if (status.error) throw new Error(status.error)
 }
+function validateTranscriptPath(path: string): void {
+  if (!isAbsolute(path) || path.includes('\0'))
+    throw new Error('Choose an absolute path for the transcript file.')
+}
+
+function transcriptAlreadyExists(): Error {
+  return new Error('That file already exists. Choose a new transcript filename.')
+}
+
+/** Check the path and existing files before collecting remote history. */
+export async function preflightTranscriptExport(path: string): Promise<void> {
+  validateTranscriptPath(path)
+  if (await Bun.file(path).exists()) throw transcriptAlreadyExists()
+}
+
 export async function exportChatHistory({
   query,
   path,
@@ -234,15 +241,14 @@ export async function exportChatHistory({
   path: string
   database?: Database
 }): Promise<{ path: string; count: number }> {
-  if (!isAbsolute(path) || path.includes('\0'))
-    throw new Error('Choose an absolute path for the transcript file.')
+  validateTranscriptPath(path)
   if (database === getDb()) flushDatabase(database, recorder(database))
   let cursor: ChatHistoryQuery['cursor']
   let count = 0
   await mkdir(dirname(path), { recursive: true })
   const file = await open(path, 'wx').catch((error: unknown) => {
     if (error !== null && typeof error === 'object' && 'code' in error && error.code === 'EEXIST')
-      throw new Error('That file already exists. Choose a new transcript filename.')
+      throw transcriptAlreadyExists()
     throw error
   })
   let complete = false

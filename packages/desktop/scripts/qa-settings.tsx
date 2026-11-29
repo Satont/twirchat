@@ -8,17 +8,21 @@ const React = await import(require.resolve('react'))
 const { createRenderer, createRoot, startFrameLoop, TooltipProvider } = await import(
   require.resolve('@gpuix/react')
 )
-const { BackendContext } = await import('../src/gpuix/backend/context')
+const { BackendContext } = await import('../src/gpuix/backend-context')
 const { createDesktopEvents } = await import('../src/gpuix/backend/events')
 const { SettingsPanel } = await import('../src/gpuix/components/SettingsPanel')
 const { SavedAccounts } = await import('../src/gpuix/components/SavedAccounts')
+const { ModerationSettings } =
+  await import('../src/gpuix/components/user-card-dialog/ModerationSettings')
 const { TwitchDeviceDialog } = await import('../src/gpuix/components/TwitchDeviceDialog')
-const { setLanguage } = await import('../src/gpuix/i18n')
+const { setLanguage } = await import('../src/i18n')
 const { DEFAULT_SETTINGS } = await import('@twirchat/shared/types')
+const { DEFAULT_MODERATION_SETTINGS } = await import('@twirchat/shared/user-profile')
 const { DEFAULT_IMAGE_UPLOADER_SETTINGS } = await import('../src/services/image-uploader')
 const { DEFAULT_TRANSLATION_SETTINGS } = await import('../src/services/translation')
-const { accountsStore, settingsStore } = await import('../src/gpuix/state/app')
-const { useStore } = await import('../src/gpuix/state/create-store')
+const { settingsStore } = await import('../src/gpuix/state/app')
+const { accountsStore } = await import('../src/gpuix/state/accounts')
+const { useStore } = await import('../src/gpuix/state/use-store')
 const { resolveTheme, ThemeContext } = await import('../src/gpuix/theme-context')
 const { captureGuiQaDisplay } = await import('../src/services/gui-qa-screenshot')
 const width = process.argv.includes('--wide') ? 1280 : 680
@@ -63,6 +67,7 @@ const events = createDesktopEvents()
 const methods = {
   getSettings: async () => structuredClone(durableSettings),
   getAppVersion: async () => 'QA isolated mock',
+  getModerationSettings: async () => structuredClone(DEFAULT_MODERATION_SETTINGS),
   saveSettings: async (value) => {
     if (failSettings) {
       failSettings = false
@@ -485,7 +490,14 @@ try {
   assert.equal(clipboard, 'TWIR-QA')
   await click('twitch-device-cancel')
   assert.ok(!flatten().some((node) => node.testId === 'twitch-device-sign-in'))
+  mount(ModerationSettings)
+  await Bun.sleep(180)
+  assert.ok(hasText('Twitch допускает 1–1209600. Kick требует не менее 60 секунд.'))
+  const moderationRu = await captureGuiQaDisplay('settings-moderation-ru')
   setLanguage('en')
+  await Bun.sleep(140)
+  assert.ok(hasText('Twitch allows 1–1209600. Kick requires at least 60 seconds.'))
+  const moderationEn = await captureGuiQaDisplay('settings-moderation-en')
   await Bun.write(
     `${process.env.TWIRCHAT_QA_SESSION_DIR}/settings-calls.json`,
     JSON.stringify(calls, null, 2),
@@ -505,7 +517,18 @@ try {
       cosmeticToggles: true,
       accountSwitchAnonymousForget: true,
       addAccountCopyLink: true,
-      screenshots: [narrow, search, palette, uploader, twir, cosmetics, accounts, addAccountMenu],
+      screenshots: [
+        narrow,
+        search,
+        palette,
+        uploader,
+        twir,
+        cosmetics,
+        accounts,
+        addAccountMenu,
+        moderationRu,
+        moderationEn,
+      ],
     }),
   )
 } catch (error) {

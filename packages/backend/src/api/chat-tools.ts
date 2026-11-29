@@ -1,7 +1,18 @@
-import { PLATFORM_COMMAND_NAMES, type PlatformCommandResult } from '@twirchat/shared/channel-tools'
+import {
+  ChatToolsError,
+  parseCommandDuration,
+  parseCommandInteger,
+  isPlatformCommandName,
+  parseSlashCommand,
+  splitCommandArguments,
+  type PlatformCommandResult,
+} from '@twirchat/shared/channel-tools'
+import { KICK_API_BASE } from '@twirchat/shared/constants'
+import { KICK_TIMEOUT, kickTimeoutMinutes } from '@twirchat/shared/moderation-timeout'
 import { z } from 'zod'
 
 import { handleKickChatroom } from './kick-chatroom'
+import { KICK_DELETE_MESSAGE_SCOPE, KICK_MANAGE_BANS_SCOPE } from './moderation/kick-scopes'
 
 export interface ChatToolsInput {
   platform: 'kick'
@@ -9,15 +20,6 @@ export interface ChatToolsInput {
   accessToken: string
   platformUserId: string
   scopes: readonly string[]
-}
-
-export class ChatToolsError extends Error {
-  constructor(
-    message: string,
-    readonly status = 400,
-  ) {
-    super(message)
-  }
 }
 
 function isKickCommand(
@@ -41,7 +43,7 @@ const defaultDependencies: ChatToolsDependencies = {
   fetch: (...args) => fetch(...args),
   async resolveKickUserId(identifier) {
     if (/^\d+$/.test(identifier))
-      return positiveInteger(identifier, 'user ID', Number.MAX_SAFE_INTEGER)
+      return parseCommandInteger(identifier, 'user ID', Number.MAX_SAFE_INTEGER)
     return (
       await handleKickChatroom(
         new URL(`http://localhost/?slug=${encodeURIComponent(identifier.replace(/^@/, ''))}`),
@@ -50,34 +52,10 @@ const defaultDependencies: ChatToolsDependencies = {
   },
 }
 
-function requireScope(input: ChatToolsInput, scopes: readonly string[]): void {
-  if (scopes.length && !scopes.some((scope) => input.scopes.includes(scope))) {
-    throw new ChatToolsError(`Reconnect ${input.platform} to grant ${scopes.join(' or ')}.`, 403)
+function requireScope(input: ChatToolsInput, scope: string): void {
+  if (!input.scopes.includes(scope)) {
+    throw new ChatToolsError(`Reconnect ${input.platform} to grant ${scope}.`, 403)
   }
-}
-
-function positiveInteger(value: string, label: string, maximum: number, minimum = 1): number {
-  if (!/^\d+$/.test(value)) throw new ChatToolsError(`${label} must be an integer.`)
-  const number = Number(value)
-  if (!Number.isSafeInteger(number) || number < minimum || number > maximum) {
-    throw new ChatToolsError(`${label} must be between ${minimum} and ${maximum}.`)
-  }
-  return number
-}
-
-function duration(value: string, label: string, maximum: number, minimum = 1): number {
-  if (/^\d+$/.test(value)) return positiveInteger(value, label, maximum, minimum)
-  if (!/^(?:\d+[smhdw])+$/i.test(value))
-    throw new ChatToolsError(`Invalid ${label}. Use seconds or 10m / 1h.`)
-  let seconds = 0
-  const units: Record<string, number> = { s: 1, m: 60, h: 3600, d: 86400, w: 604800 }
-  for (const part of value.matchAll(/(\d+)([smhdw])/gi))
-    seconds += Number(part[1]) * (units[(part[2] ?? '').toLowerCase()] ?? 0)
-  return positiveInteger(String(seconds), label, maximum, minimum)
-}
-
-function words(argument: string): string[] {
-  return argument ? argument.split(/\s+/) : []
 }
 
 function requireArguments(
@@ -109,7 +87,7 @@ export function createChatToolsService(dependencies: ChatToolsDependencies = def
     method: string,
     body?: unknown,
   ): Promise<void> {
-    const url = `https://api.kick.com/public/v1/${path}`
+    const url = `${KICK_API_BASE}/${path}`
     const response = await dependencies.fetch(url, {
       method,
       headers: {
@@ -138,14 +116,14 @@ export function createChatToolsService(dependencies: ChatToolsDependencies = def
       assertInput(input)
       if (typeof input.text !== 'string' || input.text.length > 12000)
         throw new ChatToolsError('Command is too long.')
-      const parsed = input.text.trim().match(/^\/([a-z]+)(?:\s+([\s\S]*))?$/i)
-      const name = parsed?.[1]?.toLowerCase()
-      if (!name || !PLATFORM_COMMAND_NAMES.some((command) => command === name))
+      const parsed = parseSlashCommand(input.text)
+      if (!parsed || !isPlatformCommandName(parsed.name))
         throw new ChatToolsError('Unknown platform command. It was not sent to chat.')
+      const { name, argument } = parsed
       if (!isKickCommand(name))
         throw new ChatToolsError(`/${name} is unavailable through the Kick public API.`)
-      const args = words(parsed?.[2]?.trim() ?? '')
-      requireScope(input, [name === 'delete' ? 'moderation:chat_message:manage' : 'moderation:ban'])
+      const args = splitCommandArguments(argument)
+      requireScope(input, name === 'delete' ? KICK_DELETE_MESSAGE_SCOPE : KICK_MANAGE_BANS_SCOPE)
       if (name === 'delete') {
         requireArguments(args, 1, 1, '/delete message-id')
         await request(input, `chat/${encodeURIComponent(args[0])}`, 'DELETE')
@@ -167,9 +145,14 @@ export function createChatToolsService(dependencies: ChatToolsDependencies = def
         if (name === 'timeout') {
           const seconds =
             args[1] && /^[+-]?\d/.test(args[1])
-              ? duration(args[1], 'timeout duration', 604800, 60)
+              ? parseCommandDuration(
+                  args[1],
+                  'timeout duration',
+                  KICK_TIMEOUT.maxSeconds,
+                  KICK_TIMEOUT.minSeconds,
+                )
               : 600
-          body.duration = Math.ceil(seconds / 60)
+          body.duration = kickTimeoutMinutes(seconds)
           const reason = args.slice(args[1] && /^[+-]?\d/.test(args[1]) ? 2 : 1).join(' ')
           if (reason) body.reason = boundedText(reason, 100, 'Reason')
         } else if (name === 'ban' && args.length > 1)

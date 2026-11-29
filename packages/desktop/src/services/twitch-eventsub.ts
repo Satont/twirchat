@@ -4,10 +4,11 @@ import type {
   TwitchEventSubscription,
   TwitchWhisper,
 } from '@twirchat/shared/twitch-activities'
+import { normalizeTwitchChannel } from '@twirchat/shared/twitch-identity'
 import type { NormalizedChatMessage } from '@twirchat/shared/types'
 import { z } from 'zod'
 
-import { t } from '../gpuix/i18n'
+import { t } from '../i18n'
 import { runInBackground } from './background-task'
 import { deleteOldestEntry } from './bounded-cache'
 import {
@@ -63,10 +64,7 @@ type Envelope = {
   }
 }
 const SOCKET_URL = 'wss://eventsub.wss.twitch.tv/ws'
-
-function channelKey(channelSlug: string): string {
-  return channelSlug.trim().replace(/^#/, '').toLowerCase()
-}
+const { protocol: socketProtocol, hostname: socketHostname } = new URL(SOCKET_URL)
 
 /** One connection per account. Server migrations retain subscriptions; ordinary disconnects rebuild them. */
 export class TwitchEventSubClient {
@@ -101,7 +99,7 @@ export class TwitchEventSubClient {
   /** Whether Channel Moderate notifications (which name the acting moderator) are live here. */
   hasModerationEvents(channelSlug: string): boolean {
     if (!this.sessionId) return false
-    return (this.subscriptions.get(channelKey(channelSlug)) ?? []).some(
+    return (this.subscriptions.get(normalizeTwitchChannel(channelSlug)) ?? []).some(
       (subscription) => subscription.type === 'channel.moderate',
     )
   }
@@ -127,7 +125,7 @@ export class TwitchEventSubClient {
   }
 
   async watch(channelSlug: string, watch: boolean): Promise<void> {
-    const key = channelKey(channelSlug)
+    const key = normalizeTwitchChannel(channelSlug)
     if (!key) return
     const count = this.channels.get(key) ?? 0
     if (watch) {
@@ -173,7 +171,7 @@ export class TwitchEventSubClient {
   private connect(url: string, migration = false): void {
     if (this.stopped) return
     const parsed = new URL(url)
-    if (parsed.protocol !== 'wss:' || parsed.hostname !== 'eventsub.wss.twitch.tv') {
+    if (parsed.protocol !== socketProtocol || parsed.hostname !== socketHostname) {
       this.dependencies.status({
         status: 'error',
         message: t('misc.twitchEventSub.invalidReconnectUrl'),

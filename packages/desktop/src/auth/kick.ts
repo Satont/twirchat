@@ -1,6 +1,8 @@
 import type { KickBuildUrlRequest, KickExchangeRequest } from '@twirchat/shared'
-import { KICK_REDIRECT_URI } from '@twirchat/shared/constants'
+import { KICK_API_BASE, KICK_REDIRECT_URI } from '@twirchat/shared/constants'
 import { logger } from '@twirchat/shared/logger'
+import { generateCodeChallenge, generateCodeVerifier, generateState } from '@twirchat/shared/pkce'
+import { KICK_AUTH_HTTP } from '@twirchat/shared/protocol'
 /**
  * Kick OAuth — desktop side (PKCE flow).
  *
@@ -29,9 +31,8 @@ import {
   type KickRefreshContext,
   type KickRefreshEntry,
 } from './kick-refresh'
-import { generateCodeChallenge, generateCodeVerifier, generateState } from './pkce'
-import { authUrlSchema, exchangedTokenSchema } from './response-schemas'
-import { successPage } from './server'
+import { kickAuthUrlSchema, kickExchangedTokenSchema } from './response-schemas'
+import { tokenExpiresAt } from './token-expiry'
 
 const log = logger('auth-kick')
 
@@ -82,7 +83,7 @@ export function prepareKickAuth(): { codeChallenge: string; state: string } {
  * Returns the URL to open in browser.
  */
 export async function getKickAuthUrl(codeChallenge: string, state: string): Promise<string> {
-  const res = await backendFetch(`/api/auth/kick/start`, {
+  const res = await backendFetch(KICK_AUTH_HTTP.start, {
     body: JSON.stringify({
       codeChallenge,
       state,
@@ -97,7 +98,7 @@ export async function getKickAuthUrl(codeChallenge: string, state: string): Prom
     throw new Error(`Kick auth URL request failed: ${res.status} ${body}`)
   }
 
-  const data = authUrlSchema.parse(await res.json())
+  const data = kickAuthUrlSchema.parse(await res.json())
   return data.url
 }
 
@@ -106,11 +107,14 @@ export async function getKickAuthUrl(codeChallenge: string, state: string): Prom
  * Validates state, exchanges code for tokens via the backend, fetches
  * user info from Kick API, and persists the account in SQLite.
  */
-export async function handleKickCallback(url: URL): Promise<{
-  response: Response
+export async function handleKickCallback(
+  url: URL,
+  signal?: AbortSignal,
+): Promise<{
   user: { platform: 'kick'; username: string; displayName: string }
   channelSlug: string
 }> {
+  signal?.throwIfAborted()
   const code = url.searchParams.get('code')
   const state = url.searchParams.get('state')
   const error = url.searchParams.get('error')
@@ -136,7 +140,7 @@ export async function handleKickCallback(url: URL): Promise<{
   pendingSessions.delete(state)
 
   // Exchange code for tokens via backend proxy
-  const exchangeRes = await backendFetch(`/api/auth/kick/exchange`, {
+  const exchangeRes = await backendFetch(KICK_AUTH_HTTP.exchange, {
     body: JSON.stringify({
       code,
       codeVerifier: session.codeVerifier,
@@ -144,6 +148,7 @@ export async function handleKickCallback(url: URL): Promise<{
     } satisfies KickExchangeRequest),
     headers: { 'Content-Type': 'application/json' },
     method: 'POST',
+    signal,
   })
 
   if (!exchangeRes.ok) {
@@ -151,11 +156,12 @@ export async function handleKickCallback(url: URL): Promise<{
     throw new Error(`Kick token exchange failed: ${exchangeRes.status} ${body}`)
   }
 
-  const tokens = exchangedTokenSchema.parse(await exchangeRes.json())
+  const tokens = kickExchangedTokenSchema.parse(await exchangeRes.json())
 
   // Fetch user info from Kick API
-  const userRes = await fetch('https://api.kick.com/public/v1/users', {
+  const userRes = await fetch(`${KICK_API_BASE}/users`, {
     headers: { Authorization: `Bearer ${tokens.accessToken}` },
+    signal,
   })
 
   if (!userRes.ok) {
@@ -183,8 +189,9 @@ export async function handleKickCallback(url: URL): Promise<{
   const user = userData.data[0]
   if (!user) throw new Error('Kick user response was empty.')
 
-  const expiresAt = tokens.expiresIn ? Math.floor(Date.now() / 1000) + tokens.expiresIn : undefined
+  const expiresAt = tokenExpiresAt(tokens.expiresIn || undefined)
 
+  signal?.throwIfAborted()
   AccountStore.upsert({
     accessToken: tokens.accessToken,
     avatarUrl: user.profile_picture,
@@ -202,9 +209,6 @@ export async function handleKickCallback(url: URL): Promise<{
 
   return {
     channelSlug: user.name,
-    response: new Response(successPage('Kick'), {
-      headers: { 'Content-Type': 'text/html; charset=utf-8' },
-    }),
     user: {
       displayName: user.name,
       platform: 'kick' satisfies Platform,
