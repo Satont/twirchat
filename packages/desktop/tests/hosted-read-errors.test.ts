@@ -1,25 +1,12 @@
 import { afterEach, expect, test } from 'bun:test'
 
-import { BackendConnection } from '../src/backend-connection'
-import { ChatAggregator } from '../src/chat/aggregator'
-import { createDesktopApi } from '../src/gpuix/backend/api'
-import { createDesktopEvents } from '../src/gpuix/backend/events'
 import { t } from '../src/i18n'
 import { AccountStore } from '../src/store/account-store'
 import { initDb } from '../src/store/db'
-import { WatchedChannelManager } from '../src/watched-channels/manager'
+import { createDesktopApiFixture } from './desktop-api-fixture'
 
 const originalFetch = globalThis.fetch
-const api = createDesktopApi({
-  aggregator: new ChatAggregator(),
-  backendConn: new BackendConnection('hosted-read-test'),
-  currentStatuses: new Map(),
-  events: createDesktopEvents(),
-  watchedChannelManager: new WatchedChannelManager(),
-  openBrowser() {
-    throw new Error('This test does not open external applications.')
-  },
-})
+const api = createDesktopApiFixture('hosted-read-test')
 
 afterEach(() => {
   globalThis.fetch = originalFetch

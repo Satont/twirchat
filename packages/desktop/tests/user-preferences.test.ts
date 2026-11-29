@@ -9,23 +9,10 @@ import {
   validateModerationSettings,
 } from '@twirchat/shared/user-profile'
 
-import { BackendConnection } from '../src/backend-connection'
-import { ChatAggregator } from '../src/chat/aggregator'
-import { createDesktopApi } from '../src/gpuix/backend/api'
-import { createDesktopEvents } from '../src/gpuix/backend/events'
 import { initDb } from '../src/store/db'
-import { WatchedChannelManager } from '../src/watched-channels/manager'
+import { createDesktopApiFixture } from './desktop-api-fixture'
 import { literal, required } from './fixture-values'
-const api = createDesktopApi({
-  aggregator: new ChatAggregator(),
-  backendConn: new BackendConnection('user-preferences-test'),
-  currentStatuses: new Map(),
-  events: createDesktopEvents(),
-  watchedChannelManager: new WatchedChannelManager(),
-  openBrowser() {
-    throw new Error('Preferences do not open a browser.')
-  },
-})
+const api = createDesktopApiFixture('user-preferences-test')
 let directory: string
 let db: Database
 beforeEach(() => {

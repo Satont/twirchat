@@ -1,11 +1,8 @@
 import { expect, test } from 'bun:test'
 
-import { BackendConnection } from '../src/backend-connection'
-import { ChatAggregator } from '../src/chat/aggregator'
-import { createDesktopApi, type DesktopApi } from '../src/gpuix/backend/api'
-import { createDesktopEvents } from '../src/gpuix/backend/events'
+import type { DesktopApi } from '../src/gpuix/backend/api'
 import { initDb } from '../src/store/db'
-import { WatchedChannelManager } from '../src/watched-channels/manager'
+import { createDesktopApiFixture } from './desktop-api-fixture'
 
 // The browser launcher is a test seam of the implementation, not a bridge argument.
 const connectArguments: Parameters<DesktopApi['connectTwirImageUploader']> extends [
@@ -17,16 +14,7 @@ const connectArguments: Parameters<DesktopApi['connectTwirImageUploader']> exten
 test('the flat desktop API exposes clipboard upload settings and actions', async () => {
   const database = initDb(':memory:')
   try {
-    const api = createDesktopApi({
-      aggregator: new ChatAggregator(),
-      backendConn: new BackendConnection('image-uploader-test'),
-      currentStatuses: new Map(),
-      events: createDesktopEvents(),
-      watchedChannelManager: new WatchedChannelManager(),
-      openBrowser() {
-        throw new Error('This fixture does not open a browser.')
-      },
-    })
+    const api = createDesktopApiFixture('image-uploader-test')
     expect(api.connectTwirImageUploader.length).toBe(connectArguments)
     const initial = await api.getImageUploaderSettings()
     const settings = { ...initial, confirm: !initial.confirm }

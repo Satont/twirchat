@@ -552,6 +552,11 @@ The [architecture map](architecture.md) describes the current system. This log r
 - **Decision:** Compose reconnect, emote reload, and player operations from a single bridge to the channel actions service. Derive pass-through inputs from the service and keep the flat consumer API, async settings read, save envelope, and operation-specific unavailable errors.
 - **Safeguard:** Offline tests exercise the composed API with real channel actions and inert launch dependencies, both with and without the service configured.
 
+### Round 111 — Share the headless desktop API fixture
+
+- **Decision:** Five headless suites use one fixture to instantiate the real desktop API with inert dependencies. Each suite retains its own database, mocks, and assertions; native QA retains its specialized setup.
+- **Safeguard:** Run the same 26 tests before and after the migration in an isolated network namespace. The fixture still rejects attempts to open an external application.
+
 ## Next investigations
 
 | Priority | Area                                | Evidence and next slice                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |

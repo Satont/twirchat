@@ -2,10 +2,6 @@ import { expect, test } from 'bun:test'
 
 import type { Account, Platform } from '@twirchat/shared/types'
 
-import { BackendConnection } from '../src/backend-connection'
-import { ChatAggregator } from '../src/chat/aggregator'
-import { createDesktopApi } from '../src/gpuix/backend/api'
-import { createDesktopEvents } from '../src/gpuix/backend/events'
 import { t } from '../src/i18n'
 import { createAccountSessions } from '../src/services/account-sessions'
 import {
@@ -15,7 +11,7 @@ import {
   playerArguments,
   validatePlayerSettings,
 } from '../src/services/channel-actions'
-import { WatchedChannelManager } from '../src/watched-channels/manager'
+import { createDesktopApiFixture } from './desktop-api-fixture'
 import { required } from './fixture-values'
 
 const account = (platform: Platform): Account => ({
@@ -70,23 +66,9 @@ function fixture() {
   }
 }
 
-function desktopApi(channelActions?: ReturnType<typeof createChannelActions>) {
-  return createDesktopApi({
-    aggregator: new ChatAggregator(),
-    backendConn: new BackendConnection('channel-actions-test'),
-    currentStatuses: new Map(),
-    events: createDesktopEvents(),
-    watchedChannelManager: new WatchedChannelManager(),
-    channelActions,
-    openBrowser() {
-      throw new Error('This fixture does not open a browser.')
-    },
-  })
-}
-
 test('desktop channel actions retain their flat methods and settings envelope', async () => {
   const f = fixture()
-  const api = desktopApi(f.actions)
+  const api = createDesktopApiFixture('channel-actions-test', f.actions)
   await api.reconnectChat({ watchedChannelId: 'watched-id' })
   await api.reloadChatEmotes({ platform: 'kick', channelSlug: 'fixture' })
   await api.openChannelPlayer({ platform: 'kick', channelSlug: 'fixture', mode: 'browser' })
@@ -100,7 +82,7 @@ test('desktop channel actions retain their flat methods and settings envelope', 
 })
 
 test('missing desktop channel actions reject with operation-specific messages', async () => {
-  const api = desktopApi()
+  const api = createDesktopApiFixture('channel-actions-test')
   await expect(api.reconnectChat({})).rejects.toThrow(t('runtime.api.reconnectUnavailable'))
   await expect(api.reloadChatEmotes({ platform: 'kick', channelSlug: 'fixture' })).rejects.toThrow(
     t('runtime.api.emoteReloadUnavailable'),

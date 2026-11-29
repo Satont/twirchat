@@ -1,25 +1,12 @@
 import { expect, test } from 'bun:test'
 
-import { BackendConnection } from '../src/backend-connection'
-import { ChatAggregator } from '../src/chat/aggregator'
-import { createDesktopApi } from '../src/gpuix/backend/api'
-import { createDesktopEvents } from '../src/gpuix/backend/events'
 import { initDb } from '../src/store/db'
-import { WatchedChannelManager } from '../src/watched-channels/manager'
+import { createDesktopApiFixture } from './desktop-api-fixture'
 
 test('the flat desktop API exposes translation settings, credentials and local translation', async () => {
   const database = initDb(':memory:')
   try {
-    const api = createDesktopApi({
-      aggregator: new ChatAggregator(),
-      backendConn: new BackendConnection('translation-test'),
-      currentStatuses: new Map(),
-      events: createDesktopEvents(),
-      watchedChannelManager: new WatchedChannelManager(),
-      openBrowser() {
-        throw new Error('Translation does not open a browser.')
-      },
-    })
+    const api = createDesktopApiFixture('translation-test')
     const initial = await api.getTranslationSettings()
     expect(initial.credentials).toEqual([])
     expect(initial.settings.targetLanguage).toBe('en')
