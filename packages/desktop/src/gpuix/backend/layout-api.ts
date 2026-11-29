@@ -6,6 +6,7 @@ import type {
 } from '@twirchat/shared/types'
 import { z } from 'zod'
 
+import { countPanels, MAX_LAYOUT_PANELS } from '../../services/layout-capacity'
 import { readSettingValue, writeSettingValue } from '../../store/settings-kv'
 import { WatchedChannelsLayoutStore } from '../../store/watched-channels-layout-store'
 
@@ -30,8 +31,6 @@ export interface LayoutApi {
     direction: SplitDirection
   }): Promise<{ original: LayoutNode; newPanel: LayoutNode }>
 }
-
-const MAX_PANELS = 64
 
 // ── Layout tree surgery (ported from src/bun/index.ts) ─────────────────────
 
@@ -62,11 +61,6 @@ function findParentOfNode(
     }
   }
   return null
-}
-
-function countPanels(node: LayoutNode): number {
-  if (node.type === 'panel') return 1
-  return node.children.reduce((sum, child) => sum + countPanels(child), 0)
 }
 
 const TAB_CHANNEL_IDS_KEY = 'tab_channel_ids'
@@ -113,8 +107,8 @@ export function createLayoutApi(onUiStateSaved?: (key: string, value: string) =>
     splitPanel: async ({ tabId, panelId, direction }) => {
       const layout = WatchedChannelsLayoutStore.get(tabId)
 
-      if (countPanels(layout.root) >= MAX_PANELS) {
-        throw new Error(`Maximum panel limit reached (${MAX_PANELS})`)
+      if (countPanels(layout.root) >= MAX_LAYOUT_PANELS) {
+        throw new Error(`Maximum panel limit reached (${MAX_LAYOUT_PANELS})`)
       }
 
       const panel = findNodeById(layout.root, panelId)

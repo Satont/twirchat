@@ -652,6 +652,11 @@ The [architecture map](architecture.md) describes the current system. This log r
 - **Decision:** Remove the retired split-view suite, which tested helpers and sample layouts defined entirely inside the test file. Keep the shared legacy layout contract and SQLite compatibility fixture from round 129.
 - **Safeguard:** Test the real GPUIX `resizedPair` operation with two deltas from the same drag-start snapshot, verifying that the untouched pane and the original snapshot keep their weights. Existing docking, layout actions, and persistence suites still exercise the live implementation.
 
+### Round 131 — Give desktop layouts one panel capacity rule
+
+- **Decision:** `services/layout-capacity.ts` owns leaf counting and the 64-panel limit. The bridge rejects splitting a full layout, and the store rejects saving oversized layouts, retaining their separate error messages and check order. Remove unused alternate counters and `canAddPanel` methods. The independent feed source limit is unchanged.
+- **Safeguard:** A nested layout fixture splits from 63 to 64 panels, checks both rejection messages, and verifies that rejected splits and saves leave the persisted layout intact.
+
 ## Next investigations
 
 | Priority | Area                                | Evidence and next slice                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |

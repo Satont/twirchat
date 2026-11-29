@@ -106,6 +106,52 @@ const nested = (): WatchedChannelsLayout => ({
     ],
   },
 })
+test('panel capacity allows 64 panes but rejects further splits and oversized saves', async () => {
+  const tabId = 'full-layout'
+  const layout: WatchedChannelsLayout = {
+    version: 2,
+    root: {
+      type: 'split',
+      id: 'root',
+      direction: 'horizontal',
+      flex: 100,
+      children: [
+        {
+          type: 'split',
+          id: 'nested',
+          direction: 'horizontal',
+          flex: 50,
+          children: Array.from({ length: 62 }, (_, index) => ({
+            ...pane(`panel-${index}`),
+            flex: 100 / 62,
+          })),
+        },
+        pane('neighbor'),
+      ],
+    },
+  }
+  await backend.api.setWatchedChannelsLayout({ tabId, layout })
+  const { newPanel } = await backend.api.splitPanel({
+    tabId,
+    panelId: 'panel-0',
+    direction: 'horizontal',
+  })
+  const full = await backend.api.getWatchedChannelsLayout({ tabId })
+  expect(getAllPanels(required(full).root)).toHaveLength(64)
+  await expect(
+    backend.api.splitPanel({ tabId, panelId: newPanel.id, direction: 'vertical' }),
+  ).rejects.toThrow(/^Maximum panel limit reached \(64\)$/u)
+  expect(await backend.api.getWatchedChannelsLayout({ tabId })).toEqual(full)
+
+  const oversized = structuredClone(required(full))
+  if (oversized.root.type !== 'split') throw new Error('Expected a split root')
+  oversized.root.children.push(pane('excess'))
+  await expect(backend.api.setWatchedChannelsLayout({ tabId, layout: oversized })).rejects.toThrow(
+    /^Layout exceeds maximum panel limit of 64$/u,
+  )
+  expect(await backend.api.getWatchedChannelsLayout({ tabId })).toEqual(full)
+})
+
 async function install(layout: WatchedChannelsLayout) {
   const tabId = await createEmptyChatTab(backend)
   await backend.api.setWatchedChannelsLayout({ tabId, layout })

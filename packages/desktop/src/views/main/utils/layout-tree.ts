@@ -106,19 +106,6 @@ export function getAllSplits(root: LayoutNode): SplitNode[] {
   return splits
 }
 
-export function countPanels(root: LayoutNode): number {
-  let count = 0
-  const traverse = (node: LayoutNode) => {
-    if (node.type === 'panel') {
-      count++
-    } else if (node.type === 'split' && node.children) {
-      node.children.forEach(traverse)
-    }
-  }
-  traverse(root)
-  return count
-}
-
 export function getNodePath(root: LayoutNode, targetId: string): number[] | null {
   const findPath = (node: LayoutNode, path: number[]): number[] | null => {
     if ('id' in node && node.id === targetId) {
@@ -221,8 +208,4 @@ export function getMainPanel(root: LayoutNode): PanelNode | null {
 export function getWatchedPanels(root: LayoutNode): PanelNode[] {
   const panels = getAllPanels(root)
   return panels.filter((p) => p.content.type === 'watched')
-}
-
-export function canAddPanel(root: LayoutNode, maxPanels: number): boolean {
-  return countPanels(root) < maxPanels
 }
