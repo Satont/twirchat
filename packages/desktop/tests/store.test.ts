@@ -213,6 +213,23 @@ describe('SettingsStore', () => {
     const settings = SettingsStore.get()
     expect(settings.theme).toBe('light')
   })
+
+  test('preserves the legacy embedded layout independently of the standalone row', () => {
+    const db = getDb()
+    const insert = db.query('INSERT INTO settings (key, value) VALUES (?, ?)')
+    insert.run('app_settings', JSON.stringify({ chatLayout: { mode: 'split' } }))
+    const standalone = '{"version":1,"mode":"combined","splits":[]}'
+    insert.run('chat_layout', standalone)
+
+    const updated = SettingsStore.update({ theme: 'light' })
+    expect(updated.chatLayout).toEqual({ ...required(DEFAULT_SETTINGS.chatLayout), mode: 'split' })
+    expect(SettingsStore.get().chatLayout).toEqual(updated.chatLayout)
+    expect(
+      db
+        .query<{ value: string }, [string]>('SELECT value FROM settings WHERE key = ?')
+        .get('chat_layout'),
+    ).toEqual({ value: standalone })
+  })
 })
 
 describe('UserAliasStore', () => {

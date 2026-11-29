@@ -642,6 +642,11 @@ The [architecture map](architecture.md) describes the current system. This log r
 - **Decision:** Remove the retired Electrobun frame store, its internal export, and tests that instantiate it directly. GPUIX already restores bounds and supported windows through its session store. Leave the legacy `window_state` row untouched for older binaries; do not add a fallback or migration.
 - **Safeguard:** Verify there are no runtime callers of the old store and rerun the active window session suites and isolated native windows scenario.
 
+### Round 129 — Retire the standalone legacy chat layout store
+
+- **Decision:** Remove the unused `ChatLayoutStore`, its internal export, and the tests that exercise only that store. Active layouts still use `WatchedChannelsLayoutStore`. Keep the standalone SQLite `chat_layout` row untouched and preserve the separate `AppSettings.chatLayout` schema and merge behavior.
+- **Safeguard:** A real SQLite fixture verifies that editing app settings preserves an embedded legacy layout without modifying the standalone row. Run the active layout and store suites before and after removal.
+
 ## Next investigations
 
 | Priority | Area                                | Evidence and next slice                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
