@@ -217,6 +217,21 @@ export async function flushChatLogs(): Promise<void> {
   const status = await getChatLoggingStatus()
   if (status.error) throw new Error(status.error)
 }
+function validateTranscriptPath(path: string): void {
+  if (!isAbsolute(path) || path.includes('\0'))
+    throw new Error('Choose an absolute path for the transcript file.')
+}
+
+function transcriptAlreadyExists(): Error {
+  return new Error('That file already exists. Choose a new transcript filename.')
+}
+
+/** Check the path and existing files before collecting remote history. */
+export async function preflightTranscriptExport(path: string): Promise<void> {
+  validateTranscriptPath(path)
+  if (await Bun.file(path).exists()) throw transcriptAlreadyExists()
+}
+
 export async function exportChatHistory({
   query,
   path,
@@ -226,15 +241,14 @@ export async function exportChatHistory({
   path: string
   database?: Database
 }): Promise<{ path: string; count: number }> {
-  if (!isAbsolute(path) || path.includes('\0'))
-    throw new Error('Choose an absolute path for the transcript file.')
+  validateTranscriptPath(path)
   if (database === getDb()) flushDatabase(database, recorder(database))
   let cursor: ChatHistoryQuery['cursor']
   let count = 0
   await mkdir(dirname(path), { recursive: true })
   const file = await open(path, 'wx').catch((error: unknown) => {
     if (error !== null && typeof error === 'object' && 'code' in error && error.code === 'EEXIST')
-      throw new Error('That file already exists. Choose a new transcript filename.')
+      throw transcriptAlreadyExists()
     throw error
   })
   let complete = false

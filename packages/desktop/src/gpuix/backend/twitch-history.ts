@@ -1,6 +1,6 @@
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { isAbsolute, join } from 'node:path'
+import { join } from 'node:path'
 
 import { normalizeMessageChannel } from '@twirchat/shared/message-identity'
 import type { TwitchHistorySource } from '@twirchat/shared/twitch-history'
@@ -21,6 +21,7 @@ import {
   flushChatHistory,
   getChatHistory,
   getChatLoggingSettings,
+  preflightTranscriptExport,
 } from './chat-history'
 
 export interface TwitchHistoryRuntimeOptions {
@@ -204,10 +205,7 @@ export function createTwitchHistoryRuntime(options: TwitchHistoryRuntimeOptions)
     },
     prepare,
     async export(params: { query: ChatHistoryQuery; path: string }) {
-      if (!isAbsolute(params.path) || params.path.includes('\0'))
-        throw new Error('Choose an absolute path for the transcript file.')
-      if (await Bun.file(params.path).exists())
-        throw new Error('That file already exists. Choose a new transcript filename.')
+      await preflightTranscriptExport(params.path)
       const settings = await getChatLoggingSettings()
       if (
         !settings.twitchHistoryEnabled ||

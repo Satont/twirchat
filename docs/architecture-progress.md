@@ -597,6 +597,11 @@ The [architecture map](architecture.md) describes the current system. This log r
 - **Decision:** Move `ChatLoggingSettings` beside the history query, cursor, and page. The settings editor, recorder, and file logger import the same contract directly; remove the old backend-only type module. Defaults, validation, and the persisted settings key stay with the recorder.
 - **Safeguard:** Compare the settings interface to the baseline and run matched offline logging and history tests. No runtime imports, persistence changes, or rendering changes.
 
+### Round 120 — Share transcript destination policy
+
+- **Decision:** The transcript writer owns path validation and the file collision error. Twitch export uses its preflight before collecting provider history; the writer still opens the destination exclusively to handle collisions after preflight. Local export keeps its existing flush and write order.
+- **Safeguard:** Offline tests check that relative paths, paths containing NUL, and existing files fail before a provider request. A second fixture creates the destination during provider collection and verifies that exclusive creation rejects the export without removing the file.
+
 ## Next investigations
 
 | Priority | Area                                | Evidence and next slice                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |

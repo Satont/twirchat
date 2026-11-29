@@ -457,6 +457,58 @@ test('backfill reconciles a local echo recorded while the provider request is in
   expect(published).toMatchObject([[{ id: 'provider', localTwitchEchoId: echo.id }]])
 })
 
+test('external transcript export rejects unusable destinations before loading history', async () => {
+  await setup()
+  let loads = 0
+  const runtime = createTwitchHistoryRuntime({
+    channels: () => ['channel'],
+    client: {
+      async load() {
+        loads++
+        throw new Error('Invalid destinations must not load history.')
+      },
+      dispose() {},
+    },
+  })
+  cleanups.push(() => runtime.dispose())
+  const api = createDesktopApiFixture('twitch-history-test', { twitchHistory: runtime })
+  const query = { channelId: 'channel' }
+  const path = join(directory ?? '', 'transcript.txt')
+  await Bun.write(path, 'existing transcript')
+  await expect(api.exportChatHistory({ query, path: 'relative.txt' })).rejects.toThrow(
+    'Choose an absolute path for the transcript file.',
+  )
+  await expect(api.exportChatHistory({ query, path: `${path}\0` })).rejects.toThrow(
+    'Choose an absolute path for the transcript file.',
+  )
+  await expect(api.exportChatHistory({ query, path })).rejects.toThrow(
+    'That file already exists. Choose a new transcript filename.',
+  )
+  expect(loads).toBe(0)
+  expect(await Bun.file(path).text()).toBe('existing transcript')
+})
+
+test('external transcript export preserves a file created after preflight', async () => {
+  await setup()
+  const path = join(directory ?? '', 'transcript.txt')
+  const runtime = createTwitchHistoryRuntime({
+    channels: () => ['channel'],
+    client: {
+      async load() {
+        await Bun.write(path, 'new transcript')
+        return { messages: [], sources: [], partial: false, truncated: false }
+      },
+      dispose() {},
+    },
+  })
+  cleanups.push(() => runtime.dispose())
+  const api = createDesktopApiFixture('twitch-history-test', { twitchHistory: runtime })
+  await expect(api.exportChatHistory({ query: { channelId: 'channel' }, path })).rejects.toThrow(
+    'That file already exists. Choose a new transcript filename.',
+  )
+  expect(await Bun.file(path).text()).toBe('new transcript')
+})
+
 test('external transcript export pages into isolated SQLite without replacing global database', async () => {
   const db = await setup()
   MessageStore.save(message('z', 'live'))
