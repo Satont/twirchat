@@ -1,114 +1,34 @@
 # TwirChat Desktop
 
-GPUIX (React + GPUI) desktop application. Multi-platform chat aggregator for Twitch, YouTube, Kick.
+The desktop runs GPUIX (React + GPUI) and the local runtime in one Bun process. It is not a browser or webview. The Vue overlay is served locally and rendered by OBS. See the [architecture map](../../docs/architecture.md) for state ownership and the hosted service and plugin boundaries.
 
-## OVERVIEW
+## Where to work
 
-Single Bun process hosts everything: the backend logic (SQLite, platform
-adapters, backend WS, OAuth, OBS overlay server) and the React UI rendered
-natively by [GPUIX](https://gpuix.dev) (GPUI, Zed's GPU framework) — **no
-webview, no DOM, no Electron**. The OBS overlay stays a Vue app (OBS needs
-HTML) and is served by `src/overlay-server.ts`.
+| Task                                         | Entry point                                                                                                                                         |
+| -------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Change native UI or interaction              | [GPUIX guide](src/gpuix/README.md) and [components](src/gpuix/components)                                                                           |
+| Change the UI/runtime contract               | [DesktopBackend](src/gpuix/backend/contract.ts), [React adapter](src/gpuix/backend-context.ts), [request implementations](src/gpuix/backend/api.ts) |
+| Change startup, HMR or shutdown              | [Desktop entry point](src/gpuix/main.tsx) and [runtime composition](src/gpuix/backend/server.ts)                                                    |
+| Change persisted desktop data                | [SQLite store](src/store), starting at [database initialization](src/store/db.ts)                                                                   |
+| Change provider connections or normalization | [Platform adapters](src/platforms) and [watched channel lifecycle](src/watched-channels)                                                            |
+| Change OBS overlay delivery or rendering     | [Local overlay server](src/overlay-server.ts) and [Vue overlay](src/views/overlay)                                                                  |
 
-## STRUCTURE
+## Development and verification
 
-```
-src/
-├── gpuix/                  # THE desktop app (React + GPUIX)
-│   ├── main.tsx            # Entry: boots backend, render(<App/>)
-│   ├── backend/            # In-process "RPC" bridge
-│   │   ├── server.ts       # Boot: DB, adapters, WS, auth, overlay (globalThis singleton)
-│   │   ├── api.ts          # DesktopApi — every request method (ex-Wails gateway)
-│   │   ├── events.ts       # DesktopEventMap typed emitter
-│   │   └── contract.ts     # Requests and subscriptions exposed to presentation
-│   ├── backend-context.ts  # React adapter: useBackend(), useBackendEvent()
-│   ├── state/              # Observable stores (useSyncExternalStore)
-│   │   ├── app.ts          # settings/accounts/messages/watched/emotes/notices…
-│   │   ├── layout.ts       # Per-tab watched-channel split layouts
-│   │   ├── caches.ts       # Avatar + mention-color session caches
-│   │   ├── image-cache.ts  # Remote images → disk (GPUI can't fetch http on Linux)
-│   │   ├── use-store.ts    # React subscriptions to observable stores
-│   │   ├── focus.ts        # Text-editor focus tracking (hotkey suppression)
-│   │   └── hotkeys.ts      # Global hotkeys (Ctrl+K, Ctrl+Tab…)
-│   ├── components/         # React UI (ChatView, ChatMessage, panels, dialogs…)
-│   ├── theme.ts / theme-context.ts  # Design tokens (ported CSS vars)
-│   ├── icons.ts            # Monochrome SVG sources for <svg>
-│   ├── message-tokens.ts   # Message → flex-wrap token list (emotes/links/mentions)
-│   └── README.md           # Detailed GPUIX architecture + known limitations
-├── i18n/                   # Desktop catalogs, translation and active language
-├── state/                  # Observable store factory and HMR resource registry
-├── store/                  # SQLite (bun:sqlite): accounts, settings, messages…
-├── platforms/              # Twitch (twurple) / Kick (Centrifugo) / YouTube (gRPC)
-├── chat/aggregator.ts      # Dedup + 7TV enrichment
-├── watched-channels/       # WatchedChannelManager (per-channel adapters)
-├── seventv/                # 7TV emote service (via backend WS)
-├── auth/                   # PKCE OAuth flows + local callback server
-├── backend-connection.ts   # WS client to the backend service
-├── overlay-server.ts       # OBS overlay HTTP+WS (prod 45823, dev 55823)
-├── shared/rpc.ts           # WebviewSender + history DTOs (legacy, small)
-├── views/
-│   ├── overlay/            # OBS overlay Vue app (vite build → dist/overlay)
-│   ├── main/utils/         # Shared pure-TS utils (used by gpuix components)
-│   └── shared/utils/       # messageParts / message-text / platform colors
-└── runtime-config.ts       # Backend URLs, client secret, backendFetch
+Use the [desktop manifest](package.json) for script definitions and the Bun version requirement. Run scripts from this package or with `bun run --cwd packages/desktop <script>` from the root. `bun run dev` builds the pinned native runtime and starts development HMR; `bun run start` builds it and runs the desktop in production mode. Use `bun run typecheck`, `bun run test`, and the root checks in [AGENTS.md](../../AGENTS.md). See the [release guide](../../docs/releasing.md) for packaging.
+
+**Agents must run native GUI tests only through `bun run qa:gui` or `bun run qa:native`.** For example, from this package after `bun run build:native`:
+
+```sh
+bun run qa:gui --timeout 30 -- bun src/gpuix/main.tsx
 ```
 
-## WHERE TO LOOK
+By default, the launcher uses a private virtual X11 display inside bwrap. Abort on a failed isolation check. Never launch the renderer directly for agent testing, switch the user's workspaces, alter compositor rules or outputs, or forward host display sockets; `focus: false` and `GPUIX_BACKGROUND=1` do not protect the user's desktop. See the [debug helpers](src/gpuix/README.md#debug-helpers) for isolated fixtures and the [root performance requirements](../../AGENTS.md#desktop-performance-is-an-acceptance-requirement) before changing hot paths.
 
-| Task                   | Location                                    | Notes                               |
-| ---------------------- | ------------------------------------------- | ----------------------------------- |
-| Add UI component       | `src/gpuix/components/`                     | Follow BRIEFING patterns in README  |
-| Add backend API method | `src/gpuix/backend/api.ts`                  | Mirror semantics of legacy handlers |
-| Add backend event      | `src/gpuix/backend/events.ts` + `server.ts` | Typed DesktopEventMap               |
-| Change chat rendering  | `src/gpuix/components/ChatMessage.tsx`      | Token-based flex-wrap rows          |
-| Change overlay         | `src/views/overlay/App.vue`                 | OBS overlay (still Vue)             |
-| DB schema change       | `src/store/db.ts`                           | Migrations in `initDb()`            |
-| Platform adapter       | `src/platforms/{name}/adapter.ts`           | BasePlatformAdapter                 |
+## Desktop boundaries
 
-## COMMANDS
-
-```bash
-bun run dev           # bun --hot src/gpuix/main.tsx (remounts React on save)
-bun run start         # plain run
-bun run build         # production compiler + packaged runtime assets → bin/
-bun run build:overlay # overlay only (dist/overlay; prod port 45823, dev 55823)
-bun run typecheck     # tsc -p tsconfig.json && tsc -p tsconfig.gpuix.json
-bun test tests/
-```
-
-Agent GUI tests must use `bun run qa:gui --timeout 30 -- bun src/gpuix/main.tsx`
-or `bun run qa:native`. The launcher uses a private virtual display inside bwrap;
-if isolation fails, abort the test. Never launch a native renderer directly, use
-the user's Hyprland workspaces, or forward their display sockets. `focus: false`
-and `GPUIX_BACKGROUND=1` alone do not protect the Linux desktop.
-
-Inside the isolated launcher, debug helpers include `TWIRCHAT_GPUIX_START_MAIN_TAB=…`,
-`TWIRCHAT_GPUIX_START_TAB=…`, and dev chat injection `POST :55824/dev/inject-chat`.
-
-## CONVENTIONS
-
-- **UI → backend only via the bridge** (`useBackend()` / stores fed by
-  `wireBackendToStores`). Components never import `src/store` or adapters
-  directly — same rule as the old webview RPC boundary, kept for portability.
-- **No DOM APIs**: no localStorage (use `backend.api.getUiState/setUiState`),
-  no navigator.clipboard (use `backend.api.copyText`), no document/window.
-- **Store notifications are macrotask-deferred** (`create-store.ts`) — GPUI
-  panics on reentrant view updates if a store triggers a sync render inside
-  an event callback. Don't expect synchronous repaint after `.set()`.
-- **Remote images** go through `ui/RemoteImage.tsx` (disk cache; GPUI's
-  Linux build couldn't load http(s) before gpuix 0.8).
-- **Text editors** spread `useTextInputFocusTracking()` (`state/focus.ts`) so
-  global hotkeys/ESC skip while typing — never raw `trackTextInputFocus`.
-- Format/lint: `bun run fix` (oxfmt + oxlint) after changes.
-
-## ANTI-PATTERNS
-
-- **NEVER** use HTTP polling for YouTube — gRPC only (`src/platforms/youtube/`)
-- **DON'T** edit generated files: `src/platforms/youtube/gen/*`
-- **DON'T** import Vue/reka-ui/pinia in gpuix code — the main window is React;
-  Vue remains only in `src/views/overlay/`
-- **DON'T** render remote URLs with plain `<img>` — use `<RemoteImage>`
-- **DON'T** call store `.set()` inside a synchronous render path; the store
-  handles deferred notification itself
-
-See `src/gpuix/README.md` for the full architecture and known GPUIX limitations.
+- Use the in-process bridge for UI requests and subscriptions. Presentation does not import persistence stores or provider adapters directly; the bridge cannot import local presentation modules, and desktop source outside `src/gpuix` cannot import local GPUIX code, including types. See the [architecture map](../../docs/architecture.md#dependency-and-runtime-map) for enforced directions and exceptions.
+- Do not use DOM APIs in GPUIX. Use the bridge for UI persistence and clipboard access. Keep Vue and browser-specific code in the overlay.
+- [Store notifications](src/state/create-store.ts) are deferred to a macrotask to avoid native reentrancy. Do not expect a synchronous repaint after `.set()` or call it during render.
+- Use [RemoteImage](src/gpuix/components/ui/RemoteImage.tsx) for remote images. Spread [`useTextInputFocusTracking`](src/gpuix/state/focus.ts) on every native text editor to suppress global hotkeys while focused; do not call `trackTextInputFocus` directly.
+- YouTube chat uses gRPC, not HTTP polling. Regenerate [YouTube bindings](../shared/youtube/gen) with `bun run gen`; do not edit generated files by hand.

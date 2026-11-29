@@ -512,6 +512,11 @@ The [architecture map](architecture.md) describes the current system. This log r
 - **Decision:** Shared Twitch identity owns trimming, stripping one leading `#`, and lowercasing for the catalog, hosted catalog identity lookup, and existing EventSub watch and moderation lookups. Each caller retains its own validation, numeric-ID handling, and cache or subscription policy. Exact EventSub ownership is unchanged.
 - **Safeguard:** Offline fixtures cover catalog alias cache reuse, a 26-character alias accepted by the catalog but rejected by hosted identity lookup, numeric IDs with leading zeros, and EventSub alias handling.
 
+### Round 103 — Replace the desktop onboarding inventory with source links
+
+- **Decision:** The desktop contributor guide points to the architecture map, native UI guide, manifest, and feature entry points instead of duplicating a source tree and command implementations. Native QA isolation, the UI/runtime boundary, and the YouTube gRPC requirement remain explicit.
+- **Safeguard:** Verify every local link and anchor, check documented scripts against the manifest, and run the workspace gates. No source or build behavior changes.
+
 ## Next investigations
 
 | Priority | Area                                | Evidence and next slice                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
