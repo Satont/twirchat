@@ -4,7 +4,7 @@ import { createDesktopApi, type DesktopApiContext } from '../src/gpuix/backend/a
 import { createDesktopEvents } from '../src/gpuix/backend/events'
 import { WatchedChannelManager } from '../src/watched-channels/manager'
 
-type FixtureServices = Pick<DesktopApiContext, 'channelActions' | 'twitchHistory'>
+type FixtureServices = Pick<DesktopApiContext, 'channelActions' | 'twitchHistory' | 'updater'>
 
 export function createDesktopApiFixture(clientSecret: string, services: FixtureServices = {}) {
   return createDesktopApi({

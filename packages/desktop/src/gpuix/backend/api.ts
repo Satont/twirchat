@@ -60,7 +60,6 @@ import {
 import { connectTwitchPointsDevice, requestTwitchPointsDeviceCode } from '../../auth/twitch-points'
 import { validateTwitchUserToken } from '../../auth/twitch-user-token'
 import type { BackendConnection } from '../../backend-connection'
-import { APP_VERSION } from '../../build-info'
 import type { ChatAggregator } from '../../chat/aggregator'
 import type { DonationService } from '../../donations/service'
 import { t } from '../../i18n'
@@ -186,6 +185,7 @@ import { createStreamerModeApi, type StreamerModeApi } from './streamer-mode-api
 import { translationApi, type TranslationApi } from './translation'
 import type { TwitchHistoryRuntime } from './twitch-history'
 import type { Updater } from './updater'
+import { createUpdaterApi, type UpdaterApi } from './updater-api'
 import { userPreferencesApi, type UserPreferencesApi } from './user-preferences'
 
 const log = logger('gpuix-backend')
@@ -217,6 +217,7 @@ export interface DesktopApi
     LayoutApi,
     StreamerModeApi,
     TranslationApi,
+    UpdaterApi,
     UserPreferencesApi {
   obsRemote: typeof obsRemoteApi
   setProviderActiveChannel(
@@ -349,12 +350,6 @@ export interface DesktopApi
     fontSize?: number
     fontFamily?: string
   }): Promise<{ path: string; width: number; height: number }>
-  /** Velopack updater; dev/unpackaged builds always report "no update". */
-  getAppVersion(): Promise<string>
-  checkForUpdate(): Promise<{ updateAvailable: boolean; version?: string; currentVersion: string }>
-  downloadUpdate(): Promise<{ success: boolean; error?: string }>
-  applyUpdate(): Promise<void>
-  skipUpdate(params: { hash: string }): Promise<void>
   getWatchedChannels(): Promise<DesktopWatchedChannel[]>
   /**
    * Chats referenced by live layouts, with the accounts their panes chose (by chat ID) so those
@@ -1432,13 +1427,7 @@ export function createDesktopApi(ctx: DesktopApiContext): DesktopApi {
     getPaintNameImage: ({ name, paint, fontSize, fontFamily }) =>
       getPaintNameImage(name, paint, fontSize, fontFamily),
 
-    getAppVersion: async () => APP_VERSION,
-    checkForUpdate: async () =>
-      updater?.check() ?? { updateAvailable: false, currentVersion: APP_VERSION },
-    downloadUpdate: async () =>
-      updater?.download() ?? { success: false, error: t('runtime.updater.noUpdateToDownload') },
-    applyUpdate: async () => updater?.apply(),
-    skipUpdate: async ({ hash }) => updater?.skip(hash),
+    ...createUpdaterApi(updater),
     getReleaseNotes,
 
     getWatchedChannels: async () => {

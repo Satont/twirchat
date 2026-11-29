@@ -567,6 +567,11 @@ The [architecture map](architecture.md) describes the current system. This log r
 - **Decision:** The release notes module owns GitHub retrieval, response parsing, preview policy, and the one-entry SQLite cache. The desktop API exposes its function directly and derives the signature from it. Keep the warning category and persisted cache format unchanged.
 - **Safeguard:** An offline desktop API fixture pins the request, preview cache hit, forced refresh, malformed-response fallback, and a miss for a different version. Existing changelog tests continue to cover presentation policy.
 
+### Round 114 — Compose the desktop updater capability
+
+- **Decision:** The updater bridge owns app version and the four update actions. It adapts only the consumer operations and derives check and download result types from the updater. Automatic checks, package installation, and release notes keep their existing owners.
+- **Safeguard:** Offline tests exercise the composed API with and without an updater, preserving the fallback results, service receiver, skip hash, and rejection propagation.
+
 ## Next investigations
 
 | Priority | Area                                | Evidence and next slice                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
