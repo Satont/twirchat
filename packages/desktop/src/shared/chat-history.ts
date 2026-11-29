@@ -8,6 +8,18 @@ export interface UserChatHistoryCursor {
   channelId?: string
 }
 
+export interface ChatHistoryQuery {
+  platform?: Platform
+  channelId?: string
+  author?: string
+  authorId?: string
+  text?: string
+  since?: number
+  until?: number
+  limit?: number
+  cursor?: UserChatHistoryCursor
+}
+
 export interface UserChatHistoryPage {
   messages: NormalizedChatMessage[]
   nextCursor: UserChatHistoryCursor | null

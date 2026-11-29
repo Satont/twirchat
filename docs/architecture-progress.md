@@ -587,6 +587,11 @@ The [architecture map](architecture.md) describes the current system. This log r
 - **Decision:** The history cursor and page types now live in `shared/chat-history.ts`. All storage, bridge, display, test, and QA imports point to that contract; no RPC compatibility module is needed. Remove the unused ambient `three` declarations left by Electrobun.
 - **Safeguard:** Compare the moved contract byte-for-byte and run the desktop type checks and offline history suites. This slice changes no runtime logic, cursor fields, or persisted data.
 
+### Round 118 — Keep history queries with the history contract
+
+- **Decision:** `shared/chat-history.ts` owns the query alongside the cursor and page. The store, bridge, and history panel import it directly; the backend no longer re-exports a store type. Filters, pagination, and persistence behavior are unchanged.
+- **Safeguard:** Run matched offline history tests and workspace type checks. The import-boundary fixture continues to reject a presentation dependency on a real persistence-owned type.
+
 ## Next investigations
 
 | Priority | Area                                | Evidence and next slice                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |

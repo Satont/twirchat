@@ -4,21 +4,14 @@ import { chatMessageIdentity, normalizeMessageChannel } from '@twirchat/shared/m
 import type { NormalizedChatMessage, Platform } from '@twirchat/shared/types'
 
 import { normalizedChatMessageSchema } from '../services/persisted-schemas'
-import type { UserChatHistoryCursor, UserChatHistoryPage } from '../shared/chat-history'
+import type {
+  ChatHistoryQuery,
+  UserChatHistoryCursor,
+  UserChatHistoryPage,
+} from '../shared/chat-history'
 import { getDb } from './db'
 import { reconcileTwitchHistoryEchoes } from './twitch-history-echoes'
 
-export interface ChatHistoryQuery {
-  platform?: Platform
-  channelId?: string
-  author?: string
-  authorId?: string
-  text?: string
-  since?: number
-  until?: number
-  limit?: number
-  cursor?: UserChatHistoryCursor
-}
 export interface HistoryRetention {
   maxMessages: number
   maxAgeDays: number

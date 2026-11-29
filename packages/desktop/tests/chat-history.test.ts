@@ -12,8 +12,9 @@ import {
   getChatHistory,
   recordChatMessage,
 } from '../src/gpuix/backend/chat-history'
+import type { ChatHistoryQuery } from '../src/shared/chat-history'
 import { getDb, initDb } from '../src/store/db'
-import { MessageStore, type ChatHistoryQuery } from '../src/store/message-store'
+import { MessageStore } from '../src/store/message-store'
 import { createDesktopApiFixture } from './desktop-api-fixture'
 import { required } from './fixture-values'
 

@@ -1,6 +1,10 @@
 import type { Platform } from '@twirchat/shared/types'
 
-import type { UserChatHistoryCursor, UserChatHistoryPage } from '../../shared/chat-history'
+import type {
+  ChatHistoryQuery,
+  UserChatHistoryCursor,
+  UserChatHistoryPage,
+} from '../../shared/chat-history'
 import {
   exportChatHistory,
   flushChatLogs,
@@ -8,7 +12,6 @@ import {
   getChatLoggingSettings,
   getChatLoggingStatus,
   saveChatLoggingSettings,
-  type ChatHistoryQuery,
 } from './chat-history'
 import type { TwitchHistoryRuntime } from './twitch-history'
 

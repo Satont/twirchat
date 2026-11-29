@@ -12,9 +12,9 @@ import {
   TwitchHistoryFailure,
   type TwitchHistoryClient,
 } from '../../services/twitch-history'
-import type { UserChatHistoryPage } from '../../shared/chat-history'
+import type { ChatHistoryQuery, UserChatHistoryPage } from '../../shared/chat-history'
 import { getDb, openDatabase } from '../../store/db'
-import { MessageStore, type ChatHistoryQuery } from '../../store/message-store'
+import { MessageStore } from '../../store/message-store'
 import { mergeChatMessageSnapshot } from '../../views/main/utils/chat-message-buffer'
 import {
   exportChatHistory,

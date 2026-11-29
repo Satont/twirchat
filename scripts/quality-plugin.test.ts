@@ -281,7 +281,7 @@ fixtures.push(
   },
   {
     directory: `${gpuix}/hooks`,
-    code: 'type Query = import("@desktop/store/message-store").ChatHistoryQuery',
+    code: 'type Retention = import("@desktop/store/message-store").HistoryRetention',
     workspaceImports: 1,
   },
   {
