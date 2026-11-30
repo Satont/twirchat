@@ -1,4 +1,3 @@
-import { t } from '@desktop/i18n'
 import { useT } from '@gpuix/hooks/use-translation'
 import { useTheme } from '@gpuix/theme-context'
 import { memo, useState } from 'react'
@@ -7,28 +6,8 @@ import { getSkeletonColors } from '../metadata-section/skeleton-colors'
 import { SectionHeader, UserCardPanel } from '../UserCardUI'
 import { userCardWellColor } from '../utils'
 import { NAME_HISTORY_SKELETON_ROWS } from './constants'
+import { currentDayKey, formatDate, isSameInstant, isToday } from './name-history-dates'
 import type { ProfileNameHistoryProps } from './types'
-
-function currentDayKey(): string {
-  return new Date().toDateString()
-}
-
-function isToday(inputDate: string | undefined | null, today: string): boolean {
-  if (!inputDate) return false
-  return new Date(inputDate).toDateString() === today
-}
-
-function formatDate(inputDate: string | undefined, locale: string, today: string): string {
-  if (!inputDate) return '?'
-  if (isToday(inputDate, today)) return t('userCard.history.names.now')
-  const isEnLocale = locale === 'en'
-  return new Date(inputDate).toLocaleDateString(isEnLocale ? 'en-GB' : locale, {
-    month: '2-digit',
-    day: '2-digit',
-    year: 'numeric',
-    timeZone: 'UTC',
-  })
-}
 
 export const ProfileNameHistory = memo(function ProfileNameHistory({
   profile,
@@ -64,6 +43,7 @@ export const ProfileNameHistory = memo(function ProfileNameHistory({
               const lastToday = isToday(entry.lastSeen, today)
               const firstSeen = formatDate(entry.firstSeen, language, today)
               const lastSeen = formatDate(entry.lastSeen, language, today)
+              const sameInstant = isSameInstant(entry.firstSeen, entry.lastSeen)
 
               return (
                 <div
@@ -94,6 +74,10 @@ export const ProfileNameHistory = memo(function ProfileNameHistory({
                   {firstToday && lastToday ? (
                     <div style={{ fontSize: 16, color: theme.text2 }}>
                       {t('userCard.history.names.today')}
+                    </div>
+                  ) : sameInstant ? (
+                    <div style={{ display: 'flex', fontSize: 16, color: theme.text2 }}>
+                      {firstSeen}
                     </div>
                   ) : (
                     <div
