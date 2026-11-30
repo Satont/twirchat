@@ -182,6 +182,7 @@ export const chat = {
   'chat.imagePreview.open': 'Open image in a new window',
   'chat.imagePreview.title': 'TwirChat — Image preview',
   'chat.appearance.toggle.channelLabel': 'Channel label',
+  'chat.appearance.toggle.messageBorders': 'Message borders',
   'chat.appearance.buttons': 'Header buttons',
   'chat.appearance.buttonsHint': 'Hidden buttons stay in the ⋯ menu.',
   'chat.appearance.toggle.emoteCache': 'Session emote cache',

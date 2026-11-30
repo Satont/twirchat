@@ -97,6 +97,7 @@ export function ChatAppearanceDialog({
     { key: 'showBadges', label: t('chat.appearance.toggle.badges') },
     { key: 'showTimestamp', label: t('chat.appearance.toggle.timestamp') },
     { key: 'showChannelLabel', label: t('chat.appearance.toggle.channelLabel') },
+    { key: 'showMessageBorders', label: t('chat.appearance.toggle.messageBorders') },
     { key: 'emoteSessionCache', label: t('chat.appearance.toggle.emoteCache') },
     { key: 'showChatImagePreviews', label: t('chat.imagePreview.setting') },
   ]

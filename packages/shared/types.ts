@@ -321,6 +321,8 @@ export interface AppSettings {
   /** @deprecated Migrated to `mentionAvatarStyle`; kept so older saved settings still load cleanly. */
   showMentionAvatar?: boolean
   showChannelLabel: boolean
+  /** Bottom border separating chat message rows. */
+  showMessageBorders?: boolean
   showChatImagePreviews?: boolean
   showModerationRail?: boolean
   showObsRemoteButton?: boolean
@@ -392,6 +394,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   mentionAvatarStyle: 'pill',
   showMentionAvatar: true,
   showChannelLabel: true,
+  showMessageBorders: true,
   showChatImagePreviews: false,
   showModerationRail: true,
   showObsRemoteButton: false,

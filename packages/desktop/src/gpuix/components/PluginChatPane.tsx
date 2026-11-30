@@ -55,6 +55,10 @@ const PluginChatMessages = memo(function PluginChatMessages({
     (settings) => settings?.chatTheme ?? DEFAULT_SETTINGS.chatTheme,
   )
   const showTimestamp = useStoreSelector(settingsStore, (settings) => settings?.showTimestamp)
+  const showMessageBorders = useStoreSelector(
+    settingsStore,
+    (settings) => settings?.showMessageBorders,
+  )
   const estimatedItemHeight = Math.round(fontSize * (chatTheme === 'compact' ? 2.1 : 4))
   return (
     <virtual-list
@@ -71,6 +75,7 @@ const PluginChatMessages = memo(function PluginChatMessages({
           fontSize={fontSize}
           chatTheme={chatTheme}
           showTimestamp={showTimestamp}
+          showMessageBorders={showMessageBorders}
         />
       ))}
     </virtual-list>

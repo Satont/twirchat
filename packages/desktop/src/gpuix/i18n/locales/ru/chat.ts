@@ -188,6 +188,7 @@ export const ruChat = {
   'chat.imagePreview.open': 'Открыть изображение в новом окне',
   'chat.imagePreview.title': 'TwirChat — Просмотр изображения',
   'chat.appearance.toggle.channelLabel': 'Название канала',
+  'chat.appearance.toggle.messageBorders': 'Границы сообщений',
   'chat.appearance.buttons': 'Кнопки панели',
   'chat.appearance.buttonsHint': 'Скрытые кнопки остаются в меню ⋯.',
   'chat.appearance.toggle.emoteCache': 'Кэш эмоутов сеанса',

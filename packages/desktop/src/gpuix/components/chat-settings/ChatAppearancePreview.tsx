@@ -315,6 +315,7 @@ function PreviewRow({ message, settings }: { message: PreviewMessage; settings: 
   const text = t(message.textKey)
   const tokens = useMemo(() => tokenize(text), [text])
   const fontSize = settings.fontSize
+  const borderBottomWidth = settings.showMessageBorders !== false ? 1 : 0
   const time = formatMessageTime(message.time, settings.timestampFormat)
   const authorName = formatChatAuthorName(message.author, settings.usernameDisplayMode)
   const authorColor = readableOn(message.author.color, theme.bg)
@@ -371,7 +372,7 @@ function PreviewRow({ message, settings }: { message: PreviewMessage; settings: 
           paddingLeft: 9,
           paddingRight: 9,
           backgroundColor: rowBackground,
-          borderBottomWidth: 1,
+          borderBottomWidth,
           borderColor: theme.divider,
         }}
       >
@@ -441,7 +442,7 @@ function PreviewRow({ message, settings }: { message: PreviewMessage; settings: 
         paddingLeft: 10,
         paddingRight: 10,
         backgroundColor: rowBackground,
-        borderBottomWidth: 1,
+        borderBottomWidth,
         borderColor: theme.divider,
       }}
     >

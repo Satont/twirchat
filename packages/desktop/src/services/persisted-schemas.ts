@@ -305,6 +305,7 @@ export const appSettingsSchema = z.toZod<AppSettings>()(
     mentionAvatarStyle: mentionAvatarStyleSchema.optional(),
     showMentionAvatar: z.boolean().optional(),
     showChannelLabel: z.boolean(),
+    showMessageBorders: z.boolean().optional(),
     showChatImagePreviews: z.boolean().optional(),
     showModerationRail: z.boolean().optional(),
     showObsRemoteButton: z.boolean().optional(),

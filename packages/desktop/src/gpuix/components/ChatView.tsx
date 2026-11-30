@@ -2319,6 +2319,7 @@ export function ChatView({
                     }
                     showPlatformIcon={!singleChannel && !feedChannels && settings?.showPlatformIcon}
                     showTimestamp={settings?.showTimestamp}
+                    showMessageBorders={settings?.showMessageBorders}
                     timestampFormat={settings?.timestampFormat}
                     usernameDisplayMode={settings?.usernameDisplayMode}
                     showAvatar={settings?.showAvatars}

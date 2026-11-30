@@ -107,6 +107,7 @@ export function ChatThreadPanel({
         alias={aliases.get(`twitch:${row.message.author.id}`)}
         channelSlug={channelSlug}
         showTimestamp={!preview && settings?.showTimestamp}
+        showMessageBorders={settings?.showMessageBorders}
         timestampFormat={settings?.timestampFormat}
         usernameDisplayMode={settings?.usernameDisplayMode}
         showAvatar={!preview && settings?.showAvatars}
