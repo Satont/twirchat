@@ -12,6 +12,7 @@ import {
 } from '../commands'
 import { runUiTask } from '../hooks/run-ui-task'
 import { useT } from '../hooks/use-translation'
+import { icons } from '../icons'
 import { claimMessageRowClick } from '../message-row-click'
 import type { IgnoreRule } from '../message-rules'
 import { usePaneAccountId } from '../pane-account-context'
@@ -189,13 +190,20 @@ export function MessageActionsMenu({
       { signal: abort.current.signal },
     )
   }
-  const item = (label: string, run: () => Promise<unknown> | void) => (
+  const item = (
+    label: string,
+    run: () => Promise<unknown> | void,
+    iconName?: keyof typeof icons,
+  ) => (
     <div
       onClick={(event) => {
         if (!claimMessageRowClick(event)) return
         runUiTask(action(run))
       }}
       style={{
+        display: 'flex',
+        alignItems: 'center',
+        gap: 8,
         paddingTop: 6,
         paddingBottom: 6,
         paddingLeft: 10,
@@ -205,7 +213,12 @@ export function MessageActionsMenu({
         hover: { backgroundColor: theme.fillHover },
       }}
     >
-      <Text style={{ fontSize: 12, color: theme.text }}>{label}</Text>
+      {iconName ? (
+        <Icon name={iconName} size={14} color={theme.text2} />
+      ) : (
+        <div style={{ width: 14 }} />
+      )}
+      <Text style={{ fontSize: 12, color: theme.text, whiteSpace: 'nowrap' }}>{label}</Text>
     </div>
   )
   const cursorPosition = position ?? undefined
@@ -300,13 +313,11 @@ export function MessageActionsMenu({
               display: 'flex',
               flexDirection: 'column',
               padding: 4,
-              minWidth: 210,
               maxHeight: 430,
               overflowY: 'scroll',
               backgroundColor: theme.popover,
               borderWidth: 1,
               borderColor: theme.border,
-              borderRadius: 7,
               boxShadow: {
                 offsetX: 0,
                 offsetY: 5,
@@ -316,33 +327,50 @@ export function MessageActionsMenu({
               },
             }}
           >
-            {onReply ? item(t('chatMessages.actions.reply'), onReply) : null}
-            {onOpenUserCard ? item(t('chatMessages.actions.openUserCard'), onOpenUserCard) : null}
-            {item(t('chatMessages.actions.copyMessage'), () => copy(message.text))}
-            {item(t('chatMessages.actions.copyFullMessage'), () =>
-              copy(
-                `[${new Date(message.timestamp).toISOString()}] ${channel} ${message.author.displayName}: ${message.text}`,
-              ),
+            {onReply ? item(t('chatMessages.actions.reply'), onReply, 'reply') : null}
+            {onOpenUserCard
+              ? item(t('chatMessages.actions.openUserCard'), onOpenUserCard, 'users')
+              : null}
+            {item(t('chatMessages.actions.copyMessage'), () => copy(message.text), 'copy')}
+            {item(
+              t('chatMessages.actions.copyFullMessage'),
+              () =>
+                copy(
+                  `[${new Date(message.timestamp).toISOString()}] ${channel} ${message.author.displayName}: ${message.text}`,
+                ),
+              'copy',
             )}
-            {item(t('chatMessages.actions.copyMessageJson'), () =>
-              copy(JSON.stringify(message, null, 2)),
+            {item(
+              t('chatMessages.actions.copyMessageJson'),
+              () => copy(JSON.stringify(message, null, 2)),
+              'code',
             )}
-            {item(t('chatMessages.actions.translateMessage'), () =>
-              requestMessageTranslation(backend, message, { channelId: channel, force: true }),
+            {item(
+              t('chatMessages.actions.translateMessage'),
+              () =>
+                requestMessageTranslation(backend, message, { channelId: channel, force: true }),
+              'globe',
             )}
-            {item(t('chatMessages.actions.copyUsername'), () =>
-              copy(message.author.username ?? message.author.displayName),
+            {item(
+              t('chatMessages.actions.copyUsername'),
+              () => copy(message.author.username ?? message.author.displayName),
+              'copy',
             )}
-            {item(t('chatMessages.actions.copyUserId'), () => copy(message.author.id))}
-            {item(t('chatMessages.actions.copyMessageId'), () => copy(message.id))}
-            {item(t('chatMessages.actions.copyTimestamp'), () =>
-              copy(new Date(message.timestamp).toISOString()),
+            {item(t('chatMessages.actions.copyUserId'), () => copy(message.author.id), 'copy')}
+            {item(t('chatMessages.actions.copyMessageId'), () => copy(message.id), 'copy')}
+            {item(
+              t('chatMessages.actions.copyTimestamp'),
+              () => copy(new Date(message.timestamp).toISOString()),
+              'calendar',
             )}
             {onSearch
-              ? item(t('chatMessages.actions.findFromUser'), () =>
-                  onSearch(
-                    `from:${JSON.stringify(message.author.username ?? message.author.displayName)}`,
-                  ),
+              ? item(
+                  t('chatMessages.actions.findFromUser'),
+                  () =>
+                    onSearch(
+                      `from:${JSON.stringify(message.author.username ?? message.author.displayName)}`,
+                    ),
+                  'search',
                 )
               : null}
             {item(
@@ -350,38 +378,50 @@ export function MessageActionsMenu({
                 ? t('chatMessages.actions.stopIgnoringUser')
                 : t('chatMessages.actions.ignoreUser'),
               ignore,
+              ignored ? 'eye' : 'lock',
             )}
-            {item(t('chatMessages.actions.highlightUser'), highlight)}
+            {item(t('chatMessages.actions.highlightUser'), highlight, 'star')}
             {message.platform === 'twitch'
-              ? item(t('chatMessages.actions.blockOnTwitch'), async () => {
-                  await backend.api.executePlatformCommand({
-                    accountId: paneAccountId,
-                    platform: 'twitch',
-                    channelSlug: channel,
-                    text: `/block ${message.author.username ?? message.author.id}`,
-                  })
-                  if (!ignored) await ignore()
-                })
+              ? item(
+                  t('chatMessages.actions.blockOnTwitch'),
+                  async () => {
+                    await backend.api.executePlatformCommand({
+                      accountId: paneAccountId,
+                      platform: 'twitch',
+                      channelSlug: channel,
+                      text: `/block ${message.author.username ?? message.author.id}`,
+                    })
+                    if (!ignored) await ignore()
+                  },
+                  'lock',
+                )
               : null}
             {message.platform === 'twitch'
-              ? item(t('chatMessages.actions.unblockOnTwitch'), async () => {
-                  await backend.api.executePlatformCommand({
-                    accountId: paneAccountId,
-                    platform: 'twitch',
-                    channelSlug: channel,
-                    text: `/unblock ${message.author.username ?? message.author.id}`,
-                  })
-                  if (ignored) await ignore()
-                })
+              ? item(
+                  t('chatMessages.actions.unblockOnTwitch'),
+                  async () => {
+                    await backend.api.executePlatformCommand({
+                      accountId: paneAccountId,
+                      platform: 'twitch',
+                      channelSlug: channel,
+                      text: `/unblock ${message.author.username ?? message.author.id}`,
+                    })
+                    if (ignored) await ignore()
+                  },
+                  'lock',
+                )
               : null}
             {message.platform === 'twitch'
-              ? item(t('chatMessages.actions.pinMessage'), () =>
-                  backend.api.executeTwitchActivityAction({
-                    action: 'pin_message',
-                    channelSlug: channel,
-                    messageId: message.id,
-                    duration: 1200,
-                  }),
+              ? item(
+                  t('chatMessages.actions.pinMessage'),
+                  () =>
+                    backend.api.executeTwitchActivityAction({
+                      action: 'pin_message',
+                      channelSlug: channel,
+                      messageId: message.id,
+                      duration: 1200,
+                    }),
+                  'pin',
                 )
               : null}
             {matching.length ? (
@@ -390,7 +430,9 @@ export function MessageActionsMenu({
               />
             ) : null}
             {matching.map((command) => (
-              <div key={command.id}>{item(`/${command.name}`, () => runCustom(command.name))}</div>
+              <div key={command.id}>
+                {item(`/${command.name}`, () => runCustom(command.name), 'sliders')}
+              </div>
             ))}
           </div>
         </anchored>
