@@ -1,18 +1,18 @@
 /**
- * Keeps at most one emote hover preview open in a picker.
+ * Keeps at most one hover preview open in a preview surface.
  *
  * GPUIX tooltips close 80ms after the pointer leaves a trigger, while the next
  * preview opens immediately once the provider's skip delay is active. Sweeping
- * the pointer across the picker grid therefore stacks previews from different
- * cells. Claiming a preview synchronously closes the previous one.
+ * the pointer across a picker grid or a badge row therefore stacks previews.
+ * Claiming a preview synchronously closes the previous one.
  */
-export interface EmotePreviewGroup {
+export interface HoverPreviewGroup {
   register(id: string, close: () => void): () => void
   claim(id: string): void
   release(id: string): void
 }
 
-export function createEmotePreviewGroup(): EmotePreviewGroup {
+export function createHoverPreviewGroup(): HoverPreviewGroup {
   let activeId: string | null = null
   const closers = new Map<string, () => void>()
 

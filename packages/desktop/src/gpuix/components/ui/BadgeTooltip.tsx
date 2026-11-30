@@ -3,6 +3,8 @@ import type { Badge, Platform } from '@twirchat/shared/types'
 import { useState, type ReactNode } from 'react'
 
 import { sanitizeDisplayText } from '../../../views/shared/utils/display-text'
+import { useHoverPreview } from '../../hooks/use-hover-preview'
+import type { HoverPreviewGroup } from '../../state/hover-preview-group'
 import { useTheme } from '../../theme-context'
 import { Text } from './Text'
 
@@ -84,28 +86,68 @@ function BadgeDetails({ badge, platform }: { badge: Badge; platform?: Platform }
   )
 }
 
-export function BadgeTooltip({
-  badge,
-  platform,
-  children,
-}: {
+interface BadgeTooltipBaseProps {
   badge: Badge
   platform?: Platform
   children: ReactNode
-}) {
+}
+
+interface BadgeTooltipProps extends BadgeTooltipBaseProps {
+  previewGroup?: HoverPreviewGroup
+}
+
+interface GroupedBadgeTooltipProps extends BadgeTooltipBaseProps {
+  previewGroup: HoverPreviewGroup
+}
+
+export function BadgeTooltip({ previewGroup, ...props }: BadgeTooltipProps) {
+  return previewGroup ? (
+    <GroupedBadgeTooltip previewGroup={previewGroup} {...props} />
+  ) : (
+    <PlainBadgeTooltip {...props} />
+  )
+}
+
+function PlainBadgeTooltip({ badge, platform, children }: BadgeTooltipBaseProps) {
   const [open, setOpen] = useState(false)
   return (
     <Tooltip open={open} onOpenChange={setOpen} delayDuration={300} style={{ flexShrink: 0 }}>
-      <TooltipTrigger asChild tabIndex={-1}>
-        <div
-          testId={`badge-trigger-${badge.id}`}
-          aria-label={badge.text || badge.type}
-          style={{ display: 'flex', alignItems: 'center', flexShrink: 0, userSelect: 'none' }}
-        >
-          {children}
-        </div>
-      </TooltipTrigger>
+      {renderBadgeTrigger(badge, children)}
       {open ? <BadgeDetails badge={badge} platform={platform} /> : null}
     </Tooltip>
+  )
+}
+
+function GroupedBadgeTooltip({
+  previewGroup,
+  badge,
+  platform,
+  children,
+}: GroupedBadgeTooltipProps) {
+  const preview = useHoverPreview(previewGroup)
+  return (
+    <Tooltip
+      open={preview.open}
+      onOpenChange={preview.onOpenChange}
+      delayDuration={300}
+      style={{ flexShrink: 0 }}
+    >
+      {renderBadgeTrigger(badge, children)}
+      {preview.open ? <BadgeDetails badge={badge} platform={platform} /> : null}
+    </Tooltip>
+  )
+}
+
+function renderBadgeTrigger(badge: Badge, children: ReactNode) {
+  return (
+    <TooltipTrigger asChild tabIndex={-1}>
+      <div
+        testId={`badge-trigger-${badge.id}`}
+        aria-label={badge.text || badge.type}
+        style={{ display: 'flex', alignItems: 'center', flexShrink: 0, userSelect: 'none' }}
+      >
+        {children}
+      </div>
+    </TooltipTrigger>
   )
 }

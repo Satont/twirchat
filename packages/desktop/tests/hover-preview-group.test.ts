@@ -1,9 +1,9 @@
 import { expect, test } from 'bun:test'
 
-import { createEmotePreviewGroup } from '../src/gpuix/state/emote-preview-group'
+import { createHoverPreviewGroup } from '../src/gpuix/state/hover-preview-group'
 
 test('claiming a preview closes the previously active preview', () => {
-  const group = createEmotePreviewGroup()
+  const group = createHoverPreviewGroup()
   let first = 0
   let second = 0
   let third = 0
@@ -25,7 +25,7 @@ test('claiming a preview closes the previously active preview', () => {
 })
 
 test('a stale release cannot release the current preview', () => {
-  const group = createEmotePreviewGroup()
+  const group = createHoverPreviewGroup()
   let closed = 0
   group.register('first', () => closed++)
   group.register('second', () => closed++)
@@ -39,7 +39,7 @@ test('a stale release cannot release the current preview', () => {
 })
 
 test('unregistering the active preview clears it', () => {
-  const group = createEmotePreviewGroup()
+  const group = createHoverPreviewGroup()
   let first = 0
   let second = 0
   const unregisterFirst = group.register('first', () => first++)
@@ -52,7 +52,7 @@ test('unregistering the active preview clears it', () => {
 })
 
 test('unregistered previews no longer receive closes', () => {
-  const group = createEmotePreviewGroup()
+  const group = createHoverPreviewGroup()
   let first = 0
   let second = 0
   group.register('first', () => first++)

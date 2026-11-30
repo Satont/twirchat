@@ -16,6 +16,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { getBackendUrl } from '../../runtime-config'
 import type { ModerationPlatform } from '../../services/moderation/types'
 import { ActionToastProvider } from './action-toast'
+import { HoverPreviewGroupProvider } from './ui/HoverPreviewGroupContext'
 import { Modal } from './ui/Modal'
 import type { MetadataItem, UserCardTab } from './user-card-dialog'
 import {
@@ -273,106 +274,109 @@ export function UserCardDialog({
   )
 
   return (
-    <Modal
-      hotkeyContextId={popupContextId}
-      width={800}
-      onClose={onClose}
-      embedded={standalone}
-      closeOnOutsideClick={!pinned}
-    >
-      <div
-        style={{
-          display: 'flex',
-          flexDirection: 'column',
-          flexGrow: 1,
-          minHeight: 0,
-        }}
+    <HoverPreviewGroupProvider>
+      <Modal
+        hotkeyContextId={popupContextId}
+        width={800}
+        onClose={onClose}
+        embedded={standalone}
+        closeOnOutsideClick={!pinned}
       >
-        {windowSize.height < 500 ? null : header}
-
         <div
-          tabIndex={-1}
           style={{
             display: 'flex',
             flexDirection: 'column',
             flexGrow: 1,
             minHeight: 0,
-            overflowY: 'scroll',
-            scrollbarColor: theme.scrollbar,
-            scrollbarWidth: 1,
           }}
         >
-          {windowSize.height < 500 ? header : null}
+          {windowSize.height < 500 ? null : header}
+
           <div
+            testId="user-card-scroll"
+            tabIndex={-1}
             style={{
-              paddingLeft: 16,
-              paddingRight: 16,
-              paddingBottom: 16,
               display: 'flex',
               flexDirection: 'column',
+              flexGrow: 1,
+              minHeight: 0,
+              overflowY: 'scroll',
+              scrollbarColor: theme.scrollbar,
+              scrollbarWidth: 1,
             }}
           >
-            <UserCardTabs tab={tab} setTab={setTab} />
+            {windowSize.height < 500 ? header : null}
+            <div
+              style={{
+                paddingLeft: 16,
+                paddingRight: 16,
+                paddingBottom: 16,
+                display: 'flex',
+                flexDirection: 'column',
+              }}
+            >
+              <UserCardTabs tab={tab} setTab={setTab} />
 
-            <ActionToastProvider>
-              <motion.div
-                key={tab}
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                transition={{ duration: 0.16, ease: 'easeOut' }}
-                style={{ display: 'flex', flexDirection: 'column', minHeight: 0 }}
-              >
-                {tab === 'actions' ? (
-                  <UserCardActions
-                    key={`${target.platform}:${target.platformUserId}`}
-                    target={target}
-                    moderation={moderation}
-                    avatarUrl={avatarUrl}
-                    hideAvatar={hideAvatar}
-                    onOpenWhispers={onOpenWhispers}
-                  />
-                ) : null}
-                {tab === 'notes' ? (
-                  <UserNotes
-                    key={`${target.platform}:${target.platformUserId}`}
-                    target={target}
-                    currentAlias={currentAlias}
-                    onClose={onClose}
-                  />
-                ) : null}
-                {tab === 'profile' ? (
-                  <UserCardProfileTab
-                    key={`${target.platform}:${target.platformUserId}`}
-                    target={target}
-                    hideAvatar={hideAvatar}
-                    profileState={profileState}
-                    supportedByCard={metadata.supportedByCard}
-                    metadataLoading={metadata.metadataLoading}
-                    metadataError={metadata.metadataError}
-                    metadata={metadataItems}
-                    reloadMetadata={metadata.reloadMetadata}
-                  />
-                ) : null}
-                {tab === 'history' ? (
-                  <UserChatHistoryPanel
-                    onViewport={(viewport: PublicInstance | null) => {
-                      historyViewport.current = viewport
-                    }}
-                    platform={target.platform}
-                    platformUserId={target.platformUserId}
-                    channelId={
-                      target.platform === 'youtube'
-                        ? target.channelId
-                        : (target.channelSlug ?? target.channelId)
-                    }
-                    username={target.username}
-                  />
-                ) : null}
-              </motion.div>
-            </ActionToastProvider>
+              <ActionToastProvider>
+                <motion.div
+                  key={tab}
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  transition={{ duration: 0.16, ease: 'easeOut' }}
+                  style={{ display: 'flex', flexDirection: 'column', minHeight: 0 }}
+                >
+                  {tab === 'actions' ? (
+                    <UserCardActions
+                      key={`${target.platform}:${target.platformUserId}`}
+                      target={target}
+                      moderation={moderation}
+                      avatarUrl={avatarUrl}
+                      hideAvatar={hideAvatar}
+                      onOpenWhispers={onOpenWhispers}
+                    />
+                  ) : null}
+                  {tab === 'notes' ? (
+                    <UserNotes
+                      key={`${target.platform}:${target.platformUserId}`}
+                      target={target}
+                      currentAlias={currentAlias}
+                      onClose={onClose}
+                    />
+                  ) : null}
+                  {tab === 'profile' ? (
+                    <UserCardProfileTab
+                      key={`${target.platform}:${target.platformUserId}`}
+                      target={target}
+                      hideAvatar={hideAvatar}
+                      profileState={profileState}
+                      supportedByCard={metadata.supportedByCard}
+                      metadataLoading={metadata.metadataLoading}
+                      metadataError={metadata.metadataError}
+                      metadata={metadataItems}
+                      reloadMetadata={metadata.reloadMetadata}
+                    />
+                  ) : null}
+                  {tab === 'history' ? (
+                    <UserChatHistoryPanel
+                      onViewport={(viewport: PublicInstance | null) => {
+                        historyViewport.current = viewport
+                      }}
+                      platform={target.platform}
+                      platformUserId={target.platformUserId}
+                      channelId={
+                        target.platform === 'youtube'
+                          ? target.channelId
+                          : (target.channelSlug ?? target.channelId)
+                      }
+                      username={target.username}
+                    />
+                  ) : null}
+                </motion.div>
+              </ActionToastProvider>
+            </div>
           </div>
         </div>
-      </div>
-    </Modal>
+      </Modal>
+    </HoverPreviewGroupProvider>
   )
 }

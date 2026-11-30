@@ -1,3 +1,5 @@
+import { BadgeTooltip } from '@gpuix/components/ui/BadgeTooltip'
+import { useHoverPreviewGroup } from '@gpuix/components/ui/HoverPreviewGroupContext'
 import { RemoteImage } from '@gpuix/components/ui/RemoteImage'
 import { withAlpha } from '@gpuix/theme'
 import { useTheme } from '@gpuix/theme-context'
@@ -12,6 +14,7 @@ interface BadgeProps {
 
 export const Badge = memo(function Badge({ badge, size = 20, showTooltip = false }: BadgeProps) {
   const theme = useTheme()
+  const previewGroup = useHoverPreviewGroup()
   const headerText = theme.isLight ? theme.text : '#ffffff'
 
   const content = badge.imageUrl ? (
@@ -54,7 +57,9 @@ export const Badge = memo(function Badge({ badge, size = 20, showTooltip = false
 
   if (!showTooltip) return badgeElement
 
-  return <BadgeTooltip badge={badge}>{badgeElement}</BadgeTooltip>
+  return (
+    <BadgeTooltip badge={badge} previewGroup={previewGroup ?? undefined}>
+      {badgeElement}
+    </BadgeTooltip>
+  )
 })
-
-import { BadgeTooltip } from '@gpuix/components/ui/BadgeTooltip'

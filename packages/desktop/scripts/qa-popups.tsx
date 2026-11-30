@@ -102,6 +102,20 @@ const target = {
   channelId: 'mock',
   avatarUrl: 'https://avatar.invalid/visible.png',
 }
+const profileBadges = Array.from({ length: 10 }, (_, index) => ({
+  id: `qa-profile-badge-${index}`,
+  type: 'twitch',
+  text: `Profile badge ${index}`,
+  description: `Profile badge ${index} description`,
+  imageUrl: emoteImage(`profile-badge-${index}`),
+}))
+const collectionBadges = Array.from({ length: 12 }, (_, index) => ({
+  id: `qa-collection-badge-${index}`,
+  type: 'twitch',
+  text: `Collection badge ${index}`,
+  description: `Collection badge ${index} description`,
+  imageUrl: emoteImage(`collection-badge-${index}`),
+}))
 const messages = Array.from({ length: 100 }, (_, index) => ({
   id: `qa-${index}`,
   platform: 'twitch',
@@ -173,7 +187,13 @@ const backend = {
     setUiState: async () => {},
     getModerationSettings: async () => moderation,
     getUserCardMetadata: async () => null,
-    getUserCosmetics: async () => null,
+    getUserCosmetics: async () => ({
+      sevenTvUserId: 'qa-user',
+      badges: [],
+      inventoryBadges: profileBadges,
+      lookupStatus: 'available',
+    }),
+    getTwitchUserBadges: async () => collectionBadges,
     getUserProfile: async () => ({
       errors: [],
       avatarUrl: 'https://avatar.invalid/profile-hidden.png',
@@ -662,12 +682,85 @@ try {
       closed++
     },
   })
+  await until(
+    () => nodes().some((node) => node.testId === 'badge-trigger-qa-collection-badge-0'),
+    'User card badges load',
+  )
+  for (let attempt = 0; attempt < 12; attempt++) {
+    const badge = boundsOf('badge-trigger-qa-collection-badge-0')
+    const scroll = boundsOf('user-card-scroll')
+    if (badge.y >= scroll.y && badge.y + badge.height <= scroll.y + scroll.height) break
+    renderer.simulateScrollWheel(scroll.x + scroll.width / 2, scroll.y + scroll.height / 2, 0, -80)
+    await Bun.sleep(80)
+  }
+  const badgeScroll = boundsOf('user-card-scroll')
+  const firstBadge = boundsOf('badge-trigger-qa-collection-badge-0')
+  assert.ok(
+    firstBadge.y >= badgeScroll.y &&
+      firstBadge.y + firstBadge.height <= badgeScroll.y + badgeScroll.height,
+    'User card badges scroll into view',
+  )
+  const badgeTooltips = () =>
+    nodes()
+      .map((node) => node.testId)
+      .filter((id): id is string => id?.startsWith('badge-tooltip-') === true)
+  const movePointer = async (x: number, y: number) => {
+    const window = getNativeQaWindowGeometry('TwirChat popups QA')
+    const result = Bun.spawnSync(
+      [
+        '/usr/bin/xdotool',
+        'mousemove',
+        '--sync',
+        String(Math.round(window.x + x)),
+        String(Math.round(window.y + y)),
+      ],
+      { env: process.env, timeout: 5000 },
+    )
+    assert.equal(result.exitCode, 0, result.stderr.toString())
+    await Bun.sleep(24)
+  }
+  const hoverBadge = async (id: string) => {
+    const trigger = boundsOf(`badge-trigger-${id}`)
+    await movePointer(trigger.x + trigger.width / 2, trigger.y + trigger.height / 2)
+  }
+  const leaveBadges = () => movePointer(badgeScroll.x + badgeScroll.width - 20, badgeScroll.y + 20)
+  await hoverBadge('qa-collection-badge-0')
+  await until(() => badgeTooltips().length === 1, 'First badge preview opens')
+  await leaveBadges()
+  await until(() => badgeTooltips().length === 0, 'First badge preview closes')
+  for (let index = 1; index <= 6; index++) {
+    await hoverBadge(`qa-collection-badge-${index}`)
+    if (index === 4) await captureGuiQaDisplay('popup-user-card-badges-rapid-hover')
+    assert.ok(
+      badgeTooltips().length <= 1,
+      `Rapid badge hover keeps one preview open (step ${index})`,
+    )
+  }
+  await Bun.sleep(180)
+  assert.deepEqual(
+    badgeTooltips(),
+    ['badge-tooltip-qa-collection-badge-6'],
+    'Rapid badge hover ends on the last preview',
+  )
+  await leaveBadges()
+  await until(() => badgeTooltips().length === 0, 'Badge previews close after the sweep')
+  for (let attempt = 0; attempt < 12; attempt++) {
+    const tab = boundsOf('user-card-tab-history')
+    const scroll = boundsOf('user-card-scroll')
+    if (tab.y >= scroll.y && tab.y + tab.height <= scroll.y + scroll.height) break
+    renderer.simulateScrollWheel(scroll.x + scroll.width / 2, scroll.y + scroll.height / 2, 0, 80)
+    await Bun.sleep(80)
+  }
   await press('ctrl-y')
   assert.equal(closed, 0)
   await press('ctrl-b')
   assert.equal(commands.length, 1)
   assert.equal(commands[0].text, '/timeout viewer 123 QA selected reason')
-  await clickText('History')
+  await click('user-card-tab-history')
+  await until(
+    () => nodes().some((node) => node.testId === 'user-card-history-viewport'),
+    'User card history renders',
+  )
   const history = find('user-card-history-viewport')
   // History opens at the latest message. Start inside the list to test Page Down.
   renderer.scrollToItem(history.id, 50, 0)

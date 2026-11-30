@@ -5,12 +5,13 @@ import type { EmoteCatalogEntry } from '@twirchat/shared/protocol'
  * primitive: 64px preview, name, "View on 7TV" link.
  */
 import type { Emote } from '@twirchat/shared/types'
-import { useCallback, useEffect, useId, useState, type ReactNode } from 'react'
+import { useEffect, type ReactNode } from 'react'
 
 import { emoteProvider } from '../../../services/provider-emotes'
 import { sanitizeDisplayText } from '../../../views/shared/utils/display-text'
 import { useBackend } from '../../backend-context'
 import { runUiTask } from '../../hooks/run-ui-task'
+import { useHoverPreview } from '../../hooks/use-hover-preview'
 import { useT } from '../../hooks/use-translation'
 import { PREFIX_MODIFIERS, SUFFIX_MODIFIERS, type EmoteModifier } from '../../message-tokens'
 import { showNotice } from '../../state/app'
@@ -21,7 +22,7 @@ import {
   loadEmotePreferences,
   toggleFavoriteEmote,
 } from '../../state/emote-preferences'
-import type { EmotePreviewGroup } from '../../state/emote-preview-group'
+import type { HoverPreviewGroup } from '../../state/hover-preview-group'
 import { useStoreSelector } from '../../state/use-store'
 import type { Theme } from '../../theme'
 import { useFont } from '../../theme-context'
@@ -57,22 +58,10 @@ export function GroupedEmoteTooltip({
   previewGroup,
   children,
   ...details
-}: EmoteTooltipDetails & { children: ReactNode; previewGroup: EmotePreviewGroup }) {
-  const previewId = useId()
-  const [open, setOpen] = useState(false)
-  const close = useCallback(() => setOpen(false), [])
-  useEffect(() => previewGroup.register(previewId, close), [close, previewGroup, previewId])
-  const handleOpenChange = useCallback(
-    (nextOpen: boolean) => {
-      if (nextOpen) previewGroup.claim(previewId)
-      else previewGroup.release(previewId)
-      setOpen(nextOpen)
-    },
-    [previewGroup, previewId],
-  )
-
+}: EmoteTooltipDetails & { children: ReactNode; previewGroup: HoverPreviewGroup }) {
+  const preview = useHoverPreview(previewGroup)
   return (
-    <Tooltip open={open} onOpenChange={handleOpenChange} delayDuration={300}>
+    <Tooltip open={preview.open} onOpenChange={preview.onOpenChange} delayDuration={300}>
       <TooltipTrigger asChild>{children}</TooltipTrigger>
       {renderEmoteTooltipContent(details)}
     </Tooltip>

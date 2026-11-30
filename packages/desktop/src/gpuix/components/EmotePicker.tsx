@@ -24,8 +24,8 @@ import { useT } from '../hooks/use-translation'
 import { nativeWindow } from '../native-window'
 import { emoteStore, loadEmotes, showNotice } from '../state/app'
 import { emotePreferencesStore, loadEmotePreferences } from '../state/emote-preferences'
-import { createEmotePreviewGroup } from '../state/emote-preview-group'
 import { useTextInputFocusTracking } from '../state/focus'
+import { createHoverPreviewGroup } from '../state/hover-preview-group'
 import { useOverlayClose } from '../state/overlays'
 import { useStore } from '../state/use-store'
 import { useTheme } from '../theme-context'
@@ -96,7 +96,7 @@ export function EmotePicker({
   const listRef = useRef<PublicInstance | null>(null)
   const [selectedSource, setSelectedSource] = useState<PickerSource | null>(null)
   const [searchQuery, setSearchQuery] = useState('')
-  const [previewGroup] = useState(createEmotePreviewGroup)
+  const [previewGroup] = useState(createHoverPreviewGroup)
   const searchFocus = useTextInputFocusTracking()
 
   const cacheKey = `${platform}:${channelId}`
