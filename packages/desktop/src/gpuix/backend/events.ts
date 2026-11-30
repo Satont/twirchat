@@ -29,6 +29,7 @@ import type {
   PlatformStatusInfo,
 } from '@twirchat/shared/types'
 
+import type { DesktopSignInNotification } from '../../auth/server'
 import type { PluginInfo, PluginTransportMessage, PluginTransportStatus } from '../../plugins/api'
 import type { StreamerModeStatus } from '../../services/streamer-mode'
 import type { TwitchAutoModEvent } from '../../services/twitch-automod'
@@ -73,7 +74,7 @@ export type DesktopEventMap = {
     windowScope: string
     purpose?: 'channel-points'
   } | null
-  auth_success: { platform: Platform; username: string; displayName: string }
+  auth_success: DesktopSignInNotification
   auth_error: { platform: Platform; error: string }
   update_status: { status: string; message: string; progress?: number; hash?: string }
   watched_channel_message: { channelId: string; message: NormalizedChatMessage }

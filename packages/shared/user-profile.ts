@@ -1,3 +1,4 @@
+import { TWITCH_TIMEOUT } from './moderation-timeout'
 import type { Platform } from './types'
 
 export interface UserProfileRequest {
@@ -46,6 +47,8 @@ export const DEFAULT_MODERATION_SETTINGS: ModerationSettings = {
   defaultReason: '',
 }
 
+const invalidTimeouts = `Configure eight timeout buttons, each from ${TWITCH_TIMEOUT.minSeconds} to ${TWITCH_TIMEOUT.maxSeconds} seconds.`
+
 function parseTimeout(value: unknown): ModerationSettings['timeouts'][number] {
   if (
     value === null ||
@@ -57,10 +60,10 @@ function parseTimeout(value: unknown): ModerationSettings['timeouts'][number] {
     !('seconds' in value) ||
     typeof value.seconds !== 'number' ||
     !Number.isSafeInteger(value.seconds) ||
-    value.seconds < 1 ||
-    value.seconds > 1209600
+    value.seconds < TWITCH_TIMEOUT.minSeconds ||
+    value.seconds > TWITCH_TIMEOUT.maxSeconds
   )
-    throw new Error('Configure eight timeout buttons, each from 1 to 1209600 seconds.')
+    throw new Error(invalidTimeouts)
   return { label: value.label.trim(), seconds: value.seconds }
 }
 
@@ -73,7 +76,7 @@ function parseReason(value: unknown): string {
 export function validateModerationSettings(value: unknown): ModerationSettings {
   if (value === null || typeof value !== 'object') throw new Error('Invalid moderation settings.')
   if (!('timeouts' in value) || !Array.isArray(value.timeouts) || value.timeouts.length !== 8)
-    throw new Error('Configure eight timeout buttons, each from 1 to 1209600 seconds.')
+    throw new Error(invalidTimeouts)
   const timeouts: readonly unknown[] = value.timeouts
   if (!('reasons' in value) || !Array.isArray(value.reasons) || value.reasons.length > 30)
     throw new Error('Invalid moderation reasons.')

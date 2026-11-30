@@ -1,9 +1,18 @@
 import type { KickRefreshRequest } from '@twirchat/shared'
+import { KICK_AUTH_HTTP, type KickRefreshResponse } from '@twirchat/shared/protocol'
 import { z } from 'zod'
 
-import { t } from '../gpuix/i18n'
+import { t } from '../i18n'
 import { kickBackendFailure } from '../platforms/kick/retry'
-import { refreshedTokenSchema } from './response-schemas'
+import { tokenExpiresAt } from './token-expiry'
+
+const kickRefreshedTokenSchema = z.toZod<KickRefreshResponse>()(
+  z.object({
+    accessToken: z.string().min(1),
+    refreshToken: z.string().min(1).optional(),
+    expiresIn: z.number().int().positive().optional(),
+  }),
+)
 
 export interface KickRefreshCredentials {
   accessToken: string
@@ -181,7 +190,7 @@ export async function requestKickRefresh(
 ): Promise<KickRefreshReply> {
   let response: Response
   try {
-    response = await fetcher('/api/auth/kick/refresh', {
+    response = await fetcher(KICK_AUTH_HTTP.refresh, {
       body: JSON.stringify({ refreshToken: stored.refreshToken } satisfies KickRefreshRequest),
       headers: { 'Content-Type': 'application/json' },
       method: 'POST',
@@ -217,20 +226,11 @@ export async function requestKickRefresh(
       error instanceof SyntaxError ? t('misc.kickRefresh.invalidJson') : kickBackendFailure(error),
     )
   }
-  const parsed = refreshedTokenSchema
-    .extend({
-      accessToken: z.string().min(1),
-      refreshToken: z.string().min(1).optional(),
-      expiresIn: z.number().int().positive().optional(),
-    })
-    .safeParse(payload)
+  const parsed = kickRefreshedTokenSchema.safeParse(payload)
   if (!parsed.success) throw new KickRefreshRequestError(t('misc.kickRefresh.invalidToken'))
   return {
     accessToken: parsed.data.accessToken,
     refreshToken: parsed.data.refreshToken,
-    expiresAt:
-      parsed.data.expiresIn === undefined
-        ? undefined
-        : Math.floor(now() / 1000) + parsed.data.expiresIn,
+    expiresAt: tokenExpiresAt(parsed.data.expiresIn, now),
   }
 }

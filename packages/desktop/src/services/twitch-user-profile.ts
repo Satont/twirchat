@@ -1,7 +1,10 @@
+import { TWITCH_GQL_ENDPOINT } from '@twirchat/shared/constants'
+import { TWITCH_LOGIN_PATTERN } from '@twirchat/shared/twitch-identity'
 import type { UserProfileRequest, UserProfileSnapshot } from '@twirchat/shared/user-profile'
 import { z } from 'zod'
 
 import { createTwitchUserHelix } from '../auth/twitch-user-token'
+import { TWITCH_WEB_CLIENT_ID } from '../auth/twitch-web-client'
 import { resolveTwitchChannel } from './native-emotes'
 
 const roleSchema = z.object({ data: z.array(z.unknown()) })
@@ -15,20 +18,18 @@ const bannerSchema = z.object({
     .nullish(),
 })
 
-const WEB_CLIENT_ID = 'kimne78kx3ncx6brgo4mv6wki5h1ko'
-
 export async function getTwitchUserBanner(
   login: string | undefined,
   request: (url: string, init: RequestInit) => Promise<Response> = fetch,
 ): Promise<string | undefined> {
   const user = login?.trim().toLowerCase()
-  if (!user || !/^[a-z0-9_]{1,25}$/.test(user)) return undefined
-  const response = await request('https://gql.twitch.tv/gql', {
+  if (!user || !TWITCH_LOGIN_PATTERN.test(user)) return undefined
+  const response = await request(TWITCH_GQL_ENDPOINT, {
     method: 'POST',
     credentials: 'omit',
     redirect: 'error',
     headers: {
-      'Client-Id': WEB_CLIENT_ID,
+      'Client-Id': TWITCH_WEB_CLIENT_ID,
       'Content-Type': 'application/json',
     },
     body: JSON.stringify({

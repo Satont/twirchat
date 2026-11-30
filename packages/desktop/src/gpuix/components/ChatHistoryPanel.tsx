@@ -6,7 +6,12 @@ import type {
 } from '@twirchat/shared/types'
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
-import type { UserChatHistoryCursor, UserChatHistoryPage } from '../../shared/rpc'
+import { formatChatTranscript } from '../../services/chat-transcript'
+import type {
+  ChatHistoryQuery,
+  UserChatHistoryCursor,
+  UserChatHistoryPage,
+} from '../../shared/chat-history'
 import {
   HISTORY_DISPLAY_LIMIT,
   formatHistoryTimestamp,
@@ -15,13 +20,12 @@ import {
   type HistoryVisibleRange,
 } from '../../views/main/utils/history-display'
 import { sanitizeDisplayText, truncateGraphemes } from '../../views/shared/utils/display-text'
-import type { ChatHistoryQuery } from '../backend/chat-history'
-import { useBackend } from '../backend/context'
-import { chatMessageKey, formatChatTranscript } from '../chat-tools'
-import { useT } from '../i18n'
+import { useBackend } from '../backend-context'
+import { chatMessageKey } from '../chat-tools'
+import { useT } from '../hooks/use-translation'
 import { resolveMentionAvatarStyle } from '../mention-avatar'
 import { settingsStore } from '../state/app'
-import { useStoreSelector } from '../state/create-store'
+import { useStoreSelector } from '../state/use-store'
 import { useTheme } from '../theme-context'
 import {
   HistoryButton as Button,

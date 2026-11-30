@@ -9,14 +9,10 @@ import {
   validateModerationSettings,
 } from '@twirchat/shared/user-profile'
 
-import {
-  getUserNotes,
-  setUserNotes,
-  getModerationSettings,
-  saveModerationSettings,
-} from '../src/gpuix/backend/user-preferences'
 import { initDb } from '../src/store/db'
+import { createDesktopApiFixture } from './desktop-api-fixture'
 import { literal, required } from './fixture-values'
+const api = createDesktopApiFixture('user-preferences-test')
 let directory: string
 let db: Database
 beforeEach(() => {
@@ -28,35 +24,45 @@ afterEach(() => {
   rmSync(directory, { recursive: true, force: true })
 })
 describe('local user notes and moderation settings', () => {
-  test('notes survive reopening and remain isolated by platform and numeric ID', () => {
+  test('notes survive reopening and remain isolated by platform and numeric ID', async () => {
     const target = { platform: literal('twitch'), platformUserId: '123' }
-    expect(getUserNotes(target)).toBe('')
-    setUserNotes({ ...target, text: '# Note\nПривет **world**\n<script>literal</script>' })
+    expect(await api.getUserNotes(target)).toBe('')
+    db.run('INSERT INTO settings (key, value) VALUES (?, ?)', [
+      'gpuix_ui_user_notes_twitch_123',
+      'Existing note',
+    ])
+    expect(await api.getUserNotes(target)).toBe('Existing note')
+    await api.setUserNotes({
+      ...target,
+      text: '# Note\nПривет **world**\n<script>literal</script>',
+    })
     db.close()
     db = initDb(join(directory, 'notes.sqlite'))
-    expect(getUserNotes(target)).toBe('# Note\nПривет **world**\n<script>literal</script>')
-    expect(getUserNotes({ ...target, platform: 'kick' })).toBe('')
-    expect(getUserNotes({ ...target, platformUserId: '124' })).toBe('')
-    setUserNotes({ ...target, text: '' })
-    expect(getUserNotes(target)).toBe('')
+    expect(await api.getUserNotes(target)).toBe(
+      '# Note\nПривет **world**\n<script>literal</script>',
+    )
+    expect(await api.getUserNotes({ ...target, platform: 'kick' })).toBe('')
+    expect(await api.getUserNotes({ ...target, platformUserId: '124' })).toBe('')
+    await api.setUserNotes({ ...target, text: '' })
+    expect(await api.getUserNotes(target)).toBe('')
   })
-  test('oversized or invalid notes cannot overwrite saved notes', () => {
+  test('oversized or invalid notes cannot overwrite saved notes', async () => {
     const target = { platform: literal('twitch'), platformUserId: '123' }
-    setUserNotes({ ...target, text: 'keep' })
-    expect(() => setUserNotes({ ...target, text: 'a'.repeat(50001) })).toThrow()
-    expect(() => setUserNotes({ ...target, platformUserId: '', text: 'bad' })).toThrow()
-    expect(getUserNotes(target)).toBe('keep')
+    await api.setUserNotes({ ...target, text: 'keep' })
+    await expect(api.setUserNotes({ ...target, text: 'a'.repeat(50001) })).rejects.toThrow()
+    await expect(api.setUserNotes({ ...target, platformUserId: '', text: 'bad' })).rejects.toThrow()
+    expect(await api.getUserNotes(target)).toBe('keep')
   })
-  test('eight customized durations and reasons persist, invalid edits retain last settings', () => {
-    const defaults = getModerationSettings()
+  test('eight customized durations and reasons persist, invalid edits retain last settings', async () => {
+    const defaults = await api.getModerationSettings()
     expect(defaults).toEqual(DEFAULT_MODERATION_SETTINGS)
     defaults.timeouts[0] = { label: 'Quick', seconds: 7 }
     defaults.reasons = ['Custom reason']
     defaults.defaultReason = 'Custom reason'
-    saveModerationSettings(defaults)
-    expect(getModerationSettings()).toEqual(defaults)
-    expect(() => saveModerationSettings({ ...defaults, timeouts: [] })).toThrow('eight')
-    expect(getModerationSettings()).toEqual(defaults)
+    await api.saveModerationSettings(defaults)
+    expect(await api.getModerationSettings()).toEqual(defaults)
+    await expect(api.saveModerationSettings({ ...defaults, timeouts: [] })).rejects.toThrow('eight')
+    expect(await api.getModerationSettings()).toEqual(defaults)
     expect(required(DEFAULT_MODERATION_SETTINGS.timeouts[0]).seconds).toBe(1)
   })
   test.each([0, -1, 1209601, 1.5, NaN])('rejects invalid timeout seconds %s', (seconds) => {

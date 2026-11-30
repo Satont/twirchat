@@ -1,10 +1,11 @@
 import { TWITCH_TOKEN_URL } from '@twirchat/shared/constants'
 import type { z } from 'zod'
 
-import { t } from '../gpuix/i18n'
+import { t } from '../i18n'
 import { postOAuthForm } from './oauth-form'
 import { OAuthRefreshError } from './refresh-token'
-import { expiresAt, hasOAuthErrorMessage, oauthTokenSchema } from './response-schemas'
+import { isTwitchInvalidRefreshToken, oauthTokenSchema } from './response-schemas'
+import { tokenExpiresAt } from './token-expiry'
 import { pollDeviceToken, requestDeviceCode, type TwitchDeviceAttempt } from './twitch-device-code'
 import { validateTwitchUserToken } from './twitch-user-token'
 
@@ -62,9 +63,7 @@ export async function refreshTwitchPointsDevice(
     twitchTvFetch(fetch),
   )
   if (!res.ok) {
-    const invalidRefresh =
-      (res.status === 400 || res.status === 401) &&
-      (await hasOAuthErrorMessage(res, 'invalid refresh token'))
+    const invalidRefresh = await isTwitchInvalidRefreshToken(res)
     throw new OAuthRefreshError('Twitch', res.status, invalidRefresh)
   }
   const tokens = oauthTokenSchema.parse(await res.json())
@@ -93,7 +92,7 @@ async function validatePointsToken(
     userId: validation.userId,
     username: validation.login,
     clientId: validation.clientId,
-    expiresAt: expiresAt(validation.expiresIn || tokens.expires_in),
+    expiresAt: tokenExpiresAt(validation.expiresIn || tokens.expires_in),
     refreshToken: tokens.refresh_token,
   }
 }

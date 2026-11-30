@@ -1,8 +1,9 @@
 import { useActionToast, type ActionClickEvent } from '@gpuix/components/action-toast'
 import { FormField, FormInput, ActionButton } from '@gpuix/components/ui/Form'
-import { useT } from '@gpuix/i18n'
+import { useT } from '@gpuix/hooks/use-translation'
 import type { IconName } from '@gpuix/icons'
 import { useTheme } from '@gpuix/theme-context'
+import { KICK_TIMEOUT } from '@twirchat/shared/moderation-timeout'
 import { useState, type ReactNode } from 'react'
 
 import { SectionHeader } from '../UserCardUI'
@@ -104,7 +105,9 @@ export function ModerationSection({ target, channel, moderation, bg }: Moderatio
             <ActionButton
               key={index}
               icon="clock"
-              disabled={busy || (target.platform === 'kick' && item.seconds < 60)}
+              disabled={
+                busy || (target.platform === 'kick' && item.seconds < KICK_TIMEOUT.minSeconds)
+              }
               onClick={(event) =>
                 void execute(
                   () => moderate('timeout', item.seconds),

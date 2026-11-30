@@ -121,7 +121,7 @@ describe('mention user identity', () => {
       paths.push(path)
       return Response.json({
         user: {
-          id: '456',
+          id: '00456',
           login: '123',
           display_name: 'Numeric login',
           profile_image_url: 'avatar',
@@ -130,7 +130,7 @@ describe('mention user identity', () => {
     })
     expect(paths).toEqual(['/api/twitch/user?login=123'])
     expect(user).toEqual({
-      platformUserId: '456',
+      platformUserId: '00456',
       username: '123',
       displayName: 'Numeric login',
       avatarUrl: 'avatar',

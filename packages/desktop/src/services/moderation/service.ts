@@ -1,4 +1,11 @@
+import { TWITCH_TIMEOUT } from '@twirchat/shared/moderation-timeout'
+import type { ModerationAction } from '@twirchat/shared/types'
+
 import { resolveTwitchUserId, type TwitchUserCredentials } from '../twitch-users.ts'
+import {
+  TWITCH_MANAGE_CHAT_MESSAGES_SCOPE,
+  TWITCH_MANAGE_BANNED_USERS_SCOPE,
+} from './twitch-scopes.ts'
 import * as Twitch from './twitch.ts'
 import type {
   BanResult,
@@ -7,8 +14,6 @@ import type {
   ModerationError,
   TwitchBanRequest,
 } from './types.ts'
-
-export type ModerationAction = 'delete_message' | 'timeout' | 'ban'
 
 interface ModerationCredentials extends TwitchUserCredentials {
   platformUserId: string
@@ -68,7 +73,7 @@ export interface ModerationService {
   getCapabilities(input: ModerationCapabilityInput): Promise<ModerationCapabilities>
 }
 
-const twitchRailScopes = ['moderator:manage:chat_messages', 'moderator:manage:banned_users']
+const twitchRailScopes = [TWITCH_MANAGE_CHAT_MESSAGES_SCOPE, TWITCH_MANAGE_BANNED_USERS_SCOPE]
 
 const defaultDependencies: ModerationDependencies = {
   resolveTwitchBroadcasterUserId: resolveTwitchUserId,
@@ -141,11 +146,14 @@ function assertModerationInput(input: ModerationInput): asserts input is Validat
     throw new Error('moderation: target user ID is required')
   if (
     input.action === 'timeout' &&
-    (!Number.isInteger(input.durationSeconds) || (input.durationSeconds ?? 0) < 1)
+    (!Number.isInteger(input.durationSeconds) ||
+      (input.durationSeconds ?? 0) < TWITCH_TIMEOUT.minSeconds)
   ) {
-    throw new Error('moderation: timeout duration must be at least 1 second')
+    throw new Error(
+      `moderation: timeout duration must be at least ${TWITCH_TIMEOUT.minSeconds} second`,
+    )
   }
-  if (input.action === 'timeout' && (input.durationSeconds ?? 0) > 1_209_600) {
+  if (input.action === 'timeout' && (input.durationSeconds ?? 0) > TWITCH_TIMEOUT.maxSeconds) {
     throw new Error('moderation: timeout duration exceeds the Twitch maximum')
   }
 }
@@ -153,8 +161,8 @@ function assertModerationInput(input: ModerationInput): asserts input is Validat
 function assertActionScope(input: ModerationInput): void {
   const scope =
     input.action === 'delete_message'
-      ? 'moderator:manage:chat_messages'
-      : 'moderator:manage:banned_users'
+      ? TWITCH_MANAGE_CHAT_MESSAGES_SCOPE
+      : TWITCH_MANAGE_BANNED_USERS_SCOPE
   if (!input.scopes.includes(scope)) {
     throw new Error(`moderation: reconnect Twitch to grant ${scope}`)
   }

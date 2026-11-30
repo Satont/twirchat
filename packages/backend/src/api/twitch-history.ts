@@ -3,13 +3,14 @@ import type {
   TwitchHistoryResponse,
   TwitchHistorySource,
 } from '@twirchat/shared/twitch-history'
+import { TWITCH_LOGIN_PATTERN } from '@twirchat/shared/twitch-identity'
 import { z } from 'zod'
 
 const loginSchema = z
   .string()
   .trim()
   .transform((value) => value.replace(/^#/, '').toLowerCase())
-  .pipe(z.string().regex(/^[a-z0-9_]{1,25}$/))
+  .pipe(z.string().regex(TWITCH_LOGIN_PATTERN))
 const epochSchema = z.number().int().min(0).max(8640000000000000)
 export const twitchHistoryRequestSchema: z.ZodType<TwitchHistoryRequest> = z
   .strictObject({
@@ -167,7 +168,7 @@ function historyLine(raw: string, channel: string): HistoricalLine | null {
     !Number.isSafeInteger(timestamp) ||
     timestamp < 0 ||
     timestamp > 8640000000000000 ||
-    !/^[a-z0-9_]{1,25}$/.test(username)
+    !TWITCH_LOGIN_PATTERN.test(username)
   )
     return null
   const content = raw.slice(match[0].length)

@@ -70,6 +70,7 @@ async function settle() {
 function fixture(override?: {
   senderUserId?: string
   receiveWhispers?: boolean
+  autoMod?: (event: TwitchAutoModEvent) => void
   unsubscribe?: (ids: string[]) => Promise<void>
   subscribe?: (
     session: string,
@@ -119,7 +120,10 @@ function fixture(override?: {
       await override?.unsubscribe?.(ids)
     },
     activity: (event) => activities.push(event),
-    autoMod: (event) => autoMod.push(event),
+    autoMod: (event) => {
+      autoMod.push(event)
+      override?.autoMod?.(event)
+    },
     moderationNotice: (message) => moderationNotices.push(message),
     senderNotice: (message) => senderNotices.push(message),
     whisper: (event) => whispers.push(event),
@@ -225,7 +229,8 @@ describe('Twitch EventSub lifecycle', () => {
     const socket = required(f.sockets[0])
     socket.welcome()
     await settle()
-    expect(f.client.hasModerationEvents('creator')).toBe(true)
+    expect(f.client.hasModerationEvents('  #Creator  ')).toBe(true)
+    expect(f.client.hasModerationEvents('##Creator')).toBe(false)
     await f.client.watch('creator', false)
     expect(f.client.hasModerationEvents('creator')).toBe(false)
   })
@@ -419,20 +424,24 @@ describe('Twitch EventSub lifecycle', () => {
     const f = fixture()
     await f.client.watch('creator', true)
     const original = required(f.sockets[0])
+    expect(original.url).toBe('wss://eventsub.wss.twitch.tv/ws')
     original.welcome()
     await settle()
+    const reconnectUrl = 'wss://eventsub.wss.twitch.tv/ws?reconnect=fixture'
     original.message('session_reconnect', {
       session: {
         id: 'session',
         status: 'reconnecting',
         keepalive_timeout_seconds: null,
-        reconnect_url: 'wss://eventsub.wss.twitch.tv/ws?reconnect=secret',
+        reconnect_url: reconnectUrl,
         connected_at: '2026-11-02T00:00:00Z',
       },
     })
     expect(original.closed).toBe(false)
     expect(f.sockets).toHaveLength(2)
-    required(f.sockets[1]).welcome('migrated')
+    const replacement = required(f.sockets[1])
+    expect(replacement.url).toBe(reconnectUrl)
+    replacement.welcome('migrated')
     expect(original.closed).toBe(true)
     await settle()
     expect(f.registrations).toHaveLength(2)
@@ -538,6 +547,54 @@ describe('Twitch EventSub lifecycle', () => {
   })
 })
 
+test('EventSub account shutdown cannot be undone by late watches or refresh', async () => {
+  const account = { id: 'primary', platformUserId: '100', username: 'creator' }
+  const connections: ReturnType<typeof fixture>[] = []
+  const cleared: string[] = []
+  let accountReads = 0
+  const router = createTwitchEventSubAccounts({
+    activeAccount: () => {
+      accountReads++
+      return account
+    },
+    channelAccount: () => account,
+    createClient() {
+      const connection = fixture({
+        autoMod(event) {
+          if (event.type !== 'clear' || !event.channelSlug) return
+          if (router.ownsChannel(account.id, event.channelSlug)) cleared.push(event.channelSlug)
+          router.refresh(true)
+        },
+      })
+      connections.push(connection)
+      return connection.client
+    },
+    clearAutoMod: () => {},
+  })
+  try {
+    router.watch('friend', true)
+    const first = required(connections[0])
+    const socket = required(first.sockets[0])
+    expect(router.ownsChannel(account.id, 'friend')).toBe(true)
+    const beforeStop = accountReads
+    router.stop()
+    router.refresh()
+    router.refresh(true)
+    router.watch('friend', false)
+    router.watch('late', true)
+    router.stop()
+    expect(socket.closed).toBe(true)
+    expect(cleared).toEqual(['creator', 'friend'])
+    expect(router.ownsChannel(account.id, 'friend')).toBe(false)
+    expect(router.ownsChannel(account.id, 'late')).toBe(false)
+    expect(accountReads).toBe(beforeStop)
+    expect(connections).toHaveLength(1)
+    expect(first.statuses.filter(({ status }) => status === 'disconnected')).toHaveLength(1)
+  } finally {
+    router.stop()
+  }
+})
+
 test('routes watched channels to their selected account and closes unused alternate sockets', async () => {
   const first = { id: 'first', platformUserId: '100', username: 'creator' }
   const second = { id: 'second', platformUserId: '200', username: 'moderator' }
@@ -560,7 +617,7 @@ test('routes watched channels to their selected account and closes unused altern
   })
 
   router.watch('friend', true)
-  router.watch('#Friend', true)
+  router.watch('  #Friend  ', true)
   const primaryConnection = required(connections[0]).fixture
   const primarySocket = required(primaryConnection.sockets[0])
   primarySocket.welcome('primary')
@@ -575,6 +632,7 @@ test('routes watched channels to their selected account and closes unused altern
   router.refresh()
   expect(router.ownsChannel(first.id, 'friend')).toBe(false)
   expect(router.ownsChannel(second.id, 'friend')).toBe(true)
+  expect(router.ownsChannel(second.id, '  #Friend  ')).toBe(false)
   expect(cleared).toEqual(['friend'])
   primarySocket.message('notification', hold('friend'))
   expect(primaryConnection.autoMod.filter((event) => event.type === 'hold')).toEqual([])

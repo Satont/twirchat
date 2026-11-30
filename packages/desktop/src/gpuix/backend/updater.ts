@@ -17,16 +17,15 @@ import { GithubSource, UpdateManager } from 'velopack'
 import type { UpdateInfo } from 'velopack'
 
 import { APP_VERSION } from '../../build-info'
+import { t } from '../../i18n'
+import { RELEASE_REPOSITORY_URL } from '../../release-urls'
 import { getDbPath } from '../../runtime-config'
-import { exitAfterFlushingDiagnosticLogs } from '../../services/diagnostic-logging'
-import { getDb } from '../../store/db'
-import { t } from '../i18n'
-import { prepareLinuxUpdateLocator } from '../linux-update-runtime'
+import { prepareLinuxUpdateLocator } from '../../services/linux-update-runtime'
+import { readSettingValue, writeSettingValue } from '../../store/settings-kv'
 import type { DesktopEvents } from './events'
 
 const log = logger('updater')
 
-const GITHUB_REPO_URL = 'https://github.com/Satont/twirchat'
 const AUTO_CHECK_INTERVAL_MS = 10 * 60 * 1000
 const SKIPPED_UPDATE_KEY = 'gpuix_ui_skipped_update_sha256'
 
@@ -42,20 +41,6 @@ export interface Updater {
   download(): Promise<{ success: boolean; error?: string }>
   apply(): Promise<void>
   skip(hash: string): Promise<void>
-}
-
-function getSkippedHash(): string | null {
-  const row = getDb()
-    .query<{ value: string }, [string]>('SELECT value FROM settings WHERE key = ?')
-    .get(SKIPPED_UPDATE_KEY)
-  return row?.value ?? null
-}
-
-function setSkippedHash(hash: string): void {
-  getDb().run(
-    'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
-    [SKIPPED_UPDATE_KEY, hash],
-  )
 }
 
 type UpdaterManager = Pick<
@@ -81,12 +66,11 @@ export interface UpdaterRuntime {
   prepareApplyManager(manager: UpdaterManager): Promise<UpdaterManager>
   getSkippedHash(): string | null
   setSkippedHash(hash: string): void
-  scheduleExit(): void
 }
 
 const defaultRuntime: UpdaterRuntime = {
   version: APP_VERSION,
-  createManager: () => new UpdateManager(new GithubSource(GITHUB_REPO_URL)),
+  createManager: () => new UpdateManager(new GithubSource(RELEASE_REPOSITORY_URL)),
   prepareApplyManager: async (manager) => {
     if (process.platform !== 'linux') return manager
     const appImage = process.env.APPIMAGE
@@ -97,14 +81,17 @@ const defaultRuntime: UpdaterRuntime = {
       runtimeDirectory: join(dirname(getDbPath()), 'update-runtime'),
       packagesDirectory: join('/var/tmp/velopack', manager.getAppId(), 'packages'),
     })
-    return new UpdateManager(new GithubSource(GITHUB_REPO_URL), undefined, locator)
+    return new UpdateManager(new GithubSource(RELEASE_REPOSITORY_URL), undefined, locator)
   },
-  getSkippedHash,
-  setSkippedHash,
-  scheduleExit: () => setTimeout(exitAfterFlushingDiagnosticLogs, 300),
+  getSkippedHash: () => readSettingValue(SKIPPED_UPDATE_KEY),
+  setSkippedHash: (hash) => writeSettingValue({ key: SKIPPED_UPDATE_KEY, value: hash }),
 }
 
-export function createUpdater(events: DesktopEvents, runtime = defaultRuntime): Updater {
+export function createUpdater(
+  events: DesktopEvents,
+  scheduleUpdateExit?: () => void,
+  runtime = defaultRuntime,
+): Updater {
   let manager: UpdaterManager | null | undefined
   let state: UpdateState = { kind: 'idle' }
   let downloadProgress = 0
@@ -264,7 +251,7 @@ export function createUpdater(events: DesktopEvents, runtime = defaultRuntime): 
 
     async apply() {
       if (state.kind === 'applying') return state.result
-      if (checking || state.kind !== 'ready') return
+      if (!scheduleUpdateExit || checking || state.kind !== 'ready') return
       const mgr = getManager()
       if (!mgr) return
       const info = state.info
@@ -274,7 +261,7 @@ export function createUpdater(events: DesktopEvents, runtime = defaultRuntime): 
           emit('applying', t('runtime.updater.applying'))
           // Updater waits for this process to exit (up to 60s), applies, restarts.
           applyManager.waitExitThenApplyUpdate(info, false, true)
-          runtime.scheduleExit()
+          scheduleUpdateExit()
         } catch (error) {
           state = { kind: 'ready', info }
           emit('update-error', t('runtime.updater.installFailed', { error: String(error) }))

@@ -1,3 +1,4 @@
+import { KICK_API_BASE } from '@twirchat/shared/constants'
 import { z } from 'zod'
 /**
  * Kick Event Subscriptions
@@ -9,8 +10,6 @@ import { z } from 'zod'
  */
 
 import { config } from '../config.ts'
-
-const KICK_API_BASE = 'https://api.kick.com/public/v1'
 
 // The public URL where Kick will POST webhook events.
 const WEBHOOK_URL = config.KICK_WEBHOOK_URL

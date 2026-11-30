@@ -1,11 +1,17 @@
+import { TWITCH_HELIX_BASE } from '@twirchat/shared/constants'
 import {
   createTwitchEmoteCatalog,
   EmoteCatalogError,
   parseTwitchEmoteResponse,
 } from '@twirchat/shared/twitch-emote-catalog'
+import {
+  TWITCH_LOGIN_PATTERN,
+  isTwitchUserId,
+  normalizeTwitchChannel,
+} from '@twirchat/shared/twitch-identity'
 import { z } from 'zod'
 
-import { fetchTwitchHelixWithAppToken } from './stream-status'
+import { fetchTwitchHelixWithAppToken } from './app-credentials'
 
 export function createEmoteCatalogService(
   appFetch: (url: string) => Promise<Response> = fetchTwitchHelixWithAppToken,
@@ -15,7 +21,7 @@ export function createEmoteCatalogService(
     getCatalog({
       channelSlug: input.channelSlug,
       force: input.force,
-      source: { kind: 'app', fetch: (path) => appFetch(`https://api.twitch.tv/helix/${path}`) },
+      source: { kind: 'app', fetch: (path) => appFetch(`${TWITCH_HELIX_BASE}/${path}`) },
     })
   const channelIdentities = new Map<
     string,
@@ -23,8 +29,8 @@ export function createEmoteCatalogService(
   >()
   const identityPending = new Map<string, Promise<{ platformUserId: string; login: string }>>()
   const resolveChannel = (channel: string): Promise<{ platformUserId: string; login: string }> => {
-    const slug = channel.trim().replace(/^#/, '').toLowerCase()
-    if (!/^[a-z0-9_]{1,25}$/.test(slug))
+    const slug = normalizeTwitchChannel(channel)
+    if (!TWITCH_LOGIN_PATTERN.test(slug))
       return Promise.reject(new EmoteCatalogError('Invalid Twitch channel.'))
     const cached = channelIdentities.get(slug)
     if (cached && cached.expires > Date.now()) return Promise.resolve(cached.value)
@@ -35,7 +41,7 @@ export function createEmoteCatalogService(
     const task = (async () => {
       const body = await parseTwitchEmoteResponse(
         await appFetch(
-          `https://api.twitch.tv/helix/users?${/^\d+$/.test(slug) ? 'id' : 'login'}=${encodeURIComponent(slug)}`,
+          `${TWITCH_HELIX_BASE}/users?${isTwitchUserId(slug) ? 'id' : 'login'}=${encodeURIComponent(slug)}`,
         ),
       )
       const user = z

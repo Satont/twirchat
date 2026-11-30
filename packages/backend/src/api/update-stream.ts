@@ -1,4 +1,5 @@
 import type { UpdateStreamRequest, UpdateStreamResponse } from '@twirchat/shared'
+import { KICK_API_BASE } from '@twirchat/shared/constants'
 import { z } from 'zod'
 
 import { config } from '../config.ts'
@@ -20,7 +21,7 @@ async function updateKickStream(
     return
   }
 
-  const res = await fetch('https://api.kick.com/public/v1/channels', {
+  const res = await fetch(`${KICK_API_BASE}/channels`, {
     body: JSON.stringify(body),
     headers: {
       Authorization: `Bearer ${userAccessToken}`,

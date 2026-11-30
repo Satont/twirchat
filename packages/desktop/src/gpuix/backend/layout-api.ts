@@ -1,39 +1,38 @@
-import type { LayoutNode, PanelNode } from '@twirchat/shared/types'
+import type {
+  LayoutNode,
+  PanelNode,
+  SplitDirection,
+  WatchedChannelsLayout,
+} from '@twirchat/shared/types'
 import { z } from 'zod'
 
-import { getDb } from '../../store/db'
+import { countPanels, findPanelById, MAX_LAYOUT_PANELS } from '../../services/layout-panels'
+import { readSettingValue, writeSettingValue } from '../../store/settings-kv'
 import { WatchedChannelsLayoutStore } from '../../store/watched-channels-layout-store'
-import type { DesktopApi } from './api'
 
-export type LayoutApi = Pick<
-  DesktopApi,
-  | 'getUiState'
-  | 'setUiState'
-  | 'getLastSeenVersion'
-  | 'setLastSeenVersion'
-  | 'getTabChannelIds'
-  | 'setTabChannelIds'
-  | 'getWatchedChannelsLayout'
-  | 'setWatchedChannelsLayout'
-  | 'removeWatchedChannelsLayout'
-  | 'splitPanel'
-  | 'removePanel'
-  | 'assignChannelToPanel'
->
-const MAX_PANELS = 64
+export interface LayoutApi {
+  /** GPUIX-only: generic UI preference stored in the settings KV table. */
+  getUiState(params: { key: string }): Promise<string | null>
+  setUiState(this: void, params: { key: string; value: string }): Promise<void>
+  getTabChannelIds(): Promise<string[] | null>
+  setTabChannelIds(params: { ids: string[] }): Promise<void>
+  getWatchedChannelsLayout(params: { tabId: string }): Promise<WatchedChannelsLayout | null>
+  setWatchedChannelsLayout(params: { tabId: string; layout: WatchedChannelsLayout }): Promise<void>
+  removeWatchedChannelsLayout(params: { tabId: string }): Promise<void>
+  removePanel(params: { tabId: string; panelId: string }): Promise<void>
+  assignChannelToPanel(params: {
+    tabId: string
+    panelId: string
+    channelId: string | null
+  }): Promise<void>
+  splitPanel(params: {
+    tabId: string
+    panelId: string
+    direction: SplitDirection
+  }): Promise<{ original: LayoutNode; newPanel: LayoutNode }>
+}
 
 // ── Layout tree surgery (ported from src/bun/index.ts) ─────────────────────
-
-function findNodeById(node: LayoutNode, id: string): PanelNode | null {
-  if (node.type === 'panel' && node.id === id) return node
-  if (node.type === 'split') {
-    for (const child of node.children) {
-      const found = findNodeById(child, id)
-      if (found) return found
-    }
-  }
-  return null
-}
 
 function findParentOfNode(
   root: LayoutNode,
@@ -53,37 +52,10 @@ function findParentOfNode(
   return null
 }
 
-function countPanels(node: LayoutNode): number {
-  if (node.type === 'panel') return 1
-  return node.children.reduce((sum, child) => sum + countPanels(child), 0)
-}
-
-const LAST_SEEN_VERSION_KEY = 'gpuix_last_seen_version'
-
-function readSetting(key: string): string | null {
-  const row = getDb()
-    .query<{ value: string }, [string]>('SELECT value FROM settings WHERE key = ?')
-    .get(key)
-  return row?.value ?? null
-}
-
-function writeSetting(key: string, value: string): void {
-  getDb().run(
-    'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
-    [key, value],
-  )
-}
+const TAB_CHANNEL_IDS_KEY = 'tab_channel_ids'
 
 export function readUiState(key: string): string | null {
-  return readSetting(`gpuix_ui_${key}`)
-}
-
-export function getLastSeenVersion(): string | null {
-  return readSetting(LAST_SEEN_VERSION_KEY)
-}
-
-export function setLastSeenVersion(version: string): void {
-  writeSetting(LAST_SEEN_VERSION_KEY, version)
+  return readSettingValue(`gpuix_ui_${key}`)
 }
 
 export function createLayoutApi(onUiStateSaved?: (key: string, value: string) => void): LayoutApi {
@@ -91,33 +63,22 @@ export function createLayoutApi(onUiStateSaved?: (key: string, value: string) =>
     getUiState: async ({ key }) => readUiState(key),
 
     setUiState: async ({ key, value }) => {
-      writeSetting(`gpuix_ui_${key}`, value)
+      writeSettingValue({ key: `gpuix_ui_${key}`, value })
       onUiStateSaved?.(key, value)
     },
 
-    getLastSeenVersion: async () => getLastSeenVersion(),
-
-    setLastSeenVersion: async ({ version }) => setLastSeenVersion(version),
-
     getTabChannelIds: async () => {
-      const db = getDb()
-      const row = db
-        .query<{ value: string }, [string]>('SELECT value FROM settings WHERE key = ?')
-        .get('tab_channel_ids')
-      if (!row) return null
+      const value = readSettingValue(TAB_CHANNEL_IDS_KEY)
+      if (value === null) return null
       try {
-        return z.array(z.string()).parse(JSON.parse(row.value))
+        return z.array(z.string()).parse(JSON.parse(value))
       } catch {
         return null
       }
     },
 
     setTabChannelIds: async ({ ids }) => {
-      const db = getDb()
-      db.run(
-        'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
-        ['tab_channel_ids', JSON.stringify(ids)],
-      )
+      writeSettingValue({ key: TAB_CHANNEL_IDS_KEY, value: JSON.stringify(ids) })
     },
 
     getWatchedChannelsLayout: async ({ tabId }) => {
@@ -135,12 +96,12 @@ export function createLayoutApi(onUiStateSaved?: (key: string, value: string) =>
     splitPanel: async ({ tabId, panelId, direction }) => {
       const layout = WatchedChannelsLayoutStore.get(tabId)
 
-      if (countPanels(layout.root) >= MAX_PANELS) {
-        throw new Error(`Maximum panel limit reached (${MAX_PANELS})`)
+      if (countPanels(layout.root) >= MAX_LAYOUT_PANELS) {
+        throw new Error(`Maximum panel limit reached (${MAX_LAYOUT_PANELS})`)
       }
 
-      const panel = findNodeById(layout.root, panelId)
-      if (!panel || panel.type !== 'panel') {
+      const panel = findPanelById(layout.root, panelId)
+      if (!panel) {
         throw new Error('Panel not found')
       }
 
@@ -214,8 +175,8 @@ export function createLayoutApi(onUiStateSaved?: (key: string, value: string) =>
     assignChannelToPanel: async ({ tabId, panelId, channelId }) => {
       const layout = WatchedChannelsLayoutStore.get(tabId)
 
-      const panel = findNodeById(layout.root, panelId)
-      if (!panel || panel.type !== 'panel') {
+      const panel = findPanelById(layout.root, panelId)
+      if (!panel) {
         throw new Error('Panel not found')
       }
 

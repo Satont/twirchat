@@ -1,4 +1,5 @@
 import type { ChannelStatus, ChannelStatusRequest, ChannelsStatusResponse } from '@twirchat/shared'
+import { TWITCH_HELIX_BASE } from '@twirchat/shared/constants'
 /**
  * POST /api/channels-status
  *
@@ -16,15 +17,11 @@ import type { ChannelStatus, ChannelStatusRequest, ChannelsStatusResponse } from
  *   - One request per channel (Kick API doesn't support bulk slug lookup)
  */
 import { logger } from '@twirchat/shared/logger'
+import { isTwitchUserId } from '@twirchat/shared/twitch-identity'
 import { z } from 'zod'
 
-import { config } from '../config.ts'
-import { fetchTwitchHelixWithAppToken, getKickAppToken } from './stream-status.ts'
-import {
-  isTwitchUserId,
-  normalizeTwitchLogin,
-  resolveTwitchUserIdsByLogin,
-} from './twitch-users.ts'
+import { fetchTwitchHelixWithAppToken, createKickRead } from './app-credentials.ts'
+import { normalizeTwitchLogin, resolveTwitchUserIdsByLogin } from './twitch-users.ts'
 
 const log = logger('channels-status')
 const MAX_REQUEST_BODY_BYTES = 64 * 1024
@@ -127,8 +124,8 @@ async function fetchTwitchChannelsStatus(
   const idParams = broadcasterIds.map((id) => `broadcaster_id=${encodeURIComponent(id)}`).join('&')
 
   const [streamsRes, channelsRes] = await Promise.all([
-    fetchTwitchHelixWithAppToken(`https://api.twitch.tv/helix/streams?${loginParams}&first=100`),
-    fetchTwitchHelixWithAppToken(`https://api.twitch.tv/helix/channels?${idParams}`),
+    fetchTwitchHelixWithAppToken(`${TWITCH_HELIX_BASE}/streams?${loginParams}&first=100`),
+    fetchTwitchHelixWithAppToken(`${TWITCH_HELIX_BASE}/channels?${idParams}`),
   ])
 
   const liveMap = new Map<string, HelixStream>()
@@ -222,17 +219,9 @@ async function fetchTwitchChannelsStatus(
 
 async function fetchKickChannelStatus(
   channel: ChannelStatusRequest,
-  token: string,
+  read: Awaited<ReturnType<typeof createKickRead>>,
 ): Promise<ChannelStatus> {
-  const res = await fetch(
-    `https://api.kick.com/public/v1/channels?slug=${encodeURIComponent(channel.channelLogin)}`,
-    {
-      headers: {
-        Authorization: `Bearer ${token}`,
-        'Client-ID': config.KICK_CLIENT_ID,
-      },
-    },
-  )
+  const res = await read(`/channels?slug=${encodeURIComponent(channel.channelLogin)}`)
 
   if (!res.ok) {
     log.warn('Kick channel fetch failed', { channel: channel.channelLogin, status: res.status })
@@ -280,9 +269,9 @@ async function fetchKickChannelsStatus(channels: ChannelStatusRequest[]): Promis
     return []
   }
 
-  const token = await getKickAppToken()
+  const read = await createKickRead()
   return mapWithConcurrency(channels, KICK_CHANNEL_FETCH_CONCURRENCY, (channel) =>
-    fetchKickChannelStatus(channel, token),
+    fetchKickChannelStatus(channel, read),
   )
 }
 

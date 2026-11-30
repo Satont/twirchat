@@ -1,3 +1,4 @@
+import { TWITCH_HELIX_BASE } from '@twirchat/shared/constants'
 import { logger } from '@twirchat/shared/logger'
 /**
  * Twitch Helix moderation API client
@@ -78,7 +79,7 @@ export async function banUser(
       broadcaster_id: broadcasterUserId,
       moderator_id: moderatorUserId,
     })
-    const res = await fetch(`https://api.twitch.tv/helix/moderation/bans?${query}`, {
+    const res = await fetch(`${TWITCH_HELIX_BASE}/moderation/bans?${query}`, {
       method: 'POST',
       redirect: 'error',
       signal: AbortSignal.timeout(15000),
@@ -187,7 +188,7 @@ export async function deleteMessage(
       moderator_id: moderatorUserId,
       message_id: messageId,
     })
-    const res = await fetch(`https://api.twitch.tv/helix/moderation/chat?${query}`, {
+    const res = await fetch(`${TWITCH_HELIX_BASE}/moderation/chat?${query}`, {
       method: 'DELETE',
       redirect: 'error',
       signal: AbortSignal.timeout(15000),
@@ -269,7 +270,7 @@ export async function isModerator(
       if (cursor) query.set('after', cursor)
       // Pagination depends on the cursor from the previous response.
       // eslint-disable-next-line no-await-in-loop
-      const res = await fetch(`https://api.twitch.tv/helix/moderation/channels?${query}`, {
+      const res = await fetch(`${TWITCH_HELIX_BASE}/moderation/channels?${query}`, {
         headers: {
           Authorization: `Bearer ${credentials.accessToken}`,
           'Client-Id': credentials.clientId,

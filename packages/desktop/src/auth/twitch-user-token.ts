@@ -1,3 +1,4 @@
+import { TWITCH_HELIX_BASE, TWITCH_VALIDATE_URL } from '@twirchat/shared/constants'
 import { z } from 'zod'
 
 import { hasOAuthErrorMessage } from './response-schemas'
@@ -41,7 +42,7 @@ export function validateTwitchUserToken(
 
   const entry = {
     expiresAt: now + validationTtl,
-    result: fetch('https://id.twitch.tv/oauth2/validate', {
+    result: fetch(TWITCH_VALIDATE_URL, {
       redirect: 'error',
       headers: { Authorization: `OAuth ${accessToken}` },
       signal: AbortSignal.timeout(10_000),
@@ -82,7 +83,7 @@ export async function createTwitchUserHelix(accessToken: string) {
   return {
     ...token,
     fetch(path: string): Promise<Response> {
-      return fetch(`https://api.twitch.tv/helix/${path}`, {
+      return fetch(`${TWITCH_HELIX_BASE}/${path}`, {
         redirect: 'error',
         headers: {
           Authorization: `Bearer ${accessToken}`,

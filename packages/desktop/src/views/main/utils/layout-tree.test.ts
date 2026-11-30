@@ -1,16 +1,15 @@
 import { describe, test, expect } from 'bun:test'
 
-import type { LayoutNode, PanelNode, SplitNode } from '@twirchat/shared/types'
+import type { LayoutNode, SplitNode } from '@twirchat/shared/types'
 
 import { required } from '../../../../tests/fixture-values'
+import { countPanels } from '../../../services/layout-panels'
 import {
   findNodeById,
   findParentOfNode,
   getAllPanels,
-  countPanels,
   validateTree,
   normalizeFlex,
-  canAddPanel,
 } from './layout-tree'
 
 describe('layout-tree', () => {
@@ -121,16 +120,5 @@ describe('layout-tree', () => {
     expect(required(split.children[0]).flex).toBeCloseTo(33.33, 1)
     expect(required(split.children[1]).flex).toBeCloseTo(33.33, 1)
     expect(required(split.children[2]).flex).toBeCloseTo(33.33, 1)
-  })
-
-  test('canAddPanel respects limit', () => {
-    const tree: PanelNode = {
-      type: 'panel',
-      id: 'single',
-      content: { type: 'main' },
-      flex: 100,
-    }
-    expect(canAddPanel(tree, 8)).toBe(true)
-    expect(canAddPanel(tree, 1)).toBe(false)
   })
 })

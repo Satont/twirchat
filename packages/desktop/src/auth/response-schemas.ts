@@ -1,13 +1,15 @@
+import type { KickBuildUrlResponse, KickExchangeResponse } from '@twirchat/shared/protocol'
 import { z } from 'zod'
 
-export const authUrlSchema = z.object({ url: z.string() })
-export const exchangedTokenSchema = z.object({
-  accessToken: z.string(),
-  refreshToken: z.string().optional(),
-  expiresIn: z.number().optional(),
-  scope: z.array(z.string()).optional(),
-})
-export const refreshedTokenSchema = exchangedTokenSchema.omit({ scope: true })
+export const kickAuthUrlSchema = z.toZod<KickBuildUrlResponse>()(z.object({ url: z.string() }))
+export const kickExchangedTokenSchema = z.toZod<KickExchangeResponse>()(
+  z.object({
+    accessToken: z.string(),
+    refreshToken: z.string().optional(),
+    expiresIn: z.number().optional(),
+    scope: z.array(z.string()).optional(),
+  }),
+)
 
 export const oauthTokenSchema = z.object({
   access_token: z.string().min(1),
@@ -29,6 +31,9 @@ export async function hasOAuthErrorMessage(response: Response, message: string):
   return parsed.success && parsed.data.message.trim().toLowerCase() === message
 }
 
-export function expiresAt(expiresIn?: number): number | undefined {
-  return expiresIn === undefined ? undefined : Math.floor(Date.now() / 1000) + expiresIn
+export async function isTwitchInvalidRefreshToken(response: Response): Promise<boolean> {
+  return (
+    (response.status === 400 || response.status === 401) &&
+    (await hasOAuthErrorMessage(response, 'invalid refresh token'))
+  )
 }

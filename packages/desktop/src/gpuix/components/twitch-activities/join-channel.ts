@@ -1,3 +1,5 @@
+import { TWITCH_LOGIN_PATTERN } from '@twirchat/shared/twitch-identity'
+
 import type { DesktopApi } from '../../backend/api'
 import { activeWatchedTabStore, watchedChannelsStore } from '../../state/app'
 import { openChannelChatTab, type ChatTabApi } from '../../state/chat-tabs'
@@ -11,7 +13,7 @@ const pending = new Map<string, Promise<void>>()
 /** Joining from Following must update both persisted tabs and frontend selection. */
 export function joinFollowedChannel(api: JoinApi, login: string): Promise<void> {
   const key = login.trim().toLowerCase()
-  if (!/^[a-z0-9_]{1,25}$/.test(key))
+  if (!TWITCH_LOGIN_PATTERN.test(key))
     return Promise.reject(new Error('A valid Twitch channel name is required.'))
   const current = pending.get(key)
   if (current) return current

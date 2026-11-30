@@ -44,7 +44,7 @@ describe('Twitch ViewerCard badge collection', () => {
         const headers = new Headers(init.headers)
         expect(headers.has('authorization')).toBe(false)
         expect(headers.has('cookie')).toBe(false)
-        expect(headers.get('client-id')).toBeTruthy()
+        expect(headers.get('client-id')).toBe('kimne78kx3ncx6brgo4mv6wki5h1ko')
         expect(requestBody(init)).toEqual([
           {
             operationName: 'ViewerCard',

@@ -1,3 +1,9 @@
+import { ChatToolsError } from '@twirchat/shared/channel-tools'
+import {
+  TWITCH_GQL_ENDPOINT,
+  TWITCH_HELIX_BASE,
+  TWITCH_VALIDATE_URL,
+} from '@twirchat/shared/constants'
 import type {
   TwitchActivitiesSnapshot,
   TwitchActivitySnapshotPart,
@@ -14,9 +20,13 @@ import type {
 import { z } from 'zod'
 
 import { TWITCH_TV_CLIENT_ID } from '../auth/twitch-points'
-import { ChatToolsError } from './chat-tools'
+import { TWITCH_WEB_CLIENT_ID } from '../auth/twitch-web-client'
 import { isModerator } from './moderation/twitch'
 import { hasChannelModerationScopes } from './moderation/twitch-eventsub'
+import {
+  TWITCH_CHAT_MESSAGE_READ_SCOPES,
+  TWITCH_MANAGE_CHAT_MESSAGES_SCOPE,
+} from './moderation/twitch-scopes'
 import { resolveTwitchUserId, type TwitchUserCredentials } from './twitch-users'
 
 export interface TwitchActivitiesCredentials extends TwitchUserCredentials {
@@ -38,7 +48,6 @@ const POLL_QUERY =
   'query ChannelPollContext($login:String!){user(login:$login){viewablePoll{id title status remainingDurationMilliseconds startedAt endedAt settings{communityPointsVotes{isEnabled cost}} choices{id title totalVoters votes{total base communityPoints}}}} currentUser{id}}'
 const PREDICTION_QUERY =
   'query ChannelPointsPredictionContext($channelLogin:String!){channel(name:$channelLogin){id activePredictionEvents{id title status predictionWindowSeconds createdAt lockedAt outcomes{id title totalUsers totalPoints color}} lockedPredictionEvents{id title status predictionWindowSeconds createdAt lockedAt outcomes{id title totalUsers totalPoints color}}}}'
-const WEB_CLIENT_ID = 'kimne78kx3ncx6brgo4mv6wki5h1ko'
 const sessionId = crypto.randomUUID().replaceAll('-', '')
 const deviceId = crypto.randomUUID().replaceAll('-', '')
 
@@ -174,7 +183,7 @@ export function createTwitchActivitiesService(
     query: Record<string, string | string[]> = {},
     body?: unknown,
   ): Promise<Row> {
-    const url = new URL(`https://api.twitch.tv/helix/${path}`)
+    const url = new URL(`${TWITCH_HELIX_BASE}/${path}`)
     for (const [key, values] of Object.entries(query))
       for (const value of typeof values === 'string' ? [values] : values)
         url.searchParams.append(key, value)
@@ -207,12 +216,12 @@ export function createTwitchActivitiesService(
     anonymous = false,
   ): Promise<Row> {
     const session = anonymous ? null : webSession(credentials)
-    const response = await dependencies.fetch('https://gql.twitch.tv/gql', {
+    const response = await dependencies.fetch(TWITCH_GQL_ENDPOINT, {
       method: 'POST',
       redirect: 'error',
       headers: {
         ...(session ? { Authorization: `OAuth ${session.token}` } : {}),
-        'Client-Id': tv ? TWITCH_TV_CLIENT_ID : WEB_CLIENT_ID,
+        'Client-Id': tv ? TWITCH_TV_CLIENT_ID : TWITCH_WEB_CLIENT_ID,
         'Content-Type': 'application/json',
         'Client-Session-Id': sessionId,
         'X-Device-Id': deviceId,
@@ -289,7 +298,7 @@ export function createTwitchActivitiesService(
         'Web session token',
         1000,
       )
-      const response = await dependencies.fetch('https://id.twitch.tv/oauth2/validate', {
+      const response = await dependencies.fetch(TWITCH_VALIDATE_URL, {
         headers: { Authorization: `OAuth ${normalized}` },
         signal: AbortSignal.timeout(15000),
       })
@@ -443,9 +452,7 @@ export function createTwitchActivitiesService(
         capture('pinnedMessage', async () => {
           if (
             id !== credentials.platformUserId ||
-            !credentials.scopes.some((name) =>
-              ['moderator:read:chat_messages', 'moderator:manage:chat_messages'].includes(name),
-            )
+            !TWITCH_CHAT_MESSAGE_READ_SCOPES.some((name) => credentials.scopes.includes(name))
           ) {
             const data = await gql(
               credentials,
@@ -473,7 +480,7 @@ export function createTwitchActivitiesService(
             }
             return
           }
-          scope(credentials, 'moderator:read:chat_messages', 'moderator:manage:chat_messages')
+          scope(credentials, ...TWITCH_CHAT_MESSAGE_READ_SCOPES)
           const pin = rows(
             (
               await helix(credentials, 'chat/pins', 'GET', {
@@ -642,7 +649,7 @@ export function createTwitchActivitiesService(
         case 'pin_message':
         case 'update_pin':
         case 'unpin_message':
-          scope(credentials, 'moderator:manage:chat_messages')
+          scope(credentials, TWITCH_MANAGE_CHAT_MESSAGES_SCOPE)
           await helix(
             credentials,
             'chat/pins',

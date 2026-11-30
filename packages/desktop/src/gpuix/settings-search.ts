@@ -1,6 +1,8 @@
-import { t, type MessageKey } from './i18n'
-import { en } from './i18n/locales/en'
-import { ru } from './i18n/locales/ru'
+import { KICK_TIMEOUT, TWITCH_TIMEOUT } from '@twirchat/shared/moderation-timeout'
+
+import { t, type MessageKey } from '../i18n'
+import { en } from '../i18n/locales/en'
+import { ru } from '../i18n/locales/ru'
 import { THEME_PRESETS } from './theme'
 
 interface SettingsCategoryMetadata {
@@ -336,8 +338,7 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionMetadata[] = [
     title: 'Moderation',
     saveMode: 'section',
     searchPrefixes: ['settings.moderation.', 'moderationSettings.'],
-    keywords:
-      'show chat moderation slider drag user card eight timeout buttons label seconds durations quick reasons one per line default reason Twitch Kick 1 1209600 60 чат модерация слайдер ползунок перетаскивание карточка таймаут длительность секунды кнопки причины причина',
+    keywords: `show chat moderation slider drag user card eight timeout buttons label seconds durations quick reasons one per line default reason Twitch Kick ${TWITCH_TIMEOUT.minSeconds} ${TWITCH_TIMEOUT.maxSeconds} ${KICK_TIMEOUT.minSeconds} чат модерация слайдер ползунок перетаскивание карточка таймаут длительность секунды кнопки причины причина`,
   },
   {
     id: 'commands',

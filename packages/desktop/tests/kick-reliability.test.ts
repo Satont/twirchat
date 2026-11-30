@@ -351,7 +351,7 @@ describe('Kick refresh coordination', () => {
         expect(path).toBe('/api/auth/kick/refresh')
         expect(init.signal).toBeInstanceOf(AbortSignal)
         expect(init.method).toBe('POST')
-        return Response.json({ accessToken: 'new', expiresIn: 100 })
+        return Response.json({ accessToken: 'new', expiresIn: 100, scope: 42 })
       },
       () => 1000000,
     )

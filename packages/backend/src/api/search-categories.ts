@@ -1,4 +1,5 @@
 import type { CategorySearchResult, SearchCategoriesResponse } from '@twirchat/shared'
+import { TWITCH_HELIX_BASE } from '@twirchat/shared/constants'
 /**
  * GET /api/search-categories?platform=twitch|kick&query=<text>
  *
@@ -8,8 +9,7 @@ import type { CategorySearchResult, SearchCategoriesResponse } from '@twirchat/s
  */
 import { z } from 'zod'
 
-import { config } from '../config.ts'
-import { fetchTwitchHelixWithAppToken, getKickAppToken } from './stream-status.ts'
+import { fetchTwitchHelixWithAppToken, createKickRead } from './app-credentials.ts'
 
 // ----------------------------------------------------------------
 // Twitch
@@ -17,7 +17,7 @@ import { fetchTwitchHelixWithAppToken, getKickAppToken } from './stream-status.t
 
 async function searchTwitchCategories(query: string): Promise<CategorySearchResult[]> {
   const res = await fetchTwitchHelixWithAppToken(
-    `https://api.twitch.tv/helix/search/categories?query=${encodeURIComponent(query)}&first=25`,
+    `${TWITCH_HELIX_BASE}/search/categories?query=${encodeURIComponent(query)}&first=25`,
   )
 
   if (!res.ok) {
@@ -46,17 +46,8 @@ async function searchTwitchCategories(query: string): Promise<CategorySearchResu
 // ----------------------------------------------------------------
 
 async function searchKickCategories(query: string): Promise<CategorySearchResult[]> {
-  const token = await getKickAppToken()
-
-  const res = await fetch(
-    `https://api.kick.com/public/v2/categories?name=${encodeURIComponent(query)}&limit=25`,
-    {
-      headers: {
-        Authorization: `Bearer ${token}`,
-        'Client-ID': config.KICK_CLIENT_ID,
-      },
-    },
-  )
+  const read = await createKickRead('v2')
+  const res = await read(`/categories?name=${encodeURIComponent(query)}&limit=25`)
 
   if (!res.ok) {
     throw new Error(`Kick categories search failed: ${res.status}`)

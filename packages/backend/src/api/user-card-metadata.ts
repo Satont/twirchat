@@ -6,9 +6,10 @@ import type {
   UserCardSubAgeField,
   UserCardSubscriptionDurationField,
 } from '@twirchat/shared'
+import { TWITCH_HELIX_BASE } from '@twirchat/shared/constants'
 import { z } from 'zod'
 
-import { fetchTwitchHelixWithAppToken } from './stream-status.ts'
+import { fetchTwitchHelixWithAppToken } from './app-credentials.ts'
 
 interface KickChannelUserIdentityResponse {
   id?: number | string
@@ -74,7 +75,7 @@ function unavailableSubAge(
 
 async function fetchTwitchAccountAge(platformUserId: string): Promise<UserCardAccountAgeField> {
   const response = await fetchTwitchHelixWithAppToken(
-    `https://api.twitch.tv/helix/users?id=${encodeURIComponent(platformUserId)}`,
+    `${TWITCH_HELIX_BASE}/users?id=${encodeURIComponent(platformUserId)}`,
   )
 
   if (!response.ok) {

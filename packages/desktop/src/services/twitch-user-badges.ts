@@ -1,13 +1,13 @@
+import { TWITCH_GQL_ENDPOINT } from '@twirchat/shared/constants'
+import { TWITCH_LOGIN_PATTERN, isTwitchUserId } from '@twirchat/shared/twitch-identity'
 import type { Badge } from '@twirchat/shared/types'
 import { z } from 'zod'
 
+import { TWITCH_WEB_CLIENT_ID } from '../auth/twitch-web-client'
+
 // Twitch's persisted web operation, also used by Vanity Tester (src/providers/Twitch.js).
 const VIEWER_CARD_HASH = '80c53fe04c79a6414484104ea573c28d6a8436e031a235fc6908de63f51c74fd'
-const twitchLogin = z
-  .string()
-  .trim()
-  .toLowerCase()
-  .regex(/^[a-z0-9_]{1,25}$/)
+const twitchLogin = z.string().trim().toLowerCase().regex(TWITCH_LOGIN_PATTERN)
 
 const earnedBadgeSchema = z.object({
   setID: z.string().min(1),
@@ -33,7 +33,7 @@ export interface TwitchUserBadgesRequest {
 
 function channelLogin(value?: string): string | undefined {
   const login = twitchLogin.safeParse(value).data
-  return login && !/^\d+$/.test(login) ? login : undefined
+  return login && !isTwitchUserId(login) ? login : undefined
 }
 
 export async function getTwitchUserBadges(
@@ -42,12 +42,12 @@ export async function getTwitchUserBadges(
 ): Promise<Badge[]> {
   const user = twitchLogin.parse(username)
   const channel = channelLogin(channelSlug) ?? channelLogin(channelId) ?? user
-  const response = await request('https://gql.twitch.tv/gql', {
+  const response = await request(TWITCH_GQL_ENDPOINT, {
     method: 'POST',
     credentials: 'omit',
     redirect: 'error',
     headers: {
-      'Client-Id': 'kimne78kx3ncx6brgo4mv6wki5h1ko',
+      'Client-Id': TWITCH_WEB_CLIENT_ID,
       'Content-Type': 'application/json',
     },
     body: JSON.stringify([
