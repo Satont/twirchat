@@ -5,7 +5,7 @@ import type { EmoteCatalogEntry } from '@twirchat/shared/protocol'
  * primitive: 64px preview, name, "View on 7TV" link.
  */
 import type { Emote } from '@twirchat/shared/types'
-import { useEffect, type ReactNode } from 'react'
+import { useCallback, useEffect, useId, useState, type ReactNode } from 'react'
 
 import { emoteProvider } from '../../../services/provider-emotes'
 import { sanitizeDisplayText } from '../../../views/shared/utils/display-text'
@@ -21,6 +21,7 @@ import {
   loadEmotePreferences,
   toggleFavoriteEmote,
 } from '../../state/emote-preferences'
+import type { EmotePreviewGroup } from '../../state/emote-preview-group'
 import { useStoreSelector } from '../../state/use-store'
 import type { Theme } from '../../theme'
 import { useFont } from '../../theme-context'
@@ -46,34 +47,76 @@ export function EmoteTooltip({
   return (
     <Tooltip delayDuration={300}>
       <TooltipTrigger asChild>{children}</TooltipTrigger>
-      <TooltipContent
-        side="top"
-        sideOffset={8}
-        style={{
-          backgroundColor: theme.popover,
-          borderWidth: 1,
-          borderColor: theme.dialogBorder,
-          borderRadius: 10,
-          padding: 12,
-          minWidth: 140,
-          boxShadow: {
-            offsetX: 0,
-            offsetY: 8,
-            blurRadius: 32,
-            spreadRadius: 0,
-            color: '#00000080',
-          },
-        }}
-      >
-        <EmoteTooltipBody
-          emote={emote}
-          alias={alias}
-          catalog={catalog}
-          chatModifiers={chatModifiers}
-          theme={theme}
-        />
-      </TooltipContent>
+      {renderEmoteTooltipContent({ emote, alias, catalog, chatModifiers, theme })}
     </Tooltip>
+  )
+}
+
+/** Picker previews coordinate through one group so rapid hover leaves one open. */
+export function GroupedEmoteTooltip({
+  previewGroup,
+  children,
+  ...details
+}: EmoteTooltipDetails & { children: ReactNode; previewGroup: EmotePreviewGroup }) {
+  const previewId = useId()
+  const [open, setOpen] = useState(false)
+  const close = useCallback(() => setOpen(false), [])
+  useEffect(() => previewGroup.register(previewId, close), [close, previewGroup, previewId])
+  const handleOpenChange = useCallback(
+    (nextOpen: boolean) => {
+      if (nextOpen) previewGroup.claim(previewId)
+      else previewGroup.release(previewId)
+      setOpen(nextOpen)
+    },
+    [previewGroup, previewId],
+  )
+
+  return (
+    <Tooltip open={open} onOpenChange={handleOpenChange} delayDuration={300}>
+      <TooltipTrigger asChild>{children}</TooltipTrigger>
+      {renderEmoteTooltipContent(details)}
+    </Tooltip>
+  )
+}
+
+/** Shared surface, called directly so every chat emote does not add another fiber. */
+function renderEmoteTooltipContent({
+  emote,
+  alias,
+  catalog,
+  chatModifiers,
+  theme,
+}: EmoteTooltipDetails) {
+  return (
+    <TooltipContent
+      testId={`emote-tooltip-${alias ?? emote.name}`}
+      role="tooltip"
+      side="top"
+      sideOffset={8}
+      style={{
+        backgroundColor: theme.popover,
+        borderWidth: 1,
+        borderColor: theme.dialogBorder,
+        borderRadius: 10,
+        padding: 12,
+        minWidth: 140,
+        boxShadow: {
+          offsetX: 0,
+          offsetY: 8,
+          blurRadius: 32,
+          spreadRadius: 0,
+          color: '#00000080',
+        },
+      }}
+    >
+      <EmoteTooltipBody
+        emote={emote}
+        alias={alias}
+        catalog={catalog}
+        chatModifiers={chatModifiers}
+        theme={theme}
+      />
+    </TooltipContent>
   )
 }
 

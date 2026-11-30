@@ -178,6 +178,7 @@ const backend = {
       errors: [],
       avatarUrl: 'https://avatar.invalid/profile-hidden.png',
     }),
+    getModerationCapabilities: async () => ({ canModerate: true }),
     getUserChatHistory: async () => ({ messages, hasMore: false, nextCursor: null }),
     executePlatformCommand: async (command) => {
       commands.push(command)
@@ -577,6 +578,35 @@ try {
   await press('backspace')
   assert.ok(find('emote-popup-item-FrankerGlobal'))
   await click('emote-popup-tab-global')
+  const emoteTooltips = () =>
+    nodes()
+      .map((node) => node.testId)
+      .filter((id): id is string => id?.startsWith('emote-tooltip-') === true)
+  const hoverEmote = (alias: string) => {
+    const cell = boundsOf(`emote-popup-item-${alias}`)
+    renderer.simulateMouseMove(cell.x + cell.width / 2, cell.y + cell.height / 2)
+  }
+  hoverEmote('Emote0')
+  await until(() => emoteTooltips().length === 1, 'First emote preview opens')
+  renderer.simulateMouseMove(10, 10)
+  await until(() => emoteTooltips().length === 0, 'First emote preview closes')
+  for (let index = 1; index <= 6; index++) {
+    hoverEmote(`Emote${index}`)
+    await Bun.sleep(16)
+    if (index === 4) await captureGuiQaDisplay('popup-emotes-rapid-hover')
+    assert.ok(
+      emoteTooltips().length <= 1,
+      `Rapid emote hover keeps one preview open (step ${index})`,
+    )
+  }
+  await Bun.sleep(180)
+  assert.deepEqual(
+    emoteTooltips(),
+    ['emote-tooltip-Emote6'],
+    'Rapid emote hover ends on the last preview',
+  )
+  renderer.simulateMouseMove(10, 10)
+  await until(() => emoteTooltips().length === 0, 'Emote previews close after the sweep')
   const normalViewport = emoteViewport()
   const seventh = boundsOf('emote-popup-item-Emote6')
   assert.ok(seventh.x + seventh.width <= normalViewport.x + normalViewport.width)

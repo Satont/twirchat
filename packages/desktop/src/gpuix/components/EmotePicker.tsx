@@ -24,11 +24,12 @@ import { useT } from '../hooks/use-translation'
 import { nativeWindow } from '../native-window'
 import { emoteStore, loadEmotes, showNotice } from '../state/app'
 import { emotePreferencesStore, loadEmotePreferences } from '../state/emote-preferences'
+import { createEmotePreviewGroup } from '../state/emote-preview-group'
 import { useTextInputFocusTracking } from '../state/focus'
 import { useOverlayClose } from '../state/overlays'
 import { useStore } from '../state/use-store'
 import { useTheme } from '../theme-context'
-import { EmoteTooltip } from './ui/EmoteTooltip'
+import { GroupedEmoteTooltip } from './ui/EmoteTooltip'
 import { ActionButton } from './ui/Form'
 import { Icon } from './ui/Icon'
 import { RemoteImage } from './ui/RemoteImage'
@@ -95,6 +96,7 @@ export function EmotePicker({
   const listRef = useRef<PublicInstance | null>(null)
   const [selectedSource, setSelectedSource] = useState<PickerSource | null>(null)
   const [searchQuery, setSearchQuery] = useState('')
+  const [previewGroup] = useState(createEmotePreviewGroup)
   const searchFocus = useTextInputFocusTracking()
 
   const cacheKey = `${platform}:${channelId}`
@@ -339,11 +341,12 @@ export function EmotePicker({
                             : { hover: { backgroundColor: 'rgba(255, 255, 255, 0.09)' } }),
                         }}
                       >
-                        <EmoteTooltip
+                        <GroupedEmoteTooltip
                           theme={theme}
                           emote={emote}
                           alias={emote.alias}
                           catalog={allEmotes}
+                          previewGroup={previewGroup}
                         >
                           <div
                             testId={`emote-popup-item-${emote.alias}`}
@@ -395,7 +398,7 @@ export function EmotePicker({
                               </div>
                             ) : null}
                           </div>
-                        </EmoteTooltip>
+                        </GroupedEmoteTooltip>
                       </div>
                     )
                   })}
