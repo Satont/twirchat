@@ -178,6 +178,7 @@ export function EmotePicker({
         style={{
           width: popupWidth,
           maxHeight: Math.max(1, windowSize.height - COMPOSER_CLEARANCE),
+          overflow: 'hidden',
           borderRadius: 12,
           display: 'flex',
           flexDirection: 'column',
@@ -192,7 +193,6 @@ export function EmotePicker({
       >
         <div
           style={{
-            overflow: 'hidden',
             backgroundColor: theme.surface2,
             borderRadius: 12,
             display: 'flex',
