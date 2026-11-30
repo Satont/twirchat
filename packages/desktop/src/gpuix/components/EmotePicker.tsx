@@ -180,17 +180,15 @@ export function EmotePicker({
           maxHeight: Math.max(1, windowSize.height - COMPOSER_CLEARANCE),
           overflow: 'hidden',
           backgroundColor: theme.surface2,
-          borderWidth: POPUP_BORDER,
-          borderColor: theme.border,
           borderRadius: 12,
           display: 'flex',
           flexDirection: 'column',
           boxShadow: {
             offsetX: 0,
-            offsetY: 8,
-            blurRadius: 32,
-            spreadRadius: 0,
-            color: '#00000066',
+            offsetY: 0,
+            blurRadius: 0,
+            spreadRadius: POPUP_BORDER,
+            color: theme.border,
           },
         }}
       >
