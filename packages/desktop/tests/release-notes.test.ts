@@ -31,15 +31,11 @@ Backend image: \`ghcr.io/satont/twirchat/backend@sha256:07a1\`
     ])
   })
 
-  test('keeps plain notes together when there are no markdown sections', () => {
+  test('returns a single placeholder when there are no markdown sections', () => {
     expect(parseReleaseNotes('Fixed a crash\n- Item one\n1. Item two')).toEqual([
-      { kind: 'fixed', items: [{ label: 'Fixing a crash', description: 'Fixed a crash' }] },
       {
         kind: 'other',
-        items: [
-          { label: 'Item one', description: 'Item one' },
-          { label: 'Item two', description: 'Item two' },
-        ],
+        items: [{ label: 'Update w/o title', description: 'No release notes available.' }],
       },
     ])
   })

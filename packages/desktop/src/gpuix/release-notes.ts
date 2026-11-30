@@ -136,7 +136,19 @@ export function parseReleaseNotes(notes: string): ReleaseNotesSection[] {
     .filter((line) => line.length > 0)
 
   const firstHeader = lines.findIndex((line) => /^#{2,3}\s+\S/u.test(line))
-  const relevantLines = firstHeader >= 0 ? lines.slice(firstHeader) : lines
+  if (firstHeader < 0) {
+    return [
+      {
+        kind: 'other',
+        items: [
+          { label: t('commands.release.noTitle'), description: t('commands.release.noNotes') },
+        ],
+      },
+    ]
+  }
+
+  const relevantLines = lines.slice(firstHeader)
+
   const parsed: ParsedSection[] = []
   let current: ParsedSection | null = null
 
