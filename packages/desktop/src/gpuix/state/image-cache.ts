@@ -208,12 +208,10 @@ export function createImageCache(options: {
           .then((path) => {
             job.entry.failedAt = undefined
             job.entry.state.set(path)
-            console.debug('[image-cache] Loaded image:', job.url, '->', path)
           })
-          .catch((error) => {
+          .catch(() => {
             job.entry.failedAt = now()
             job.entry.state.set(null)
-            console.warn('[image-cache] Failed to load image:', job.url, error)
           })
           .finally(() => {
             job.entry.pending = false

@@ -12,6 +12,7 @@ import { useWindowScope } from '../state/window-scope'
 import { useTheme } from '../theme-context'
 import { ActionButton, FormError } from './ui/Form'
 import { Icon } from './ui/Icon'
+import { Skeleton } from './ui/Skeleton'
 import { Text } from './ui/Text'
 
 const platforms: Platform[] = ['twitch', 'youtube', 'kick', 'vkplay']
@@ -107,7 +108,11 @@ export function SavedAccounts() {
       <Text style={{ fontSize: 12, color: theme.text2 }}>{t('app.accounts.description')}</Text>
       <FormError>{error}</FormError>
       {loading ? (
-        <Text style={{ fontSize: 12, color: theme.text2 }}>{t('app.accounts.loading')}</Text>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          {platforms.map((platform) => (
+            <Skeleton key={platform} variant="card" height={60} />
+          ))}
+        </div>
       ) : null}
       {platforms.map((platform) => {
         const selected = active.find((account) => account.platform === platform)
