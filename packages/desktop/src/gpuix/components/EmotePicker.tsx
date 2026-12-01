@@ -29,6 +29,7 @@ import { useTextInputFocusTracking } from '../state/focus'
 import { useOverlayClose } from '../state/overlays'
 import { useStore } from '../state/use-store'
 import { useTheme } from '../theme-context'
+import { Badge } from './ui/Badge'
 import { EmoteProviderIcon, type EmoteProviderIconSource } from './ui/EmoteProviderIcon'
 import { EmoteTooltip } from './ui/EmoteTooltip'
 import { ActionButton } from './ui/Form'
@@ -453,6 +454,25 @@ export function EmotePicker({
                                   >
                                     <Icon name="lock" size={8} color={theme.text2} />
                                   </div>
+                                ) : null}
+                                {emote.tier ? (
+                                  <Badge
+                                    size="sm"
+                                    variant="info"
+                                    style={{
+                                      position: 'absolute',
+                                      left: 2,
+                                      top: 2,
+                                      fontSize: 9,
+                                      fontWeight: 700,
+                                      paddingTop: 1,
+                                      paddingBottom: 1,
+                                      paddingLeft: 4,
+                                      paddingRight: 4,
+                                    }}
+                                  >
+                                    T{emote.tier}
+                                  </Badge>
                                 ) : null}
                               </div>
                             </EmoteTooltip>

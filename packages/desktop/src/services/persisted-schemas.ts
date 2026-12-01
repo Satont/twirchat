@@ -592,6 +592,7 @@ export const emoteCatalogEntrySchema = z.toZod<EmoteCatalogEntry>()(
       .optional(),
     modifier: z.boolean().optional(),
     locked: z.boolean().optional(),
+    tier: z.union([z.literal(1), z.literal(2), z.literal(3)]).optional(),
   }),
 )
 

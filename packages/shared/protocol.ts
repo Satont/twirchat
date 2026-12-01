@@ -54,6 +54,11 @@ export interface EmoteCatalogEntry {
    * a subscriber emote without a matching subscription tier).
    */
   locked?: boolean
+  /**
+   * Subscription tier for Twitch subscriber emotes (1, 2, or 3).
+   * Only present when source is 'channel' and emote_type is 'subscriptions'.
+   */
+  tier?: 1 | 2 | 3
 }
 
 // ============================================================
