@@ -1,20 +1,17 @@
 import { useGpuixRequired, useWindowSize, type PublicInstance } from '@gpuix/react'
 import type { EmoteCatalogEntry, EmoteSource } from '@twirchat/shared/protocol'
 import type { Platform } from '@twirchat/shared/types'
-/**
- * Emote picker — port of EmotePicker.vue onto GPUIX: native search input +
- * a <virtual-list> of heading and grid rows inside an anchored overlay.
- */
 import { useEffect, useMemo, useRef, useState } from 'react'
 
 import {
   filterEmoteEntries,
   groupEmoteCatalog,
   applyLiveEmoteLocks,
-  type EmoteSubGroup,
   type EmoteGroup,
 } from '../../views/main/utils/emote-catalog'
 import { useBackend } from '../backend-context'
+
+type PickerGroup = Omit<EmoteGroup, 'source'> & { source: PickerSource }
 import { runUiTask } from '../hooks/run-ui-task'
 import {
   focusPopupSearch,
@@ -31,7 +28,6 @@ import { useTextInputFocusTracking } from '../state/focus'
 import { useOverlayClose } from '../state/overlays'
 import { useStore } from '../state/use-store'
 import { useTheme } from '../theme-context'
-import { Badge } from './ui/Badge'
 import { EmoteProviderIcon, type EmoteProviderIconSource } from './ui/EmoteProviderIcon'
 import { EmoteTooltip } from './ui/EmoteTooltip'
 import { ActionButton } from './ui/Form'
@@ -134,10 +130,10 @@ export function EmotePicker({
   }, [backend, platform, channelId, useSessionCache])
 
   const groups = useMemo(() => {
-    const grouped = groupEmoteCatalog(allEmotes)
+    const grouped: PickerGroup[] = groupEmoteCatalog(allEmotes)
     const favorites = applyLiveEmoteLocks(preferences.value.favorites, allEmotes)
     if (favorites.length) {
-      grouped.unshift({ source: 'favorites', label: '', entries: favorites } as typeof grouped[0] & { source: 'favorites' })
+      grouped.unshift({ source: 'favorites', label: '', entries: favorites })
     }
     return grouped
   }, [allEmotes, preferences.value.favorites])
@@ -163,7 +159,11 @@ export function EmotePicker({
           if (!subGroup.entries.length) continue
           rows.push({ kind: 'subHeading', source, label: subGroup.label })
           for (let index = 0; index < subGroup.entries.length; index += itemsPerRow) {
-            rows.push({ kind: 'emotes', source, entries: subGroup.entries.slice(index, index + itemsPerRow) })
+            rows.push({
+              kind: 'emotes',
+              source,
+              entries: subGroup.entries.slice(index, index + itemsPerRow),
+            })
           }
         }
       } else {

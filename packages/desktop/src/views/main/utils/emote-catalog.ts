@@ -106,10 +106,14 @@ export function groupEmoteCatalog(entries: EmoteCatalogEntry[]): EmoteGroup[] {
       const tier3 = groupEntries.filter((e) => e.tier === 3)
       const noTier = groupEntries.filter((e) => !e.tier)
       const subGroups: EmoteSubGroup[] = []
-      if (noTier.length) subGroups.push({ label: t('composer.emotes.channel.noTier'), entries: noTier })
-      if (tier1.length) subGroups.push({ label: t('composer.emotes.channel.tier1'), entries: tier1 })
-      if (tier2.length) subGroups.push({ label: t('composer.emotes.channel.tier2'), entries: tier2 })
-      if (tier3.length) subGroups.push({ label: t('composer.emotes.channel.tier3'), entries: tier3 })
+      if (noTier.length)
+        subGroups.push({ label: t('composer.emotes.channel.noTier'), entries: noTier })
+      if (tier1.length)
+        subGroups.push({ label: t('composer.emotes.channel.tier1'), entries: tier1 })
+      if (tier2.length)
+        subGroups.push({ label: t('composer.emotes.channel.tier2'), entries: tier2 })
+      if (tier3.length)
+        subGroups.push({ label: t('composer.emotes.channel.tier3'), entries: tier3 })
       return { source, label: sourceLabel(source), entries: groupEntries, subGroups }
     }
     return { source, label: sourceLabel(source), entries: groupEntries }
