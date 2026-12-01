@@ -140,7 +140,14 @@ export function EmotePicker({
   const results = useMemo(
     () =>
       query
-        ? groups.map((group) => ({ ...group, entries: filterEmoteEntries(group.entries, query) }))
+        ? groups.map((group) => ({
+            ...group,
+            entries: filterEmoteEntries(group.entries, query),
+            subGroups: group.subGroups?.map((sg) => ({
+              ...sg,
+              entries: filterEmoteEntries(sg.entries, query),
+            })),
+          }))
         : groups,
     [groups, query],
   )
