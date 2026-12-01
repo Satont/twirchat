@@ -11,6 +11,8 @@ import {
   filterEmoteEntries,
   groupEmoteCatalog,
   applyLiveEmoteLocks,
+  type EmoteSubGroup,
+  type EmoteGroup,
 } from '../../views/main/utils/emote-catalog'
 import { useBackend } from '../backend-context'
 import { runUiTask } from '../hooks/run-ui-task'
@@ -68,6 +70,7 @@ const ROW_HEIGHT = CELL_WIDTH + 4
 
 type PickerRow =
   | { kind: 'heading'; source: PickerSource; label: string }
+  | { kind: 'subHeading'; source: PickerSource; label: string }
   | { kind: 'emotes'; source: PickerSource; entries: EmoteCatalogEntry[] }
 
 const EMPTY_EMOTES: EmoteCatalogEntry[] = []
@@ -131,10 +134,11 @@ export function EmotePicker({
   }, [backend, platform, channelId, useSessionCache])
 
   const groups = useMemo(() => {
-    const grouped: Array<{ source: PickerSource; label: string; entries: EmoteCatalogEntry[] }> =
-      groupEmoteCatalog(allEmotes)
+    const grouped = groupEmoteCatalog(allEmotes)
     const favorites = applyLiveEmoteLocks(preferences.value.favorites, allEmotes)
-    if (favorites.length) grouped.unshift({ source: 'favorites', label: '', entries: favorites })
+    if (favorites.length) {
+      grouped.unshift({ source: 'favorites', label: '', entries: favorites } as typeof grouped[0] & { source: 'favorites' })
+    }
     return grouped
   }, [allEmotes, preferences.value.favorites])
   const results = useMemo(
@@ -152,10 +156,20 @@ export function EmotePicker({
     const rows: PickerRow[] = []
     for (const group of visibleGroups) {
       if (!group?.entries.length) continue
-      const { source, label, entries } = group
+      const { source, label, entries, subGroups } = group
       rows.push({ kind: 'heading', source, label })
-      for (let index = 0; index < entries.length; index += itemsPerRow) {
-        rows.push({ kind: 'emotes', source, entries: entries.slice(index, index + itemsPerRow) })
+      if (subGroups && subGroups.length > 0) {
+        for (const subGroup of subGroups) {
+          if (!subGroup.entries.length) continue
+          rows.push({ kind: 'subHeading', source, label: subGroup.label })
+          for (let index = 0; index < subGroup.entries.length; index += itemsPerRow) {
+            rows.push({ kind: 'emotes', source, entries: subGroup.entries.slice(index, index + itemsPerRow) })
+          }
+        }
+      } else {
+        for (let index = 0; index < entries.length; index += itemsPerRow) {
+          rows.push({ kind: 'emotes', source, entries: entries.slice(index, index + itemsPerRow) })
+        }
       }
     }
     return rows
@@ -349,9 +363,13 @@ export function EmotePicker({
                       key={`h-${row.source}-${index}`}
                       style={{
                         paddingTop: 10,
-                        paddingBottom: 4,
+                        paddingBottom: 8,
                         paddingLeft: 10,
                         paddingRight: 10,
+                        display: 'flex',
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        gap: 8,
                       }}
                     >
                       <Text
@@ -362,6 +380,30 @@ export function EmotePicker({
                         }}
                       >
                         {emoteGroupLabel(row.source, row.label, t).toUpperCase()}
+                      </Text>
+                    </div>
+                  ) : row.kind === 'subHeading' ? (
+                    <div
+                      key={`sh-${row.source}-${index}`}
+                      style={{
+                        paddingTop: 6,
+                        paddingBottom: 4,
+                        paddingLeft: 10,
+                        paddingRight: 10,
+                        display: 'flex',
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        gap: 8,
+                      }}
+                    >
+                      <Text
+                        style={{
+                          fontSize: 10,
+                          fontWeight: 600,
+                          color: theme.text2,
+                        }}
+                      >
+                        {row.label.toUpperCase()}
                       </Text>
                     </div>
                   ) : (
@@ -454,25 +496,6 @@ export function EmotePicker({
                                   >
                                     <Icon name="lock" size={8} color={theme.text2} />
                                   </div>
-                                ) : null}
-                                {emote.tier ? (
-                                  <Badge
-                                    size="sm"
-                                    variant="info"
-                                    style={{
-                                      position: 'absolute',
-                                      left: 2,
-                                      top: 2,
-                                      fontSize: 9,
-                                      fontWeight: 700,
-                                      paddingTop: 1,
-                                      paddingBottom: 1,
-                                      paddingLeft: 4,
-                                      paddingRight: 4,
-                                    }}
-                                  >
-                                    T{emote.tier}
-                                  </Badge>
                                 ) : null}
                               </div>
                             </EmoteTooltip>
