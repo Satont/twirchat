@@ -50,7 +50,10 @@ export function providerImageSource(value: string): URL | null {
   if (url.hostname === 's3.twir.app')
     return /^\/badges\/[A-Za-z0-9_-]+\.svg$/.test(path) ? url : null
   if (url.hostname === 'cdn.frankerfacez.com')
-    return /^\/(?:emoticon|animated|static)\/[A-Za-z0-9_./-]+$/.test(path) ? url : null
+    return /^\/(?:emoticon|animated|static|badge|room)\/[A-Za-z0-9_./-]+$/.test(path) ||
+      /^\/[A-Za-z0-9_-]+\.(?:png|jpe?g|gif|webp|avif|svg)$/.test(path)
+      ? url
+      : null
   return /^\/(?:(?:emoticon|animated|static|badge|room)\/[A-Za-z0-9_./-]+|[A-Za-z0-9_-]+\.(?:png|jpe?g|gif|webp|avif|svg))$/.test(
     path,
   )

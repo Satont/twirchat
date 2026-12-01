@@ -18,6 +18,7 @@ import { withAlpha } from '../theme'
 import { useTheme } from '../theme-context'
 import { Icon } from './ui/Icon'
 import { RemoteImage } from './ui/RemoteImage'
+import { Skeleton } from './ui/Skeleton'
 import { Text } from './ui/Text'
 
 export interface StreamEditorProps {
@@ -211,7 +212,7 @@ export function StreamEditor({ platform, channelId }: StreamEditorProps) {
     >
       {/* Loading / error */}
       {loading && !title ? (
-        <Text style={{ fontSize: 12, color: theme.text2 }}>{t('app.stream.loading')}</Text>
+        <Skeleton variant="stream-status" />
       ) : loadError ? (
         <Text style={{ fontSize: 12, color: '#ef4444' }}>{loadError}</Text>
       ) : !editing ? (

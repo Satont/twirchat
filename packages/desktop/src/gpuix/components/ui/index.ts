@@ -15,3 +15,4 @@ export {
 export { Switch } from './Switch'
 export { Text } from './Text'
 export { ToggleGroup } from './ToggleGroup'
+export { Skeleton, type SkeletonProps } from './Skeleton'

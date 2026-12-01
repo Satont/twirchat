@@ -16,6 +16,7 @@ import { SavedAccounts } from './SavedAccounts'
 import { StreamEditor } from './StreamEditor'
 import { PlatformIcon } from './ui/Icon'
 import { RemoteImage } from './ui/RemoteImage'
+import { Skeleton } from './ui/Skeleton'
 import { Text } from './ui/Text'
 
 const platformNames = {
@@ -321,6 +322,8 @@ function PlatformCard({
       {/* Stream editor: shown for Twitch/Kick when account is connected */}
       {account && (platform === 'twitch' || platform === 'kick') ? (
         <StreamEditor platform={platform} channelId={account.platformUserId} />
+      ) : status?.status === 'connecting' ? (
+        <Skeleton variant="card" height={100} />
       ) : null}
     </div>
   )
