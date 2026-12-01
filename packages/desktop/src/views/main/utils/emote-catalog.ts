@@ -2,7 +2,6 @@ import type { EmoteCatalogEntry, EmoteSource } from '@twirchat/shared/protocol'
 
 import { t } from '../../../i18n'
 import { emoteProvider } from '../../../services/provider-emotes'
-import { fuzzyFilter } from './fuzzyFilter'
 
 const EMOTE_SOURCES: EmoteSource[] = [
   'channel',
@@ -48,10 +47,8 @@ export function filterEmoteEntries(
   query: string,
 ): EmoteCatalogEntry[] {
   if (!query) return entries
-  return fuzzyFilter(
-    entries.map((entry) => ({ entry, label: entry.alias })),
-    query,
-  ).map(({ entry }) => entry)
+  const needle = query.toLowerCase()
+  return entries.filter((entry) => entry.alias.toLowerCase().includes(needle))
 }
 
 function accessKey(

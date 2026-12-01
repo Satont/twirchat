@@ -98,7 +98,6 @@ export const composer = {
   'composer.emotes.collectibles': 'Collectibles',
   'composer.emotes.personal': 'Personal',
   'composer.emotes.search': 'Search emotes…',
-  'composer.emotes.noMatches': 'No matches here. Check other tabs.',
   'composer.emotes.notFound': 'No emotes found',
   'composer.emotes.emptyTab': 'No emotes in this tab yet',
   'composer.emotes.locked': 'Subscribe to this channel to use this emote',

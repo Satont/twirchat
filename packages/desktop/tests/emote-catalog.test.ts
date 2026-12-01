@@ -55,14 +55,15 @@ test('includes provider globals in both Global and their provider tab', () => {
   ])
 })
 
-test('filters tab entries by fuzzy alias without changing the tab order', () => {
+test('filters tab entries by exact alias substring without changing the tab order', () => {
   const groups = groupEmoteCatalog([emote('ffz', 'FrankerWave'), emote('ffz', 'FrankerStop')])
-  expect(groups.map(({ label, entries }) => [label, filterEmoteEntries(entries, 'fwa')])).toEqual([
+  expect(groups.map(({ label, entries }) => [label, filterEmoteEntries(entries, 'erw')])).toEqual([
     ['Global', []],
     ['7TV', []],
     ['FFZ', [emote('ffz', 'FrankerWave')]],
     ['BTTV', []],
   ])
+  expect(filterEmoteEntries([emote('ffz', 'FrankerWave')], 'fwa')).toEqual([])
 })
 
 test('reflects live channel locks on favorite copies', () => {
