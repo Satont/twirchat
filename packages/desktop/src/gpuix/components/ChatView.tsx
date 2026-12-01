@@ -2282,6 +2282,7 @@ export function ChatView({
                       showTimestamp={settings?.showTimestamp}
                       timestampFormat={settings?.timestampFormat}
                       chatTheme={settings?.chatTheme}
+                      showMessageBorders={settings?.showMessageBorders}
                     />
                   )
                 }
