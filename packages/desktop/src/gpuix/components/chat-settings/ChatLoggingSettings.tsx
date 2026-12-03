@@ -12,6 +12,7 @@ import {
 } from '../../components/ChatHistoryFields'
 import { runUiTask } from '../../hooks/run-ui-task'
 import { useT } from '../../hooks/use-translation'
+import { PlatformId, platformLabel } from '../../platforms'
 import { useTheme } from '../../theme-context'
 import { SettingsFooter } from '../settings/SettingsLayout'
 import { Text } from '../ui/Text'
@@ -204,10 +205,10 @@ export function ChatLoggingSettings() {
           <Choices
             value={channelPlatform}
             options={[
-              { value: 'twitch', label: 'Twitch' },
-              { value: 'kick', label: 'Kick' },
-              { value: 'youtube', label: 'YouTube' },
-              { value: 'vkplay', label: 'VK Play Live' },
+              { value: PlatformId.Twitch, label: platformLabel(PlatformId.Twitch) },
+              { value: PlatformId.Kick, label: platformLabel(PlatformId.Kick) },
+              { value: PlatformId.YouTube, label: platformLabel(PlatformId.YouTube) },
+              { value: PlatformId.VkPlay, label: platformLabel(PlatformId.VkPlay) },
             ]}
             onChange={setChannelPlatform}
           />

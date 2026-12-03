@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useBackend, useBackendEvent } from '../backend-context'
 import { runUiTask } from '../hooks/run-ui-task'
 import { useT } from '../hooks/use-translation'
+import { platformLabel } from '../platforms'
 import { accountsStore } from '../state/accounts'
 import { useOverlayClose } from '../state/overlays'
 import { useStore } from '../state/use-store'
@@ -16,12 +17,6 @@ import { Skeleton } from './ui/Skeleton'
 import { Text } from './ui/Text'
 
 const platforms: Platform[] = ['twitch', 'youtube', 'kick', 'vkplay']
-const platformName = (platform: Platform) => {
-  if (platform === 'youtube') return 'YouTube'
-  if (platform === 'twitch') return 'Twitch'
-  if (platform === 'vkplay') return 'VK Play Live'
-  return 'Kick'
-}
 
 /** Saved credentials and the currently active identity are deliberately separate. */
 export function SavedAccounts() {
@@ -139,7 +134,7 @@ export function SavedAccounts() {
               }}
             >
               <Text style={{ fontSize: 13, fontWeight: 700, color: theme.text, flexGrow: 1 }}>
-                {`${platformName(platform)} · ${selected ? `@${selected.username}` : t('app.accounts.anonymous')}`}
+                {`${platformLabel(platform)} · ${selected ? `@${selected.username}` : t('app.accounts.anonymous')}`}
               </Text>
               <ActionButton
                 disabled={!!busy || !selected}
@@ -174,7 +169,7 @@ export function SavedAccounts() {
               <Text style={{ fontSize: 12, color: theme.text2 }}>
                 {platform === 'twitch'
                   ? t('app.accounts.twitchLinkCopied')
-                  : t('app.accounts.linkCopied', { platform: platformName(platform) })}
+                  : t('app.accounts.linkCopied', { platform: platformLabel(platform) })}
               </Text>
             ) : null}
             {accounts.map((account) => (
@@ -218,7 +213,7 @@ export function SavedAccounts() {
             ))}
             {!accounts.length ? (
               <Text style={{ fontSize: 12, color: theme.text2 }}>
-                {t('app.accounts.none', { platform: platformName(platform) })}
+                {t('app.accounts.none', { platform: platformLabel(platform) })}
               </Text>
             ) : null}
           </div>

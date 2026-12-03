@@ -72,6 +72,7 @@ export const PluginChatRow = memo(function PluginChatRow({
             width={width}
             height={emoteHeight}
             fallback={<text style={style}>{sanitizeDisplayText(part.alias ?? emote.name)}</text>}
+            provider={emote.provider}
           />
         </div>,
       )

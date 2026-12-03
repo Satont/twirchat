@@ -152,6 +152,7 @@ export const MessageTokens = memo(function MessageTokens({
               modifiers={token.modifiers}
               opacity={textOpacity}
               fallback={fallback}
+              provider={token.emote.provider}
             />
             {token.overlays?.map((overlay, overlayIndex) => {
               const overlayWidth = Math.min(
@@ -175,6 +176,7 @@ export const MessageTokens = memo(function MessageTokens({
                     width={overlayWidth}
                     height={emoteSize}
                     opacity={textOpacity}
+                    provider={overlay.provider}
                   />
                 </div>
               )

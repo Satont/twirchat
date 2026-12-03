@@ -10,6 +10,7 @@ import { runUiTask } from '../hooks/run-ui-task'
 import { focusPopupSearch, usePopupHotkeys } from '../hooks/use-popup-hotkeys'
 import { useT } from '../hooks/use-translation'
 import { nativeWindow } from '../native-window'
+import { PlatformId, platformLabel } from '../platforms'
 import { useTextInputFocusTracking } from '../state/focus'
 import { platformColor } from '../theme'
 import { useTheme } from '../theme-context'
@@ -23,8 +24,12 @@ import { ToggleGroup, type ToggleGroupOption } from './ui/ToggleGroup'
 type ChattersPlatform = ChattersTarget['platform']
 
 const PLATFORM_TABS: readonly ToggleGroupOption<ChattersPlatform>[] = [
-  { value: 'twitch', label: 'Twitch', testId: 'chatters-tab-twitch' },
-  { value: 'kick', label: 'Kick', testId: 'chatters-tab-kick' },
+  {
+    value: PlatformId.Twitch,
+    label: platformLabel(PlatformId.Twitch),
+    testId: 'chatters-tab-twitch',
+  },
+  { value: PlatformId.Kick, label: platformLabel(PlatformId.Kick), testId: 'chatters-tab-kick' },
 ]
 const COMMUNITY_PAGE_SIZE = 100
 

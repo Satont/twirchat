@@ -6,6 +6,7 @@ import { useBackend } from '../backend-context'
 import { resolveChatAccount } from '../chat-account'
 import { runUiTask } from '../hooks/run-ui-task'
 import { useT } from '../hooks/use-translation'
+import { platformLabel } from '../platforms'
 import { accountsStore, savedAccountsStore } from '../state/accounts'
 import { showNotice, watchedChannelsStore } from '../state/app'
 import { setPanelAccount } from '../state/layout'
@@ -17,13 +18,6 @@ import { useTheme } from '../theme-context'
 import { Icon, PlatformIcon } from './ui/Icon'
 import { RemoteImage } from './ui/RemoteImage'
 import { Text } from './ui/Text'
-
-const platformName = (platform: WatchedChannel['platform']) => {
-  if (platform === 'youtube') return 'YouTube'
-  if (platform === 'twitch') return 'Twitch'
-  if (platform === 'vkplay') return 'VK Play Live'
-  return 'Kick'
-}
 
 interface AccountAvatarProps {
   account: Account
@@ -249,7 +243,7 @@ function AccountMenu({ channel, account, side, choice, testKey }: AccountMenuPro
               paddingRight: 8,
             }}
           >
-            {t('chat.account.noSaved', { platform: platformName(channel.platform) })}
+            {t('chat.account.noSaved', { platform: platformLabel(channel.platform) })}
           </Text>
         ) : null}
       </div>
@@ -278,7 +272,7 @@ export function ChatAccountControl({
   const testKey = pane?.panel.id ?? channel.id
   const color = platformColor(channel.platform)
   const description = [
-    `${platformName(channel.platform)} · ${channel.displayName}`,
+    `${platformLabel(channel.platform)} · ${channel.displayName}`,
     account ? t('chat.account.sendingAs', { name: account.username }) : t('chat.account.readOnly'),
     statusText,
   ]

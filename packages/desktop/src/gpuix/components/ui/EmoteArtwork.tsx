@@ -1,3 +1,4 @@
+import type { Emote } from '@twirchat/shared/types'
 import {
   useCallback,
   useContext,
@@ -23,6 +24,7 @@ export function EmoteArtwork({
   modifiers = [],
   opacity = 1,
   fallback,
+  provider,
 }: {
   url: string
   width: number
@@ -30,17 +32,20 @@ export function EmoteArtwork({
   modifiers?: string[]
   opacity?: number
   fallback?: ReactNode
+  provider?: Emote['provider']
 }) {
   const visible = useContext(ImageLoadingContext)
+  const direct = provider === 'ffz'
   const scale = useWindowScale()
   const backendUrl = getBackendUrl()
   const source = useMemo(
     () => inlineEmoteImageSource(url, { height, scale, backendUrl }),
     [url, height, scale, backendUrl],
   )
+  const directUrl = direct && visible ? source : undefined
   const subscribe = useCallback(
-    (listener: () => void) => (visible ? subscribeImage(source, listener) : () => {}),
-    [source, visible],
+    (listener: () => void) => (visible && !direct ? subscribeImage(source, listener) : () => {}),
+    [source, visible, direct],
   )
   const snapshot = useCallback(() => imageSnapshot(source), [source])
   const local = useSyncExternalStore(subscribe, snapshot, snapshot)
@@ -58,11 +63,11 @@ export function EmoteArtwork({
     ].includes(modifier),
   )
   useEffect(() => {
-    if (visible) ensureImage(source)
-  }, [source, visible])
+    if (visible && !direct) ensureImage(source)
+  }, [source, visible, direct])
   const key = `${source}:${modifierKey}:${width}:${height}:${scale}`
   useEffect(() => {
-    if (!visible || !transform || !local) return
+    if (!visible || direct || !transform || !local) return
     let active = true
     void modifiedEmoteImage(local, width, height, modifierKey ? modifierKey.split(',') : [])
       .then((path) => {
@@ -72,11 +77,17 @@ export function EmoteArtwork({
     return () => {
       active = false
     }
-  }, [local, width, height, modifierKey, key, transform, visible])
+  }, [local, width, height, modifierKey, key, transform, visible, direct])
   const style = { width, height, opacity, flexShrink: 0 }
   const image =
     modified?.key === key ? (
       <img src={modified.path} objectFit="fill" style={style} />
+    ) : directUrl ? (
+      <img
+        src={directUrl}
+        objectFit={modifiers.includes('wide') ? 'fill' : 'contain'}
+        style={style}
+      />
     ) : (
       <RemoteImage
         url={source}

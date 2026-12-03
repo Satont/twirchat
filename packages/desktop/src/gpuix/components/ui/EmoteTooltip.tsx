@@ -120,7 +120,11 @@ function EmoteTooltipBody({
           flexShrink: 0,
         }}
       >
-        <RemoteImage url={emote.imageUrl} objectFit="contain" style={{ width: 56, height: 56 }} />
+        {emote.provider === 'ffz' ? (
+          <img src={emote.imageUrl} objectFit="contain" style={{ width: 56, height: 56 }} />
+        ) : (
+          <RemoteImage url={emote.imageUrl} objectFit="contain" style={{ width: 56, height: 56 }} />
+        )}
       </div>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>

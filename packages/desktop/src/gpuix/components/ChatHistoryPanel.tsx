@@ -24,6 +24,7 @@ import { useBackend } from '../backend-context'
 import { chatMessageKey } from '../chat-tools'
 import { useT } from '../hooks/use-translation'
 import { resolveMentionAvatarStyle } from '../mention-avatar'
+import { PlatformId, platformLabel } from '../platforms'
 import { settingsStore } from '../state/app'
 import { useStoreSelector } from '../state/use-store'
 import { useTheme } from '../theme-context'
@@ -241,10 +242,10 @@ export function ChatHistoryPanel({
           value={platform}
           options={[
             { value: 'all', label: t('chat.history.allPlatforms') },
-            { value: 'twitch', label: 'Twitch' },
-            { value: 'kick', label: 'Kick' },
-            { value: 'youtube', label: 'YouTube' },
-            { value: 'vkplay', label: 'VK Play Live' },
+            { value: PlatformId.Twitch, label: platformLabel(PlatformId.Twitch) },
+            { value: PlatformId.Kick, label: platformLabel(PlatformId.Kick) },
+            { value: PlatformId.YouTube, label: platformLabel(PlatformId.YouTube) },
+            { value: PlatformId.VkPlay, label: platformLabel(PlatformId.VkPlay) },
           ]}
           onChange={setPlatform}
         />

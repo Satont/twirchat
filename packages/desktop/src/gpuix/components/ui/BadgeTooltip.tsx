@@ -3,6 +3,7 @@ import type { Badge, Platform } from '@twirchat/shared/types'
 import type { ReactNode } from 'react'
 
 import { sanitizeDisplayText } from '../../../views/shared/utils/display-text'
+import { platformLabel } from '../../platforms'
 import { useTheme } from '../../theme-context'
 import { Text } from './Text'
 
@@ -25,15 +26,7 @@ function badgeSource(badge: Badge, platform?: Platform): string {
     case 'twir':
       return 'Twir'
     default:
-      return platform === 'twitch'
-        ? 'Twitch'
-        : platform === 'youtube'
-          ? 'YouTube'
-          : platform === 'kick'
-            ? 'Kick'
-            : platform === 'vkplay'
-              ? 'VK Play Live'
-              : ''
+      return platform ? platformLabel(platform) : ''
   }
 }
 
