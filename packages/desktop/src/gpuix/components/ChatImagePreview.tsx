@@ -106,7 +106,11 @@ function ChatImageThumbnail({ url, messageId }: { url: string; messageId: string
         focusVisible: { outlineWidth: 1, outlineColor: theme.link, outlineOffset: -2 },
       }}
     >
-      <img src={thumbnail} objectFit="contain" style={{ width: '100%', height: '100%' }} />
+      <img
+        src={thumbnail}
+        objectFit="contain"
+        style={{ width: '100%', height: '100%', borderRadius: 4 }}
+      />
     </div>
   )
 }

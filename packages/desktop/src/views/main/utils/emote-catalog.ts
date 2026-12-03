@@ -2,7 +2,6 @@ import type { EmoteCatalogEntry, EmoteSource } from '@twirchat/shared/protocol'
 
 import { t } from '../../../i18n'
 import { emoteProvider } from '../../../services/provider-emotes'
-import { fuzzyFilter } from './fuzzyFilter'
 
 const EMOTE_SOURCES: EmoteSource[] = [
   'channel',
@@ -41,6 +40,12 @@ export interface EmoteGroup {
   source: EmoteSource
   label: string
   entries: EmoteCatalogEntry[]
+  subGroups?: EmoteSubGroup[]
+}
+
+export interface EmoteSubGroup {
+  label: string
+  entries: EmoteCatalogEntry[]
 }
 
 export function filterEmoteEntries(
@@ -48,10 +53,8 @@ export function filterEmoteEntries(
   query: string,
 ): EmoteCatalogEntry[] {
   if (!query) return entries
-  return fuzzyFilter(
-    entries.map((entry) => ({ entry, label: entry.alias })),
-    query,
-  ).map(({ entry }) => entry)
+  const needle = query.toLowerCase()
+  return entries.filter((entry) => entry.alias.toLowerCase().includes(needle))
 }
 
 function accessKey(
@@ -93,7 +96,27 @@ export function groupEmoteCatalog(entries: EmoteCatalogEntry[]): EmoteGroup[] {
     const provider = emoteProvider(entry)
     if (provider !== 'twitch') groups[provider].push(entry)
   }
-  return EMOTE_SOURCES.filter(
+  const result = EMOTE_SOURCES.filter(
     (source) => ALWAYS_VISIBLE.has(source) || groups[source].length > 0,
-  ).map((source) => ({ source, label: sourceLabel(source), entries: groups[source] }))
+  ).map((source) => {
+    const groupEntries = groups[source]
+    if (source === 'channel' && groupEntries.length > 0) {
+      const tier1 = groupEntries.filter((e) => e.tier === 1)
+      const tier2 = groupEntries.filter((e) => e.tier === 2)
+      const tier3 = groupEntries.filter((e) => e.tier === 3)
+      const noTier = groupEntries.filter((e) => !e.tier)
+      const subGroups: EmoteSubGroup[] = []
+      if (noTier.length)
+        subGroups.push({ label: t('composer.emotes.channel.noTier'), entries: noTier })
+      if (tier1.length)
+        subGroups.push({ label: t('composer.emotes.channel.tier1'), entries: tier1 })
+      if (tier2.length)
+        subGroups.push({ label: t('composer.emotes.channel.tier2'), entries: tier2 })
+      if (tier3.length)
+        subGroups.push({ label: t('composer.emotes.channel.tier3'), entries: tier3 })
+      return { source, label: sourceLabel(source), entries: groupEntries, subGroups }
+    }
+    return { source, label: sourceLabel(source), entries: groupEntries }
+  })
+  return result
 }

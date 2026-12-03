@@ -59,6 +59,7 @@ export const commands = {
   'commands.autocomplete.plugin': 'Plugin command',
 
   'commands.release.noNotes': 'No release notes available.',
+  'commands.release.noTitle': 'Update w/o title',
   'commands.release.changes': 'Changes',
   'commands.release.kind.new': 'New features',
   'commands.release.kind.improved': 'Improvements',

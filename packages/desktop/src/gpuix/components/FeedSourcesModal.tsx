@@ -1,5 +1,5 @@
 import { useWindowSize } from '@gpuix/react'
-import type { WatchedChannel, WatchedPaneSource } from '@twirchat/shared/types'
+import type { WatchedPaneSource } from '@twirchat/shared/types'
 import { useMemo, useRef, useState } from 'react'
 
 import { MAX_FEED_SOURCES } from '../../views/main/utils/layout-tree'
@@ -12,6 +12,7 @@ import {
 import { useBackend } from '../backend-context'
 import { usePopupHotkeys } from '../hooks/use-popup-hotkeys'
 import { useT } from '../hooks/use-translation'
+import { platformLabel } from '../platforms'
 import { watchedChannelsStore } from '../state/app'
 import { useTextInputFocusTracking } from '../state/focus'
 import { useStore } from '../state/use-store'
@@ -31,12 +32,6 @@ type SourceDraft =
   | { kind: 'saved'; source: WatchedPaneSource }
   | { kind: 'new'; channel: NewSource }
 
-const platformLabels: Record<WatchedChannel['platform'], string> = {
-  twitch: 'Twitch',
-  kick: 'Kick',
-  youtube: 'YouTube',
-  vkplay: 'VK Play Live',
-}
 const noSources: readonly WatchedPaneSource[] = []
 
 function sourceKey(channel: Pick<DesktopWatchedChannel, 'platform' | 'channelSlug'>): string {
@@ -46,7 +41,7 @@ function sourceKey(channel: Pick<DesktopWatchedChannel, 'platform' | 'channelSlu
 function sourcePlatformLabel(channel: NewSource | DesktopWatchedChannel): string {
   if (isPluginPlatform(channel.platform))
     return ('transportName' in channel && channel.transportName) || channel.platform
-  return platformLabels[channel.platform]
+  return platformLabel(channel.platform)
 }
 
 function availableSources(

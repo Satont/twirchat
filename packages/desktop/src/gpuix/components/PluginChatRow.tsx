@@ -14,6 +14,7 @@ interface PluginChatRowProps {
   source?: string
   fontSize?: number
   showTimestamp?: boolean
+  showMessageBorders?: boolean
   timestampFormat?: TimestampFormat
   chatTheme?: typeof DEFAULT_SETTINGS.chatTheme
 }
@@ -33,6 +34,7 @@ export const PluginChatRow = memo(function PluginChatRow({
   source,
   fontSize = DEFAULT_SETTINGS.fontSize,
   showTimestamp,
+  showMessageBorders,
   timestampFormat,
   chatTheme = DEFAULT_SETTINGS.chatTheme,
 }: PluginChatRowProps) {
@@ -50,7 +52,7 @@ export const PluginChatRow = memo(function PluginChatRow({
     paddingRight: insetX,
     paddingTop: insetY,
     paddingBottom: insetY,
-    borderBottomWidth: 1,
+    borderBottomWidth: showMessageBorders !== false ? 1 : 0,
     borderColor: theme.divider,
   }
   const testId = `plugin-chat-message-${message.id.toWellFormed()}`
@@ -70,6 +72,7 @@ export const PluginChatRow = memo(function PluginChatRow({
             width={width}
             height={emoteHeight}
             fallback={<text style={style}>{sanitizeDisplayText(part.alias ?? emote.name)}</text>}
+            provider={emote.provider}
           />
         </div>,
       )

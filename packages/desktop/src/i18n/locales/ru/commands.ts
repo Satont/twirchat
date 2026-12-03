@@ -66,6 +66,7 @@ export const ruCommands = {
   'commands.autocomplete.plugin': 'Команда плагина',
 
   'commands.release.noNotes': 'Примечания к выпуску недоступны.',
+  'commands.release.noTitle': 'Обновление без заголовка',
   'commands.release.changes': 'Изменения',
   'commands.release.kind.new': 'Новые возможности',
   'commands.release.kind.improved': 'Улучшения',

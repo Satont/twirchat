@@ -25,7 +25,7 @@ export const ProfileCosmeticsBody = memo(function ProfileCosmeticsBody({
     <div
       style={{
         display: 'flex',
-        flexDirection: 'column',
+        flexDirection: 'row',
         gap: 10,
         marginTop: 16,
         paddingTop: 14,

@@ -247,14 +247,8 @@ export function ChatFeedTargetPicker({
               setOpen(false)
             }}
             style={{
-              display: 'flex',
-              flexDirection: 'column',
               width: 212,
-              maxHeight: 196,
-              overflowY: 'scroll',
-              scrollbarColor: theme.scrollbar,
-              scrollbarWidth: 4,
-              padding: 4,
+              overflow: 'hidden',
               backgroundColor: theme.popover,
               borderWidth: 1,
               borderColor: theme.dialogBorder,
@@ -268,92 +262,104 @@ export function ChatFeedTargetPicker({
               },
             }}
           >
-            {channels.map((channel, index) => {
-              const active = channel.id === selected.id
-              const plugin = isPluginWatchedChannel(channel)
-              const status = plugin
-                ? pluginStatuses?.get(channel.id)?.status.status
-                : statuses?.get(channel.id)?.status
-              return (
-                <div
-                  ref={(element: PublicInstance | null) => {
-                    if (element) options.current.set(channel.id, element.id)
-                    else options.current.delete(channel.id)
-                  }}
-                  key={channel.id}
-                  role="menuitemradio"
-                  aria-checked={active}
-                  tabIndex={0}
-                  autoFocus={active}
-                  testId={`chat-feed-target-${channel.id}`}
-                  onClick={() => pick(channel.id)}
-                  onKeyDown={(event) => {
-                    if (event.key === 'escape') closeWithFocus()
-                    else if (event.key === 'enter' || event.key === 'space') pick(channel.id)
-                    else if (event.key === 'up' || event.key === 'down') {
-                      const step = event.key === 'up' ? -1 : 1
-                      const next = channels[(index + step + channels.length) % channels.length]
-                      const id = next && options.current.get(next.id)
-                      if (id !== undefined) renderer.focusElement?.(id)
-                    } else return
-                    event.preventDefault()
-                    event.stopPropagation()
-                  }}
-                  style={{
-                    display: 'flex',
-                    flexDirection: 'row',
-                    alignItems: 'center',
-                    gap: 8,
-                    padding: 7,
-                    borderRadius: 4,
-                    cursor: 'pointer',
-                    backgroundColor: active ? theme.fill : undefined,
-                    hover: { backgroundColor: theme.fillHover },
-                    focusVisible: { outlineWidth: 1, outlineColor: theme.link },
-                  }}
-                >
-                  <SourceIcon channel={channel} size={14} color={theme.text2} />
-                  <Text
+            <div
+              style={{
+                display: 'flex',
+                flexDirection: 'column',
+                maxHeight: 194,
+                overflowY: 'scroll',
+                scrollbarColor: theme.scrollbar,
+                scrollbarWidth: 4,
+                padding: 4,
+              }}
+            >
+              {channels.map((channel, index) => {
+                const active = channel.id === selected.id
+                const plugin = isPluginWatchedChannel(channel)
+                const status = plugin
+                  ? pluginStatuses?.get(channel.id)?.status.status
+                  : statuses?.get(channel.id)?.status
+                return (
+                  <div
+                    ref={(element: PublicInstance | null) => {
+                      if (element) options.current.set(channel.id, element.id)
+                      else options.current.delete(channel.id)
+                    }}
+                    key={channel.id}
+                    role="menuitemradio"
+                    aria-checked={active}
+                    tabIndex={0}
+                    autoFocus={active}
+                    testId={`chat-feed-target-${channel.id}`}
+                    onClick={() => pick(channel.id)}
+                    onKeyDown={(event) => {
+                      if (event.key === 'escape') closeWithFocus()
+                      else if (event.key === 'enter' || event.key === 'space') pick(channel.id)
+                      else if (event.key === 'up' || event.key === 'down') {
+                        const step = event.key === 'up' ? -1 : 1
+                        const next = channels[(index + step + channels.length) % channels.length]
+                        const id = next && options.current.get(next.id)
+                        if (id !== undefined) renderer.focusElement?.(id)
+                      } else return
+                      event.preventDefault()
+                      event.stopPropagation()
+                    }}
                     style={{
-                      flexGrow: 1,
-                      minWidth: 0,
-                      fontSize: 12,
-                      color: theme.text,
-                      overflow: 'hidden',
-                      textOverflow: 'ellipsis',
-                      whiteSpace: 'nowrap',
+                      display: 'flex',
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      gap: 8,
+                      padding: 7,
+                      borderRadius: 4,
+                      cursor: 'pointer',
+                      backgroundColor: active ? theme.fill : undefined,
+                      hover: { backgroundColor: theme.fillHover },
+                      focusVisible: { outlineWidth: 1, outlineColor: theme.link },
                     }}
                   >
-                    {sanitizeDisplayText(channel.displayName)}
-                  </Text>
-                  {plugin ? (
+                    <SourceIcon channel={channel} size={14} color={theme.text2} />
                     <Text
                       style={{
-                        fontSize: 10,
-                        color: theme.text2,
-                        flexShrink: 0,
-                        maxWidth: 64,
+                        flexGrow: 1,
+                        minWidth: 0,
+                        fontSize: 12,
+                        color: theme.text,
                         overflow: 'hidden',
                         textOverflow: 'ellipsis',
                         whiteSpace: 'nowrap',
                       }}
                     >
-                      {sanitizeDisplayText(channel.transportName)}
+                      {sanitizeDisplayText(channel.displayName)}
                     </Text>
-                  ) : null}
-                  <div
-                    style={{
-                      width: 5,
-                      height: 5,
-                      borderRadius: 3,
-                      flexShrink: 0,
-                      backgroundColor: channelStatusColor(status, theme),
-                    }}
-                  />
-                  {active ? <Icon name="check" size={13} color={theme.link} /> : null}
-                </div>
-              )
-            })}
+                    {plugin ? (
+                      <Text
+                        style={{
+                          fontSize: 10,
+                          color: theme.text2,
+                          flexShrink: 0,
+                          maxWidth: 64,
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        {sanitizeDisplayText(channel.transportName)}
+                      </Text>
+                    ) : null}
+                    <div
+                      style={{
+                        width: 5,
+                        height: 5,
+                        borderRadius: 3,
+                        flexShrink: 0,
+                        backgroundColor: channelStatusColor(status, theme),
+                      }}
+                    />
+                    {active ? <Icon name="check" size={13} color={theme.link} /> : null}
+                  </div>
+                )
+              })}
+            </div>
           </div>
         </anchored>
       ) : null}

@@ -165,6 +165,7 @@ export const ChatTwirNowPlaying = memo(function ChatTwirNowPlaying({
                   left: 0,
                   width: ARTWORK_SIZE,
                   height: ARTWORK_SIZE,
+                  borderRadius: 4,
                 }}
               />
             ) : null}

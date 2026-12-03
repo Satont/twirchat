@@ -15,6 +15,7 @@ import {
   type SavedFilter,
   type TextRule,
 } from '../../message-rules'
+import { PlatformId, platformLabel } from '../../platforms'
 import { accountsStore } from '../../state/accounts'
 import { homeMessagesStore, watchedMessagesStore } from '../../state/app'
 import { chatRulesPreferences, chatRulesStore } from '../../state/chat-rules'
@@ -519,10 +520,10 @@ function IgnoreEditor({
           value={rule.platform ?? 'all'}
           options={[
             { value: 'all', label: t('chatRulesSettings.platform.all') },
-            { value: 'twitch', label: 'Twitch' },
-            { value: 'kick', label: 'Kick' },
-            { value: 'youtube', label: 'YouTube' },
-            { value: 'vkplay', label: 'VK Play Live' },
+            { value: PlatformId.Twitch, label: platformLabel(PlatformId.Twitch) },
+            { value: PlatformId.Kick, label: platformLabel(PlatformId.Kick) },
+            { value: PlatformId.YouTube, label: platformLabel(PlatformId.YouTube) },
+            { value: PlatformId.VkPlay, label: platformLabel(PlatformId.VkPlay) },
           ]}
           onChange={(platform) => onChange({ platform: platform === 'all' ? undefined : platform })}
         />

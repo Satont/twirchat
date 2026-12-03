@@ -8,17 +8,22 @@ import { useState, type Ref } from 'react'
 
 import type { PluginTransportInfo } from '../../plugins/api'
 import { sanitizeDisplayText } from '../../views/shared/utils/display-text'
-import { isPluginPlatform, type WatchedPlatform } from '../../watched-channels/plugin-channel-types'
+import {
+  isPluginPlatform,
+  type PluginPlatform,
+  type WatchedPlatform,
+} from '../../watched-channels/plugin-channel-types'
 import { useBackend, useBackendEvent } from '../backend-context'
 import { usePopupHotkeys } from '../hooks/use-popup-hotkeys'
 import { useT } from '../hooks/use-translation'
+import { platformIconNames } from '../icons'
+import { PLATFORM_INFO, PLATFORM_ORDER, PlatformId } from '../platforms'
 import { useTextInputFocusTracking } from '../state/focus'
 import { platformColor, withAlpha } from '../theme'
 import { useTheme } from '../theme-context'
-import { PlatformIcon } from './ui/Icon'
+import { Icon } from './ui/Icon'
 import { Text } from './ui/Text'
 
-type FormPlatform = 'twitch' | 'kick' | 'youtube' | 'vkplay'
 const noPluginTransports: readonly PluginTransportInfo[] = []
 
 export function AddChannelForm({
@@ -48,7 +53,7 @@ export function AddChannelForm({
   const readTransports = () => (plugins ? api.getPluginTransports() : noPluginTransports)
   const [transports, setTransports] = useState(readTransports)
   useBackendEvent('plugins_changed', () => setTransports(readTransports()))
-  const [platform, setPlatform] = useState<WatchedPlatform>('twitch')
+  const [platform, setPlatform] = useState<PlatformId | PluginPlatform>(PlatformId.Twitch)
   const transport = transports.find((item) => item.platform === platform)
   const unavailable = isPluginPlatform(platform) && !transport
   const [slug, setSlug] = useState('')
@@ -56,22 +61,18 @@ export function AddChannelForm({
   const inputFocus = useTextInputFocusTracking(setInputFocused)
 
   const canConfirm = !unavailable && Boolean(slug.trim())
-  const placeholder = unavailable
-    ? t('app.addChannel.selectPlatform')
-    : transport
-      ? t('app.addChannel.pluginPlaceholder', { name: sanitizeDisplayText(transport.name) })
-      : platform === 'twitch'
-        ? t('app.addChannel.twitchPlaceholder')
-        : platform === 'kick'
-          ? t('app.addChannel.kickPlaceholder')
-          : platform === 'vkplay'
-            ? t('app.addChannel.vkplayPlaceholder')
-            : t('app.addChannel.youtubePlaceholder')
+  const placeholder = transport
+    ? t('app.addChannel.pluginPlaceholder', { name: sanitizeDisplayText(transport.name) })
+    : isPluginPlatform(platform)
+      ? t('app.addChannel.selectPlatform')
+      : t(PLATFORM_INFO[platform].placeholderKey)
 
   const confirm = () => {
     if (!canConfirm) return
     const trimmed =
-      platform === 'youtube' || isPluginPlatform(platform) ? slug.trim() : slug.trim().toLowerCase()
+      platform === PlatformId.YouTube || isPluginPlatform(platform)
+        ? slug.trim()
+        : slug.trim().toLowerCase()
     onConfirm(platform, trimmed)
     setSlug('')
   }
@@ -86,7 +87,7 @@ export function AddChannelForm({
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 14, width: '100%' }}>
       <div style={{ display: 'flex', flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-        {(['twitch', 'kick', 'youtube', 'vkplay'] satisfies FormPlatform[]).map((p) => {
+        {PLATFORM_ORDER.map((p) => {
           const active = platform === p
           const color = platformColor(p)
           return (
@@ -125,22 +126,21 @@ export function AddChannelForm({
                 focusVisible: { outlineWidth: 1, outlineColor: theme.link, outlineOffset: -2 },
               }}
             >
-              <PlatformIcon platform={p} size={14} color={active ? color : theme.text2} />
-              <Text
+              <div
                 style={{
-                  fontSize: 13,
-                  fontWeight: 500,
-                  color: active ? color : theme.text2,
+                  display: 'flex',
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  width: 20,
+                  height: 30,
                 }}
               >
-                {p === 'youtube'
-                  ? 'YouTube'
-                  : p === 'twitch'
-                    ? 'Twitch'
-                    : p === 'vkplay'
-                      ? 'VK Play Live'
-                      : 'Kick'}
-              </Text>
+                <Icon
+                  name={platformIconNames[p]!}
+                  size={20}
+                  color={color ?? platformColor(platform)}
+                />
+              </div>
             </div>
           )
         })}
@@ -203,8 +203,8 @@ export function AddChannelForm({
           borderWidth: 1,
           borderColor: inputFocused ? withAlpha(theme.accent.primary, 0.5) : theme.border,
           borderRadius: 8,
-          paddingTop: 8,
-          paddingBottom: 8,
+          paddingTop: 2,
+          paddingBottom: 2,
           paddingLeft: 12,
           paddingRight: 12,
         }}
@@ -228,10 +228,46 @@ export function AddChannelForm({
           theme={{ caret: theme.accent.primary }}
           style={{ flexGrow: 1, minWidth: 0, fontSize: 13, color: theme.text }}
         />
+        <div
+          testId="add-channel-confirm"
+          tabIndex={canConfirm ? 0 : undefined}
+          onClick={confirm}
+          onKeyDown={(event) => {
+            if (event.key === 'enter' || event.key === 'space') {
+              event.preventDefault()
+              event.stopPropagation()
+              confirm()
+            }
+          }}
+          style={{
+            paddingTop: 6,
+            paddingBottom: 6,
+            paddingLeft: 16,
+            paddingRight: 16,
+            borderRadius: 8,
+            backgroundColor: theme.accent.deep,
+            cursor: canConfirm ? 'pointer' : 'default',
+            opacity: canConfirm ? 1 : 0.4,
+            hover: { backgroundColor: canConfirm ? theme.accent.deepHover : theme.accent.deep },
+            focusVisible: { outlineWidth: 1, outlineColor: theme.link, outlineOffset: -2 },
+          }}
+        >
+          <Text style={{ fontSize: 13, fontWeight: 600, color: theme.accent.onDeep }}>
+            {confirmLabel ?? t('common.add')}
+          </Text>
+        </div>
       </div>
 
-      {platform === 'youtube' ? (
-        <Text style={{ fontSize: 12, color: theme.text2 }}>{t('app.addChannel.youtubeHint')}</Text>
+      {platform === PlatformId.YouTube ? (
+        <Text
+          style={{
+            fontSize: 12,
+            paddingLeft: 4,
+            color: theme.text2,
+          }}
+        >
+          {t('app.addChannel.youtubeHint')}
+        </Text>
       ) : null}
       <div
         style={{
@@ -270,34 +306,6 @@ export function AddChannelForm({
             </Text>
           </div>
         ) : null}
-        <div
-          testId="add-channel-confirm"
-          tabIndex={canConfirm ? 0 : undefined}
-          onClick={confirm}
-          onKeyDown={(event) => {
-            if (event.key === 'enter' || event.key === 'space') {
-              event.preventDefault()
-              event.stopPropagation()
-              confirm()
-            }
-          }}
-          style={{
-            paddingTop: 7,
-            paddingBottom: 7,
-            paddingLeft: 16,
-            paddingRight: 16,
-            borderRadius: 8,
-            backgroundColor: theme.accent.deep,
-            cursor: canConfirm ? 'pointer' : 'default',
-            opacity: canConfirm ? 1 : 0.4,
-            hover: { backgroundColor: canConfirm ? theme.accent.deepHover : theme.accent.deep },
-            focusVisible: { outlineWidth: 1, outlineColor: theme.link, outlineOffset: -2 },
-          }}
-        >
-          <Text style={{ fontSize: 13, fontWeight: 600, color: theme.accent.onDeep }}>
-            {confirmLabel ?? t('common.add')}
-          </Text>
-        </div>
       </div>
     </div>
   )

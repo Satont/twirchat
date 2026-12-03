@@ -1,8 +1,9 @@
 import { Tooltip, TooltipContent, TooltipTrigger, useWindowSize } from '@gpuix/react'
 import type { Badge, Platform } from '@twirchat/shared/types'
-import { useState, type ReactNode } from 'react'
+import type { ReactNode } from 'react'
 
 import { sanitizeDisplayText } from '../../../views/shared/utils/display-text'
+import { platformLabel } from '../../platforms'
 import { useTheme } from '../../theme-context'
 import { Text } from './Text'
 
@@ -25,15 +26,7 @@ function badgeSource(badge: Badge, platform?: Platform): string {
     case 'twir':
       return 'Twir'
     default:
-      return platform === 'twitch'
-        ? 'Twitch'
-        : platform === 'youtube'
-          ? 'YouTube'
-          : platform === 'kick'
-            ? 'Kick'
-            : platform === 'vkplay'
-              ? 'VK Play Live'
-              : ''
+      return platform ? platformLabel(platform) : ''
   }
 }
 
@@ -93,9 +86,8 @@ export function BadgeTooltip({
   platform?: Platform
   children: ReactNode
 }) {
-  const [open, setOpen] = useState(false)
   return (
-    <Tooltip open={open} onOpenChange={setOpen} delayDuration={300} style={{ flexShrink: 0 }}>
+    <Tooltip delayDuration={300} disableHoverableContent style={{ flexShrink: 0 }}>
       <TooltipTrigger asChild tabIndex={-1}>
         <div
           testId={`badge-trigger-${badge.id}`}
@@ -105,7 +97,7 @@ export function BadgeTooltip({
           {children}
         </div>
       </TooltipTrigger>
-      {open ? <BadgeDetails badge={badge} platform={platform} /> : null}
+      <BadgeDetails badge={badge} platform={platform} />
     </Tooltip>
   )
 }

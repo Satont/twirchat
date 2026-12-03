@@ -343,11 +343,10 @@ async function clickViewerControl(id: string, button = '1') {
 }
 function emoteViewport() {
   const list = find('emote-popup-list')
-  const popup = boundsOf('emote-popup')
-  const tabs = boundsOf('emote-popup-tabs')
+  const bounds = boundsOf('emote-popup-list')
   const height = renderer.getListScrollTop(list.id)?.[2]
   assert.ok(height && height > 0)
-  return { x: tabs.x, y: tabs.y + tabs.height, width: popup.width - 2, height }
+  return { x: bounds.x, y: bounds.y, width: bounds.width, height }
 }
 async function type(id, text) {
   const node = find(id)
@@ -566,10 +565,10 @@ try {
   await type('emote-popup-search', 'frankerglobal')
   assert.ok(find('emote-popup-item-FrankerGlobal'))
   await press('ctrl-right')
-  assert.ok(renderer.getPaintedText().includes('No matches here. Check other tabs.'))
+  assert.ok(find('emote-popup-item-FrankerGlobal'))
   assertTabOrder()
   await click('emote-popup-tab-ffz')
-  assert.ok(nodes().some((node) => node.text === 'FFZ'))
+  assert.ok(find('emote-popup-tab-ffz'))
   assert.ok(find('emote-popup-item-FrankerGlobal'))
   await press('ctrl-f')
   await press('x')

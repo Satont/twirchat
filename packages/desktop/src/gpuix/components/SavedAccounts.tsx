@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useBackend, useBackendEvent } from '../backend-context'
 import { runUiTask } from '../hooks/run-ui-task'
 import { useT } from '../hooks/use-translation'
+import { platformLabel } from '../platforms'
 import { accountsStore } from '../state/accounts'
 import { useOverlayClose } from '../state/overlays'
 import { useStore } from '../state/use-store'
@@ -12,15 +13,10 @@ import { useWindowScope } from '../state/window-scope'
 import { useTheme } from '../theme-context'
 import { ActionButton, FormError } from './ui/Form'
 import { Icon } from './ui/Icon'
+import { Skeleton } from './ui/Skeleton'
 import { Text } from './ui/Text'
 
 const platforms: Platform[] = ['twitch', 'youtube', 'kick', 'vkplay']
-const platformName = (platform: Platform) => {
-  if (platform === 'youtube') return 'YouTube'
-  if (platform === 'twitch') return 'Twitch'
-  if (platform === 'vkplay') return 'VK Play Live'
-  return 'Kick'
-}
 
 /** Saved credentials and the currently active identity are deliberately separate. */
 export function SavedAccounts() {
@@ -107,7 +103,11 @@ export function SavedAccounts() {
       <Text style={{ fontSize: 12, color: theme.text2 }}>{t('app.accounts.description')}</Text>
       <FormError>{error}</FormError>
       {loading ? (
-        <Text style={{ fontSize: 12, color: theme.text2 }}>{t('app.accounts.loading')}</Text>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          {platforms.map((platform) => (
+            <Skeleton key={platform} variant="card" height={60} />
+          ))}
+        </div>
       ) : null}
       {platforms.map((platform) => {
         const selected = active.find((account) => account.platform === platform)
@@ -134,7 +134,7 @@ export function SavedAccounts() {
               }}
             >
               <Text style={{ fontSize: 13, fontWeight: 700, color: theme.text, flexGrow: 1 }}>
-                {`${platformName(platform)} · ${selected ? `@${selected.username}` : t('app.accounts.anonymous')}`}
+                {`${platformLabel(platform)} · ${selected ? `@${selected.username}` : t('app.accounts.anonymous')}`}
               </Text>
               <ActionButton
                 disabled={!!busy || !selected}
@@ -169,7 +169,7 @@ export function SavedAccounts() {
               <Text style={{ fontSize: 12, color: theme.text2 }}>
                 {platform === 'twitch'
                   ? t('app.accounts.twitchLinkCopied')
-                  : t('app.accounts.linkCopied', { platform: platformName(platform) })}
+                  : t('app.accounts.linkCopied', { platform: platformLabel(platform) })}
               </Text>
             ) : null}
             {accounts.map((account) => (
@@ -213,7 +213,7 @@ export function SavedAccounts() {
             ))}
             {!accounts.length ? (
               <Text style={{ fontSize: 12, color: theme.text2 }}>
-                {t('app.accounts.none', { platform: platformName(platform) })}
+                {t('app.accounts.none', { platform: platformLabel(platform) })}
               </Text>
             ) : null}
           </div>
@@ -304,7 +304,13 @@ function AddAccountButton({ platform, disabled, onOpen, onCopyLink }: AddAccount
               onOpen()
             }
           }}
-          style={{ ...segment, paddingLeft: 10, paddingRight: 10 }}
+          style={{
+            ...segment,
+            paddingLeft: 10,
+            paddingRight: 10,
+            borderTopLeftRadius: 5,
+            borderBottomLeftRadius: 5,
+          }}
         >
           <Text style={{ fontSize: 12, color: theme.text }}>{t('app.accounts.add')}</Text>
         </div>
@@ -331,6 +337,8 @@ function AddAccountButton({ platform, disabled, onOpen, onCopyLink }: AddAccount
             paddingRight: 6,
             borderLeftWidth: 1,
             borderColor: theme.border,
+            borderTopRightRadius: 5,
+            borderBottomRightRadius: 5,
           }}
         >
           <Icon name="chevronDown" size={12} color={theme.text2} />

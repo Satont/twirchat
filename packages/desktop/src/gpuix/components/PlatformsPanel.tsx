@@ -6,6 +6,7 @@ import { initialsOf } from '../../views/shared/utils/display-text'
 import { useBackend, useBackendEvent } from '../backend-context'
 import { runUiTask } from '../hooks/run-ui-task'
 import { useT } from '../hooks/use-translation'
+import { platformLabel } from '../platforms'
 import { accountsStore } from '../state/accounts'
 import { channelStatusStore, showNotice } from '../state/app'
 import { useStore } from '../state/use-store'
@@ -16,20 +17,10 @@ import { SavedAccounts } from './SavedAccounts'
 import { StreamEditor } from './StreamEditor'
 import { PlatformIcon } from './ui/Icon'
 import { RemoteImage } from './ui/RemoteImage'
+import { Skeleton } from './ui/Skeleton'
 import { Text } from './ui/Text'
 
-const platformNames = {
-  twitch: 'Twitch',
-  youtube: 'YouTube',
-  vkplay: 'VK Play Live',
-  kick: 'Kick',
-} satisfies Record<Platform, string>
-
 const platformOrder: readonly Platform[] = ['twitch', 'youtube', 'vkplay', 'kick']
-
-function platformName(platform: Platform): string {
-  return platformNames[platform]
-}
 
 function statusLabel(s: PlatformStatusInfo | undefined, t: (key: MessageKey) => string): string {
   if (!s) return t('app.platforms.status.notConnected')
@@ -164,7 +155,7 @@ function PlatformCard({
 
         <div style={{ flexGrow: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 4 }}>
           <Text style={{ fontSize: 15, fontWeight: 700, color: theme.text }}>
-            {platformName(platform)}
+            {platformLabel(platform)}
           </Text>
           <div style={{ display: 'flex', flexDirection: 'row', alignItems: 'center', gap: 5 }}>
             <div
@@ -321,6 +312,8 @@ function PlatformCard({
       {/* Stream editor: shown for Twitch/Kick when account is connected */}
       {account && (platform === 'twitch' || platform === 'kick') ? (
         <StreamEditor platform={platform} channelId={account.platformUserId} />
+      ) : status?.status === 'connecting' ? (
+        <Skeleton variant="card" height={100} />
       ) : null}
     </div>
   )

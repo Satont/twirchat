@@ -528,6 +528,7 @@ export interface ChatMessageProps {
   showImagePreviews?: boolean
   showPlatformIcon?: boolean
   showTimestamp?: boolean
+  showMessageBorders?: boolean
   timestampFormat?: TimestampFormat
   usernameDisplayMode?: UsernameDisplayMode
   showAvatar?: boolean
@@ -661,6 +662,7 @@ const ChatMessageContent = memo(function ChatMessageContent(props: ChatMessagePr
   )
 
   const fontSize = props.fontSize ?? DEFAULT_FONT_SIZE
+  const borderBottomWidth = props.showMessageBorders !== false ? 1 : 0
   const source = props.feedSource
   const sourceLabel = source ? (
     <div
@@ -789,7 +791,7 @@ const ChatMessageContent = memo(function ChatMessageContent(props: ChatMessagePr
           paddingRight: 14,
           cursor: 'pointer',
           backgroundColor: theme.fill,
-          borderBottomWidth: 1,
+          borderBottomWidth,
           borderColor: theme.divider,
         }}
       >
@@ -886,7 +888,7 @@ const ChatMessageContent = memo(function ChatMessageContent(props: ChatMessagePr
           paddingLeft: props.chatTheme === 'compact' ? 12 : 14,
           paddingRight: 14,
           backgroundColor: palette.bg,
-          borderBottomWidth: 1,
+          borderBottomWidth,
           borderColor: theme.divider,
           position: 'relative',
         }}
@@ -1008,7 +1010,7 @@ const ChatMessageContent = memo(function ChatMessageContent(props: ChatMessagePr
           gap: 2,
           opacity: rowOpacity,
           backgroundColor: rowBackground,
-          borderBottomWidth: 1,
+          borderBottomWidth,
           borderColor: theme.divider,
         }}
       >
@@ -1187,7 +1189,7 @@ const ChatMessageContent = memo(function ChatMessageContent(props: ChatMessagePr
         position: 'relative',
         opacity: rowOpacity,
         backgroundColor: rowBackground,
-        borderBottomWidth: 1,
+        borderBottomWidth,
         borderColor: theme.divider,
       }}
     >

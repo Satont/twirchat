@@ -45,11 +45,16 @@ export function parseTwitchEmoteCatalog(
       scales = list(emote.scale),
       themes = list(emote.theme_mode)
     const animated = formats.includes('animated')
+    const emoteType = string(emote.emote_type)
     const locked =
       source === 'channel' &&
-      string(emote.emote_type) === 'subscriptions' &&
+      emoteType === 'subscriptions' &&
       availableEmoteIds !== undefined &&
       !availableEmoteIds.has(id)
+    // Extract tier from Twitch API (values: '1000', '2000', '3000')
+    const tierStr = string(emote.tier)
+    const tier =
+      tierStr === '1000' ? 1 : tierStr === '2000' ? 2 : tierStr === '3000' ? 3 : undefined
     const replacements: Record<string, string> = {
       id,
       format: animated ? 'animated' : 'static',
@@ -65,7 +70,7 @@ export function parseTwitchEmoteCatalog(
     if (!/^https:\/\//i.test(imageUrl)) return []
     let group = source
     if (source === 'collectibles') {
-      if (['globals', 'smilies'].includes(string(emote.emote_type))) group = 'global'
+      if (['globals', 'smilies'].includes(emoteType)) group = 'global'
       else if (channelId && emote.owner_id === channelId) group = 'channel'
     }
     return [
@@ -80,6 +85,7 @@ export function parseTwitchEmoteCatalog(
         zeroWidth: false,
         aspectRatio: 1,
         ...(locked ? { locked: true } : {}),
+        ...(tier ? { tier } : {}),
       },
     ]
   })

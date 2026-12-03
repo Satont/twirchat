@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useBackend } from '../backend-context'
 import type { CustomCommandDefinition } from '../commands'
 import { useT } from '../hooks/use-translation'
+import { PlatformId, platformLabel } from '../platforms'
 import {
   customCommandsStore,
   loadCustomCommands,
@@ -146,30 +147,30 @@ export function CustomCommandsSettings() {
             <Text style={{ fontSize: 12, color: theme.text2 }}>
               {t('customCommandsSettings.platform')}
             </Text>
-            {(['all', 'twitch', 'kick', 'youtube', 'vkplay'] satisfies ('all' | Platform)[]).map(
-              (platform) => (
-                <CommandButton
-                  key={platform}
-                  label={
-                    platform === 'all'
-                      ? t('customCommandsSettings.platform.all')
-                      : platform === 'youtube'
-                        ? 'YouTube'
-                        : platform === 'twitch'
-                          ? 'Twitch'
-                          : platform === 'vkplay'
-                            ? 'VK Play Live'
-                            : 'Kick'
-                  }
-                  active={(command.platform ?? 'all') === platform}
-                  onClick={() =>
-                    patch(command.id, {
-                      platform: platform === 'all' ? undefined : platform,
-                    })
-                  }
-                />
-              ),
-            )}
+            {(
+              [
+                'all',
+                PlatformId.Twitch,
+                PlatformId.Kick,
+                PlatformId.YouTube,
+                PlatformId.VkPlay,
+              ] satisfies ('all' | Platform)[]
+            ).map((platform) => (
+              <CommandButton
+                key={platform}
+                label={
+                  platform === 'all'
+                    ? t('customCommandsSettings.platform.all')
+                    : platformLabel(platform)
+                }
+                active={(command.platform ?? 'all') === platform}
+                onClick={() =>
+                  patch(command.id, {
+                    platform: platform === 'all' ? undefined : platform,
+                  })
+                }
+              />
+            ))}
           </div>
           <div
             style={{

@@ -53,5 +53,6 @@ export function RemoteImage({
     if (fallback !== undefined && localPath === null) return fallback
     return <div style={style} />
   }
+
   return <img src={preparedPath} objectFit={objectFit} style={style} />
 }

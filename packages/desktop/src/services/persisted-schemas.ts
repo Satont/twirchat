@@ -305,6 +305,7 @@ export const appSettingsSchema = z.toZod<AppSettings>()(
     mentionAvatarStyle: mentionAvatarStyleSchema.optional(),
     showMentionAvatar: z.boolean().optional(),
     showChannelLabel: z.boolean(),
+    showMessageBorders: z.boolean().optional(),
     showChatImagePreviews: z.boolean().optional(),
     showModerationRail: z.boolean().optional(),
     showObsRemoteButton: z.boolean().optional(),
@@ -591,6 +592,7 @@ export const emoteCatalogEntrySchema = z.toZod<EmoteCatalogEntry>()(
       .optional(),
     modifier: z.boolean().optional(),
     locked: z.boolean().optional(),
+    tier: z.union([z.literal(1), z.literal(2), z.literal(3)]).optional(),
   }),
 )
 
