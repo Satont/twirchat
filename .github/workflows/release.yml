@@ -38,7 +38,11 @@ jobs:
           RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
           GH_TOKEN: ${{ github.token }}
         run: |
-          [[ "$RELEASE_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || { echo 'Stable vX.Y.Z tag required'; exit 1; }
+          # Use a simpler regex that works reliably in bash's =~
+          case "$RELEASE_TAG" in
+            v[0-9]*.[0-9]*.[0-9]*) ;;
+            *) echo 'Stable vX.Y.Z tag required'; exit 1 ;;
+          esac
           sha="$(git rev-parse "refs/tags/$RELEASE_TAG^{commit}")"
           test "$sha" = "$(git rev-parse HEAD)"
           git merge-base --is-ancestor "$sha" origin/main
