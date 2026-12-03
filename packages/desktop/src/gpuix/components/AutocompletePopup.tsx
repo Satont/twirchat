@@ -85,182 +85,192 @@ export function AutocompletePopup({
       side={side}
       align="start"
       gap={6}
-      style={{
-        width,
-        minWidth: 0,
-        backgroundColor: theme.surface2,
-        borderWidth: 1,
-        borderColor: theme.border,
-        borderRadius: 8,
-        boxShadow: { offsetX: 0, offsetY: 4, blurRadius: 16, spreadRadius: 0, color: '#00000066' },
-      }}
+      style={{ width, minWidth: 0 }}
     >
       <div
-        testId="autocomplete-viewport"
-        onLayout={revealAfterLayout}
         style={{
           width: '100%',
-          height: Math.max(1, height - 2),
-          minHeight: 0,
-          minWidth: 0,
-          overflowY: 'scroll',
-          overflowX: 'hidden',
-          scrollbarColor: theme.scrollbar,
-          scrollbarWidth: 4,
-          padding: 4,
-          display: 'flex',
-          flexDirection: 'column',
-          gap: 2,
+          overflow: 'hidden',
+          backgroundColor: theme.surface2,
+          borderWidth: 1,
+          borderColor: theme.border,
+          borderRadius: 8,
+          boxShadow: {
+            offsetX: 0,
+            offsetY: 4,
+            blurRadius: 16,
+            spreadRadius: 0,
+            color: '#00000066',
+          },
         }}
       >
-        {suggestions.map((suggestion, i) => (
-          <div
-            key={suggestionKey(suggestion)}
-            ref={(element) => {
-              if (element) rows.current.set(i, element)
-              else rows.current.delete(i)
-            }}
-            testId={i === selectedIndex ? 'autocomplete-selected' : `autocomplete-option-${i}`}
-            onClick={() => onSelect(i)}
-            style={{
-              width: '100%',
-              minWidth: 0,
-              height: rowHeight,
-              flexShrink: 0,
-              overflow: 'hidden',
-              display: 'flex',
-              flexDirection: 'row',
-              alignItems: 'center',
-              gap: 8,
-              paddingTop: 6,
-              paddingBottom: 6,
-              paddingLeft: 8,
-              paddingRight: 8,
-              borderRadius: 4,
-              cursor: 'pointer',
-              backgroundColor: i === selectedIndex ? theme.accent.tint15 : undefined,
-              hover: { backgroundColor: 'rgba(255, 255, 255, 0.05)' },
-            }}
-          >
-            {suggestion.type === 'mention' ? (
-              <>
-                <div
-                  style={{
-                    width: 12,
-                    height: 12,
-                    borderRadius: 6,
-                    backgroundColor: suggestion.color || '#8b8b99',
-                    flexShrink: 0,
-                  }}
-                />
-                <Text
-                  style={{
-                    fontSize: 14,
-                    color: theme.text,
-                    minWidth: 0,
-                    maxWidth: '55%',
-                    overflow: 'hidden',
-                    textOverflow: 'ellipsis',
-                    whiteSpace: 'nowrap',
-                  }}
-                >
-                  {suggestion.label}
-                </Text>
-                <Text
-                  style={{
-                    fontSize: 12,
-                    color: theme.text2,
-                    flexGrow: 1,
-                    flexBasis: 0,
-                    minWidth: 0,
-                    overflow: 'hidden',
-                    textOverflow: 'ellipsis',
-                    whiteSpace: 'nowrap',
-                  }}
-                >
-                  {suggestion.insertLabel !== suggestion.label
-                    ? `→ ${suggestion.insertLabel}`
-                    : (suggestion.description ?? '')}
-                </Text>
-              </>
-            ) : suggestion.type === 'emote' ? (
-              <>
-                {suggestion.emoji ? (
-                  <Text style={{ width: 24, fontSize: 20, color: theme.text }}>
-                    {suggestion.emoji}
-                  </Text>
-                ) : (
-                  <RemoteImage
-                    url={suggestion.imageUrl}
-                    objectFit="contain"
-                    style={{ width: 24, height: 24, flexShrink: 0 }}
+        <div
+          testId="autocomplete-viewport"
+          onLayout={revealAfterLayout}
+          style={{
+            width: '100%',
+            height: Math.max(1, height - 2),
+            minHeight: 0,
+            minWidth: 0,
+            overflowY: 'scroll',
+            overflowX: 'hidden',
+            scrollbarColor: theme.scrollbar,
+            scrollbarWidth: 4,
+            padding: 4,
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 2,
+          }}
+        >
+          {suggestions.map((suggestion, i) => (
+            <div
+              key={suggestionKey(suggestion)}
+              ref={(element) => {
+                if (element) rows.current.set(i, element)
+                else rows.current.delete(i)
+              }}
+              testId={i === selectedIndex ? 'autocomplete-selected' : `autocomplete-option-${i}`}
+              onClick={() => onSelect(i)}
+              style={{
+                width: '100%',
+                minWidth: 0,
+                height: rowHeight,
+                flexShrink: 0,
+                overflow: 'hidden',
+                display: 'flex',
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 8,
+                paddingTop: 6,
+                paddingBottom: 6,
+                paddingLeft: 8,
+                paddingRight: 8,
+                borderRadius: 4,
+                cursor: 'pointer',
+                backgroundColor: i === selectedIndex ? theme.accent.tint15 : undefined,
+                hover: { backgroundColor: 'rgba(255, 255, 255, 0.05)' },
+              }}
+            >
+              {suggestion.type === 'mention' ? (
+                <>
+                  <div
+                    style={{
+                      width: 12,
+                      height: 12,
+                      borderRadius: 6,
+                      backgroundColor: suggestion.color || '#8b8b99',
+                      flexShrink: 0,
+                    }}
                   />
-                )}
-                <Text
-                  style={{
-                    fontSize: 14,
-                    color: theme.text,
-                    flexGrow: 1,
-                    minWidth: 0,
-                    overflow: 'hidden',
-                    textOverflow: 'ellipsis',
-                    whiteSpace: 'nowrap',
-                  }}
-                >
-                  {suggestion.label}
-                </Text>
-              </>
-            ) : (
-              <>
-                <Text
-                  style={{
-                    fontSize: 14,
-                    fontWeight: 600,
-                    color: theme.text,
-                    minWidth: 0,
-                    maxWidth: '55%',
-                    overflow: 'hidden',
-                    textOverflow: 'ellipsis',
-                    whiteSpace: 'nowrap',
-                  }}
-                >
-                  {suggestion.label}
-                </Text>
-                <Text
-                  style={{
-                    fontSize: 12,
-                    color: theme.text2,
-                    flexGrow: 1,
-                    flexBasis: 0,
-                    minWidth: 0,
-                    overflow: 'hidden',
-                    textOverflow: 'ellipsis',
-                    whiteSpace: 'nowrap',
-                  }}
-                >
-                  {suggestion.description}
-                </Text>
-                {suggestion.type === 'command' && suggestion.source ? (
                   <Text
                     style={{
-                      flexShrink: 0,
-                      fontSize: 10,
-                      fontWeight: 600,
-                      color: theme.text2,
-                      paddingLeft: 4,
-                      paddingRight: 4,
-                      borderRadius: 3,
-                      borderWidth: 1,
-                      borderColor: theme.border,
+                      fontSize: 14,
+                      color: theme.text,
+                      minWidth: 0,
+                      maxWidth: '55%',
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap',
                     }}
                   >
-                    {BOT_SOURCE_LABELS[suggestion.source]}
+                    {suggestion.label}
                   </Text>
-                ) : null}
-              </>
-            )}
-          </div>
-        ))}
+                  <Text
+                    style={{
+                      fontSize: 12,
+                      color: theme.text2,
+                      flexGrow: 1,
+                      flexBasis: 0,
+                      minWidth: 0,
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    {suggestion.insertLabel !== suggestion.label
+                      ? `→ ${suggestion.insertLabel}`
+                      : (suggestion.description ?? '')}
+                  </Text>
+                </>
+              ) : suggestion.type === 'emote' ? (
+                <>
+                  {suggestion.emoji ? (
+                    <Text style={{ width: 24, fontSize: 20, color: theme.text }}>
+                      {suggestion.emoji}
+                    </Text>
+                  ) : (
+                    <RemoteImage
+                      url={suggestion.imageUrl}
+                      objectFit="contain"
+                      style={{ width: 24, height: 24, flexShrink: 0 }}
+                    />
+                  )}
+                  <Text
+                    style={{
+                      fontSize: 14,
+                      color: theme.text,
+                      flexGrow: 1,
+                      minWidth: 0,
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    {suggestion.label}
+                  </Text>
+                </>
+              ) : (
+                <>
+                  <Text
+                    style={{
+                      fontSize: 14,
+                      fontWeight: 600,
+                      color: theme.text,
+                      minWidth: 0,
+                      maxWidth: '55%',
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    {suggestion.label}
+                  </Text>
+                  <Text
+                    style={{
+                      fontSize: 12,
+                      color: theme.text2,
+                      flexGrow: 1,
+                      flexBasis: 0,
+                      minWidth: 0,
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    {suggestion.description}
+                  </Text>
+                  {suggestion.type === 'command' && suggestion.source ? (
+                    <Text
+                      style={{
+                        flexShrink: 0,
+                        fontSize: 10,
+                        fontWeight: 600,
+                        color: theme.text2,
+                        paddingLeft: 4,
+                        paddingRight: 4,
+                        borderRadius: 3,
+                        borderWidth: 1,
+                        borderColor: theme.border,
+                      }}
+                    >
+                      {BOT_SOURCE_LABELS[suggestion.source]}
+                    </Text>
+                  ) : null}
+                </>
+              )}
+            </div>
+          ))}
+        </div>
       </div>
     </anchored>
   )

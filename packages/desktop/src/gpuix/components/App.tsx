@@ -295,6 +295,7 @@ export function UpdateToast() {
             style={{
               width: `${Math.round(update.progress ?? 0)}%`,
               height: '100%',
+              borderRadius: 2,
               backgroundColor: theme.accent.primary,
             }}
           />

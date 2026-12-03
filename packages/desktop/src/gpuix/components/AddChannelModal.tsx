@@ -11,6 +11,7 @@ import { useT } from '../hooks/use-translation'
 import { useTheme } from '../theme-context'
 import { AddChannelForm } from './AddChannelForm'
 import { FeedSourcesModal } from './FeedSourcesModal'
+import { Icon } from './ui'
 import { ActionButton } from './ui/Form'
 import { Modal } from './ui/Modal'
 import { Text } from './ui/Text'
@@ -32,12 +33,26 @@ export function AddChannelModal({
 
   return (
     <Modal hotkeyContextId={popupContextId} width={340} onClose={onCancel}>
-      <div style={{ padding: 18, display: 'flex', flexDirection: 'column', gap: 14 }}>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
-          <Text style={{ fontSize: 15, fontWeight: 600, color: theme.text }}>
-            {t('app.addChannel.title')}
+      <div style={{ padding: 18, display: 'flex', flexDirection: 'column', gap: 10 }}>
+        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 3 }}>
+          <div
+            style={{
+              display: 'flex',
+              flexDirection: 'row',
+              justifyContent: 'center',
+              alignItems: 'center',
+              gap: 4,
+              padding: 2,
+            }}
+          >
+            <Icon size={14} name="users" color={theme.text} />
+            <Text style={{ fontSize: 15, fontWeight: 800, color: theme.text }}>
+              {t('app.addChannel.title').toUpperCase()}
+            </Text>
+          </div>
+          <Text style={{ fontSize: 12, color: theme.text2, textDecoration: 'underline' }}>
+            {t('app.addChannel.subtitle')}
           </Text>
-          <Text style={{ fontSize: 12, color: theme.text2 }}>{t('app.addChannel.subtitle')}</Text>
         </div>
         <AddChannelForm
           popup
@@ -52,7 +67,7 @@ export function AddChannelModal({
             display: 'flex',
             flexDirection: 'row',
             justifyContent: 'flex-start',
-            paddingTop: 12,
+            paddingTop: 8,
             borderTopWidth: 1,
             borderColor: theme.border,
           }}
@@ -60,7 +75,11 @@ export function AddChannelModal({
           <ActionButton
             testId="add-channel-create-feed"
             onClick={() => setCreatingFeed(true)}
-            style={{ focusVisible: { outlineWidth: 1, outlineColor: theme.link } }}
+            style={{
+              width: '100%',
+              justifyContent: 'center',
+              focusVisible: { outlineWidth: 1, outlineColor: theme.link },
+            }}
           >
             {t('app.feed.createTitle')}
           </ActionButton>

@@ -317,68 +317,67 @@ export function StreamEditor({ platform, channelId }: StreamEditorProps) {
               style={inputStyle(focusedField === 'category')}
             />
             {!searchLoading && categoryResults.length > 0 ? (
-              <anchored
-                deferred
-                side="bottom"
-                align="start"
-                gap={4}
-                style={{
-                  width: '100%',
-                  backgroundColor: theme.surface,
-                  borderWidth: 1,
-                  borderColor: theme.border,
-                  borderRadius: 8,
-                  boxShadow: {
-                    offsetX: 0,
-                    offsetY: 8,
-                    blurRadius: 24,
-                    spreadRadius: 0,
-                    color: 'rgba(0, 0, 0, 0.4)',
-                  },
-                }}
-              >
-                {/* The scroll container owns the scrollbar, so dragging it is not an outside click. */}
+              <anchored deferred side="bottom" align="start" gap={4} style={{ width: '100%' }}>
                 <div
-                  onMouseDownOutside={() => setCategoryResults([])}
                   style={{
                     width: '100%',
-                    maxHeight: 200,
-                    overflowY: 'scroll',
-                    scrollbarColor: theme.scrollbar,
-                    scrollbarWidth: 4,
-                    padding: 4,
-                    display: 'flex',
-                    flexDirection: 'column',
+                    overflow: 'hidden',
+                    backgroundColor: theme.surface,
+                    borderWidth: 1,
+                    borderColor: theme.border,
+                    borderRadius: 8,
+                    boxShadow: {
+                      offsetX: 0,
+                      offsetY: 8,
+                      blurRadius: 24,
+                      spreadRadius: 0,
+                      color: 'rgba(0, 0, 0, 0.4)',
+                    },
                   }}
                 >
-                  {categoryResults.map((cat) => (
-                    <div
-                      key={cat.id}
-                      onClick={() => selectCategory(cat)}
-                      style={{
-                        display: 'flex',
-                        flexDirection: 'row',
-                        alignItems: 'center',
-                        gap: 8,
-                        paddingTop: 7,
-                        paddingBottom: 7,
-                        paddingLeft: 10,
-                        paddingRight: 10,
-                        borderRadius: 6,
-                        cursor: 'pointer',
-                        hover: { backgroundColor: theme.accent.tint12 },
-                      }}
-                    >
-                      {cat.thumbnailUrl ? (
-                        <RemoteImage
-                          url={cat.thumbnailUrl}
-                          objectFit="cover"
-                          style={{ width: 26, height: 36, borderRadius: 3, flexShrink: 0 }}
-                        />
-                      ) : null}
-                      <Text style={{ fontSize: 13, color: theme.text }}>{cat.name}</Text>
-                    </div>
-                  ))}
+                  {/* The scroll container owns the scrollbar, so dragging it is not an outside click. */}
+                  <div
+                    onMouseDownOutside={() => setCategoryResults([])}
+                    style={{
+                      width: '100%',
+                      maxHeight: 200,
+                      overflowY: 'scroll',
+                      scrollbarColor: theme.scrollbar,
+                      scrollbarWidth: 4,
+                      padding: 4,
+                      display: 'flex',
+                      flexDirection: 'column',
+                    }}
+                  >
+                    {categoryResults.map((cat) => (
+                      <div
+                        key={cat.id}
+                        onClick={() => selectCategory(cat)}
+                        style={{
+                          display: 'flex',
+                          flexDirection: 'row',
+                          alignItems: 'center',
+                          gap: 8,
+                          paddingTop: 7,
+                          paddingBottom: 7,
+                          paddingLeft: 10,
+                          paddingRight: 10,
+                          borderRadius: 6,
+                          cursor: 'pointer',
+                          hover: { backgroundColor: theme.accent.tint12 },
+                        }}
+                      >
+                        {cat.thumbnailUrl ? (
+                          <RemoteImage
+                            url={cat.thumbnailUrl}
+                            objectFit="cover"
+                            style={{ width: 26, height: 36, borderRadius: 3, flexShrink: 0 }}
+                          />
+                        ) : null}
+                        <Text style={{ fontSize: 13, color: theme.text }}>{cat.name}</Text>
+                      </div>
+                    ))}
+                  </div>
                 </div>
               </anchored>
             ) : null}

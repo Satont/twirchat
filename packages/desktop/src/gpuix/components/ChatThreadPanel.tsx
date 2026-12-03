@@ -180,6 +180,8 @@ export function ChatThreadPanel({
           borderBottomWidth: 1,
           borderColor: theme.divider,
           backgroundColor: theme.surface2,
+          borderTopLeftRadius: 7,
+          borderTopRightRadius: 7,
         }}
       >
         <Text style={{ flexGrow: 1, fontSize: 13, fontWeight: 600, color: theme.text }}>

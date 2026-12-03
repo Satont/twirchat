@@ -666,7 +666,20 @@ export function SettingsPanel() {
         {actionError ? (
           <Text style={{ color: theme.dangerText, fontSize: 12 }}>{actionError}</Text>
         ) : null}
-        <div style={{ display: 'flex', flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+        <div
+          style={{
+            display: 'flex',
+            flexDirection: 'row',
+            alignItems: 'center',
+            gap: 8,
+            backgroundColor: theme.surface2,
+            paddingLeft: 12,
+            paddingRight: 14,
+            borderRadius: 18,
+            borderWidth: 1,
+            borderColor: theme.border,
+          }}
+        >
           <Icon name="search" size={15} color={theme.text2} />
           <input
             ref={searchRef}
@@ -692,16 +705,24 @@ export function SettingsPanel() {
               padding: 8,
               color: theme.text,
               fontSize: 13,
-              backgroundColor: theme.surface2,
-              borderRadius: 6,
-              borderWidth: 1,
-              borderColor: theme.border,
             }}
           />
           {query ? (
-            <ActionButton testId="settings-search-clear" onClick={clearQuery}>
-              {t('settings.search.clear')}
-            </ActionButton>
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                cursor: 'pointer',
+                padding: 4,
+                borderRadius: 8,
+                hover: {
+                  backgroundColor: theme.accent.tint06,
+                },
+              }}
+              onClick={clearQuery}
+            >
+              <Icon name="close" size={14} color={theme.text} />
+            </div>
           ) : null}
         </div>
       </div>
@@ -846,20 +867,26 @@ export function SettingsPanel() {
               <div
                 testId="settings-search-empty"
                 style={{
-                  padding: 24,
                   display: 'flex',
                   flexDirection: 'column',
-                  alignItems: 'flex-start',
+                  alignItems: 'center',
+                  padding: 24,
                   gap: 12,
                 }}
               >
-                <Text style={{ color: theme.text, fontSize: 16, fontWeight: 600 }}>
-                  {t('settings.search.emptyTitle')}
+                <Text style={{ color: theme.text, fontSize: 16, fontWeight: 800 }}>
+                  {t('settings.search.emptyTitle').toUpperCase()}
                 </Text>
-                <Text style={{ color: theme.text2, fontSize: 12 }}>
+                <Text
+                  style={{
+                    color: theme.text2,
+                    fontSize: 12,
+                    fontWeight: 400,
+                    textDecoration: 'underline',
+                  }}
+                >
                   {t('settings.search.emptyHint')}
                 </Text>
-                <ActionButton onClick={clearQuery}>{t('settings.search.clear')}</ActionButton>
               </div>
             ) : null}
             <SettingsSectionContext.Provider value={visibility}>
@@ -899,7 +926,7 @@ export function SettingsPanel() {
                         }
                       />
                     </SettingsRow>
-                    <SettingsRow label={t('settings.appearance.theme')}>
+                    <SettingsRow label="">
                       <ThemeSettings
                         value={local.theme}
                         mode={local.themeMode}

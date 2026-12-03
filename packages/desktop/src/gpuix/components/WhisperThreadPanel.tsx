@@ -140,6 +140,8 @@ export function WhisperThreadPanel({ target, onClose }: WhisperThreadPanelProps)
           borderBottomWidth: 1,
           borderColor: theme.divider,
           backgroundColor: theme.surface2,
+          borderTopLeftRadius: 7,
+          borderTopRightRadius: 7,
         }}
       >
         <div

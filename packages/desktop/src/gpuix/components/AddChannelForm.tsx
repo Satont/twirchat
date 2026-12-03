@@ -16,11 +16,12 @@ import {
 import { useBackend, useBackendEvent } from '../backend-context'
 import { usePopupHotkeys } from '../hooks/use-popup-hotkeys'
 import { useT } from '../hooks/use-translation'
-import { PLATFORM_INFO, PLATFORM_ORDER, PlatformId, platformLabel } from '../platforms'
+import { platformIconNames } from '../icons'
+import { PLATFORM_INFO, PLATFORM_ORDER, PlatformId } from '../platforms'
 import { useTextInputFocusTracking } from '../state/focus'
 import { platformColor, withAlpha } from '../theme'
 import { useTheme } from '../theme-context'
-import { PlatformIcon } from './ui/Icon'
+import { Icon } from './ui/Icon'
 import { Text } from './ui/Text'
 
 const noPluginTransports: readonly PluginTransportInfo[] = []
@@ -125,16 +126,21 @@ export function AddChannelForm({
                 focusVisible: { outlineWidth: 1, outlineColor: theme.link, outlineOffset: -2 },
               }}
             >
-              <PlatformIcon platform={p} size={14} color={active ? color : theme.text2} />
-              <Text
+              <div
                 style={{
-                  fontSize: 13,
-                  fontWeight: 500,
-                  color: active ? color : theme.text2,
+                  display: 'flex',
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  width: 20,
+                  height: 30,
                 }}
               >
-                {platformLabel(p)}
-              </Text>
+                <Icon
+                  name={platformIconNames[p]!}
+                  size={20}
+                  color={color ?? platformColor(platform)}
+                />
+              </div>
             </div>
           )
         })}
@@ -197,8 +203,8 @@ export function AddChannelForm({
           borderWidth: 1,
           borderColor: inputFocused ? withAlpha(theme.accent.primary, 0.5) : theme.border,
           borderRadius: 8,
-          paddingTop: 8,
-          paddingBottom: 8,
+          paddingTop: 2,
+          paddingBottom: 2,
           paddingLeft: 12,
           paddingRight: 12,
         }}
@@ -222,10 +228,46 @@ export function AddChannelForm({
           theme={{ caret: theme.accent.primary }}
           style={{ flexGrow: 1, minWidth: 0, fontSize: 13, color: theme.text }}
         />
+        <div
+          testId="add-channel-confirm"
+          tabIndex={canConfirm ? 0 : undefined}
+          onClick={confirm}
+          onKeyDown={(event) => {
+            if (event.key === 'enter' || event.key === 'space') {
+              event.preventDefault()
+              event.stopPropagation()
+              confirm()
+            }
+          }}
+          style={{
+            paddingTop: 6,
+            paddingBottom: 6,
+            paddingLeft: 16,
+            paddingRight: 16,
+            borderRadius: 8,
+            backgroundColor: theme.accent.deep,
+            cursor: canConfirm ? 'pointer' : 'default',
+            opacity: canConfirm ? 1 : 0.4,
+            hover: { backgroundColor: canConfirm ? theme.accent.deepHover : theme.accent.deep },
+            focusVisible: { outlineWidth: 1, outlineColor: theme.link, outlineOffset: -2 },
+          }}
+        >
+          <Text style={{ fontSize: 13, fontWeight: 600, color: theme.accent.onDeep }}>
+            {confirmLabel ?? t('common.add')}
+          </Text>
+        </div>
       </div>
 
       {platform === PlatformId.YouTube ? (
-        <Text style={{ fontSize: 12, color: theme.text2 }}>{t('app.addChannel.youtubeHint')}</Text>
+        <Text
+          style={{
+            fontSize: 12,
+            paddingLeft: 4,
+            color: theme.text2,
+          }}
+        >
+          {t('app.addChannel.youtubeHint')}
+        </Text>
       ) : null}
       <div
         style={{
@@ -264,34 +306,6 @@ export function AddChannelForm({
             </Text>
           </div>
         ) : null}
-        <div
-          testId="add-channel-confirm"
-          tabIndex={canConfirm ? 0 : undefined}
-          onClick={confirm}
-          onKeyDown={(event) => {
-            if (event.key === 'enter' || event.key === 'space') {
-              event.preventDefault()
-              event.stopPropagation()
-              confirm()
-            }
-          }}
-          style={{
-            paddingTop: 7,
-            paddingBottom: 7,
-            paddingLeft: 16,
-            paddingRight: 16,
-            borderRadius: 8,
-            backgroundColor: theme.accent.deep,
-            cursor: canConfirm ? 'pointer' : 'default',
-            opacity: canConfirm ? 1 : 0.4,
-            hover: { backgroundColor: canConfirm ? theme.accent.deepHover : theme.accent.deep },
-            focusVisible: { outlineWidth: 1, outlineColor: theme.link, outlineOffset: -2 },
-          }}
-        >
-          <Text style={{ fontSize: 13, fontWeight: 600, color: theme.accent.onDeep }}>
-            {confirmLabel ?? t('common.add')}
-          </Text>
-        </div>
       </div>
     </div>
   )

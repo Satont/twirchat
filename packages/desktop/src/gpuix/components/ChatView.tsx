@@ -1753,7 +1753,6 @@ export function ChatView({
                     borderWidth: 1,
                     borderColor: theme.border,
                     borderRadius: 8,
-                    padding: 4,
                     minWidth: 200,
                     maxWidth: 320,
                     overflow: 'hidden',
@@ -1768,116 +1767,118 @@ export function ChatView({
                     },
                   }}
                 >
-                  {hiddenHeaderActions.map((action) => (
-                    <MenuItem
-                      key={action.id}
-                      testId={action.testId}
-                      icon={action.icon}
-                      label={action.label}
-                      onClick={() => {
-                        setMenuOpen(false)
-                        action.run()
-                      }}
-                    />
-                  ))}
+                  <div style={{ padding: 4, display: 'flex', flexDirection: 'column' }}>
+                    {hiddenHeaderActions.map((action) => (
+                      <MenuItem
+                        key={action.id}
+                        testId={action.testId}
+                        icon={action.icon}
+                        label={action.label}
+                        onClick={() => {
+                          setMenuOpen(false)
+                          action.run()
+                        }}
+                      />
+                    ))}
 
-                  {onSplitRight ? (
-                    <MenuItem
-                      icon="plus"
-                      label={t('chat.menu.split')}
-                      testId="split-right"
-                      onClick={() => {
-                        setMenuOpen(false)
-                        onSplitRight()
-                      }}
-                    />
-                  ) : null}
-                  {onChangeChannel ? (
-                    <MenuItem
-                      icon="refresh"
-                      label={t('chat.menu.changeChannel')}
-                      onClick={() => {
-                        setMenuOpen(false)
-                        onChangeChannel()
-                      }}
-                    />
-                  ) : null}
-                  {onEditFeed ? (
-                    <MenuItem
-                      icon="chat"
-                      testId="chat-edit-feed"
-                      label={t(feedChannels ? 'chat.feed.editSources' : 'chat.feed.combine')}
-                      onClick={() => {
-                        setMenuOpen(false)
-                        onEditFeed()
-                      }}
-                    />
-                  ) : null}
-                  {windows ? (
-                    <>
+                    {onSplitRight ? (
                       <MenuItem
-                        icon="externalLink"
-                        label={t('chat.menu.openWindow')}
+                        icon="plus"
+                        label={t('chat.menu.split')}
+                        testId="split-right"
                         onClick={() => {
                           setMenuOpen(false)
-                          void windows
-                            .openChat(layoutTabId, layoutPanelId)
-                            .catch((error) => showNotice('error', String(error)))
+                          onSplitRight()
                         }}
                       />
+                    ) : null}
+                    {onChangeChannel ? (
                       <MenuItem
-                        icon="externalLink"
-                        label={t('chat.menu.openOverlay')}
+                        icon="refresh"
+                        label={t('chat.menu.changeChannel')}
                         onClick={() => {
                           setMenuOpen(false)
-                          void windows
-                            .openChat(layoutTabId, layoutPanelId, true)
-                            .catch((error) => showNotice('error', String(error)))
+                          onChangeChannel()
                         }}
                       />
-                    </>
-                  ) : null}
-                  {isHome && pluginFeed.channels.length > 0 ? (
-                    <>
-                      <MenuDivider />
-                      {pluginFeed.channels.map((channel) => (
+                    ) : null}
+                    {onEditFeed ? (
+                      <MenuItem
+                        icon="chat"
+                        testId="chat-edit-feed"
+                        label={t(feedChannels ? 'chat.feed.editSources' : 'chat.feed.combine')}
+                        onClick={() => {
+                          setMenuOpen(false)
+                          onEditFeed()
+                        }}
+                      />
+                    ) : null}
+                    {windows ? (
+                      <>
                         <MenuItem
-                          key={channel.id}
-                          icon="close"
-                          testId={`home-plugin-remove-${channel.id}`}
-                          label={t('chat.header.removePluginChannel', {
-                            name: channel.displayName,
-                          })}
+                          icon="externalLink"
+                          label={t('chat.menu.openWindow')}
                           onClick={() => {
                             setMenuOpen(false)
-                            runUiTask(setHomePluginChannel(backend.api, channel.id, false))
+                            void windows
+                              .openChat(layoutTabId, layoutPanelId)
+                              .catch((error) => showNotice('error', String(error)))
                           }}
                         />
-                      ))}
-                    </>
-                  ) : null}
-                  {layoutTabId !== 'home' || (paneLayout && allPanels(paneLayout).length > 1) ? (
-                    <>
-                      <MenuDivider />
-                      <MenuItem
-                        icon="close"
-                        label={t('chat.menu.closePanel')}
-                        danger
-                        onClick={() => {
-                          setMenuOpen(false)
-                          if (
-                            windows?.descriptor.kind !== 'main' &&
-                            paneLayout &&
-                            allPanels(paneLayout).length === 1
-                          )
+                        <MenuItem
+                          icon="externalLink"
+                          label={t('chat.menu.openOverlay')}
+                          onClick={() => {
+                            setMenuOpen(false)
                             void windows
-                              ?.close()
+                              .openChat(layoutTabId, layoutPanelId, true)
                               .catch((error) => showNotice('error', String(error)))
-                          else onClosePanel?.()
-                        }}
-                      />
-                    </>
-                  ) : null}
+                          }}
+                        />
+                      </>
+                    ) : null}
+                    {isHome && pluginFeed.channels.length > 0 ? (
+                      <>
+                        <MenuDivider />
+                        {pluginFeed.channels.map((channel) => (
+                          <MenuItem
+                            key={channel.id}
+                            icon="close"
+                            testId={`home-plugin-remove-${channel.id}`}
+                            label={t('chat.header.removePluginChannel', {
+                              name: channel.displayName,
+                            })}
+                            onClick={() => {
+                              setMenuOpen(false)
+                              runUiTask(setHomePluginChannel(backend.api, channel.id, false))
+                            }}
+                          />
+                        ))}
+                      </>
+                    ) : null}
+                    {layoutTabId !== 'home' || (paneLayout && allPanels(paneLayout).length > 1) ? (
+                      <>
+                        <MenuDivider />
+                        <MenuItem
+                          icon="close"
+                          label={t('chat.menu.closePanel')}
+                          danger
+                          onClick={() => {
+                            setMenuOpen(false)
+                            if (
+                              windows?.descriptor.kind !== 'main' &&
+                              paneLayout &&
+                              allPanels(paneLayout).length === 1
+                            )
+                              void windows
+                                ?.close()
+                                .catch((error) => showNotice('error', String(error)))
+                            else onClosePanel?.()
+                          }}
+                        />
+                      </>
+                    ) : null}
+                  </div>
                 </div>
               </anchored>
             ) : null}

@@ -37,12 +37,8 @@ export function ReasonDropdown({ reasons, value, onSelect, disabled }: ReasonDro
             role="menu"
             onMouseDownOutside={() => setOpen(false)}
             style={{
-              display: 'flex',
-              flexDirection: 'column',
               width: reasonMenuWidth(reasons),
-              maxHeight: 260,
-              overflowY: 'scroll',
-              padding: 4,
+              overflow: 'hidden',
               backgroundColor: theme.popover,
               borderWidth: 1,
               borderColor: theme.border,
@@ -56,54 +52,64 @@ export function ReasonDropdown({ reasons, value, onSelect, disabled }: ReasonDro
               },
             }}
           >
-            {reasons.map((reason) => {
-              const selected = reason === value
-              const choose = () => pick(reason)
-              return (
-                <div
-                  key={reason}
-                  role="menuitemradio"
-                  aria-checked={selected}
-                  tabIndex={0}
-                  onClick={choose}
-                  onKeyDown={(event) => {
-                    if (event.key === 'enter' || event.key === 'space') {
-                      event.preventDefault()
-                      choose()
-                    }
-                  }}
-                  style={{
-                    display: 'flex',
-                    flexDirection: 'row',
-                    alignItems: 'center',
-                    gap: 8,
-                    paddingTop: 5,
-                    paddingBottom: 5,
-                    paddingLeft: 8,
-                    paddingRight: 8,
-                    borderRadius: 4,
-                    cursor: 'pointer',
-                    backgroundColor: selected
-                      ? withAlpha(theme.accent.primary, 0.14)
-                      : 'transparent',
-                    hover: { backgroundColor: theme.fillHover },
-                  }}
-                >
-                  <Text
+            <div
+              style={{
+                display: 'flex',
+                flexDirection: 'column',
+                maxHeight: 258,
+                overflowY: 'scroll',
+                padding: 4,
+              }}
+            >
+              {reasons.map((reason) => {
+                const selected = reason === value
+                const choose = () => pick(reason)
+                return (
+                  <div
+                    key={reason}
+                    role="menuitemradio"
+                    aria-checked={selected}
+                    tabIndex={0}
+                    onClick={choose}
+                    onKeyDown={(event) => {
+                      if (event.key === 'enter' || event.key === 'space') {
+                        event.preventDefault()
+                        choose()
+                      }
+                    }}
                     style={{
-                      fontSize: 12,
-                      color: theme.text,
-                      flexGrow: 1,
-                      minWidth: 0,
-                      whiteSpace: 'nowrap',
+                      display: 'flex',
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      gap: 8,
+                      paddingTop: 5,
+                      paddingBottom: 5,
+                      paddingLeft: 8,
+                      paddingRight: 8,
+                      borderRadius: 4,
+                      cursor: 'pointer',
+                      backgroundColor: selected
+                        ? withAlpha(theme.accent.primary, 0.14)
+                        : 'transparent',
+                      hover: { backgroundColor: theme.fillHover },
                     }}
                   >
-                    {reason}
-                  </Text>
-                  {selected ? <Icon name="check" size={12} color={theme.accent.primary} /> : null}
-                </div>
-              )
-            })}
+                    <Text
+                      style={{
+                        fontSize: 12,
+                        color: theme.text,
+                        flexGrow: 1,
+                        minWidth: 0,
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      {reason}
+                    </Text>
+                    {selected ? <Icon name="check" size={12} color={theme.accent.primary} /> : null}
+                  </div>
+                )
+              })}
+            </div>
           </div>
         </anchored>
       ) : null}

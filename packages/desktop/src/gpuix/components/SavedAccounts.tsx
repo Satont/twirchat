@@ -304,7 +304,13 @@ function AddAccountButton({ platform, disabled, onOpen, onCopyLink }: AddAccount
               onOpen()
             }
           }}
-          style={{ ...segment, paddingLeft: 10, paddingRight: 10 }}
+          style={{
+            ...segment,
+            paddingLeft: 10,
+            paddingRight: 10,
+            borderTopLeftRadius: 5,
+            borderBottomLeftRadius: 5,
+          }}
         >
           <Text style={{ fontSize: 12, color: theme.text }}>{t('app.accounts.add')}</Text>
         </div>
@@ -331,6 +337,8 @@ function AddAccountButton({ platform, disabled, onOpen, onCopyLink }: AddAccount
             paddingRight: 6,
             borderLeftWidth: 1,
             borderColor: theme.border,
+            borderTopRightRadius: 5,
+            borderBottomRightRadius: 5,
           }}
         >
           <Icon name="chevronDown" size={12} color={theme.text2} />

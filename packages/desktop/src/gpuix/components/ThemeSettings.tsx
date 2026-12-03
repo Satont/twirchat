@@ -103,22 +103,45 @@ export function ThemeSettings({
             alignItems: 'center',
             justifyContent: 'space-between',
             flexWrap: 'wrap',
-            gap: 8,
+            gap: 16,
           }}
         >
-          <Text style={{ fontSize: 12, color: theme.text2 }}>{t('themeSettings.colorMode')}</Text>
-          <ToggleGroup
-            label={t('themeSettings.colorMode')}
-            options={modeOptions}
-            value={mode}
-            onChange={onModeChange}
-          />
+          <div
+            style={{
+              display: 'flex',
+              color: theme.text,
+              paddingLeft: 12,
+            }}
+          >
+            {t('settings.appearance.theme')}
+          </div>
+          <div
+            style={{
+              display: 'flex',
+              flexDirection: 'row',
+              alignItems: 'center',
+              gap: 8,
+            }}
+          >
+            <Text style={{ fontSize: 12, color: theme.text2 }}>{t('themeSettings.colorMode')}</Text>
+            <ToggleGroup
+              label={t('themeSettings.colorMode')}
+              options={modeOptions}
+              value={mode}
+              onChange={onModeChange}
+            />
+          </div>
         </div>
       ) : null}
       <div
-        role="group"
-        aria-label={t('themeSettings.themePresets')}
-        style={{ display: 'flex', flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}
+        style={{
+          display: 'flex',
+          flexDirection: 'row',
+          flexWrap: 'wrap',
+          justifyContent: 'center',
+          gap: 8,
+          width: '100%',
+        }}
       >
         {options.map((option) => (
           <ThemeChoice
@@ -210,12 +233,12 @@ function ThemeChoice({
         }
       }}
       style={{
-        width: 104,
+        width: 120,
         maxWidth: '100%',
         display: 'flex',
         flexDirection: 'column',
         gap: 5,
-        padding: 7,
+        padding: 10,
         borderWidth: 1,
         borderColor: selected ? theme.link : theme.border,
         borderRadius: 7,
@@ -236,21 +259,34 @@ function ThemeChoice({
           overflow: 'hidden',
         }}
       >
-        {PALETTE_FIELDS.map(({ key }) => (
-          <div key={key} style={{ flexGrow: 1, flexBasis: 0, backgroundColor: palette[key] }} />
+        {PALETTE_FIELDS.map(({ key }, index) => (
+          <div
+            key={key}
+            style={{
+              flexGrow: 1,
+              flexBasis: 0,
+              backgroundColor: palette[key],
+              ...(index === 0 ? { borderTopLeftRadius: 2, borderBottomLeftRadius: 2 } : {}),
+              ...(index === PALETTE_FIELDS.length - 1
+                ? { borderTopRightRadius: 2, borderBottomRightRadius: 2 }
+                : {}),
+            }}
+          />
         ))}
       </div>
       <div
         style={{
           display: 'flex',
           flexDirection: 'row',
+          justifyContent: 'center',
           alignItems: 'center',
-          justifyContent: 'space-between',
-          gap: 3,
+          gap: 8,
         }}
       >
         <Text
           style={{
+            display: 'flex',
+            justifyContent: 'center',
             fontSize: 12,
             fontWeight: selected ? 700 : 500,
             color: theme.text,
@@ -260,7 +296,15 @@ function ThemeChoice({
         >
           {label}
         </Text>
-        {selected ? <Icon name="check" size={12} color={theme.link} /> : null}
+        {selected ? (
+          <div
+            style={{
+              marginTop: 2,
+            }}
+          >
+            <Icon name="check" size={12} color={theme.link} />
+          </div>
+        ) : null}
       </div>
     </div>
   )

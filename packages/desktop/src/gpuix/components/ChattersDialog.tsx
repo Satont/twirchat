@@ -253,6 +253,8 @@ export function ChattersDialog({
             },
             borderBottomWidth: 1,
             borderColor: theme.hairline,
+            borderTopLeftRadius: 13,
+            borderTopRightRadius: 13,
           }}
         >
           <div style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
