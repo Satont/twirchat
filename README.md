@@ -22,8 +22,8 @@
 </p>
 
 <p align="center">
-[Features](#features) · [Resource usage](#resource-usage) · [Installation](#installation-and-updates) ·<br>
-[Comparison](#comparison-with-chatterino) · [Development](#development-and-self-hosting)
+  <a href="#features">Features</a> · <a href="#resource-usage">Resource usage</a> · <a href="#installation-and-updates">Installation</a> ·<br>
+  <a href="#comparison-with-chatterino">Comparison</a> · <a href="#development-and-self-hosting">Development</a>
 </p>
 
 ## Features
