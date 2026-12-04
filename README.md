@@ -21,8 +21,10 @@
   </a>
 </p>
 
-[Features](#features) · [Resource usage](#resource-usage) · [Installation](#installation-and-updates) ·
+<p align="center">
+[Features](#features) · [Resource usage](#resource-usage) · [Installation](#installation-and-updates) ·<br>
 [Comparison](#comparison-with-chatterino) · [Development](#development-and-self-hosting)
+</p>
 
 ## Features
 
