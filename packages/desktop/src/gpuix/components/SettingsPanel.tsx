@@ -1,5 +1,10 @@
 import { useGpuixRequired, useWindowSize, type PublicInstance } from '@gpuix/react'
 import { OVERLAY_SERVER_PORT } from '@twirchat/shared/constants'
+import {
+  cloneModerationButtons,
+  DEFAULT_MODERATION_BUTTONS,
+  type ModerationButtonConfig,
+} from '@twirchat/shared/moderation-buttons'
 import type {
   AppSettings,
   CustomPalette,
@@ -53,6 +58,7 @@ import { DonationSettings } from './DonationSettings'
 import { EmoteProviderSettings } from './EmoteProviderSettings'
 import { HotkeySettings as ActionHotkeySettings } from './HotkeySettings'
 import { ImageUploaderSettings } from './ImageUploaderSettings'
+import { ModerationButtonsSettings } from './ModerationButtonsSettings'
 import { NotificationSettings } from './NotificationSettings'
 import { PlayerSettings } from './PlayerSettings'
 import { PluginSettings } from './PluginSettings'
@@ -80,8 +86,11 @@ import { Text } from './ui/Text'
 import { ToggleGroup } from './ui/ToggleGroup'
 import { ModerationSettings } from './user-card-dialog/ModerationSettings'
 
-/** AppSettings with the optional selfPing block materialized (Vue makeLocal). */
-type EditableSettings = AppSettings & { selfPing: SelfPingConfig }
+/** AppSettings with the optional selfPing and moderationButtons blocks materialized. */
+type EditableSettings = AppSettings & {
+  selfPing: SelfPingConfig
+  moderationButtons: ModerationButtonConfig[]
+}
 
 function makeLocal(s: AppSettings): EditableSettings {
   return {
@@ -89,6 +98,7 @@ function makeLocal(s: AppSettings): EditableSettings {
     overlay: { ...s.overlay },
     selfPing: { ...(s.selfPing ?? DEFAULT_SETTINGS.selfPing!) },
     hotkeys: { ...(s.hotkeys ?? DEFAULT_SETTINGS.hotkeys) },
+    moderationButtons: cloneModerationButtons(s.moderationButtons ?? DEFAULT_MODERATION_BUTTONS),
   }
 }
 
@@ -181,7 +191,11 @@ function appSectionFields(
     case 'supibot-integration':
       return { supibotIntegrationEnabled: source.supibotIntegrationEnabled }
     case 'moderation':
-      return { showModerationRail: source.showModerationRail }
+      return {
+        showModerationRail: source.showModerationRail,
+        showModerationButtons: source.showModerationButtons,
+        moderationButtons: source.moderationButtons,
+      }
     default:
       return {}
   }
@@ -316,6 +330,8 @@ export function SettingsPanel() {
   const [globalSaving, setGlobalSaving] = useState(false)
   const [paletteInputs, setPaletteInputs] = useState<PaletteInputs>({})
   const invalidPalette = Object.values(paletteInputs).some((input) => input.invalid)
+  const [invalidModerationButtons, setInvalidModerationButtons] = useState(false)
+  const [moderationResetKey, setModerationResetKey] = useState(0)
   const [editorDirty, setEditorDirty] = useState<ReadonlySet<SettingsSectionId>>(new Set())
   const localRef = useRef(local)
   localRef.current = local
@@ -430,6 +446,7 @@ export function SettingsPanel() {
     persistedRef.current = next
     setPersisted(next)
     setPaletteInputs({})
+    setModerationResetKey((current) => current + 1)
   }, [settings])
 
   /** App settings preview immediately; a section save advances only its persisted fields. */
@@ -445,7 +462,8 @@ export function SettingsPanel() {
   }
 
   const saveAll = useCallback(async (): Promise<boolean> => {
-    if (globalSavingRef.current || !baselineLoaded || invalidPalette) return false
+    if (globalSavingRef.current || !baselineLoaded || invalidPalette || invalidModerationButtons)
+      return false
     globalSavingRef.current = true
     setGlobalSaving(true)
     setSaveError('')
@@ -475,7 +493,7 @@ export function SettingsPanel() {
     }
     if (!savedEverything) setSaveError((current) => current || t('settings.error.save'))
     return savedEverything
-  }, [appDirty, backend, baselineLoaded, invalidPalette, t])
+  }, [appDirty, backend, baselineLoaded, invalidModerationButtons, invalidPalette, t])
 
   const selectTheme = (value: AppSettings['theme']) => {
     const current = localRef.current
@@ -518,6 +536,7 @@ export function SettingsPanel() {
     ownPreview.current = next
     settingsStore.set(next)
     setSaveError('')
+    setModerationResetKey((current) => current + 1)
     for (const controller of controllersRef.current.values()) {
       if (controller.dirty) controller.discard()
     }
@@ -635,7 +654,13 @@ export function SettingsPanel() {
             <ActionButton
               testId="settings-save"
               primary
-              disabled={!baselineLoaded || !dirtySections.size || globalSaving || invalidPalette}
+              disabled={
+                !baselineLoaded ||
+                !dirtySections.size ||
+                globalSaving ||
+                invalidPalette ||
+                invalidModerationButtons
+              }
               onClick={() => void saveAll()}
             >
               {globalSaving
@@ -654,9 +679,11 @@ export function SettingsPanel() {
         >
           {invalidPalette
             ? t('settings.status.invalidPalette')
-            : dirtySections.size
-              ? tPlural('settings.status.unsaved', dirtySections.size)
-              : t('settings.status.saved')}
+            : invalidModerationButtons
+              ? t('settings.status.invalidModerationButtons')
+              : dirtySections.size
+                ? tPlural('settings.status.unsaved', dirtySections.size)
+                : t('settings.status.saved')}
         </Text>
         {saveError ? (
           <Text testId="settings-save-error" style={{ color: theme.dangerText, fontSize: 12 }}>
@@ -1295,6 +1322,42 @@ export function SettingsPanel() {
                         }
                       />
                     </SettingsRow>
+                    <SettingsRow
+                      label={t('settings.moderation.showButtons')}
+                      hint={t('settings.moderation.showButtonsHint')}
+                    >
+                      <Switch
+                        testId="settings-show-moderation-buttons"
+                        checked={local.showModerationButtons !== false}
+                        onChange={(value) =>
+                          patch((draft) => {
+                            draft.showModerationButtons = value
+                          })
+                        }
+                      />
+                    </SettingsRow>
+                    <ModerationButtonsSettings
+                      key={moderationResetKey}
+                      enabled={local.showModerationButtons !== false}
+                      buttons={local.moderationButtons}
+                      onChange={(nextButtons) =>
+                        patch((draft) => {
+                          draft.moderationButtons = nextButtons
+                        })
+                      }
+                      onInvalidChange={setInvalidModerationButtons}
+                    />
+                    <Text
+                      style={{
+                        fontSize: 13,
+                        fontWeight: 600,
+                        color: theme.text,
+                        marginTop: 12,
+                        marginBottom: 4,
+                      }}
+                    >
+                      {t('settings.moderation.userCardTitle')}
+                    </Text>
                     <RetainedSettingsEditor component={ModerationSettings} />
                   </SettingsSection>
                   {/* Self-Ping Highlight */}

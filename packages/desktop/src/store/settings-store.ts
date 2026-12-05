@@ -1,3 +1,7 @@
+import {
+  cloneModerationButtons,
+  DEFAULT_MODERATION_BUTTONS,
+} from '@twirchat/shared/moderation-buttons'
 import type { AppSettings } from '@twirchat/shared/types'
 import { DEFAULT_SETTINGS } from '@twirchat/shared/types'
 
@@ -12,7 +16,12 @@ export const SettingsStore = {
       .query<{ value: string }, [string]>('SELECT value FROM settings WHERE key = ?')
       .get('app_settings')
 
-    if (!row) return { ...DEFAULT_SETTINGS, overlay: { ...DEFAULT_SETTINGS.overlay } }
+    if (!row)
+      return {
+        ...DEFAULT_SETTINGS,
+        overlay: { ...DEFAULT_SETTINGS.overlay },
+        moderationButtons: cloneModerationButtons(DEFAULT_MODERATION_BUTTONS),
+      }
 
     try {
       const parsed = partialAppSettingsSchema.parse(JSON.parse(row.value))
@@ -26,6 +35,9 @@ export const SettingsStore = {
         ...parsed,
         mentionAvatarStyle,
         showMentionAvatar: mentionAvatarStyle !== 'off',
+        moderationButtons: cloneModerationButtons(
+          parsed.moderationButtons ?? DEFAULT_MODERATION_BUTTONS,
+        ),
         overlay: { ...DEFAULT_SETTINGS.overlay, ...parsed.overlay },
         hotkeys: { ...DEFAULT_SETTINGS.hotkeys, ...parsed.hotkeys },
         selfPing: parsed.selfPing
@@ -36,7 +48,11 @@ export const SettingsStore = {
           : DEFAULT_SETTINGS.chatLayout,
       })
     } catch {
-      return { ...DEFAULT_SETTINGS, overlay: { ...DEFAULT_SETTINGS.overlay } }
+      return {
+        ...DEFAULT_SETTINGS,
+        overlay: { ...DEFAULT_SETTINGS.overlay },
+        moderationButtons: cloneModerationButtons(DEFAULT_MODERATION_BUTTONS),
+      }
     }
   },
 
@@ -48,6 +64,9 @@ export const SettingsStore = {
       ...settings,
       mentionAvatarStyle,
       showMentionAvatar: mentionAvatarStyle !== 'off',
+      moderationButtons: cloneModerationButtons(
+        settings.moderationButtons ?? DEFAULT_MODERATION_BUTTONS,
+      ),
     })
     const db = getDb()
     db.run(

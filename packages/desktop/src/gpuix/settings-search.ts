@@ -338,7 +338,7 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionMetadata[] = [
     title: 'Moderation',
     saveMode: 'section',
     searchPrefixes: ['settings.moderation.', 'moderationSettings.'],
-    keywords: `show chat moderation slider drag user card eight timeout buttons label seconds durations quick reasons one per line default reason Twitch Kick ${TWITCH_TIMEOUT.minSeconds} ${TWITCH_TIMEOUT.maxSeconds} ${KICK_TIMEOUT.minSeconds} чат модерация слайдер ползунок перетаскивание карточка таймаут длительность секунды кнопки причины причина`,
+    keywords: `show chat moderation slider drag inline buttons ban timeout warn delete unban 5m 10m user card eight timeout buttons label seconds durations quick reasons one per line default reason Twitch Kick ${TWITCH_TIMEOUT.minSeconds} ${TWITCH_TIMEOUT.maxSeconds} ${KICK_TIMEOUT.minSeconds} чат модерация слайдер ползунок перетаскивание кнопки бан предупреждение варн удалить разбан карточка таймаут длительность секунды причины причина`,
   },
   {
     id: 'commands',

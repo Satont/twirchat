@@ -1,6 +1,7 @@
 import { useGpuixRequired, type EventPayload } from '@gpuix/react'
 import { DONATION_PROVIDER_LABELS, donationChannelKey } from '@twirchat/shared/donations'
 import { chatMessageIdentity, normalizeMessageChannel } from '@twirchat/shared/message-identity'
+import { DEFAULT_MODERATION_BUTTONS } from '@twirchat/shared/moderation-buttons'
 /**
  * Chat pane — port of ChatList.vue (header + virtualized list + composer)
  * onto GPUIX's native <virtual-list> (alignment="bottom" followTail replaces
@@ -28,7 +29,6 @@ import { isTwitchMembershipNoticeKind } from '../../services/twitch-system-messa
 import { ownChatSendTargets } from '../../views/main/utils/chat-send-targets'
 import type { UserCardTarget } from '../../views/main/utils/chatCommands'
 import { buildChattersTargets } from '../../views/main/utils/chatters'
-import type { ModerationDragAction } from '../../views/main/utils/moderation-drag'
 import { publicChannelURL } from '../../views/main/utils/public-channel-url'
 import { initialsOf, sanitizeDisplayText } from '../../views/shared/utils/display-text'
 import {
@@ -55,6 +55,7 @@ import { parseHotkeyChoice } from '../hotkey-bindings'
 import { resolveMentionAvatarStyle } from '../mention-avatar'
 import { isMessageHiddenForStreamer } from '../message-privacy'
 import { compileMessageRules } from '../message-rules'
+import type { ChatModerationAction } from '../moderation-buttons'
 import { nativeWindow } from '../native-window'
 import { PaneAccountContext } from '../pane-account-context'
 import { accountsStore, savedAccountsStore } from '../state/accounts'
@@ -986,12 +987,18 @@ export function ChatView({
     accountId: string
   } | null>(null)
   const [moderationPendingIds, setModerationPendingIds] = useState<Set<string>>(new Set())
-  const showModerationRail =
+  const canModerateInPane =
     moderationMode &&
-    settings?.showModerationRail !== false &&
     (isHome ||
       (moderationCapability?.channelId === watchedChannel?.id &&
         moderationCapability?.accountId === paneAccountId))
+  const showModerationRail = canModerateInPane && settings?.showModerationRail !== false
+  const activeModerationButtons = useMemo(() => {
+    if (!canModerateInPane || settings?.showModerationButtons === false) return undefined
+    const configured = settings?.moderationButtons ?? DEFAULT_MODERATION_BUTTONS
+    const enabled = configured.filter((button) => button.enabled)
+    return enabled.length > 0 ? enabled : undefined
+  }, [canModerateInPane, settings?.showModerationButtons, settings?.moderationButtons])
 
   const moderationPlatform = (platform: Platform): 'twitch' | 'kick' | undefined =>
     platform === 'twitch' || platform === 'kick' ? platform : undefined
@@ -1027,7 +1034,7 @@ export function ChatView({
   }, [watchedChannel?.id, watchedChannel?.platform, watchedChannel?.channelSlug, watchedAccountId])
 
   const onModerate = useCallback(
-    async (message: NormalizedChatMessage, action: ModerationDragAction) => {
+    async (message: NormalizedChatMessage, action: ChatModerationAction) => {
       const platform = moderationPlatform(message.platform)
       if (!platform) return
       const source = getFeedSource(message)
@@ -1064,6 +1071,17 @@ export function ChatView({
           })
           return
         }
+        if (action.action === 'warn') {
+          if (platform !== 'twitch') return
+          await backend.api.executePlatformCommand({
+            accountId,
+            platform,
+            channelSlug,
+            text: `/warn ${message.author.id} ${action.reason.trim()}`,
+          })
+          showNotice('success', action.label, 3500)
+          return
+        }
         await backend.api.moderateMessage({
           action: action.action,
           channelSlug,
@@ -1072,6 +1090,7 @@ export function ChatView({
           platform,
           targetUserId: message.author.id,
           ...(action.action === 'timeout' ? { durationSeconds: action.durationSeconds } : {}),
+          ...(action.action !== 'delete_message' && action.reason ? { reason: action.reason } : {}),
         })
         // Mirror the outcome into every open pane via the shared store.
         applyModerationOutcome({
@@ -2384,6 +2403,11 @@ export function ChatView({
                     onSearch={openSearch}
                     canModerate={
                       showModerationRail && (!feedChannels || source?.id === watchedChannel?.id)
+                    }
+                    moderationButtons={
+                      !feedChannels || source?.id === watchedChannel?.id
+                        ? activeModerationButtons
+                        : undefined
                     }
                     moderationPending={moderationPendingIds.has(
                       feedChannels ? chatMessageIdentity(message) : message.id,

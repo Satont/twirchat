@@ -29,6 +29,7 @@ export type ModerationInput = ModerationCapabilityInput & {
   durationSeconds?: number
   messageId?: string
   targetUserId?: string
+  reason?: string
 }
 
 export interface ModerationCapabilities {
@@ -121,6 +122,7 @@ export function createModerationService(
       return dependencies.twitch.banUser(input, broadcasterUserId, input.platformUserId, {
         duration: input.action === 'timeout' ? input.durationSeconds : null,
         user_id: input.targetUserId,
+        ...(input.reason?.trim() ? { reason: input.reason.trim() } : {}),
       })
     },
   }
