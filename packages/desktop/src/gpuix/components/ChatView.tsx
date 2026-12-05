@@ -512,6 +512,7 @@ export function ChatView({
   const pendingJump = useRef<{ requestId: string; messageKey: string } | null>(null)
   const searchRef = useRef<import('@gpuix/react').PublicInstance | null>(null)
   const resumeScrollRequested = useRef(false)
+  const pendingPageScroll = useRef<{ index: number; offset: number } | null>(null)
   const activityTotal = messageTotal + pluginFeed.total + donations.total + autoMod.total
   const pauseSnapshot: PausedChat = {
     messages: activeMessages,
@@ -887,6 +888,13 @@ export function ChatView({
       setAtBottom(true)
     }, 0)
     return () => clearTimeout(timer)
+  }, [paused, renderedTimeline, renderer])
+
+  useEffect(() => {
+    const pending = pendingPageScroll.current
+    if (!pending || !paused) return
+    pendingPageScroll.current = null
+    if (listRef.current) renderer.scrollToItem?.(listRef.current.id, pending.index, pending.offset)
   }, [paused, renderedTimeline, renderer])
 
   const scrollToLatest = () => {
@@ -1419,12 +1427,27 @@ export function ChatView({
         const anchor = renderer.getListScrollTop?.(id)
         const height = nativeWindow(renderer).getPaintedElementBounds(id)?.height ?? anchor?.[2]
         if (!anchor || !height) return
+        const expandedOffset = displayedTimeline.length - renderedTimeline.length
+        const anchorIndex = anchor[0] ?? 0
+        const anchorOffset = anchor[1] ?? 0
         changePause(true)
-        renderer.scrollToItem?.(
-          id,
-          anchor[0] ?? 0,
-          (anchor[1] ?? 0) + (direction === 'up' ? -height : height),
-        )
+        let targetIndex: number
+        let targetOffset: number
+        if (anchorIndex >= renderedTimeline.length) {
+          if (direction !== 'up') return
+          targetIndex = visibleRange
+            ? visibleRange.start + expandedOffset
+            : displayedTimeline.length
+          targetOffset = visibleRange ? -height : -height * 2
+        } else {
+          targetIndex = anchorIndex + expandedOffset
+          targetOffset = anchorOffset + (direction === 'up' ? -height : height)
+        }
+        if (expandedOffset > 0 && !paused) {
+          pendingPageScroll.current = { index: targetIndex, offset: targetOffset }
+          return
+        }
+        renderer.scrollToItem?.(id, targetIndex, targetOffset)
       },
       setChannelNotification: actionTarget
         ? async ([argument]) => {

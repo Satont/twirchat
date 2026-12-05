@@ -1,0 +1,354 @@
+--- a/packages/native/src/renderer.rs
++++ b/packages/native/src/renderer.rs
+@@ -6078,12 +6078,122 @@
+     if start > 0 { shared_run(0, start) } else { None }
+ }
+ 
++fn shared_run_around(
++    previous: &[u64],
++    current: &[u64],
++    old_ix: usize,
++    new_ix: usize,
++) -> (std::ops::Range<usize>, std::ops::Range<usize>) {
++    let back = previous[..old_ix]
++        .iter()
++        .rev()
++        .zip(current[..new_ix].iter().rev())
++        .take_while(|(old, new)| old == new)
++        .count();
++    let forward = previous[old_ix + 1..]
++        .iter()
++        .zip(&current[new_ix + 1..])
++        .take_while(|(old, new)| old == new)
++        .count();
++    (
++        old_ix - back..old_ix + 1 + forward,
++        new_ix - back..new_ix + 1 + forward,
++    )
++}
++
++fn anchor_overlap(
++    previous: &[u64],
++    current: &[u64],
++    anchor_ix: usize,
++) -> Option<((std::ops::Range<usize>, std::ops::Range<usize>), Option<usize>)> {
++    let anchor_id = *previous.get(anchor_ix)?;
++    if let Some(new_ix) = current.iter().position(|&id| id == anchor_id) {
++        return Some((shared_run_around(previous, current, anchor_ix, new_ix), None));
++    }
++    // The anchor row itself disappeared (deleted or filtered). Anchor on the
++    // nearest surviving neighbor so edits elsewhere cannot reset to item 0.
++    let current_positions: HashMap<u64, usize> = current
++        .iter()
++        .enumerate()
++        .map(|(ix, &id)| (id, ix))
++        .collect();
++    for old_ix in (anchor_ix + 1..previous.len()).chain((0..anchor_ix).rev()) {
++        if let Some(&new_ix) = current_positions.get(&previous[old_ix]) {
++            return Some((
++                shared_run_around(previous, current, old_ix, new_ix),
++                Some(new_ix),
++            ));
++        }
++    }
++    None
++}
++
++fn splice_diff_range(
++    state: &gpui::ListState,
++    base: usize,
++    previous: &[u64],
++    current: &[u64],
++    focus_handles: &[Option<gpui::FocusHandle>],
++) -> bool {
++    let prefix = previous
++        .iter()
++        .zip(current)
++        .take_while(|(old, new)| old == new)
++        .count();
++    let suffix = previous[prefix..]
++        .iter()
++        .rev()
++        .zip(current[prefix..].iter().rev())
++        .take_while(|(old, new)| old == new)
++        .count();
++    let old_end = previous.len() - suffix;
++    let new_end = current.len() - suffix;
++    if prefix == old_end && prefix == new_end {
++        return false;
++    }
++    state.splice_focusable(
++        base + prefix..base + old_end,
++        focus_handles[prefix..new_end].iter().cloned(),
++    );
++    true
++}
++
+ fn splice_virtual_list_children(
+     state: &gpui::ListState,
+     previous: &[u64],
+     current: &[u64],
+     focus_handles: &[Option<gpui::FocusHandle>],
+-) {
++) -> bool {
++    let top = state.logical_scroll_top();
++    if !state.is_following_tail() && top.item_ix < previous.len() {
++        if let Some(((old, new), fallback_anchor)) = anchor_overlap(previous, current, top.item_ix)
++        {
++            // Keep the contiguous run around the reader's scroll anchor intact:
++            // splice after it first (so indices before `old.start` stay valid),
++            // then splice before it so `logical_scroll_top` shifts cleanly.
++            splice_diff_range(
++                state,
++                old.end,
++                &previous[old.end..],
++                &current[new.end..],
++                &focus_handles[new.end..],
++            );
++            let prefix_changed = splice_diff_range(
++                state,
++                0,
++                &previous[..old.start],
++                &current[..new.start],
++                &focus_handles[..new.start],
++            );
++            if let Some(new_ix) = fallback_anchor {
++                state.scroll_to(gpui::ListOffset {
++                    item_ix: new_ix,
++                    offset_in_item: gpui::px(0.0),
++                });
++            }
++            return prefix_changed;
++        }
++    }
+     if let Some((old, new)) = virtual_list_overlap(previous, current) {
+         // Keep the shared rows themselves so their measured heights and scroll anchor survive.
+         if old.end < previous.len() {
+@@ -6101,25 +6211,9 @@
+         if new.start > 0 {
+             state.splice_focusable(0..0, focus_handles[..new.start].iter().cloned());
+         }
+-        return;
++        return old.start > 0 || new.start > 0;
+     }
+-    let prefix = previous
+-        .iter()
+-        .zip(current)
+-        .take_while(|(old, new)| old == new)
+-        .count();
+-    let suffix = previous[prefix..]
+-        .iter()
+-        .rev()
+-        .zip(current[prefix..].iter().rev())
+-        .take_while(|(old, new)| old == new)
+-        .count();
+-    state.splice_focusable(
+-        prefix..previous.len() - suffix,
+-        focus_handles[prefix..focus_handles.len() - suffix]
+-            .iter()
+-            .cloned(),
+-    );
++    splice_diff_range(state, 0, previous, current, focus_handles)
+ }
+ 
+ #[cfg(test)]
+@@ -6196,6 +6290,84 @@
+     }
+ 
+     #[test]
++    fn eviction_after_shared_prefix_keeps_the_reader_anchor() {
++        let state =
++            ListState::new(230, ListAlignment::Bottom, px(0.)).with_uniform_item_height(px(20.));
++        state.scroll_to(ListOffset {
++            item_ix: 215,
++            offset_in_item: px(12.),
++        });
++        // Combined feed or timeline with older rows at 0..30: row 30 is evicted
++        // while row 230 arrives at the end.
++        let previous: Vec<u64> = (0..230).collect();
++        let mut current: Vec<u64> = (0..30).collect();
++        current.extend(31..231);
++        splice_virtual_list_children(&state, &previous, &current, &vec![None; current.len()]);
++        assert_eq!(state.item_count(), 230);
++        let offset = state.logical_scroll_top();
++        assert_eq!((offset.item_ix, offset.offset_in_item), (214, px(12.)));
++    }
++
++    #[test]
++    fn inner_removal_and_tail_append_keep_the_reader_anchor() {
++        let state =
++            ListState::new(201, ListAlignment::Bottom, px(0.)).with_uniform_item_height(px(20.));
++        state.scroll_to(ListOffset {
++            item_ix: 185,
++            offset_in_item: px(8.),
++        });
++        // Row 0 is evicted, an inner row (999 at index 3) disappears, and row 200 arrives.
++        let mut previous: Vec<u64> = vec![0, 1, 2, 999];
++        previous.extend(3..200);
++        let current: Vec<u64> = (1..201).collect();
++        splice_virtual_list_children(&state, &previous, &current, &vec![None; current.len()]);
++        assert_eq!(state.item_count(), 200);
++        let offset = state.logical_scroll_top();
++        assert_eq!((offset.item_ix, offset.offset_in_item), (183, px(8.)));
++    }
++
++    #[test]
++    fn deleting_the_anchor_row_itself_lands_on_its_surviving_neighbor() {
++        let state =
++            ListState::new(200, ListAlignment::Bottom, px(0.)).with_uniform_item_height(px(20.));
++        state.scroll_to(ListOffset {
++            item_ix: 185,
++            offset_in_item: px(6.),
++        });
++        let previous: Vec<u64> = (0..200).collect();
++        let mut current: Vec<u64> = (1..185).collect();
++        current.extend(186..201);
++        splice_virtual_list_children(&state, &previous, &current, &vec![None; current.len()]);
++        assert_eq!(state.item_count(), 199);
++        let offset = state.logical_scroll_top();
++        // Surviving neighbor row 186 is now at index 184.
++        assert_eq!((offset.item_ix, offset.offset_in_item), (184, px(0.)));
++    }
++
++    #[test]
++    fn scrollbar_drag_height_refreshes_on_prefix_expansion_only() {
++        let state =
++            ListState::new(24, ListAlignment::Bottom, px(0.)).with_uniform_item_height(px(20.));
++        state.scroll_to(ListOffset {
++            item_ix: 10,
++            offset_in_item: px(0.),
++        });
++        state.scrollbar_drag_started();
++        // Expanding the tail window from 24 to 200 rows changes the prefix.
++        let previous: Vec<u64> = (176..200).collect();
++        let current: Vec<u64> = (0..200).collect();
++        let prefix_changed =
++            splice_virtual_list_children(&state, &previous, &current, &vec![None; 200]);
++        assert!(prefix_changed);
++        // Appending at the tail while scrolled up does not change the prefix.
++        let mut with_tail = current.clone();
++        with_tail.push(200);
++        let prefix_changed =
++            splice_virtual_list_children(&state, &current, &with_tail, &vec![None; 201]);
++        assert!(!prefix_changed);
++    }
++
++    #[test]
+     fn sliding_updates_do_not_stop_following_the_tail() {
+         let state = ListState::new(4, ListAlignment::Top, px(0.));
+         state.set_follow_mode(FollowMode::Tail);
+@@ -6344,10 +6516,32 @@
+                 })
+             })
+             .collect();
+-        if self.config != config {
+-            let scroll_top = self.state.logical_scroll_top();
++        let was_following_tail = self.state.is_following_tail();
++        let only_follow_tail_changed = self.config != config
++            && self.config.alignment == config.alignment
++            && self.config.overdraw == config.overdraw
++            && self.config.estimated_item_height == config.estimated_item_height
++            && self.config.item_count == config.item_count;
++        if only_follow_tail_changed {
++            self.config.follow_tail = config.follow_tail;
++            if !config.follow_tail {
++                self.state.set_follow_mode(gpui::FollowMode::Normal);
++            }
++        } else if self.config != config {
++            let mut scroll_top = self.state.logical_scroll_top();
++            if let Some(&anchor_id) = scroll_top
++                .item_ix
++                .checked_sub(self.window_start)
++                .and_then(|offset| self.child_ids.get(offset))
++            {
++                if let Some(new_offset) = child_ids.iter().position(|&id| id == anchor_id) {
++                    scroll_top.item_ix = window_start + new_offset;
++                }
++            } else if scroll_top.item_ix >= self.config.logical_count(self.child_ids.len()) {
++                scroll_top.item_ix = config.logical_count(child_ids.len());
++            }
+             let should_follow =
+-                config.follow_tail && (!self.config.follow_tail || self.state.is_following_tail());
++                config.follow_tail && (!self.config.follow_tail || was_following_tail);
+             let mut replacement = Self::new(
+                 config,
+                 window_start,
+@@ -6380,14 +6574,15 @@
+         // a top-aligned `followTail` list still gets the browser behaviour.
+         let top = self.state.logical_scroll_top();
+         let was_pinned_to_top = matches!(config.alignment, gpui::ListAlignment::Top)
+-            && !self.state.is_following_tail()
++            && !was_following_tail
++            && !(only_follow_tail_changed && config.follow_tail)
+             && top.item_ix == 0
+             && top.offset_in_item <= gpui::px(0.0);
+ 
+         // A windowed list's children are a sliding viewport. Splicing by
+         // child position would treat a scroll as a rewrite of items 0..N.
+         if config.item_count.is_none() && self.child_ids != child_ids {
+-            splice_virtual_list_children(
++            let prefix_changed = splice_virtual_list_children(
+                 &self.state,
+                 &self.child_ids,
+                 &child_ids,
+@@ -6399,6 +6594,9 @@
+                     .clone()
+                     .with_uniform_item_height(gpui::px(height));
+             }
++            if prefix_changed && self.state.is_scrollbar_dragging() {
++                self.state.scrollbar_drag_started();
++            }
+         }
+ 
+         for (offset, (&id, focus_handle)) in child_ids.iter().zip(&row_focus_handles).enumerate() {
+@@ -6435,6 +6633,9 @@
+         if was_pinned_to_top {
+             self.state.scroll_to(gpui::ListOffset::default());
+         }
++        if only_follow_tail_changed && config.follow_tail {
++            self.state.set_follow_mode(gpui::FollowMode::Tail);
++        }
+ 
+         self.window_start = window_start;
+         self.child_ids = child_ids;
+@@ -8120,7 +8321,9 @@
+ struct ActiveScrollbarDrag {
+     element_id: u64,
+     axis: ScrollbarAxis,
+-    grab: f32,
++    /// Relative pointer position inside the thumb (`0.0..=1.0`), so resizing
++    /// the thumb when history expands mid-drag does not jump the scroll offset.
++    grab_ratio: f32,
+ }
+ 
+ thread_local! {
+@@ -8193,6 +8396,11 @@
+             } else {
+                 thumb.length / 2.0
+             };
++            let grab_ratio = if thumb.length > 0.0 {
++                (grab / thumb.length).clamp(0.0, 1.0)
++            } else {
++                0.5
++            };
+             scroll.begin_drag();
+             if !thumb.contains(pointer) {
+                 let target = thumb.offset_for(pointer, grab);
+@@ -8203,7 +8411,7 @@
+                 *active.borrow_mut() = Some(ActiveScrollbarDrag {
+                     element_id,
+                     axis,
+-                    grab,
++                    grab_ratio,
+                 });
+             });
+             cx.stop_propagation();
+@@ -8241,7 +8449,7 @@
+                 ScrollbarAxis::Vertical => f32::from(local.y),
+                 ScrollbarAxis::Horizontal => f32::from(local.x),
+             };
+-            let target = thumb.offset_for(pointer, active.grab);
++            let target = thumb.offset_for(pointer, active.grab_ratio * thumb.length);
+             let next = scrollbar_offset_point(active.axis, target, offset);
+             if next != offset {
+                 scroll.set_offset(next);
