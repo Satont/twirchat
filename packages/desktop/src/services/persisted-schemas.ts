@@ -3,6 +3,13 @@ import {
   DONATION_SHARE_LIMITS,
   type DonationEvent,
 } from '@twirchat/shared/donations'
+import {
+  MAX_MODERATION_BUTTON_LABEL_LENGTH,
+  MAX_MODERATION_BUTTON_REASON_LENGTH,
+  MAX_MODERATION_BUTTONS,
+  type ModerationButtonConfig,
+} from '@twirchat/shared/moderation-buttons'
+import { TWITCH_TIMEOUT } from '@twirchat/shared/moderation-timeout'
 import type {
   SevenTVEmote,
   BackendToDesktopMessage,
@@ -283,6 +290,59 @@ const customPaletteSchema = z.toZod<CustomPalette>()(
 )
 const chatHeaderActionSchema = z.enum(CHAT_HEADER_ACTIONS)
 const mentionAvatarStyleSchema = z.enum(MENTION_AVATAR_STYLES)
+const moderationButtonLabelSchema = z
+  .string()
+  .trim()
+  .max(MAX_MODERATION_BUTTON_LABEL_LENGTH)
+  .optional()
+const moderationButtonOptionalReasonSchema = z
+  .string()
+  .trim()
+  .max(MAX_MODERATION_BUTTON_REASON_LENGTH)
+  .optional()
+const moderationButtonBaseShape = {
+  id: z.string().trim().min(1).max(64),
+  enabled: z.boolean(),
+  label: moderationButtonLabelSchema,
+}
+export const moderationButtonConfigSchema = z.toZod<ModerationButtonConfig>()(
+  z.discriminatedUnion('action', [
+    z.object({
+      ...moderationButtonBaseShape,
+      action: z.literal('ban'),
+      reason: moderationButtonOptionalReasonSchema,
+    }),
+    z.object({
+      ...moderationButtonBaseShape,
+      action: z.literal('timeout'),
+      durationSeconds: z
+        .number()
+        .int()
+        .min(TWITCH_TIMEOUT.minSeconds)
+        .max(TWITCH_TIMEOUT.maxSeconds),
+      reason: moderationButtonOptionalReasonSchema,
+    }),
+    z.object({
+      ...moderationButtonBaseShape,
+      action: z.literal('warn'),
+      reason: z.string().trim().min(1).max(MAX_MODERATION_BUTTON_REASON_LENGTH),
+    }),
+    z.object({
+      ...moderationButtonBaseShape,
+      action: z.literal('delete_message'),
+    }),
+    z.object({
+      ...moderationButtonBaseShape,
+      action: z.literal('unban'),
+    }),
+  ]),
+)
+const moderationButtonsSchema = z
+  .array(moderationButtonConfigSchema)
+  .max(MAX_MODERATION_BUTTONS)
+  .refine((buttons) => new Set(buttons.map((button) => button.id)).size === buttons.length, {
+    message: 'Moderation button IDs must be unique',
+  })
 
 export const appSettingsSchema = z.toZod<AppSettings>()(
   z.object({
@@ -308,6 +368,8 @@ export const appSettingsSchema = z.toZod<AppSettings>()(
     showMessageBorders: z.boolean().optional(),
     showChatImagePreviews: z.boolean().optional(),
     showModerationRail: z.boolean().optional(),
+    showModerationButtons: z.boolean().optional(),
+    moderationButtons: moderationButtonsSchema.optional(),
     showObsRemoteButton: z.boolean().optional(),
     chatHeaderActions: z.array(chatHeaderActionSchema).optional(),
     emoteSessionCache: z.boolean(),
@@ -606,6 +668,8 @@ export const partialAppSettingsSchema = appSettingsSchema.partial().extend({
   mentionAvatarStyle: mentionAvatarStyleSchema.optional().catch(undefined),
   replyOnDoubleClick: z.boolean().optional(),
   showTwitchJoinPart: z.boolean().optional(),
+  showModerationButtons: z.boolean().optional(),
+  moderationButtons: moderationButtonsSchema.optional().catch(undefined),
   overlay: overlayConfigSchema.partial().optional(),
   hotkeys: hotkeySettingsSchema.partial().optional(),
   selfPing: selfPingConfigSchema.partial().optional(),

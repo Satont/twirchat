@@ -9,6 +9,7 @@
  */
 
 import { Tooltip, TooltipContent, TooltipTrigger, type EventPayload } from '@gpuix/react'
+import type { ModerationButtonConfig } from '@twirchat/shared/moderation-buttons'
 import type {
   Account,
   MentionAvatarStyle,
@@ -26,7 +27,6 @@ import { deleteOldestEntry } from '../../services/bounded-cache'
 import { isTwitchMembershipNoticeKind } from '../../services/twitch-system-message'
 import { resolveBadgeImage } from '../../views/main/utils/badge-image'
 import type { UserCardTarget } from '../../views/main/utils/chatCommands'
-import type { ModerationDragAction } from '../../views/main/utils/moderation-drag'
 import {
   initialsOf,
   sanitizeDisplayText,
@@ -43,6 +43,7 @@ import {
   isMessageRowDoubleClick,
 } from '../message-row-click'
 import { buildMessageTokens } from '../message-tokens'
+import type { ChatModerationAction } from '../moderation-buttons'
 import type { ResolvedModerationOutcome } from '../state/app'
 import { avatarRevisionStore, avatarUrlFor, ensureAvatar } from '../state/caches'
 import { useStoreSelector } from '../state/use-store'
@@ -55,6 +56,7 @@ import { ChatImagePreviews } from './ChatImagePreview'
 import { CosmeticAuthorName, CosmeticBadges, useAuthorCosmetics } from './CosmeticAuthor'
 import { MentionAvatar, useMentionAvatar } from './MentionAvatar'
 import { MessageActionsMenu } from './MessageActionsMenu'
+import { MessageModerationButtons } from './MessageModerationButtons'
 import { MessageModerationRail } from './MessageModerationRail'
 import { MessageText, MessageTokens } from './MessageText'
 import { MessageTranslation } from './MessageTranslation'
@@ -547,8 +549,9 @@ export interface ChatMessageProps {
   alias?: string
   moderationOutcome?: ResolvedModerationOutcome
   canModerate?: boolean
+  moderationButtons?: readonly ModerationButtonConfig[]
   moderationPending?: boolean
-  onModerate?: (message: NormalizedChatMessage, action: ModerationDragAction) => void
+  onModerate?: (message: NormalizedChatMessage, action: ChatModerationAction) => void
   /** Moderation drag rail over the row's left edge; gets the row hover. */
   renderModerationRail?: (rowHovered: boolean) => import('react').ReactNode
   onOpenUserCard?: (target: UserCardTarget) => void
@@ -702,24 +705,49 @@ const ChatMessageContent = memo(function ChatMessageContent(props: ChatMessagePr
   const mentionMatcher = useMemo(() => createMentionMatcher(props.accounts ?? []), [props.accounts])
   const isSelfPing =
     props.highlighted ?? (props.selfPingEnabled === true && mentionMatcher(message))
+  const { onModerate } = props
+  const handleModeration = useCallback(
+    (action: ChatModerationAction) => {
+      onModerate?.(message, action)
+    },
+    [message, onModerate],
+  )
   // Sanctioned rows keep the rail: a left drag unbans, a right drag changes the sanction.
-  const moderationRail =
-    props.canModerate &&
-    props.onModerate &&
+  const canModerateMessage =
+    Boolean(props.onModerate) &&
     (message.platform === 'twitch' || message.platform === 'kick') &&
     !isSystem &&
-    message.id &&
-    message.author.id ? (
+    Boolean(message.id) &&
+    Boolean(message.author.id)
+  const moderationRail =
+    props.canModerate &&
+    canModerateMessage &&
+    (message.platform === 'twitch' || message.platform === 'kick') ? (
       <MessageModerationRail
         disabled={props.moderationPending}
         platform={message.platform}
         messageDeleted={isTombstone}
         rowHovered={hovered}
-        onModerate={(action) => props.onModerate?.(message, action)}
+        onModerate={handleModeration}
       />
     ) : (
       props.renderModerationRail?.(hovered)
     )
+  const moderationButtons =
+    props.moderationButtons?.length &&
+    canModerateMessage &&
+    (message.platform === 'twitch' || message.platform === 'kick') ? (
+      <MessageModerationButtons
+        buttons={props.moderationButtons}
+        platform={message.platform}
+        fontSize={fontSize}
+        messageId={message.id}
+        messageDeleted={isTombstone}
+        disabled={props.moderationPending}
+        marginRight={props.chatTheme === 'compact' ? 5 : 0}
+        onModerate={handleModeration}
+      />
+    ) : null
 
   const copyMessage = () => {
     void backend.api
@@ -1053,6 +1081,7 @@ const ChatMessageContent = memo(function ChatMessageContent(props: ChatMessagePr
             </Text>
           ) : null}
           {sourceLabel}
+          {moderationButtons}
           {props.showAvatar !== false ? (
             <div style={{ marginRight: 5, flexShrink: 0, display: 'flex' }}>
               <Avatar
@@ -1248,6 +1277,7 @@ const ChatMessageContent = memo(function ChatMessageContent(props: ChatMessagePr
           }}
         >
           {sourceLabel}
+          {moderationButtons}
           {props.showBadges !== false ? (
             <BadgeList
               badges={message.author.badges ?? []}

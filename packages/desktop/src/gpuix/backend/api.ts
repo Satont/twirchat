@@ -314,6 +314,7 @@ export interface DesktopApi
     targetUserId: string
     action: ModerationAction
     durationSeconds?: number
+    reason?: string
   }): Promise<{ success: boolean }>
   getStreamStatus(params: {
     platform: 'twitch' | 'kick'

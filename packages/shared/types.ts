@@ -1,4 +1,5 @@
 import { OVERLAY_SERVER_PORT } from './constants'
+import { DEFAULT_MODERATION_BUTTONS, type ModerationButtonConfig } from './moderation-buttons'
 import type { Platform } from './platform'
 
 // ============================================================
@@ -326,6 +327,8 @@ export interface AppSettings {
   showMessageBorders?: boolean
   showChatImagePreviews?: boolean
   showModerationRail?: boolean
+  showModerationButtons?: boolean
+  moderationButtons?: ModerationButtonConfig[]
   showObsRemoteButton?: boolean
   /** Actions pinned in the chat pane header; the rest stay in the ⋯ menu. */
   chatHeaderActions?: ChatHeaderAction[]
@@ -398,6 +401,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   showMessageBorders: true,
   showChatImagePreviews: false,
   showModerationRail: true,
+  showModerationButtons: true,
+  moderationButtons: DEFAULT_MODERATION_BUTTONS.map((button) => ({ ...button })),
   showObsRemoteButton: false,
   chatHeaderActions: [],
   emoteSessionCache: true,
