@@ -1,4 +1,4 @@
-import { useGpuixRequired, type EventPayload } from '@gpuix/react'
+import { useGpuixRequired, type EventPayload, type VirtualListProps } from '@gpuix/react'
 import { DONATION_PROVIDER_LABELS, donationChannelKey } from '@twirchat/shared/donations'
 import { chatMessageIdentity, normalizeMessageChannel } from '@twirchat/shared/message-identity'
 import { DEFAULT_MODERATION_BUTTONS } from '@twirchat/shared/moderation-buttons'
@@ -822,6 +822,15 @@ export function ChatView({
         : displayedTimeline,
     [atBottom, paused, revealedMessageKey, displayedTimeline, tailRows],
   )
+  // While only the tail window is mounted, keep the logical item count fixed so
+  // the native scroll extent and scrollbar thumb do not change when the window
+  // expands. A fully mounted list drops the count: the native identity splice
+  // then keeps a history reader anchored as the bounded buffer evicts rows.
+  const windowStart = displayedTimeline.length - renderedTimeline.length
+  const windowProps: VirtualListProps =
+    windowStart > 0
+      ? { estimatedItemHeight: 56, itemCount: displayedTimeline.length, windowStart }
+      : { estimatedItemHeight: 56 }
   // The list applies a wheel before the wrapper listener receives it, so a
   // Ctrl+wheel needs the range from before the gesture. Settling the snapshot
   // after a pause keeps the whole gesture anchored to one spot.
@@ -885,11 +894,11 @@ export function ChatView({
     const timer = setTimeout(() => {
       resumeScrollRequested.current = false
       if (listRef.current)
-        renderer.scrollToItem?.(listRef.current.id, Math.max(0, renderedTimeline.length - 1))
+        renderer.scrollToItem?.(listRef.current.id, Math.max(0, displayedTimeline.length - 1))
       setAtBottom(true)
     }, 0)
     return () => clearTimeout(timer)
-  }, [paused, renderedTimeline, renderer])
+  }, [paused, renderedTimeline, displayedTimeline.length, renderer])
 
   useEffect(() => {
     const pending = pendingPageScroll.current
@@ -900,7 +909,7 @@ export function ChatView({
 
   const scrollToLatest = () => {
     if (listRef.current) {
-      renderer.scrollToItem?.(listRef.current.id, Math.max(0, renderedTimeline.length - 1))
+      renderer.scrollToItem?.(listRef.current.id, Math.max(0, displayedTimeline.length - 1))
       setAtBottom(true)
     }
   }
@@ -1446,23 +1455,20 @@ export function ChatView({
         const anchor = renderer.getListScrollTop?.(id)
         const height = nativeWindow(renderer).getPaintedElementBounds(id)?.height ?? anchor?.[2]
         if (!anchor || !height) return
-        const expandedOffset = displayedTimeline.length - renderedTimeline.length
         const anchorIndex = anchor[0] ?? 0
         const anchorOffset = anchor[1] ?? 0
         changePause(true)
         let targetIndex: number
         let targetOffset: number
-        if (anchorIndex >= renderedTimeline.length) {
+        if (anchorIndex >= displayedTimeline.length) {
           if (direction !== 'up') return
-          targetIndex = visibleRange
-            ? visibleRange.start + expandedOffset
-            : displayedTimeline.length
+          targetIndex = visibleRange ? visibleRange.start : displayedTimeline.length
           targetOffset = visibleRange ? -height : -height * 2
         } else {
-          targetIndex = anchorIndex + expandedOffset
+          targetIndex = anchorIndex
           targetOffset = anchorOffset + (direction === 'up' ? -height : height)
         }
-        if (expandedOffset > 0 && !paused) {
+        if (windowStart > 0 && !paused) {
           pendingPageScroll.current = { index: targetIndex, offset: targetOffset }
           return
         }
@@ -1784,7 +1790,22 @@ export function ChatView({
               <Icon name="moreVertical" size={14} color={theme.text2} />
             </HeaderButton>
             {menuOpen ? (
-              <anchored deferred side="bottom" align="end" gap={4}>
+              <anchored
+                deferred
+                side="bottom"
+                align="end"
+                gap={4}
+                style={{
+                  borderRadius: 8,
+                  boxShadow: {
+                    offsetX: 0,
+                    offsetY: 4,
+                    blurRadius: 12,
+                    spreadRadius: 0,
+                    color: '#00000066',
+                  },
+                }}
+              >
                 <div
                   onMouseDownOutside={() => {
                     menuDismissedAt.current = Date.now()
@@ -1800,13 +1821,6 @@ export function ChatView({
                     overflow: 'hidden',
                     display: 'flex',
                     flexDirection: 'column',
-                    boxShadow: {
-                      offsetX: 0,
-                      offsetY: 4,
-                      blurRadius: 12,
-                      spreadRadius: 0,
-                      color: '#00000066',
-                    },
                   }}
                 >
                   <div style={{ padding: 4, display: 'flex', flexDirection: 'column' }}>
@@ -2255,14 +2269,14 @@ export function ChatView({
               ref={listRef}
               alignment="bottom"
               followTail={!paused}
-              estimatedItemHeight={56}
+              {...windowProps}
               onVisibleRange={(event) => {
                 const end = event.endIndex ?? 0
                 const start = event.startIndex ?? 0
                 setVisibleRange((current) =>
                   current?.start === start && current.end === end ? current : { start, end },
                 )
-                const atTail = end >= renderedTimeline.length
+                const atTail = end >= displayedTimeline.length
                 if (rangeSettleTimer.current !== null) clearTimeout(rangeSettleTimer.current)
                 rangeSettleTimer.current = null
                 if (atTail) {
@@ -2330,6 +2344,7 @@ export function ChatView({
                   )
                 }
                 const key = chatMessageKey(message)
+                const logicalIndex = windowStart + index
                 const source = feedChannels ? getFeedSource(message) : undefined
                 const revealed = revealedMessageKey === key
                 const outcome = moderationView.outcomeFor(message)
@@ -2346,7 +2361,8 @@ export function ChatView({
                     }
                     visible={
                       visibleRange
-                        ? index >= visibleRange.start - 4 && index < visibleRange.end + 4
+                        ? logicalIndex >= visibleRange.start - 4 &&
+                          logicalIndex < visibleRange.end + 4
                         : index >= renderedTimeline.length - 32
                     }
                     message={revealed ? message : classification.message}

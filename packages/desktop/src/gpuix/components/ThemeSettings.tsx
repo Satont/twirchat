@@ -107,6 +107,7 @@ export function ThemeSettings({
           }}
         >
           <div
+            aria-label={t('settings.appearance.theme')}
             style={{
               display: 'flex',
               color: theme.text,

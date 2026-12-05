@@ -1,3 +1,4 @@
+import { normalizeMessageChannel } from '@twirchat/shared/message-identity'
 import type {
   ChannelStatus,
   ChannelStatusRequest,
@@ -373,12 +374,12 @@ declare module '../../state/persistent-resources' {
 const emoteInflight = new Map<string, Promise<void>>()
 const sevenTVVersions = new Map<string, number>()
 
-function emoteKey(platform: string, channelId: string): string {
-  return `${platform}:${channelId}`
+export function emoteKey(platform: Platform, channelId: string): string {
+  return `${platform}:${normalizeMessageChannel(platform, channelId)}`
 }
 
 export function setEmoteCatalog(
-  platform: string,
+  platform: Platform,
   channelId: string,
   emotes: EmoteCatalogEntry[],
 ): void {

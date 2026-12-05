@@ -18,7 +18,7 @@ import { runUiTask } from '../hooks/run-ui-task'
 import { claimMessageRowClick } from '../message-row-click'
 import { buildMessageTokens, mergePlainText, type EmoteModifier } from '../message-tokens'
 import { accountsStore } from '../state/accounts'
-import { authorEmoteStore, emoteStore } from '../state/app'
+import { authorEmoteStore, emoteKey, emoteStore } from '../state/app'
 import { chatPauseStore } from '../state/chat-pause'
 import { emotePreferencesStore } from '../state/emote-preferences'
 import { useStoreSelector } from '../state/use-store'
@@ -68,7 +68,7 @@ export const MessageTokens = memo(function MessageTokens({
 
   const catalog = useStoreSelector(
     emoteStore,
-    (state) => state.get(`${message.platform}:${message.channelId}`) ?? EMPTY_CATALOG,
+    (state) => state.get(emoteKey(message.platform, message.channelId)) ?? EMPTY_CATALOG,
   )
   const renderPreferences = useStoreSelector(emotePreferencesStore, (state) => state.value)
   const ownUserId = useStoreSelector(

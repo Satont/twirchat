@@ -51,8 +51,12 @@ validates the saved session before restore.
 `virtua`'s VList is replaced by the **native `<virtual-list>`**:
 `alignment="bottom" followTail estimatedItemHeight={56}` gives the chat tail
 behavior (follow new messages until the user scrolls up) that the Vue build
-hand-rolled with `isAtBottom` + `followLatestAfterLayout`. The "Scroll to
-latest" pill tracks `onVisibleRange` and jumps via
+hand-rolled with `isAtBottom` + `followLatestAfterLayout`. `itemCount` stays at
+the full timeline length while `windowStart` slides the mounted tail window, so
+the native scroll extent and scrollbar thumb do not resize when the window
+expands. A fully mounted list drops `itemCount` to keep the native identity
+splice that anchors a history reader when the buffer evicts its oldest row. The
+"Scroll to latest" pill tracks `onVisibleRange` (logical indices) and jumps via
 `renderer.scrollToItem(listId, count)`.
 
 ### Reading and composing
