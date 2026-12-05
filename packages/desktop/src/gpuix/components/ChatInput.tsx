@@ -2142,7 +2142,7 @@ export function ChatInput(props: ChatInputProps) {
           <EmotePicker
             platform={currentChannelInfo.platform}
             channelId={currentChannelInfo.channelId}
-            useSessionCache={props.settings.emoteSessionCache}
+            useSessionCache={false}
             onSelect={(alias) => {
               // GPUIX's native textarea does not expose the caret position,
               // so emotes append at the end (the Vue build inserted at caret).
