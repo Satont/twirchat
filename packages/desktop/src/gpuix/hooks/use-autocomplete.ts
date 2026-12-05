@@ -65,7 +65,7 @@ import {
   TWIR_RELOAD_COMMAND_NAME,
   type CustomCommandDefinition,
 } from '../commands'
-import { emoteStore, loadEmotes } from '../state/app'
+import { emoteKey, emoteStore, loadEmotes } from '../state/app'
 import {
   emotePreferencesStore,
   favoriteEmoteKey,
@@ -684,7 +684,7 @@ export function useAutocomplete(params: {
   const getEmoteSuggestions = useCallback((): EmoteSuggestion[] => {
     if (!platform || !channelId) return EMPTY_EMOTE_SUGGESTIONS
     const favorites = new Set(emotePreferences.favorites.map(favoriteEmoteKey))
-    const entries = [...(emotes.get(`${platform}:${channelId}`) ?? [])]
+    const entries = [...(emotes.get(emoteKey(platform, channelId)) ?? [])]
       .filter((entry) => entry.locked !== true)
       .sort(
         (a, b) =>
