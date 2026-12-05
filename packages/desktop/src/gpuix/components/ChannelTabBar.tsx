@@ -42,7 +42,7 @@ import { platformColor } from '../theme'
 import { useTheme } from '../theme-context'
 import { AccountAvatar } from './ChatAccountControl'
 import { ActionButton, FormError, FormField, FormInput } from './ui/Form'
-import { Icon } from './ui/Icon'
+import { Icon, type IconName } from './ui/Icon'
 import { Modal } from './ui/Modal'
 import { Text } from './ui/Text'
 
@@ -239,6 +239,7 @@ function ChannelTabs({
           metadata?.color ?? (channel.platform ? platformColor(channel.platform) : theme.text2)
         const locked = metadata?.locked === true
         const menuItem = (
+          icon: IconName,
           text: string,
           callback: () => void,
           { disabled = false, autoFocus = false }: TabMenuItemOptions = {},
@@ -258,14 +259,22 @@ function ChannelTabs({
               }
             }}
             style={{
-              padding: 6,
+              display: 'flex',
+              flexDirection: 'row',
+              alignItems: 'center',
+              gap: 8,
+              paddingTop: 6,
+              paddingBottom: 6,
+              paddingLeft: 8,
+              paddingRight: 10,
               cursor: disabled ? 'default' : 'pointer',
               opacity: disabled ? 0.45 : 1,
               borderRadius: 4,
               hover: disabled ? {} : { backgroundColor: theme.fillHover },
             }}
           >
-            <Text style={{ fontSize: 12, color: theme.text }}>{text}</Text>
+            <Icon name={icon} size={14} color={theme.text2} />
+            <Text style={{ fontSize: 12, color: theme.text, whiteSpace: 'nowrap' }}>{text}</Text>
           </div>
         )
         const interaction: Pick<Props, 'onKeyDown' | 'onMouseDown' | 'onMouseMove' | 'onMouseUp'> =
@@ -443,7 +452,6 @@ function ChannelTabs({
                     style={{
                       display: 'flex',
                       flexDirection: 'column',
-                      minWidth: 190,
                       padding: 4,
                       backgroundColor: theme.popover,
                       borderWidth: 1,
@@ -452,6 +460,7 @@ function ChannelTabs({
                     }}
                   >
                     {menuItem(
+                      'pencil',
                       t('app.tab.menu.rename'),
                       () => {
                         setMenuId(null)
@@ -464,23 +473,28 @@ function ChannelTabs({
                       },
                       { autoFocus: true },
                     )}
-                    {menuItem(t('app.tab.menu.duplicate'), () =>
+                    {menuItem('copy', t('app.tab.menu.duplicate'), () =>
                       action(() => duplicateChatTab(backend, channel.id)),
                     )}
-                    {menuItem(locked ? t('app.tab.menu.unlock') : t('app.tab.menu.lock'), () =>
-                      action(() => setChatTabLocked(backend, channel.id, !locked)),
+                    {menuItem(
+                      locked ? 'unlock' : 'lock',
+                      locked ? t('app.tab.menu.unlock') : t('app.tab.menu.lock'),
+                      () => action(() => setChatTabLocked(backend, channel.id, !locked)),
                     )}
                     {menuItem(
+                      'chevronLeft',
                       t('app.tab.menu.moveLeft'),
                       () => action(() => reorderChatTab(backend, channel.id, index - 1)),
                       { disabled: locked || index === 0 },
                     )}
                     {menuItem(
+                      'chevronRight',
                       t('app.tab.menu.moveRight'),
                       () => action(() => reorderChatTab(backend, channel.id, index + 1)),
                       { disabled: locked || index === watchedChannels.length - 1 },
                     )}
                     {menuItem(
+                      'close',
                       t('app.tab.menu.close'),
                       () => {
                         setMenuId(null)

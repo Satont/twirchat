@@ -1784,7 +1784,22 @@ export function ChatView({
               <Icon name="moreVertical" size={14} color={theme.text2} />
             </HeaderButton>
             {menuOpen ? (
-              <anchored deferred side="bottom" align="end" gap={4}>
+              <anchored
+                deferred
+                side="bottom"
+                align="end"
+                gap={4}
+                style={{
+                  borderRadius: 8,
+                  boxShadow: {
+                    offsetX: 0,
+                    offsetY: 4,
+                    blurRadius: 12,
+                    spreadRadius: 0,
+                    color: '#00000066',
+                  },
+                }}
+              >
                 <div
                   onMouseDownOutside={() => {
                     menuDismissedAt.current = Date.now()
@@ -1800,13 +1815,6 @@ export function ChatView({
                     overflow: 'hidden',
                     display: 'flex',
                     flexDirection: 'column',
-                    boxShadow: {
-                      offsetX: 0,
-                      offsetY: 4,
-                      blurRadius: 12,
-                      spreadRadius: 0,
-                      color: '#00000066',
-                    },
                   }}
                 >
                   <div style={{ padding: 4, display: 'flex', flexDirection: 'column' }}>
