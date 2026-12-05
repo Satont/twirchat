@@ -5,6 +5,17 @@ pins GPUIX and its GPUI submodule to full Git revisions and verifies the `cosmic
 source archive and each local patch by SHA-256. Build caches live outside the repository.
 No upstream commits, publishing, or downloaded native binaries are part of this build.
 
+Native version `0.11.0-twirchat.28` anchors virtual-list child splices on the
+reader's current scroll row rather than only on runs starting at index 0. In
+combined feeds or timelines with older rows ahead of an evicted message (such
+as donations, plugin rows or resolved AutoMod items), evicting an inner row
+while appending a new message used to splice across the reader's anchor and
+jump near item 0. Splicing strictly before and after the contiguous run around
+the scroll anchor keeps both the row and its pixel offset. Toggling `followTail`
+now updates the existing `ListState` in place instead of recreating it with a
+stale index from a tail window, and scrollbar drags refresh their frozen height
+and preserve proportional thumb grab when history expands at the front mid-drag.
+
 Native version `0.11.0-twirchat.26` keeps pointer capture through cached replay.
 GPUI rebinds a captured element by identity only when it inserts a fresh hitbox,
 and a replayed row copies its old hitboxes instead. A chat row redrawn from the
