@@ -243,11 +243,11 @@ export class ProviderRuntime {
           (normalize(account.username) === entry.slug || account.platformUserId === entry.slug)
         let resolved: { platformUserId: string; login: string } | undefined
         try {
-          resolved = own
-            ? { platformUserId: account.platformUserId, login: account.username }
-            : platform === 'youtube'
-              ? undefined
-              : await this.dependencies.resolve(platform, entry.slug)
+          if (own && account.platformUserId) {
+            resolved = { platformUserId: account.platformUserId, login: account.username }
+          } else if (platform !== 'youtube') {
+            resolved = await this.dependencies.resolve(platform, entry.slug)
+          }
         } catch {
           /* Global catalogs and existing data remain useful if identity lookup fails. */
         }
