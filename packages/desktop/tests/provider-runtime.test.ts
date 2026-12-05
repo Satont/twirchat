@@ -415,7 +415,7 @@ test('logout invalidates pending presence and removes account-specific catalog e
   expect((await state.runtime.warm('twitch', 'viewer')).map((entry) => entry.alias)).toEqual([])
 })
 
-test('own account identity needs no channel resolver and provider failures preserve a usable cache', async () => {
+test('own account falls back to account identity when resolver fails and provider failures preserve a usable cache', async () => {
   let resolves = 0
   let fail = false
   const state = fixture({
@@ -429,7 +429,7 @@ test('own account identity needs no channel resolver and provider failures prese
     },
   })
   await state.runtime.warm('twitch', 'owner')
-  expect(resolves).toBe(0)
+  expect(resolves).toBe(1)
   fail = true
   state.time(400000)
   expect((await state.runtime.warm('twitch', '7')).map((entry) => entry.alias)).toEqual(['Wave'])

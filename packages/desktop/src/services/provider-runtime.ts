@@ -238,18 +238,42 @@ export class ProviderRuntime {
         const account = this.dependencies
           .accounts()
           .find((candidate) => candidate.platform === platform)
-        const own =
+        const ownIdentity =
           account &&
-          (normalize(account.username) === entry.slug || account.platformUserId === entry.slug)
+          (normalize(account.username) === entry.slug || account.platformUserId === entry.slug) &&
+          account.platformUserId
+            ? { platformUserId: account.platformUserId, login: account.username }
+            : undefined
         let resolved: { platformUserId: string; login: string } | undefined
-        try {
-          if (own && account.platformUserId) {
-            resolved = { platformUserId: account.platformUserId, login: account.username }
-          } else if (platform !== 'youtube') {
-            resolved = await this.dependencies.resolve(platform, entry.slug)
-          }
-        } catch {
-          /* Global catalogs and existing data remain useful if identity lookup fails. */
+        const remoteResolve =
+          platform === 'youtube'
+            ? Promise.resolve(undefined)
+            : this.dependencies.resolve(platform, entry.slug).catch(() => undefined)
+        if (ownIdentity) {
+          resolved =
+            entry.numericId && entry.slug
+              ? { platformUserId: entry.numericId, login: entry.slug }
+              : ownIdentity
+          runInBackground(
+            remoteResolve.then((remote) => {
+              if (
+                !remote ||
+                !isCurrent() ||
+                (remote.platformUserId === entry.numericId &&
+                  normalize(remote.login) === entry.slug)
+              )
+                return
+              entry.numericId = remote.platformUserId
+              entry.slug = normalize(remote.login)
+              this.remember(entry, remote.platformUserId)
+              this.remember(entry, remote.login)
+              entry.expires = 0
+              return this.warm(platform, channelId, remote.login, true)
+            }),
+            'provider-runtime background operation failed',
+          )
+        } else {
+          resolved = await remoteResolve
         }
         if (!isCurrent()) return []
         if (resolved) {
