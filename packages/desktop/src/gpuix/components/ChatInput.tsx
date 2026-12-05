@@ -76,7 +76,7 @@ import {
   useHotkeyRoute,
 } from '../state/action-bindings'
 import { aliasesStore, showNotice, streamStatusStore } from '../state/app'
-import { emoteStore } from '../state/app'
+import { emoteKey, emoteStore } from '../state/app'
 import {
   autoTranslationLanguagesStore,
   browseComposerHistory,
@@ -660,7 +660,7 @@ export function ChatInput(props: ChatInputProps) {
   }
   function protectedTerms(output: string, platform: Platform, channelId: string): string[] {
     const catalog = new Set(
-      (emoteStore.get().get(`${platform}:${channelId}`) ?? []).map((entry) => entry.alias),
+      (emoteStore.get().get(emoteKey(platform, channelId)) ?? []).map((entry) => entry.alias),
     )
     return output.split(/\s+/u).filter((word) => catalog.has(word))
   }

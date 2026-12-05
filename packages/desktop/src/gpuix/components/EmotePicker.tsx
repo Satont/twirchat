@@ -22,7 +22,7 @@ import {
 import { useT } from '../hooks/use-translation'
 import { icons } from '../icons'
 import { nativeWindow } from '../native-window'
-import { emoteStore, loadEmotes, showNotice } from '../state/app'
+import { emoteKey, emoteStore, loadEmotes, showNotice } from '../state/app'
 import { emotePreferencesStore, loadEmotePreferences } from '../state/emote-preferences'
 import { useTextInputFocusTracking } from '../state/focus'
 import { useOverlayClose } from '../state/overlays'
@@ -116,7 +116,7 @@ export function EmotePicker({
   const [searchQuery, setSearchQuery] = useState('')
   const searchFocus = useTextInputFocusTracking()
 
-  const cacheKey = `${platform}:${channelId}`
+  const cacheKey = emoteKey(platform, channelId)
   const allEmotes = emotes.get(cacheKey) ?? EMPTY_EMOTES
   const isLoading = allEmotes.length === 0 && !emotes.has(cacheKey)
   const popupWidth = Math.max(1, Math.min(POPUP_WIDTH, windowSize.width - 2 * POPUP_MARGIN))

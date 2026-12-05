@@ -373,8 +373,8 @@ declare module '../../state/persistent-resources' {
 const emoteInflight = new Map<string, Promise<void>>()
 const sevenTVVersions = new Map<string, number>()
 
-function emoteKey(platform: string, channelId: string): string {
-  return `${platform}:${channelId}`
+export function emoteKey(platform: string, channelId: string): string {
+  return `${platform}:${channelId.toLowerCase()}`
 }
 
 export function setEmoteCatalog(
