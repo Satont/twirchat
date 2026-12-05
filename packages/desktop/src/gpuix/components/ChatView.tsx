@@ -1,4 +1,4 @@
-import { useGpuixRequired, type EventPayload } from '@gpuix/react'
+import { useGpuixRequired, type EventPayload, type VirtualListProps } from '@gpuix/react'
 import { DONATION_PROVIDER_LABELS, donationChannelKey } from '@twirchat/shared/donations'
 import { chatMessageIdentity, normalizeMessageChannel } from '@twirchat/shared/message-identity'
 import { DEFAULT_MODERATION_BUTTONS } from '@twirchat/shared/moderation-buttons'
@@ -822,10 +822,15 @@ export function ChatView({
         : displayedTimeline,
     [atBottom, paused, revealedMessageKey, displayedTimeline, tailRows],
   )
-  // Keep the list's logical item count fixed while its mounted window slides.
-  // Otherwise expanding the tail window changes the native scroll extent and
-  // resizes the scrollbar thumb as soon as the user scrolls away from the tail.
+  // While only the tail window is mounted, keep the logical item count fixed so
+  // the native scroll extent and scrollbar thumb do not change when the window
+  // expands. A fully mounted list drops the count: the native identity splice
+  // then keeps a history reader anchored as the bounded buffer evicts rows.
   const windowStart = displayedTimeline.length - renderedTimeline.length
+  const windowProps: VirtualListProps =
+    windowStart > 0
+      ? { estimatedItemHeight: 56, itemCount: displayedTimeline.length, windowStart }
+      : { estimatedItemHeight: 56 }
   // The list applies a wheel before the wrapper listener receives it, so a
   // Ctrl+wheel needs the range from before the gesture. Settling the snapshot
   // after a pause keeps the whole gesture anchored to one spot.
@@ -2264,9 +2269,7 @@ export function ChatView({
               ref={listRef}
               alignment="bottom"
               followTail={!paused}
-              estimatedItemHeight={56}
-              itemCount={displayedTimeline.length}
-              windowStart={windowStart}
+              {...windowProps}
               onVisibleRange={(event) => {
                 const end = event.endIndex ?? 0
                 const start = event.startIndex ?? 0
