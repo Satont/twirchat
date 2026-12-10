@@ -4,7 +4,7 @@
  */
 
 import { useGpuixRequired, type EventPayload, type PublicInstance } from '@gpuix/react'
-import { useEffect, useId, useRef, useState } from 'react'
+import { useId, useRef, useState } from 'react'
 
 import { useDragCancellation, useDragMotion, type DragPoint } from '../../hooks/use-drag-motion'
 import { nativeWindow, type NativePaintedElementBounds } from '../../native-window'
@@ -203,38 +203,38 @@ export function ColorPicker({
   const focus = useTextInputFocusTracking(setFocused)
 
   const parsed = parseColor(value)
-  const [pickerHsva, setPickerHsva] = useState<Hsva>(
-    () => parsed?.hsva ?? { h: 0, s: 0, v: 1, a: 1 },
-  )
+  const [picker, setPicker] = useState(() => ({
+    value,
+    hsva: parsed?.hsva ?? { h: 0, s: 0, v: 1, a: 1 },
+  }))
   const lastValue = useRef(value)
 
-  useEffect(() => {
-    if (value === lastValue.current) return
-    lastValue.current = value
+  if (value !== picker.value) {
     const nextParsed = parseColor(value)
-    if (!nextParsed) return
-    setPickerHsva((prev) => {
-      const next = nextParsed.hsva
-      return {
-        h: next.s === 0 || next.v === 0 ? prev.h : next.h,
-        s: next.v === 0 ? prev.s : next.s,
-        v: next.v,
-        a: next.a,
-      }
-    })
-  }, [value])
+    setPicker((prev) => ({
+      value,
+      hsva: nextParsed
+        ? {
+            h: nextParsed.hsva.s === 0 || nextParsed.hsva.v === 0 ? prev.hsva.h : nextParsed.hsva.h,
+            s: nextParsed.hsva.v === 0 ? prev.hsva.s : nextParsed.hsva.s,
+            v: nextParsed.hsva.v,
+            a: nextParsed.hsva.a,
+          }
+        : prev.hsva,
+    }))
+  }
 
-  const hsva = pickerHsva
+  const hsva = picker.hsva
   const [r, g, b] = hsvToRgb(hsva)
   const opaque = `rgb(${r}, ${g}, ${b})`
 
   const commit = (patch: Partial<Hsva>) => {
     const fallbackFormat: ColorFormat = 'hex6'
-    const base = parsed ?? { hsva: pickerHsva, format: fallbackFormat }
-    const nextHsva = { ...pickerHsva, ...patch }
-    setPickerHsva(nextHsva)
-    const serialized = nextColor({ ...base, hsva: pickerHsva }, patch)
+    const base = parsed ?? { hsva: picker.hsva, format: fallbackFormat }
+    const nextHsva = { ...picker.hsva, ...patch }
+    const serialized = nextColor({ ...base, hsva: picker.hsva }, patch)
     lastValue.current = serialized
+    setPicker({ value: serialized, hsva: nextHsva })
     onChange(serialized)
   }
   const motion = useDragMotion(({ x, y }: DragPoint) => {
