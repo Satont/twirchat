@@ -1,4 +1,11 @@
-import { useGpuixRequired, useWindowSize, type PublicInstance } from '@gpuix/react'
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+  useGpuixRequired,
+  useWindowSize,
+  type PublicInstance,
+} from '@gpuix/react'
 import type { EmoteCatalogEntry, EmoteSource } from '@twirchat/shared/protocol'
 import type { Platform } from '@twirchat/shared/types'
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -7,11 +14,8 @@ import {
   filterEmoteEntries,
   groupEmoteCatalog,
   applyLiveEmoteLocks,
-  type EmoteGroup,
 } from '../../views/main/utils/emote-catalog'
 import { useBackend } from '../backend-context'
-
-type PickerGroup = Omit<EmoteGroup, 'source'> & { source: PickerSource }
 import { runUiTask } from '../hooks/run-ui-task'
 import {
   focusPopupSearch,
@@ -35,20 +39,42 @@ import { Icon } from './ui/Icon'
 import { RemoteImage } from './ui/RemoteImage'
 import { Text } from './ui/Text'
 
-type PickerSource = EmoteSource | 'favorites'
+type PickerTabId = string
+type PickerGroup = {
+  id: PickerTabId
+  source: EmoteSource | 'favorites'
+  label: string
+  entries: EmoteCatalogEntry[]
+  subGroups?: { label: string; entries: EmoteCatalogEntry[] }[]
+  ownerName?: string
+  ownerAvatarUrl?: string
+}
 
-function isEmoteProvider(source: PickerSource): source is EmoteProviderIconSource {
+function isEmoteProvider(source: EmoteSource | 'favorites'): source is EmoteProviderIconSource {
   return source === 'seventv' || source === 'bttv' || source === 'ffz'
 }
 
 const POPUP_WIDTH = 300
 
-const tabIcons: Record<Exclude<PickerSource, EmoteProviderIconSource>, keyof typeof icons> = {
-  favorites: 'star',
-  channel: 'users',
-  global: 'globe',
-  collectibles: 'gift',
-  personal: 'smile',
+function tabIcon(source: EmoteSource | 'favorites'): keyof typeof icons {
+  switch (source) {
+    case 'favorites':
+      return 'star'
+    case 'channel':
+      return 'users'
+    case 'global':
+      return 'globe'
+    case 'collectibles':
+      return 'gift'
+    case 'personal':
+      return 'smile'
+    case 'seventv':
+    case 'bttv':
+    case 'ffz':
+      return 'smile'
+    default:
+      return 'smile'
+  }
 }
 
 const POPUP_MARGIN = 8
@@ -65,16 +91,16 @@ const POPUP_RADIUS = 12
 const ROW_HEIGHT = CELL_WIDTH + 4
 
 type PickerRow =
-  | { kind: 'heading'; source: PickerSource; label: string }
-  | { kind: 'subHeading'; source: PickerSource; label: string }
-  | { kind: 'emotes'; source: PickerSource; entries: EmoteCatalogEntry[] }
+  | { kind: 'heading'; id: PickerTabId; source: EmoteSource | 'favorites'; label: string }
+  | { kind: 'subHeading'; id: PickerTabId; label: string }
+  | { kind: 'emotes'; id: PickerTabId; entries: EmoteCatalogEntry[] }
 
 const EMPTY_EMOTES: EmoteCatalogEntry[] = []
 
 type Translate = ReturnType<typeof useT>['t']
 
-function emoteGroupLabel(source: PickerSource, fallback: string, t: Translate): string {
-  switch (source) {
+function emoteGroupLabel(group: PickerGroup, t: Translate): string {
+  switch (group.source) {
     case 'favorites':
       return t('composer.emotes.favorites')
     case 'channel':
@@ -82,12 +108,18 @@ function emoteGroupLabel(source: PickerSource, fallback: string, t: Translate): 
     case 'global':
       return t('composer.emotes.global')
     case 'collectibles':
-      return t('composer.emotes.collectibles')
+      return group.ownerName ?? t('composer.emotes.collectibles')
     case 'personal':
       return t('composer.emotes.personal')
     default:
-      return fallback
+      return group.label
   }
+}
+
+function otherChannelTabLabel(name: string): string {
+  const trimmed = name.trim()
+  if (!trimmed) return '?'
+  return (trimmed[0] ?? '?').toUpperCase()
 }
 
 export function EmotePicker({
@@ -112,7 +144,7 @@ export function EmotePicker({
   const windowSize = useWindowSize()
   const searchRef = useRef<PublicInstance | null>(null)
   const listRef = useRef<PublicInstance | null>(null)
-  const [selectedSource, setSelectedSource] = useState<PickerSource | null>(null)
+  const [selectedId, setSelectedId] = useState<PickerTabId | null>(null)
   const [searchQuery, setSearchQuery] = useState('')
   const searchFocus = useTextInputFocusTracking()
 
@@ -130,13 +162,78 @@ export function EmotePicker({
   }, [backend, platform, channelId, useSessionCache])
 
   const groups = useMemo(() => {
-    const grouped: PickerGroup[] = groupEmoteCatalog(allEmotes)
+    const grouped: PickerGroup[] = []
+    for (const group of groupEmoteCatalog(allEmotes)) {
+      if (group.source !== 'collectibles') {
+        grouped.push({
+          id: group.source,
+          source: group.source,
+          label: group.label,
+          entries: group.entries,
+          subGroups: group.subGroups,
+        })
+        continue
+      }
+
+      const byOwner = new Map<
+        string,
+        { ownerName?: string; ownerAvatarUrl?: string; entries: EmoteCatalogEntry[] }
+      >()
+      const remaining: EmoteCatalogEntry[] = []
+      for (const entry of group.entries) {
+        if (!entry.ownerId) {
+          remaining.push(entry)
+          continue
+        }
+        const existing = byOwner.get(entry.ownerId)
+        if (existing) {
+          existing.entries.push(entry)
+          if (!existing.ownerName && entry.ownerName) existing.ownerName = entry.ownerName
+          if (!existing.ownerAvatarUrl && entry.ownerAvatarUrl)
+            existing.ownerAvatarUrl = entry.ownerAvatarUrl
+        } else {
+          byOwner.set(entry.ownerId, {
+            ownerName: entry.ownerName,
+            ownerAvatarUrl: entry.ownerAvatarUrl,
+            entries: [entry],
+          })
+        }
+      }
+
+      const owners = [...byOwner.entries()].toSorted((a, b) => {
+        const nameA = (a[1].ownerName ?? a[0]).toLowerCase()
+        const nameB = (b[1].ownerName ?? b[0]).toLowerCase()
+        return nameA.localeCompare(nameB)
+      })
+
+      for (const [ownerId, owner] of owners) {
+        const label = owner.ownerName ?? t('composer.emotes.collectibles')
+        grouped.push({
+          id: `collectibles:${ownerId}`,
+          source: 'collectibles',
+          label,
+          entries: owner.entries,
+          ownerName: owner.ownerName,
+          ownerAvatarUrl: owner.ownerAvatarUrl,
+        })
+      }
+
+      if (remaining.length > 0) {
+        grouped.push({
+          id: 'collectibles',
+          source: 'collectibles',
+          label: group.label,
+          entries: remaining,
+        })
+      }
+    }
+
     const favorites = applyLiveEmoteLocks(preferences.value.favorites, allEmotes)
     if (favorites.length) {
-      grouped.unshift({ source: 'favorites', label: '', entries: favorites })
+      grouped.unshift({ id: 'favorites', source: 'favorites', label: '', entries: favorites })
     }
     return grouped
-  }, [allEmotes, preferences.value.favorites])
+  }, [allEmotes, preferences.value.favorites, t])
   const results = useMemo(
     () =>
       query
@@ -151,39 +248,47 @@ export function EmotePicker({
         : groups,
     [groups, query],
   )
-  const activeGroup = results.find((group) => group.source === selectedSource) ?? results[0]
-  const activeSource = activeGroup?.source
+  const activeGroup = results.find((group) => group.id === selectedId) ?? results[0]
+  const activeId = activeGroup?.id
   const activeIndex = results.findIndex((group) => group === activeGroup)
   const pickerRows = useMemo((): PickerRow[] => {
     const visibleGroups = query ? results : [activeGroup]
     const rows: PickerRow[] = []
     for (const group of visibleGroups) {
       if (!group?.entries.length) continue
-      const { source, label, entries, subGroups } = group
-      rows.push({ kind: 'heading', source, label })
-      if (subGroups && subGroups.length > 0) {
-        for (const subGroup of subGroups) {
+      rows.push({
+        kind: 'heading',
+        id: group.id,
+        source: group.source,
+        label: emoteGroupLabel(group, t),
+      })
+      if (group.subGroups && group.subGroups.length > 0) {
+        for (const subGroup of group.subGroups) {
           if (!subGroup.entries.length) continue
-          rows.push({ kind: 'subHeading', source, label: subGroup.label })
+          rows.push({ kind: 'subHeading', id: group.id, label: subGroup.label })
           for (let index = 0; index < subGroup.entries.length; index += itemsPerRow) {
             rows.push({
               kind: 'emotes',
-              source,
+              id: group.id,
               entries: subGroup.entries.slice(index, index + itemsPerRow),
             })
           }
         }
       } else {
-        for (let index = 0; index < entries.length; index += itemsPerRow) {
-          rows.push({ kind: 'emotes', source, entries: entries.slice(index, index + itemsPerRow) })
+        for (let index = 0; index < group.entries.length; index += itemsPerRow) {
+          rows.push({
+            kind: 'emotes',
+            id: group.id,
+            entries: group.entries.slice(index, index + itemsPerRow),
+          })
         }
       }
     }
     return rows
-  }, [results, query, activeGroup, itemsPerRow])
+  }, [results, query, activeGroup, itemsPerRow, t])
   useEffect(() => {
     if (listRef.current) renderer.scrollToItem?.(listRef.current.id, 0)
-  }, [renderer, activeSource, query, itemsPerRow])
+  }, [renderer, activeId, query, itemsPerRow])
   const popupContextId = usePopupHotkeys('emotes', {
     delete: onClose,
     search: () => focusPopupSearch(nativeWindow(renderer), searchRef),
@@ -191,7 +296,7 @@ export function EmotePicker({
       if (target === undefined) return
       const index = popupTabIndex(activeIndex, target, groups.length)
       const group = index === null ? undefined : groups[index]
-      if (group) setSelectedSource(group.source)
+      if (group) setSelectedId(group.id)
     },
     scrollPage: pickerRows.length
       ? ([direction]) => {
@@ -273,6 +378,8 @@ export function EmotePicker({
               display: 'flex',
               flexDirection: 'column',
               flexShrink: 0,
+              minHeight: 0,
+              overflowY: 'scroll',
               borderRightWidth: 1,
               borderColor: theme.border,
               width: TABS_WIDTH,
@@ -280,39 +387,90 @@ export function EmotePicker({
               padding: 8,
             }}
           >
-            {groups.map((group) => (
-              <ActionButton
-                key={group.source}
-                testId={`emote-popup-tab-${group.source}`}
-                primary={group.source === activeSource}
-                onClick={() => setSelectedSource(group.source)}
-                style={{
-                  display: 'flex',
-                  flexDirection: 'row',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  width: 34,
-                  marginTop: 4,
-                  borderRadius: 6,
-                  backgroundColor:
-                    group.source === activeSource ? theme.accent.tint15 : 'transparent',
-                  hover: {
-                    backgroundColor:
-                      group.source === activeSource ? theme.accent.tint15 : theme.fillHover,
-                  },
-                }}
-              >
-                {isEmoteProvider(group.source) ? (
-                  <EmoteProviderIcon provider={group.source} size={TAB_ICON_SIZE} />
-                ) : (
-                  <Icon
-                    name={tabIcons[group.source]}
-                    size={TAB_ICON_SIZE}
-                    color={group.source === activeSource ? theme.accent.primary : theme.text2}
-                  />
-                )}
-              </ActionButton>
-            ))}
+            {groups.map((group) => {
+              const active = group.id === activeId
+              const otherChannel =
+                group.source === 'collectibles' && group.id.startsWith('collectibles:')
+              const label = emoteGroupLabel(group, t)
+              return (
+                <Tooltip key={group.id} delayDuration={150} disableHoverableContent>
+                  <TooltipTrigger>
+                    <ActionButton
+                      testId={`emote-popup-tab-${group.id}`}
+                      primary={active}
+                      onClick={() => setSelectedId(group.id)}
+                      style={{
+                        display: 'flex',
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        width: 34,
+                        marginTop: 4,
+                        borderRadius: 6,
+                        backgroundColor: active ? theme.accent.tint15 : 'transparent',
+                        hover: {
+                          backgroundColor: active ? theme.accent.tint15 : theme.fillHover,
+                        },
+                      }}
+                    >
+                      {isEmoteProvider(group.source) ? (
+                        <EmoteProviderIcon provider={group.source} size={TAB_ICON_SIZE} />
+                      ) : otherChannel ? (
+                        group.ownerAvatarUrl ? (
+                          <RemoteImage
+                            url={group.ownerAvatarUrl}
+                            style={{
+                              width: TAB_ICON_SIZE,
+                              height: TAB_ICON_SIZE,
+                              borderRadius: TAB_ICON_SIZE / 2,
+                              opacity: active ? 1 : 0.85,
+                            }}
+                          />
+                        ) : (
+                          <Text
+                            style={{
+                              fontSize: 12,
+                              fontWeight: 700,
+                              color: active ? theme.accent.primary : theme.text2,
+                            }}
+                          >
+                            {otherChannelTabLabel(group.ownerName ?? group.label)}
+                          </Text>
+                        )
+                      ) : (
+                        <Icon
+                          name={tabIcon(group.source)}
+                          size={TAB_ICON_SIZE}
+                          color={active ? theme.accent.primary : theme.text2}
+                        />
+                      )}
+                    </ActionButton>
+                  </TooltipTrigger>
+                  <TooltipContent
+                    side="right"
+                    style={{
+                      backgroundColor: theme.popover,
+                      borderWidth: 1,
+                      borderColor: theme.dialogBorder,
+                      borderRadius: 8,
+                      paddingTop: 6,
+                      paddingBottom: 6,
+                      paddingLeft: 10,
+                      paddingRight: 10,
+                      boxShadow: {
+                        offsetX: 0,
+                        offsetY: 4,
+                        blurRadius: 16,
+                        spreadRadius: 0,
+                        color: '#00000066',
+                      },
+                    }}
+                  >
+                    <Text style={{ fontSize: 12, color: theme.text }}>{label}</Text>
+                  </TooltipContent>
+                </Tooltip>
+              )
+            })}
           </div>
           <div
             style={{
@@ -367,7 +525,7 @@ export function EmotePicker({
                 {pickerRows.map((row, index) =>
                   row.kind === 'heading' ? (
                     <div
-                      key={`h-${row.source}-${index}`}
+                      key={`h-${row.id}-${index}`}
                       style={{
                         paddingTop: 10,
                         paddingBottom: 8,
@@ -386,12 +544,12 @@ export function EmotePicker({
                           color: theme.text2,
                         }}
                       >
-                        {emoteGroupLabel(row.source, row.label, t).toUpperCase()}
+                        {row.label.toUpperCase()}
                       </Text>
                     </div>
                   ) : row.kind === 'subHeading' ? (
                     <div
-                      key={`sh-${row.source}-${index}`}
+                      key={`sh-${row.id}-${index}`}
                       style={{
                         paddingTop: 6,
                         paddingBottom: 4,
@@ -415,7 +573,7 @@ export function EmotePicker({
                     </div>
                   ) : (
                     <div
-                      key={`r-${row.source}-${index}`}
+                      key={`r-${row.id}-${index}`}
                       style={{
                         display: 'flex',
                         flexDirection: 'row',

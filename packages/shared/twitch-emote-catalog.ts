@@ -33,6 +33,8 @@ export function parseTwitchEmoteCatalog(
    * emotes outside the set are marked locked; omit while access is unknown.
    */
   availableEmoteIds?: ReadonlySet<string>,
+  ownerNames?: ReadonlyMap<string, string>,
+  ownerAvatars?: ReadonlyMap<string, string>,
 ): EmoteCatalogEntry[] {
   const body = row(value),
     template = string(body.template)
@@ -68,11 +70,21 @@ export function parseTwitchEmoteCatalog(
         )
       : string(images.image_url_4x ?? images.image_url_2x ?? images.image_url_1x)
     if (!/^https:\/\//i.test(imageUrl)) return []
+    const ownerId = string(emote.owner_id)
+    const normalizedType = emoteType.toLowerCase()
     let group = source
     if (source === 'collectibles') {
       if (['globals', 'smilies'].includes(emoteType)) group = 'global'
-      else if (channelId && emote.owner_id === channelId) group = 'channel'
+      else if (channelId && emote.owner_id === channelId && normalizedType !== 'channel_points')
+        group = 'channel'
     }
+    const ownerName = ownerId ? ownerNames?.get(ownerId) : undefined
+    const ownerAvatarUrl = ownerId ? ownerAvatars?.get(ownerId) : undefined
+    const isEventCollectible =
+      normalizedType === 'hypetrain' ||
+      normalizedType === 'limitedtime' ||
+      normalizedType === 'owl2019'
+    const channelOwnedCollectible = group === 'collectibles' && ownerId && !isEventCollectible
     return [
       {
         id,
@@ -86,6 +98,10 @@ export function parseTwitchEmoteCatalog(
         aspectRatio: 1,
         ...(locked ? { locked: true } : {}),
         ...(tier ? { tier } : {}),
+        ...(channelOwnedCollectible ? { ownerId } : {}),
+        ...(channelOwnedCollectible && ownerName ? { ownerName } : {}),
+        ...(channelOwnedCollectible && ownerAvatarUrl ? { ownerAvatarUrl } : {}),
+        ...(emoteType ? { twitchEmoteType: emoteType } : {}),
       },
     ]
   })
@@ -170,16 +186,58 @@ export function createTwitchEmoteCatalog() {
           : Promise.resolve(undefined),
         userEmotes(),
       ])
+      const ownerIds = [
+        ...new Set(
+          user.flatMap((emote) =>
+            emote.source === 'collectibles' && emote.ownerId ? [emote.ownerId] : [],
+          ),
+        ),
+      ]
+      const ownerNames = new Map<string, string>()
+      const ownerAvatars = new Map<string, string>()
+      for (let index = 0; index < ownerIds.length; index += 100) {
+        const chunk = ownerIds.slice(index, index + 100)
+        try {
+          const params = new URLSearchParams()
+          for (const id of chunk) params.append('id', id)
+          const response = await source.fetch(`users?${params}`)
+          const body = await parseTwitchEmoteResponse(response)
+          for (const item of list(body.data)) {
+            const userRow = row(item)
+            const id = string(userRow.id)
+            const name = string(userRow.display_name) || string(userRow.login)
+            const avatar = string(userRow.profile_image_url)
+            if (id && name) ownerNames.set(id, name)
+            if (id && /^https?:\/\//i.test(avatar)) ownerAvatars.set(id, avatar)
+          }
+        } catch {
+          // Owner labels are cosmetic; keep IDs as a fallback.
+        }
+      }
+      const namedUser =
+        ownerNames.size || ownerAvatars.size
+          ? user.map((emote) => {
+              const ownerName = emote.ownerId ? ownerNames.get(emote.ownerId) : undefined
+              const ownerAvatarUrl = emote.ownerId ? ownerAvatars.get(emote.ownerId) : undefined
+              return ownerName || ownerAvatarUrl
+                ? {
+                    ...emote,
+                    ...(ownerName ? { ownerName } : {}),
+                    ...(ownerAvatarUrl ? { ownerAvatarUrl } : {}),
+                  }
+                : emote
+            })
+          : user
       const availableEmoteIds =
         source.kind === 'user' && source.userId !== channelId
-          ? new Set(user.map((emote) => emote.id))
+          ? new Set(namedUser.map((emote) => emote.id))
           : undefined
       const local = localBody
         ? parseTwitchEmoteCatalog(localBody, 'channel', channelId, availableEmoteIds)
         : []
       const globals = parseTwitchEmoteCatalog(globalBody, 'global')
       const aliases = new Map<string, EmoteCatalogEntry>()
-      for (const emote of [...user, ...local, ...globals])
+      for (const emote of [...namedUser, ...local, ...globals])
         if (!aliases.has(emote.alias)) aliases.set(emote.alias, emote)
       const emotes = [...aliases.values()]
       catalogs.set(cacheKey, { emotes, expires: Date.now() + 300_000 })

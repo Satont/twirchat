@@ -106,6 +106,7 @@ export const ruComposer = {
   'composer.emotes.channel.tier1': 'Уровень 1',
   'composer.emotes.channel.tier2': 'Уровень 2',
   'composer.emotes.channel.tier3': 'Уровень 3',
+  'composer.emotes.channel.channelPoints': 'Баллы канала',
   'composer.emotes.search': 'Поиск эмоутов…',
   'composer.emotes.notFound': 'Эмоуты не найдены',
   'composer.emotes.emptyTab': 'На этой вкладке пока нет эмоутов',

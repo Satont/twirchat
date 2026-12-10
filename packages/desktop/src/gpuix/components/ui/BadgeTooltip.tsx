@@ -7,6 +7,8 @@ import { platformLabel } from '../../platforms'
 import { useTheme } from '../../theme-context'
 import { Text } from './Text'
 
+const TOOLTIP_DELAY_MS = 150
+
 function badgeSource(badge: Badge, platform?: Platform): string {
   switch (badge.type) {
     case 'seventv':
@@ -43,7 +45,7 @@ function BadgeDetails({ badge, platform }: { badge: Badge; platform?: Platform }
       side="top"
       sideOffset={6}
       style={{
-        width: Math.min(280, Math.max(0, windowSize.width - 24)),
+        maxWidth: Math.max(0, windowSize.width - 24),
         maxHeight: Math.max(0, Math.min(240, windowSize.height - 24)),
         overflowX: 'hidden',
         overflowY: 'scroll',
@@ -87,7 +89,7 @@ export function BadgeTooltip({
   children: ReactNode
 }) {
   return (
-    <Tooltip delayDuration={300} disableHoverableContent style={{ flexShrink: 0 }}>
+    <Tooltip delayDuration={TOOLTIP_DELAY_MS} disableHoverableContent style={{ flexShrink: 0 }}>
       <TooltipTrigger asChild tabIndex={-1}>
         <div
           testId={`badge-trigger-${badge.id}`}

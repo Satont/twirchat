@@ -101,6 +101,7 @@ export const composer = {
   'composer.emotes.channel.tier1': 'Tier 1',
   'composer.emotes.channel.tier2': 'Tier 2',
   'composer.emotes.channel.tier3': 'Tier 3',
+  'composer.emotes.channel.channelPoints': 'Channel Points',
   'composer.emotes.search': 'Search emotes…',
   'composer.emotes.notFound': 'No emotes found',
   'composer.emotes.emptyTab': 'No emotes in this tab yet',

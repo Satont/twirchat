@@ -2018,10 +2018,15 @@ export function ChatView({
                     gap: 6,
                     padding: 8,
                     cursor: 'pointer',
-                    hover: { backgroundColor: theme.fillHover },
                   }}
                 >
-                  <Icon name="pin" size={14} color={theme.text2} />
+                  <div
+                    style={{
+                      marginTop: 2,
+                    }}
+                  >
+                    <Icon name="pin" size={14} color={theme.text2} />
+                  </div>
                   <Text
                     style={{
                       fontSize: 12,
@@ -2071,7 +2076,16 @@ export function ChatView({
                 </div>
               ))}
             </div>
-            <div style={{ paddingTop: 4, paddingRight: 4, flexShrink: 0 }}>
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'center',
+                alignItems: 'center',
+                paddingTop: 7,
+                paddingRight: 4,
+                flexShrink: 0,
+              }}
+            >
               <HeaderButton
                 title={t('chat.banner.hide')}
                 testId="hide-activity-banners"
