@@ -4,7 +4,7 @@
  */
 
 import { useGpuixRequired, type EventPayload, type PublicInstance } from '@gpuix/react'
-import { useId, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 
 import { useDragCancellation, useDragMotion, type DragPoint } from '../../hooks/use-drag-motion'
 import { nativeWindow, type NativePaintedElementBounds } from '../../native-window'
@@ -159,12 +159,19 @@ export function serializeColor(hsva: Hsva, format: ColorFormat): string {
   }
 }
 
-function nextColor(current: ParsedColor, patch: Partial<Hsva>): string {
+export function nextColor(current: ParsedColor, patch: Partial<Hsva>): string {
   const hsva = { ...current.hsva, ...patch }
   if (current.format === 'transparent' && hsva.a > 0) {
     return serializeColor(hsva, hsva.a >= 1 ? 'hex6' : 'rgba')
   }
-  return serializeColor(hsva, current.format)
+  const needsAlpha = hsva.a < 1
+  const format =
+    needsAlpha && current.format === 'hex6'
+      ? 'hex8'
+      : needsAlpha && current.format === 'rgb'
+        ? 'rgba'
+        : current.format
+  return serializeColor(hsva, format)
 }
 
 export function ColorPicker({
@@ -196,12 +203,38 @@ export function ColorPicker({
   const focus = useTextInputFocusTracking(setFocused)
 
   const parsed = parseColor(value)
-  const hsva = parsed?.hsva ?? { h: 0, s: 0, v: 1, a: 1 }
+  const [pickerHsva, setPickerHsva] = useState<Hsva>(
+    () => parsed?.hsva ?? { h: 0, s: 0, v: 1, a: 1 },
+  )
+  const lastValue = useRef(value)
+
+  useEffect(() => {
+    if (value === lastValue.current) return
+    lastValue.current = value
+    const nextParsed = parseColor(value)
+    if (!nextParsed) return
+    setPickerHsva((prev) => {
+      const next = nextParsed.hsva
+      return {
+        h: next.s === 0 || next.v === 0 ? prev.h : next.h,
+        s: next.v === 0 ? prev.s : next.s,
+        v: next.v,
+        a: next.a,
+      }
+    })
+  }, [value])
+
+  const hsva = pickerHsva
   const [r, g, b] = hsvToRgb(hsva)
   const opaque = `rgb(${r}, ${g}, ${b})`
 
   const commit = (patch: Partial<Hsva>) => {
-    if (parsed) onChange(nextColor(parsed, patch))
+    const base = parsed ?? { hsva: pickerHsva, format: 'hex6' as const }
+    const nextHsva = { ...pickerHsva, ...patch }
+    setPickerHsva(nextHsva)
+    const serialized = nextColor({ ...base, hsva: pickerHsva }, patch)
+    lastValue.current = serialized
+    onChange(serialized)
   }
   const motion = useDragMotion(({ x, y }: DragPoint) => {
     const current = drag.current
@@ -319,7 +352,7 @@ export function ColorPicker({
             left: 0,
             width: '100%',
             height: '100%',
-            backgroundColor: opaque,
+            backgroundColor: hueCss(hsva.h),
             pointerEvents: 'none',
           }}
         />
