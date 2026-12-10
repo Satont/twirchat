@@ -229,7 +229,8 @@ export function ColorPicker({
   const opaque = `rgb(${r}, ${g}, ${b})`
 
   const commit = (patch: Partial<Hsva>) => {
-    const base = parsed ?? { hsva: pickerHsva, format: 'hex6' as const }
+    const fallbackFormat: ColorFormat = 'hex6'
+    const base = parsed ?? { hsva: pickerHsva, format: fallbackFormat }
     const nextHsva = { ...pickerHsva, ...patch }
     setPickerHsva(nextHsva)
     const serialized = nextColor({ ...base, hsva: pickerHsva }, patch)
