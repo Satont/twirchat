@@ -27,6 +27,8 @@ import { useFont } from '../../theme-context'
 import { Icon } from './Icon'
 import { RemoteImage } from './RemoteImage'
 
+const TOOLTIP_DELAY_MS = 150
+
 interface EmoteTooltipDetails {
   emote: Omit<Emote, 'positions'>
   alias?: string
@@ -44,7 +46,7 @@ export function EmoteTooltip({
   theme,
 }: EmoteTooltipDetails & { children: ReactNode }) {
   return (
-    <Tooltip delayDuration={300}>
+    <Tooltip delayDuration={TOOLTIP_DELAY_MS}>
       <TooltipTrigger asChild>{children}</TooltipTrigger>
       <TooltipContent
         side="top"

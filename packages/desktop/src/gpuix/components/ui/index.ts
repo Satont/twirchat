@@ -1,5 +1,6 @@
 export { BadgeTooltip } from './BadgeTooltip'
 export { Badge } from './Badge'
+export { ColorPicker } from './ColorPicker'
 export { EmoteArtwork } from './EmoteArtwork'
 export { EmoteTooltip } from './EmoteTooltip'
 export { ActionButton, FormInput, FormField, FormError } from './Form'

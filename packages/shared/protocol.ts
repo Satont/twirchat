@@ -59,6 +59,14 @@ export interface EmoteCatalogEntry {
    * Only present when source is 'channel' and emote_type is 'subscriptions'.
    */
   tier?: 1 | 2 | 3
+  /** ID of the channel/user that owns this emote, when it comes from another channel. */
+  ownerId?: string
+  /** Display name/login of the owning channel, when known. */
+  ownerName?: string
+  /** Avatar URL of the owning channel, when known. */
+  ownerAvatarUrl?: string
+  /** Twitch Helix emote type, when available. */
+  twitchEmoteType?: string
 }
 
 // ============================================================

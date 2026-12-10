@@ -262,53 +262,86 @@ export function UserCardHeader({
                 minWidth: 0,
               }}
             >
-              <Text
+              <div
                 style={{
-                  fontSize: 20,
-                  fontWeight: 800,
-                  color: headerText,
+                  backgroundColor: 'rgba(0, 0, 0, 0.55)',
+                  borderRadius: 12,
+                  borderWidth: 1,
+                  borderColor: 'rgba(255, 255, 255, 0.38)',
+                  paddingLeft: 10,
+                  paddingRight: 10,
                   minWidth: 0,
                   flexShrink: 1,
+                  marginBottom: 4,
                 }}
               >
-                {formatDisplayUsername(target.displayName)}
-              </Text>
-              {userBadges.map((badge, index) => (
-                <div
-                  key={`${badge.type}:${badge.id}:${index}`}
+                <Text
                   style={{
-                    width: 20,
-                    height: 20,
-                    borderRadius: 5,
-                    overflow: 'hidden',
-                    flexShrink: 0,
+                    fontSize: 20,
+                    fontWeight: 800,
+                    color: headerText,
+                    minWidth: 0,
                   }}
                 >
-                  {badge.imageUrl ? (
-                    <RemoteImage
-                      url={badge.imageUrl}
-                      objectFit="cover"
-                      style={{ width: 18, height: 18 }}
-                    />
-                  ) : (
+                  <div
+                    style={{
+                      display: 'flex',
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: 4,
+                    }}
+                  >
+                    {formatDisplayUsername(target.displayName)}
                     <div
                       style={{
-                        width: 18,
-                        height: 18,
                         display: 'flex',
+                        flexDirection: 'row',
                         alignItems: 'center',
                         justifyContent: 'center',
-                        fontSize: 10,
-                        fontWeight: 700,
-                        backgroundColor: withAlpha('#000000', 0.2),
-                        color: headerText,
+                        marginTop: 2,
                       }}
                     >
-                      {badge.text[0]?.toUpperCase() ?? '?'}
+                      {userBadges.map((badge, index) => (
+                        <div
+                          key={`${badge.type}:${badge.id}:${index}`}
+                          style={{
+                            width: 20,
+                            height: 20,
+                            borderRadius: 5,
+                            overflow: 'hidden',
+                            flexShrink: 0,
+                          }}
+                        >
+                          {badge.imageUrl ? (
+                            <RemoteImage
+                              url={badge.imageUrl}
+                              objectFit="cover"
+                              style={{ width: 18, height: 18 }}
+                            />
+                          ) : (
+                            <div
+                              style={{
+                                width: 18,
+                                height: 18,
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                fontSize: 10,
+                                fontWeight: 700,
+                                backgroundColor: withAlpha('#000000', 0.2),
+                                color: headerText,
+                              }}
+                            >
+                              {badge.text[0]?.toUpperCase() ?? '?'}
+                            </div>
+                          )}
+                        </div>
+                      ))}
                     </div>
-                  )}
-                </div>
-              ))}
+                  </div>
+                </Text>
+              </div>
             </div>
             <div
               style={{
@@ -316,6 +349,16 @@ export function UserCardHeader({
                 flexDirection: 'row',
                 fontSize: 13,
                 color: headerMuted,
+                backgroundColor: 'rgba(0, 0, 0, 0.55)',
+                borderRadius: 12,
+                borderWidth: 1,
+                borderColor: 'rgba(255, 255, 255, 0.28)',
+                paddingTop: 4,
+                paddingBottom: 4,
+                paddingLeft: 10,
+                paddingRight: 10,
+                fontWeight: 800,
+                alignSelf: 'flex-start',
               }}
             >
               <div>@</div>

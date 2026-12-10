@@ -78,6 +78,7 @@ import { StreamerModeSettings } from './StreamerModeSettings'
 import { ThemeSettings, type PaletteInputs } from './ThemeSettings'
 import { TranslationSettings } from './TranslationSettings'
 import { TwitchSessionSettings } from './TwitchSessionSettings'
+import { ColorPicker } from './ui/ColorPicker'
 import { ActionButton } from './ui/Form'
 import { Icon } from './ui/Icon'
 import { Slider } from './ui/Slider'
@@ -1381,26 +1382,16 @@ export function SettingsPanel() {
                       />
                     </SettingsRow>
                     <SettingsRow label={t('settings.selfPing.color')}>
-                      <div
-                        style={{
-                          display: 'flex',
-                          flexDirection: 'row',
-                          alignItems: 'center',
-                          gap: 8,
-                        }}
-                      >
-                        <SmallInput
-                          width={210}
-                          value={local.selfPing.color}
-                          placeholder="rgba(167, 139, 250, 0.15)"
-                          onChange={(value) =>
-                            patch((draft) => {
-                              draft.selfPing.color = value
-                            })
-                          }
-                        />
-                        <ColorSwatch color={local.selfPing.color} />
-                      </div>
+                      <ColorPicker
+                        testId="self-ping-color-picker"
+                        width={240}
+                        value={local.selfPing.color}
+                        onChange={(value) =>
+                          patch((draft) => {
+                            draft.selfPing.color = value
+                          })
+                        }
+                      />
                     </SettingsRow>
                     <SettingsRow
                       last
@@ -1601,48 +1592,30 @@ export function SettingsPanel() {
                       label={t('settings.overlay.background')}
                       hint={t('settings.overlay.backgroundHint')}
                     >
-                      <div
-                        style={{
-                          display: 'flex',
-                          flexDirection: 'row',
-                          alignItems: 'center',
-                          gap: 8,
-                        }}
-                      >
-                        <SmallInput
-                          value={local.overlay.background}
-                          placeholder="transparent"
-                          onChange={(value) =>
-                            patch((draft) => {
-                              draft.overlay.background = value
-                            })
-                          }
-                        />
-                        {local.overlay.background !== 'transparent' ? (
-                          <ColorSwatch color={local.overlay.background} />
-                        ) : null}
-                      </div>
+                      <ColorPicker
+                        testId="overlay-background-color-picker"
+                        width={240}
+                        value={local.overlay.background}
+                        placeholder="transparent"
+                        onChange={(value) =>
+                          patch((draft) => {
+                            draft.overlay.background = value
+                          })
+                        }
+                      />
                     </SettingsRow>
 
                     <SettingsRow label={t('settings.overlay.textColor')}>
-                      <div
-                        style={{
-                          display: 'flex',
-                          flexDirection: 'row',
-                          alignItems: 'center',
-                          gap: 8,
-                        }}
-                      >
-                        <SmallInput
-                          value={local.overlay.textColor}
-                          onChange={(value) =>
-                            patch((draft) => {
-                              draft.overlay.textColor = value
-                            })
-                          }
-                        />
-                        <ColorSwatch color={local.overlay.textColor} />
-                      </div>
+                      <ColorPicker
+                        testId="overlay-text-color-picker"
+                        width={240}
+                        value={local.overlay.textColor}
+                        onChange={(value) =>
+                          patch((draft) => {
+                            draft.overlay.textColor = value
+                          })
+                        }
+                      />
                     </SettingsRow>
 
                     <SettingsRow label={t('settings.overlay.fontSize')}>
@@ -1931,28 +1904,6 @@ function SmallInput({
         paddingBottom: 5,
         paddingLeft: 10,
         paddingRight: 10,
-      }}
-    />
-  )
-}
-
-/**
- * .color-swatch approximation — GPUIX has no native color-picker input, so
- * this is display-only. The border is an addition: without the native input
- * chrome a transparent or low-alpha swatch would be invisible on the card.
- */
-function ColorSwatch({ color }: { color: string }) {
-  const theme = useTheme()
-  return (
-    <div
-      style={{
-        width: 30,
-        height: 30,
-        borderRadius: 6,
-        backgroundColor: color,
-        borderWidth: 1,
-        borderColor: theme.border,
-        flexShrink: 0,
       }}
     />
   )

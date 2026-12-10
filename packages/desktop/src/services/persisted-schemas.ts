@@ -655,6 +655,10 @@ export const emoteCatalogEntrySchema = z.toZod<EmoteCatalogEntry>()(
     modifier: z.boolean().optional(),
     locked: z.boolean().optional(),
     tier: z.union([z.literal(1), z.literal(2), z.literal(3)]).optional(),
+    ownerId: z.string().optional(),
+    ownerName: z.string().optional(),
+    ownerAvatarUrl: z.string().optional(),
+    twitchEmoteType: z.string().optional(),
   }),
 )
 
