@@ -175,7 +175,7 @@ export const chat = {
   'chat.appearance.toggle.mentionAvatar': 'Mentioned user avatar',
   'chat.appearance.toggle.badges': 'Badges',
   'chat.appearance.toggle.timestamp': 'Timestamp',
-  'chat.imagePreview.setting': 'Image previews',
+  'chat.imagePreview.setting': 'Link previews',
   'chat.imagePreview.privacy':
     'Automatically checks links from chat. Link hosts can see your IP address.',
   'chat.imagePreview.unavailable': 'The image is no longer available.',

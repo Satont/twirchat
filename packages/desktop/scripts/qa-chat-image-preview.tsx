@@ -72,8 +72,16 @@ const previewRequests: string[] = []
 backend.api.getChatImagePreview = createChatImagePreviewCache({
   load: async (url) => {
     previewRequests.push(url)
-    if (url === 'https://example.com/tall') return tallBytes
-    return url === 'https://example.com/short' || url === artworkUrl ? bytes : undefined
+    if (url === 'https://example.com/tall') return { bytes: tallBytes }
+    if (url === 'https://t.me/durov')
+      return { bytes, title: 'Pavel Durov', description: 'Founder of Telegram.' }
+    if (url === 'https://t.me/durov/568')
+      return {
+        bytes,
+        title: 'Pavel Durov',
+        description: 'Post caption from Telegram.\n\nSecond paragraph of the post.',
+      }
+    return url === 'https://example.com/short' || url === artworkUrl ? { bytes } : undefined
   },
 })
 backend.api.getTwirNowPlaying = async () => track
@@ -281,6 +289,41 @@ try {
   assert.equal(previewRequests.filter((url) => url.endsWith('/short')).length, 1)
   assert.equal(nodes().filter(({ testId }) => testId === 'chat-image-thumbnail-modern').length, 1)
   await captureGuiQaDisplay('chat-image-preview-modern')
+
+  incoming('telegram-channel', 'https://t.me/durov')
+  incoming('telegram-post', 'https://t.me/durov/568')
+  incoming('telegram-multi', 'https://t.me/durov/568 https://t.me/durov')
+  await until(
+    () =>
+      painted('Founder of Telegram.') &&
+      painted('Post caption from Telegram.') &&
+      painted('Second paragraph of the post.') &&
+      find('chat-image-thumbnail-telegram-multi'),
+    'telegram previews paint title and caption with line breaks',
+  )
+  assert.equal(
+    nodes().filter(({ testId }) => testId === 'chat-image-thumbnail-telegram-multi').length,
+    1,
+    'one telegram card per message',
+  )
+  const channelCard = bounds('chat-image-thumbnail-telegram-channel')
+  assert(channelCard.height > 100, 'telegram card reserves room for title and caption')
+  assert.equal(
+    bounds('chat-telegram-avatar-telegram-post').height,
+    100,
+    'telegram post image uses the reduced height',
+  )
+  assert(channelCard.width > 244, 'telegram card uses the full pane width for its text')
+  assert(channelCard.width <= bounds('chat-messages').width, 'telegram card stays inside the pane')
+  const avatar = bounds('chat-telegram-avatar-telegram-channel')
+  assert.equal(avatar.width, 80, 'channel avatar uses a square slot')
+  assert.equal(avatar.height, 80, 'channel avatar stays fully visible')
+  assert(
+    Math.abs(avatar.x + avatar.width / 2 - (channelCard.x + channelCard.width / 2)) <= 1,
+    'channel avatar is centered in the card',
+  )
+  await captureGuiQaDisplay('chat-telegram-preview')
+
   click('chat-image-thumbnail-modern')
   await verifyViewer('chat-image-preview-window')
 

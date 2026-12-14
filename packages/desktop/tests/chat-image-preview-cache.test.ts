@@ -5,6 +5,7 @@ import { join, resolve } from 'node:path'
 
 import sharp from 'sharp'
 
+import type { ChatImageFetchResult } from '../src/services/chat-image-preview'
 import { createChatImagePreviewCache } from '../src/services/chat-image-preview-cache'
 
 const URL = 'https://example.com/short'
@@ -17,7 +18,7 @@ function image(width: number, height: number) {
 
 test('deduplicates a download and returns a thumbnail and a larger local image', async () => {
   const source = await image(640, 320)
-  const pending = Promise.withResolvers<Uint8Array>()
+  const pending = Promise.withResolvers<ChatImageFetchResult>()
   let requests = 0
   const preview = createChatImagePreviewCache({
     load: () => {
@@ -30,7 +31,7 @@ test('deduplicates a download and returns a thumbnail and a larger local image',
   const cancelled = preview(URL, first.signal)
   const shared = preview(URL, second.signal)
   first.abort()
-  pending.resolve(source)
+  pending.resolve({ bytes: source })
   expect(await cancelled).toBeUndefined()
   const result = await shared
   expect(result).toMatchObject({ width: 240, height: 120 })
@@ -66,7 +67,7 @@ test('prepares chat previews from a compiled executable with staged Sharp', asyn
       `
       import { createChatImagePreviewCache } from ${JSON.stringify(cacheModule)}
       import { paintWorker } from ${JSON.stringify(workerClient)}
-      const load = async () => Buffer.from(${JSON.stringify(source.toString('base64'))}, 'base64')
+      const load = async () => ({ bytes: Buffer.from(${JSON.stringify(source.toString('base64'))}, 'base64') })
       try {
         const result = await createChatImagePreviewCache({ load })('${URL}', AbortSignal.timeout(5000))
         if (result?.width !== 24 || result.height !== 12) throw new Error('Packaged preview did not render')
@@ -101,8 +102,8 @@ test('drops queued work when the last observer leaves and aborts running work', 
   const preview = createChatImagePreviewCache({
     load: (_url, signal) => {
       requested.push(signal)
-      return new Promise((resolve) =>
-        signal.addEventListener('abort', () => resolve(undefined), { once: true }),
+      return new Promise<ChatImageFetchResult | undefined>((settle) =>
+        signal.addEventListener('abort', () => settle(undefined), { once: true }),
       )
     },
   })
@@ -121,7 +122,7 @@ test('invalid raster data does not leave a broken preview and its result expires
   const preview = createChatImagePreviewCache({
     load: async () => {
       requests++
-      return new Uint8Array([1, 2, 3])
+      return { bytes: new Uint8Array([1, 2, 3]) }
     },
     now: () => now,
   })
@@ -132,4 +133,23 @@ test('invalid raster data does not leave a broken preview and its result expires
   now += 5 * 60_000
   expect(await preview(URL, signal)).toBeUndefined()
   expect(requests).toBe(2)
+})
+
+test('keeps link metadata next to the prepared image', async () => {
+  const source = await image(640, 320)
+  const preview = createChatImagePreviewCache({
+    load: async () => ({
+      bytes: source,
+      title: 'Pavel Durov',
+      description: 'Founder of Telegram.',
+    }),
+  })
+  const { signal } = new AbortController()
+  const result = await preview(URL, signal)
+  expect(result).toMatchObject({
+    title: 'Pavel Durov',
+    description: 'Founder of Telegram.',
+    width: 240,
+  })
+  expect(await preview(URL, signal)).toBe(result)
 })

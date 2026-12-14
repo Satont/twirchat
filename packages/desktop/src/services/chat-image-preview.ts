@@ -4,6 +4,8 @@ import { BlockList, isIP } from 'node:net'
 
 import { decodeHTMLAttribute } from 'entities'
 
+import { parseTelegramCaption, type CaptionToken } from './chat-link-caption'
+
 const MAX_URL_LENGTH = 4096
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024
 const MAX_PAGE_BYTES = 512 * 1024
@@ -19,6 +21,24 @@ const IMAGE_METADATA = [
   'twitter:image',
   'twitter:image:src',
 ]
+const TITLE_METADATA = ['og:title', 'twitter:title']
+const DESCRIPTION_METADATA = ['og:description', 'twitter:description']
+const TELEGRAM_HOSTS = new Set(['t.me', 'www.t.me', 'telegram.me', 'www.telegram.me'])
+const TELEGRAM_RESERVED = new Set([
+  'c',
+  's',
+  'i',
+  'iv',
+  'joinchat',
+  'addstickers',
+  'proxy',
+  'share',
+  'confirmphone',
+  'set-language',
+  'privacy',
+  'faq',
+  'blog',
+])
 const IMAGE_ACCEPT = [...IMAGE_TYPES].join(', ')
 const PAGE_ACCEPT = `${IMAGE_ACCEPT}, ${PAGE_TYPE};q=0.9`
 const DNS_NAME =
@@ -28,6 +48,66 @@ const LOCAL_SUFFIX = /\.(?:localhost|local|internal|home\.arpa|onion|invalid|tes
 interface ChatImageNetwork {
   resolveAddresses: (hostname: string, signal: AbortSignal) => Promise<readonly string[]>
   fetch: (url: URL, options: BunFetchRequestInit) => Promise<Response>
+}
+
+export interface ChatImageFetchResult {
+  bytes: Uint8Array
+  title?: string
+  description?: string
+  caption?: CaptionToken[]
+}
+
+interface LinkTarget {
+  image?: URL
+  title?: string
+  description?: string
+}
+
+function telegramPath(input: string): string[] | undefined {
+  const url = URL.parse(input)
+  if (!url || !TELEGRAM_HOSTS.has(url.hostname.toLowerCase())) return undefined
+  const segments = url.pathname.split('/').filter(Boolean)
+  if (segments.length === 0 || segments.length > 2) return undefined
+  const first = segments[0]
+  if (!first || TELEGRAM_RESERVED.has(first.toLowerCase())) return undefined
+  return segments
+}
+
+/** Public channel, group and post links; private `t.me/c/...` pages have no public preview. */
+export function isTelegramPreviewUrl(input: string): boolean {
+  return telegramPath(input) !== undefined
+}
+
+export function isTelegramChannelUrl(input: string): boolean {
+  return telegramPath(input)?.length === 1
+}
+
+export function isTelegramPostUrl(input: string): boolean {
+  return telegramPath(input)?.length === 2
+}
+
+function telegramInstantView(input: string): { url: URL; postKey: string } | undefined {
+  const segments = telegramPath(input)
+  if (!segments || segments.length !== 2) return undefined
+  const username = segments[0]
+  const postId = segments[1]
+  if (!username || !postId) return undefined
+  const url = parseTarget(
+    `https://t.me/s/${encodeURIComponent(username)}/${encodeURIComponent(postId)}`,
+  )
+  return url ? { url, postKey: `${username}/${postId}` } : undefined
+}
+
+function metaText(content: string): string | undefined {
+  const text = decodeHTMLAttribute(content)
+    .replace(/\r\n?/gu, '\n')
+    .replace(/[^\S\n]+/gu, ' ')
+    .split('\n')
+    .map((line) => line.trim())
+    .join('\n')
+    .replace(/\n{3,}/gu, '\n\n')
+    .trim()
+  return text || undefined
 }
 
 const blocked = new BlockList()
@@ -209,8 +289,58 @@ async function readBody(
   }
 }
 
-function readImageTarget(bytes: Uint8Array, pageUrl: URL): URL | undefined {
-  const candidates = new Map<string, URL>()
+async function fetchPinnedPage(
+  url: URL,
+  network: ChatImageNetwork,
+  signal: AbortSignal,
+): Promise<Uint8Array | undefined> {
+  const hostname = addressHost(url)
+  const addresses = isIP(hostname) ? [hostname] : await network.resolveAddresses(hostname, signal)
+  const address = addresses[0]
+  if (!address || !addresses.every(isPublicAddress)) return undefined
+  signal.throwIfAborted()
+  const pinned = new URL(url)
+  pinned.hostname = isIP(address) === 6 ? `[${address}]` : address
+  const response = await network.fetch(pinned, {
+    method: 'GET',
+    headers: {
+      Host: url.host,
+      Accept: `${PAGE_TYPE};q=0.9`,
+      'Accept-Encoding': 'identity',
+    },
+    tls: { serverName: isIP(hostname) ? undefined : hostname, rejectUnauthorized: true },
+    proxy: false,
+    credentials: 'omit',
+    redirect: 'manual',
+    decompress: false,
+    keepalive: false,
+    signal,
+  })
+  try {
+    const type = response.headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase()
+    if (response.status !== 200 || type !== PAGE_TYPE) return undefined
+    return await readBody(response, signal, MAX_PAGE_BYTES)
+  } finally {
+    response.body?.cancel().catch(() => {})
+  }
+}
+
+async function fetchTelegramCaption(
+  input: string,
+  network: ChatImageNetwork,
+  signal: AbortSignal,
+): Promise<CaptionToken[] | undefined> {
+  const instant = telegramInstantView(input)
+  if (!instant) return undefined
+  const bytes = await fetchPinnedPage(instant.url, network, signal)
+  if (!bytes) return undefined
+  const tokens = parseTelegramCaption(new TextDecoder().decode(bytes), instant.postKey)
+  return tokens.length > 0 ? tokens : undefined
+}
+
+function readLinkTarget(bytes: Uint8Array, pageUrl: URL): LinkTarget {
+  const images = new Map<string, URL>()
+  const texts = new Map<string, string>()
   let cardType: string | undefined
   new HTMLRewriter()
     .on('head meta', {
@@ -226,24 +356,53 @@ function readImageTarget(bytes: Uint8Array, pageUrl: URL): URL | undefined {
           cardType ??= decodeHTMLAttribute(content).trim().toLowerCase() || undefined
           return
         }
-        if (!IMAGE_METADATA.includes(key) || candidates.has(key)) return
-        const value = decodeHTMLAttribute(content).trim()
-        const target = value ? parseTarget(value, pageUrl) : undefined
-        if (target && target.href !== pageUrl.href) candidates.set(key, target)
+        const value = metaText(content)
+        if (!value) return
+        if (IMAGE_METADATA.includes(key) && !images.has(key)) {
+          const target = parseTarget(value, pageUrl)
+          if (target && target.href !== pageUrl.href) images.set(key, target)
+          return
+        }
+        if ((TITLE_METADATA.includes(key) || DESCRIPTION_METADATA.includes(key)) && !texts.has(key))
+          texts.set(key, value)
       },
     })
     .transform(new TextDecoder().decode(bytes))
-  // Compact link cards often use avatars or site logos rather than attached media.
-  if (cardType === 'summary') return undefined
-  for (const key of IMAGE_METADATA) {
-    const target = candidates.get(key)
-    if (target) return target
+  const target: LinkTarget = {}
+  // Compact link cards usually mean an avatar or site logo rather than attached media.
+  // Telegram marks even media posts as `summary`, but its og:image is exactly the
+  // avatar or post image we want to show.
+  if (cardType !== 'summary' || isTelegramPreviewUrl(pageUrl.href)) {
+    for (const key of IMAGE_METADATA) {
+      const image = images.get(key)
+      if (image) {
+        target.image = image
+        break
+      }
+    }
   }
-  return undefined
+  for (const key of TITLE_METADATA) {
+    const title = texts.get(key)
+    if (title) {
+      target.title = title
+      break
+    }
+  }
+  for (const key of DESCRIPTION_METADATA) {
+    const description = texts.get(key)
+    if (description) {
+      target.description = description
+      break
+    }
+  }
+  return target
 }
 
 export function createChatImageFetcher(network: ChatImageNetwork) {
-  return async (input: string, callerSignal: AbortSignal): Promise<Uint8Array | undefined> => {
+  return async (
+    input: string,
+    callerSignal: AbortSignal,
+  ): Promise<ChatImageFetchResult | undefined> => {
     const requestLifetime = new AbortController()
     const signal = AbortSignal.any([
       callerSignal,
@@ -254,6 +413,8 @@ export function createChatImageFetcher(network: ChatImageNetwork) {
       let url = parseTarget(input)
       let redirects = 0
       let allowPage = true
+      let title: string | undefined
+      let description: string | undefined
       while (url) {
         signal.throwIfAborted()
         const hostname = addressHost(url)
@@ -292,12 +453,27 @@ export function createChatImageFetcher(network: ChatImageNetwork) {
           }
 
           const type = response.headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase()
-          if (type && IMAGE_TYPES.has(type))
-            return await readBody(response, signal, MAX_IMAGE_BYTES, type)
+          if (type && IMAGE_TYPES.has(type)) {
+            const bytes = await readBody(response, signal, MAX_IMAGE_BYTES, type)
+            if (!bytes) return undefined
+            const result: ChatImageFetchResult = {
+              bytes,
+              ...(title ? { title } : {}),
+              ...(description ? { description } : {}),
+            }
+            const captionSignal = AbortSignal.any([callerSignal, AbortSignal.timeout(TIMEOUT_MS)])
+            const caption = await fetchTelegramCaption(input, network, captionSignal).catch(
+              () => undefined,
+            )
+            return caption ? { ...result, caption } : result
+          }
           if (!allowPage || type !== PAGE_TYPE) return undefined
 
           const bytes = await readBody(response, signal, MAX_PAGE_BYTES)
-          url = bytes ? readImageTarget(bytes, url) : undefined
+          const target = bytes ? readLinkTarget(bytes, url) : undefined
+          title = target?.title
+          description = target?.description
+          url = target?.image
           allowPage = false
         } finally {
           response.body?.cancel().catch(() => {})
@@ -317,6 +493,6 @@ const fetchImage = createChatImageFetcher({ fetch, resolveAddresses })
 export async function fetchChatImage(
   url: string,
   signal: AbortSignal,
-): Promise<Uint8Array | undefined> {
+): Promise<ChatImageFetchResult | undefined> {
   return fetchImage(url, signal)
 }

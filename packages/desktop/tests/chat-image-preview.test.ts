@@ -1,7 +1,11 @@
 /* eslint-disable no-await-in-loop -- Keep the policy matrix deterministic and isolated. */
 import { expect, test } from 'bun:test'
 
-import { createChatImageFetcher } from '../src/services/chat-image-preview'
+import {
+  createChatImageFetcher,
+  isTelegramChannelUrl,
+  isTelegramPreviewUrl,
+} from '../src/services/chat-image-preview'
 
 const PNG = Uint8Array.of(137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82)
 const IMAGE_URL = 'https://images.example.com/image'
@@ -60,7 +64,7 @@ test('validates and pins every hop, preserving the HTTP host and TLS identity on
     addresses: async (hostname) => [hostname === 'cdn.example.com' ? PUBLIC_V6 : PUBLIC_V4],
     respond: (index) => [first.response, second.response][index] ?? imageResponse(),
   })
-  expect(await fetchImage(IMAGE_URL, new AbortController().signal)).toEqual(PNG)
+  expect(await fetchImage(IMAGE_URL, new AbortController().signal)).toEqual({ bytes: PNG })
   expect(queries).toEqual(['images.example.com', 'images.example.com', 'cdn.example.com'])
   expect(first.state()).toEqual({ canceled: true, reads: 0 })
   expect(second.state()).toEqual({ canceled: true, reads: 0 })
@@ -204,7 +208,7 @@ test('follows a cross-origin Open Graph thumbnail through the pinned image fetch
         : imageResponse(),
   })
   const url = 'https://img.hishi.icu/post/N6GO5CjxdNnXVHNgnGbpRQ'
-  expect(await fetchImage(url, new AbortController().signal)).toEqual(PNG)
+  expect(await fetchImage(url, new AbortController().signal)).toEqual({ bytes: PNG })
   expect(queries).toEqual(['img.hishi.icu', 'pic.hishi.icu'])
   expect(requests.map((request) => request.url)).toEqual([
     `https://${PUBLIC_V4}/post/N6GO5CjxdNnXVHNgnGbpRQ`,
@@ -218,24 +222,83 @@ test('follows a cross-origin Open Graph thumbnail through the pinned image fetch
   })
 })
 
-test.each([
-  ['https://t.me/satont', 'https://cdn4.telesco.pe/file/avatar.jpg'],
-  [
-    'https://x.com/WallisDev/status/2122209087303700938',
-    'https://pbs.twimg.com/profile_images/avatar.jpg',
-  ],
-])('ignores the compact summary image for %s without downloading it', async (page, avatar) => {
+test('ignores the compact summary image for other sites without downloading it', async () => {
   const { fetchImage, requests } = fixture({
     respond: (index) =>
       index === 0
         ? pageResponse(`
-            <meta property="og:image" content="${avatar}">
+            <meta property="og:image" content="https://pbs.twimg.com/profile_images/avatar.jpg">
             <meta name="twitter:card" content="summary">
           `)
         : imageResponse(),
   })
-  expect(await fetchImage(page, new AbortController().signal)).toBeUndefined()
+  expect(
+    await fetchImage(
+      'https://x.com/WallisDev/status/2122209087303700938',
+      new AbortController().signal,
+    ),
+  ).toBeUndefined()
   expect(requests).toHaveLength(1)
+})
+
+test('reads a Telegram avatar and description from a summary card', async () => {
+  const { fetchImage, requests } = fixture({
+    respond: (index) =>
+      index === 0
+        ? pageResponse(`
+            <meta property="og:title" content="Pavel Durov">
+            <meta property="og:image" content="https://cdn4.telesco.pe/file/avatar.jpg">
+            <meta property="og:description" content="Founder&#39;s notes.\t\tSee &amp; subscribe.">
+            <meta name="twitter:card" content="summary">
+          `)
+        : imageResponse(),
+  })
+  expect(await fetchImage('https://t.me/durov', new AbortController().signal)).toEqual({
+    bytes: PNG,
+    title: 'Pavel Durov',
+    description: "Founder's notes. See & subscribe.",
+  })
+  expect(requests).toHaveLength(2)
+})
+
+test('preserves line breaks in Telegram captions', async () => {
+  const { fetchImage } = fixture({
+    respond: (index) =>
+      index === 0
+        ? pageResponse(`
+            <meta property="og:image" content="/post.jpg">
+            <meta property="og:description" content="First line.&#10;&#10;Second line &amp; more.">
+          `)
+        : imageResponse(),
+  })
+  expect(await fetchImage('https://t.me/durov/568', new AbortController().signal)).toEqual({
+    bytes: PNG,
+    description: 'First line.\n\nSecond line & more.',
+  })
+})
+
+test('classifies only public Telegram channels, groups and posts', () => {
+  for (const url of [
+    'https://t.me/durov',
+    'https://t.me/durov/568',
+    'http://www.telegram.me/some_group',
+  ]) {
+    expect(isTelegramPreviewUrl(url)).toBe(true)
+  }
+  for (const url of [
+    'https://t.me/c/1234567890/1',
+    'https://t.me/s/durov',
+    'https://t.me/joinchat/abc',
+    'https://t.me/durov/1/2',
+    'https://example.com/durov',
+    'not a url',
+  ]) {
+    expect(isTelegramPreviewUrl(url)).toBe(false)
+  }
+  expect(isTelegramChannelUrl('https://t.me/durov')).toBe(true)
+  expect(isTelegramChannelUrl('http://telegram.me/some_group')).toBe(true)
+  expect(isTelegramChannelUrl('https://t.me/durov/568')).toBe(false)
+  expect(isTelegramChannelUrl('https://example.com/durov')).toBe(false)
 })
 
 test('keeps large image cards reached through short links', async () => {
@@ -252,7 +315,9 @@ test('keeps large image cards reached through short links', async () => {
         `),
       ][index] ?? imageResponse(),
   })
-  expect(await fetchImage('https://t.co/short', new AbortController().signal)).toEqual(PNG)
+  expect(await fetchImage('https://t.co/short', new AbortController().signal)).toEqual({
+    bytes: PNG,
+  })
   expect(queries).toEqual(['t.co', 'twitter.com', 'pbs.twimg.com'])
 })
 

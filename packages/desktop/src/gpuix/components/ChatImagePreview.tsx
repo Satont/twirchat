@@ -1,6 +1,10 @@
+import type { StyleDesc } from '@gpuix/react'
 import type { NormalizedChatMessage } from '@twirchat/shared/types'
 import { memo, useContext, useEffect, useMemo, useState } from 'react'
 
+import { isTelegramChannelUrl, isTelegramPreviewUrl } from '../../services/chat-image-preview'
+import type { ChatImagePreview } from '../../services/chat-image-preview-renderer'
+import type { CaptionToken } from '../../services/chat-link-caption'
 import { useBackend } from '../backend-context'
 import { runUiTask } from '../hooks/run-ui-task'
 import { useT } from '../hooks/use-translation'
@@ -12,6 +16,7 @@ import { useStore } from '../state/use-store'
 import { resolveTheme, ThemeContext, useTheme } from '../theme-context'
 import { ActionButton } from './ui/Form'
 import { ImageLoadingContext } from './ui/RemoteImage'
+import { Text } from './ui/Text'
 
 const MAX_LINKS_PER_MESSAGE = 2
 // Every preview renders into the same slot so rows keep a stable height no
@@ -19,8 +24,67 @@ const MAX_LINKS_PER_MESSAGE = 2
 // box; a differing ratio is letterboxed on black instead of resizing the card.
 const PREVIEW_WIDTH = 240
 const PREVIEW_HEIGHT = 160
+const TELEGRAM_IMAGE_HEIGHT = 100
 const PREVIEW_FRAME = 4 // 1px padding + 1px border on each side
 const PREVIEW_BACKGROUND = '#000000'
+
+interface CaptionPart {
+  key: string
+  text: string
+  bold: boolean
+  italic: boolean
+  underline: boolean
+  strikethrough: boolean
+  href?: string
+}
+
+interface CaptionLine {
+  key: string
+  parts: CaptionPart[]
+}
+
+function captionLines(
+  description: string | undefined,
+  caption: CaptionToken[] | undefined,
+): CaptionLine[] {
+  const source: CaptionToken[] = caption?.length
+    ? caption
+    : description
+      ? description.split('\n').map((text) => ({ text }))
+      : []
+  if (source.length === 0) return []
+  const lines: CaptionPart[][] = [[]]
+  const keys = new Map<string, number>()
+  const keyFor = (base: string) => {
+    const seen = keys.get(base) ?? 0
+    keys.set(base, seen + 1)
+    return `${base}\u0000${seen}`
+  }
+  for (const token of source) {
+    const pieces = token.text.split('\n')
+    pieces.forEach((piece, index) => {
+      if (index > 0) lines.push([])
+      if (!piece) return
+      for (const word of piece.match(/\S+\s*/gu) ?? [piece]) {
+        lines.at(-1)?.push({
+          key: keyFor(
+            `${word}\u0000${token.bold === true}\u0000${token.italic === true}\u0000${token.underline === true}\u0000${token.strikethrough === true}\u0000${token.href ?? ''}`,
+          ),
+          text: word,
+          bold: token.bold === true,
+          italic: token.italic === true,
+          underline: token.underline === true,
+          strikethrough: token.strikethrough === true,
+          ...(token.href ? { href: token.href } : {}),
+        })
+      }
+    })
+  }
+  return lines.map((parts) => ({
+    key: keyFor(`line:${parts.map((part) => part.text).join('')}`),
+    parts,
+  }))
+}
 
 export const ChatImagePreviews = memo(function ChatImagePreviews({
   message,
@@ -29,8 +93,14 @@ export const ChatImagePreviews = memo(function ChatImagePreviews({
 }) {
   const urls = useMemo(() => {
     const links = new Set<string>()
+    let hasTelegramLink = false
     for (const token of buildMessageTokens(message)) {
-      if (token.kind === 'link') links.add(token.url)
+      if (token.kind !== 'link') continue
+      const telegram = isTelegramPreviewUrl(token.url)
+      // A Telegram card carries text, so a single message shows at most one of them.
+      if (telegram && hasTelegramLink) continue
+      links.add(token.url)
+      if (telegram) hasTelegramLink = true
       if (links.size === MAX_LINKS_PER_MESSAGE) break
     }
     return [...links]
@@ -44,30 +114,177 @@ function ChatImageThumbnail({ url, messageId }: { url: string; messageId: string
   const windows = useDesktopWindows()
   const theme = useTheme()
   const { t } = useT()
-  const [thumbnail, setThumbnail] = useState<string>()
+  const [preview, setPreview] = useState<ChatImagePreview>()
 
   useEffect(() => {
-    if (!visible || !windows || thumbnail) return
+    if (!visible || !windows || preview) return
     const request = new AbortController()
     api
       .getChatImagePreview(url, request.signal)
       .then((result) => {
-        if (!request.signal.aborted && result) setThumbnail(result.thumbnail)
+        if (!request.signal.aborted && result) setPreview(result)
       })
       .catch(() => undefined)
     return () => request.abort()
-  }, [api, thumbnail, url, visible, windows])
+  }, [api, preview, url, visible, windows])
 
-  if (!thumbnail || !windows) return null
+  if (!preview || !windows) return null
+  const telegram = isTelegramPreviewUrl(url)
+  const channel = isTelegramChannelUrl(url)
   const label = t('chat.imagePreview.open')
-  const open = () => {
-    runUiTask(
-      api.getChatImagePreview(url, AbortSignal.timeout(12_000)).then((result) => {
-        if (!result) throw new Error(t('chat.imagePreview.unavailable'))
-        return windows.openImage(result.full)
-      }),
+  const open = () => runUiTask(windows.openImage(preview.full))
+  const frame: StyleDesc = {
+    alignSelf: 'flex-start',
+    width: PREVIEW_WIDTH + PREVIEW_FRAME,
+    maxWidth: '100%',
+    marginTop: 4,
+    padding: 1,
+    borderRadius: 5,
+    borderWidth: 1,
+    borderColor: theme.border,
+    cursor: 'pointer',
+    hover: { borderColor: theme.accent.primary },
+    focusVisible: { outlineWidth: 1, outlineColor: theme.link, outlineOffset: -2 },
+  }
+
+  if (telegram) {
+    const imageBox: StyleDesc = channel
+      ? {
+          width: 80,
+          height: 80,
+          borderRadius: 40,
+          backgroundColor: theme.fill,
+          overflow: 'hidden',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          alignSelf: 'center',
+        }
+      : {
+          width: '100%',
+          height: TELEGRAM_IMAGE_HEIGHT,
+          borderRadius: 4,
+          backgroundColor: PREVIEW_BACKGROUND,
+          overflow: 'hidden',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          position: 'relative',
+        }
+    const cardStyle: StyleDesc = {
+      ...frame,
+      width: '100%',
+      display: 'flex',
+      flexDirection: 'column',
+      backgroundColor: theme.bg,
+    }
+    return (
+      <div
+        testId={`chat-image-thumbnail-${messageId}`}
+        role="button"
+        aria-label={label}
+        tabIndex={0}
+        onClick={(event) => {
+          if (
+            claimMessageRowClick(event) &&
+            !event.isRightClick &&
+            event.button !== 2 &&
+            (event.clickCount ?? 1) === 1
+          )
+            open()
+        }}
+        onKeyDown={(event) => {
+          if (event.key !== 'enter' && event.key !== 'space') return
+          event.preventDefault()
+          open()
+        }}
+        style={cardStyle}
+      >
+        <div testId={`chat-telegram-avatar-${messageId}`} style={imageBox}>
+          <img
+            src={preview.thumbnail}
+            objectFit={channel ? 'scaleDown' : undefined}
+            style={
+              channel
+                ? { width: '100%', height: '100%', borderRadius: 40 }
+                : { width: preview.width, height: preview.height }
+            }
+          />
+          {channel ? null : (
+            <div
+              style={{
+                position: 'absolute',
+                left: 0,
+                top: 0,
+                right: 0,
+                bottom: 0,
+              }}
+            />
+          )}
+        </div>
+        {preview.title ? (
+          <Text
+            style={{
+              marginTop: 8,
+              paddingLeft: 8,
+              paddingRight: 8,
+              fontSize: 12,
+              fontWeight: 700,
+              color: theme.text,
+              whiteSpace: 'nowrap',
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              textAlign: channel ? 'center' : 'left',
+            }}
+          >
+            {preview.title}
+          </Text>
+        ) : null}
+        {captionLines(preview.description, preview.caption).map(({ key, parts }) => (
+          <div
+            key={key}
+            style={{
+              display: 'flex',
+              flexDirection: 'row',
+              flexWrap: 'wrap',
+              width: '100%',
+              paddingLeft: 8,
+              paddingRight: 8,
+              justifyContent: channel ? 'center' : 'flex-start',
+            }}
+          >
+            {parts.length === 0 ? (
+              <Text style={{ fontSize: 11, color: theme.text2, whiteSpace: 'normal' }}>
+                {'\u00a0'}
+              </Text>
+            ) : (
+              parts.map((part) => (
+                <Text
+                  key={part.key}
+                  style={{
+                    fontSize: 11,
+                    color: part.href ? theme.link : theme.text2,
+                    fontWeight: part.bold ? 700 : 400,
+                    // GPUIX has no italic style; action messages use opacity for it.
+                    opacity: part.italic ? 0.75 : 1,
+                    whiteSpace: 'normal',
+                    maxWidth: '100%',
+                    ...(part.underline || part.href ? { textDecoration: 'underline' } : {}),
+                    ...(part.strikethrough && !part.underline && !part.href
+                      ? { textDecoration: 'line-through' }
+                      : {}),
+                  }}
+                >
+                  {part.text}
+                </Text>
+              ))
+            )}
+          </div>
+        ))}
+      </div>
     )
   }
+
   return (
     <div
       testId={`chat-image-thumbnail-${messageId}`}
@@ -89,25 +306,15 @@ function ChatImageThumbnail({ url, messageId }: { url: string; messageId: string
         open()
       }}
       style={{
+        ...frame,
         display: 'flex',
-        alignSelf: 'flex-start',
-        width: PREVIEW_WIDTH + PREVIEW_FRAME,
-        maxWidth: '100%',
         height: PREVIEW_HEIGHT + PREVIEW_FRAME,
-        marginTop: 4,
-        padding: 1,
-        borderRadius: 5,
-        borderWidth: 1,
-        borderColor: theme.border,
         backgroundColor: PREVIEW_BACKGROUND,
         overflow: 'hidden',
-        cursor: 'pointer',
-        hover: { borderColor: theme.accent.primary },
-        focusVisible: { outlineWidth: 1, outlineColor: theme.link, outlineOffset: -2 },
       }}
     >
       <img
-        src={thumbnail}
+        src={preview.thumbnail}
         objectFit="contain"
         style={{ width: '100%', height: '100%', borderRadius: 4 }}
       />

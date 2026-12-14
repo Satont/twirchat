@@ -1,5 +1,5 @@
 import { deleteOldestEntry } from './bounded-cache'
-import { fetchChatImage } from './chat-image-preview'
+import { fetchChatImage, type ChatImageFetchResult } from './chat-image-preview'
 import {
   chatImagePreviewSchema,
   prepareChatImage,
@@ -22,7 +22,17 @@ const MAX_QUEUED = 24
 const CACHE_TTL = 5 * 60_000
 const MAX_CACHED = 48
 
-export function createChatImagePreviewCache({ load = fetchChatImage, now = Date.now } = {}) {
+interface CacheOptions {
+  load?: (url: string, signal: AbortSignal) => Promise<ChatImageFetchResult | undefined>
+  now?: () => number
+}
+
+const CACHE_VERSION = 'v3'
+
+export function createChatImagePreviewCache({
+  load = fetchChatImage,
+  now = Date.now,
+}: CacheOptions = {}) {
   const cache = new Map<string, { image: ChatImagePreview | undefined; expires: number }>()
   const jobs = new Map<string, PreviewJob>()
   const queued = new Map<string, PreviewJob>()
@@ -49,9 +59,10 @@ export function createChatImagePreviewCache({ load = fetchChatImage, now = Date.
 
   return (url: string, signal: AbortSignal): Promise<ChatImagePreview | undefined> => {
     if (signal.aborted) return Promise.resolve(undefined)
-    const cached = cache.get(url)
+    const key = `${CACHE_VERSION}:${url}`
+    const cached = cache.get(key)
     if (cached && now() < cached.expires) return Promise.resolve(cached.image)
-    let job = jobs.get(url)
+    let job = jobs.get(key)
     if (!job) {
       if (queued.size >= MAX_QUEUED) return Promise.resolve(undefined)
       const controller = new AbortController()
@@ -67,26 +78,34 @@ export function createChatImagePreviewCache({ load = fetchChatImage, now = Date.
             let image: ChatImagePreview | undefined
             try {
               if (!controller.signal.aborted) {
-                const bytes = await load(url, controller.signal)
-                if (bytes && !controller.signal.aborted) {
-                  image =
+                const loaded = await load(url, controller.signal)
+                if (loaded && !controller.signal.aborted) {
+                  const prepared =
                     import.meta.dir.includes('$bunfs') || import.meta.dir.includes('~BUN')
                       ? chatImagePreviewSchema.parse(
                           await paintWorker.run({
                             kind: 'chat-preview',
-                            bytes: Buffer.from(bytes).toString('base64'),
+                            bytes: Buffer.from(loaded.bytes).toString('base64'),
                           }),
                         )
-                      : await prepareChatImage(bytes)
+                      : await prepareChatImage(loaded.bytes)
+                  if (prepared) {
+                    image = {
+                      ...prepared,
+                      ...(loaded.title ? { title: loaded.title } : {}),
+                      ...(loaded.description ? { description: loaded.description } : {}),
+                      ...(loaded.caption ? { caption: loaded.caption } : {}),
+                    }
+                  }
                 }
               }
             } catch {
               // Untrusted or undecodable images leave the original link alone.
             }
-            if (jobs.get(url) === current) jobs.delete(url)
+            if (jobs.get(key) === current) jobs.delete(key)
             if (!controller.signal.aborted) {
-              cache.delete(url)
-              cache.set(url, { image, expires: now() + CACHE_TTL })
+              cache.delete(key)
+              cache.set(key, { image, expires: now() + CACHE_TTL })
               if (cache.size > MAX_CACHED) deleteOldestEntry(cache)
             }
             resolve(image)
@@ -96,12 +115,12 @@ export function createChatImagePreviewCache({ load = fetchChatImage, now = Date.
           request().catch(console.error)
         },
       }
-      jobs.set(url, job)
-      queued.set(url, job)
+      jobs.set(key, job)
+      queued.set(key, job)
     }
     const current = job
     current.users++
-    const cancel = () => release(url, current)
+    const cancel = () => release(key, current)
     signal.addEventListener('abort', cancel, { once: true })
     drain()
     return current.result.then((image) => {
