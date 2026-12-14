@@ -368,8 +368,21 @@ export function createEmoteProviderService(fetcher: ProviderFetch = fetchProvide
     if (bttvBadgeIndexCache.value && bttvBadgeIndexCache.expires > Date.now())
       return bttvBadgeIndexCache.value
     const raw = await request(url, ttl)
-    const index = indexBttvBadges(raw)
+    const failureCache = cache.get(url)
     cache.delete(url)
+    if (raw === null) {
+      const retryMs =
+        failureCache?.value === null ? Math.max(30_000, failureCache.expires - Date.now()) : 30_000
+      if (bttvBadgeIndexCache.value) {
+        bttvBadgeIndexCache.expires = Date.now() + retryMs
+        return bttvBadgeIndexCache.value
+      }
+      const index = new Map<string, Badge[]>()
+      bttvBadgeIndexCache.value = index
+      bttvBadgeIndexCache.expires = Date.now() + retryMs
+      return index
+    }
+    const index = indexBttvBadges(raw)
     bttvBadgeIndexCache.value = index
     bttvBadgeIndexCache.expires = Date.now() + ttl
     return index
@@ -381,8 +394,21 @@ export function createEmoteProviderService(fetcher: ProviderFetch = fetchProvide
     if (ffzBadgeIndexCache.value && ffzBadgeIndexCache.expires > Date.now())
       return ffzBadgeIndexCache.value
     const raw = await request(url, ttl)
-    const index = indexFfzBadges(raw)
+    const failureCache = cache.get(url)
     cache.delete(url)
+    if (raw === null) {
+      const retryMs =
+        failureCache?.value === null ? Math.max(30_000, failureCache.expires - Date.now()) : 30_000
+      if (ffzBadgeIndexCache.value) {
+        ffzBadgeIndexCache.expires = Date.now() + retryMs
+        return ffzBadgeIndexCache.value
+      }
+      const index: FfzBadgeCatalog = { byUserId: new Map(), byBadgeId: new Map() }
+      ffzBadgeIndexCache.value = index
+      ffzBadgeIndexCache.expires = Date.now() + retryMs
+      return index
+    }
+    const index = indexFfzBadges(raw)
     ffzBadgeIndexCache.value = index
     ffzBadgeIndexCache.expires = Date.now() + ttl
     return index

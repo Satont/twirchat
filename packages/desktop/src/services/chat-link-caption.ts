@@ -82,9 +82,11 @@ function tokenize(html: string): CaptionToken[] {
 
 /** Reads the caption of one post from a Telegram instant-view page. */
 export function parseTelegramCaption(html: string, postKey: string): CaptionToken[] {
-  const start = html.indexOf(`data-post="${postKey}"`)
+  const marker = `data-post="${postKey}"`
+  const start = html.indexOf(marker)
   if (start < 0) return []
-  const section = html.slice(start, start + 128 * 1024)
+  const next = html.indexOf('data-post="', start + marker.length)
+  const section = html.slice(start, next > start ? next : start + 128 * 1024)
   const textStart = section.indexOf(MESSAGE_TEXT)
   if (textStart < 0) return []
   const contentStart = section.indexOf('>', textStart + MESSAGE_TEXT.length)

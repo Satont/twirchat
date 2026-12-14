@@ -422,6 +422,20 @@ test('enforces the streaming byte budget without Content-Length', async () => {
   expect(canceled).toBe(true)
 })
 
+test('reads telegram caption only from the requested post', async () => {
+  const { parseTelegramCaption } = await import('../src/services/chat-link-caption')
+  const html = `
+    <div class="tgme_widget_message" data-post="chan/1"><div class="tgme_widget_message_photo"></div></div>
+    <div class="tgme_widget_message" data-post="chan/2"><div class="tgme_widget_message_text js-message_text">wrong</div></div>
+  `
+  expect(parseTelegramCaption(html, 'chan/1')).toEqual([])
+  expect(
+    parseTelegramCaption(html, 'chan/2')
+      .map((token) => token.text)
+      .join(''),
+  ).toBe('wrong')
+})
+
 test('returns no image after abort, DNS failure or transport failure', async () => {
   const failedDns = fixture({ addresses: () => Promise.reject(new Error('DNS failed')) })
   expect(await failedDns.fetchImage(IMAGE_URL, new AbortController().signal)).toBeUndefined()
