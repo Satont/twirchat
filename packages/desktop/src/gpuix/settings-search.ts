@@ -72,6 +72,13 @@ export const SETTINGS_CATEGORIES = defineSettingsCategories([
     aliases: 'plugins extensions transports manifest github url плагины расширения транспорты',
   },
   {
+    id: 'integrations',
+    label: 'Integrations',
+    description: 'Third-party services and connections',
+    aliases:
+      'integrations services third party api connections webhooks интеграции сервисы сторонние подключения вебхуки',
+  },
+  {
     id: 'donations',
     label: 'Donations',
     description: 'Live donation alerts in My channels',
@@ -109,6 +116,7 @@ const CATEGORY_LABEL_KEYS: Record<SettingsCategoryId, MessageKey> = {
   commands: 'settings.category.commands',
   twir: 'settings.category.twir',
   plugins: 'settings.category.plugins',
+  integrations: 'settings.category.integrations',
   donations: 'settings.category.donations',
   overlay: 'settings.category.overlay',
   shortcuts: 'settings.category.shortcuts',
@@ -125,6 +133,7 @@ const CATEGORY_DESCRIPTION_KEYS: Record<SettingsCategoryId, MessageKey> = {
   commands: 'settings.category.commands.desc',
   twir: 'settings.category.twir.desc',
   plugins: 'settings.category.plugins.desc',
+  integrations: 'settings.category.integrations.desc',
   donations: 'settings.category.donations.desc',
   overlay: 'settings.category.overlay.desc',
   shortcuts: 'settings.category.shortcuts.desc',
@@ -171,6 +180,7 @@ export type SettingsSectionId =
   | 'supibot-integration'
   | 'players'
   | 'plugins'
+  | 'integrations'
   | 'donations'
   | 'streamer-mode'
   | 'similarity'
@@ -411,6 +421,15 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionMetadata[] = [
     searchPrefixes: ['pluginSettings.'],
     keywords:
       'install enable disable remove manifest version transport TypeScript локальные установить включить выключить удалить',
+  },
+  {
+    id: 'integrations',
+    category: 'integrations',
+    title: 'Integrations',
+    saveMode: 'action',
+    searchPrefixes: ['integrationSettings.'],
+    keywords:
+      'integrations third party services api webhook oauth connect disconnect custom service интеграции сторонние сервисы подключение вебхук api',
   },
   {
     id: 'donations',

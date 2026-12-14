@@ -3,8 +3,8 @@ import { z } from 'zod'
 
 import { t } from '../i18n'
 import { createMentionMatcher } from './chat-tools'
-import { compileFilterExpression, compileRuleRegex, type FilterContext } from './filter-expression'
-import type { RuleRegex } from './rule-regex'
+import { compileFilterExpression, type FilterContext } from './filter-expression'
+import { compilePlainTextMatcher, compileRuleRegex, type TextMatcher } from './rule-regex'
 
 export interface TextRule {
   id: string
@@ -56,10 +56,14 @@ export const DEFAULT_CHAT_RULES: ChatRules = {
   filterOwnMessages: true,
 }
 
-function compilePattern(rule: TextRule): RuleRegex {
+async function compilePattern(rule: TextRule): Promise<TextMatcher> {
   if (!rule.pattern) throw new Error(t('commands.rule.enterPattern'))
-  const escaped = rule.regex ? rule.pattern : rule.pattern.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  const pattern = rule.wholeWord ? `(?<![\\p{L}\\p{N}_])(?:${escaped})(?![\\p{L}\\p{N}_])` : escaped
+  if (!rule.regex) {
+    return compilePlainTextMatcher(rule.pattern, !rule.caseSensitive, rule.wholeWord)
+  }
+  const pattern = rule.wholeWord
+    ? `(?<![p{L}p{N}_])(?:${rule.pattern})(?![p{L}p{N}_])`
+    : rule.pattern
   return compileRuleRegex(pattern, !rule.caseSensitive)
 }
 
@@ -115,21 +119,21 @@ const chatRulesSchema = z.object({
   providerHighlights: booleanSetting(true),
   filterOwnMessages: booleanSetting(true),
 })
-export function validateChatRules(value: unknown): ChatRules {
+export async function validateChatRules(value: unknown): Promise<ChatRules> {
   const result = chatRulesSchema.parse(value)
   const ids = new Set<string>()
   for (const rule of [...result.highlights, ...result.ignores]) {
     if (ids.has(rule.id)) throw new Error(t('commands.rule.duplicateFields'))
     ids.add(rule.id)
     if (rule.target === 'filter') {
-      const compiled = compileFilterExpression(rule.pattern)
+      const compiled = await compileFilterExpression(rule.pattern)
       if (compiled.error) throw new Error(compiled.error)
-    } else compilePattern(rule)
+    } else await compilePattern(rule)
   }
   for (const filter of result.filters) {
     if (ids.has(filter.id)) throw new Error(t('commands.rule.uniqueFilter'))
     ids.add(filter.id)
-    const compiled = compileFilterExpression(filter.expression)
+    const compiled = await compileFilterExpression(filter.expression)
     if (compiled.error) throw new Error(`${filter.name}: ${compiled.error}`)
   }
   const filterIds = new Set(result.filters.map((filter) => filter.id))
@@ -153,11 +157,30 @@ export interface MessageClassification {
 /** Replacements keep emote offsets valid and remove emotes overlapping a replaced range. */
 export function replaceMessageText(
   message: NormalizedChatMessage,
-  pattern: RuleRegex | RegExp,
+  pattern: TextMatcher | RegExp,
   replacement: string,
 ): NormalizedChatMessage {
-  const compiled =
-    pattern instanceof RegExp ? compileRuleRegex(pattern.source, pattern.ignoreCase) : pattern
+  const compiled: TextMatcher =
+    pattern instanceof RegExp
+      ? {
+          test(subject) {
+            const re = new RegExp(pattern.source, pattern.flags.replace('g', ''))
+            return re.test(subject.slice(0, 8192))
+          },
+          exec(subject) {
+            const re = new RegExp(pattern.source, pattern.flags.replace('g', ''))
+            const m = re.exec(subject.slice(0, 8192))
+            return m ? [m[0], ...m.slice(1).map((v) => v ?? undefined)] : null
+          },
+          matchAll(subject) {
+            const flags = pattern.flags.includes('g') ? pattern.flags : `${pattern.flags}g`
+            const re = new RegExp(pattern.source, flags)
+            return [...subject.slice(0, 8192).matchAll(re)]
+              .slice(0, 256)
+              .map((m) => ({ index: m.index, text: m[0] }))
+          },
+        }
+      : pattern
   const ranges = compiled
     .matchAll(message.text)
     .filter((match) => match.text.length > 0)
@@ -186,24 +209,35 @@ export function replaceMessageText(
   return { ...message, text, emotes }
 }
 
-export function compileMessageRules(
+export async function compileMessageRules(
   rules: ChatRules,
   accounts: Account[],
   contextFor?: (message: NormalizedChatMessage) => FilterContext,
 ) {
   const ownMention = createMentionMatcher(accounts)
-  const highlights = rules.highlights
-    .filter((rule) => rule.enabled)
-    .map((rule) => ({
-      rule,
-      pattern: rule.target === 'filter' ? null : compilePattern(rule),
-      filter: rule.target === 'filter' ? compileFilterExpression(rule.pattern) : null,
-    }))
-  const ignores = rules.ignores
-    .filter((rule) => rule.enabled)
-    .map((rule) => ({ rule, pattern: compilePattern(rule) }))
+  const highlights = await Promise.all(
+    rules.highlights
+      .filter((rule) => rule.enabled)
+      .map(async (rule) => ({
+        rule,
+        pattern: rule.target === 'filter' ? null : await compilePattern(rule),
+        filter: rule.target === 'filter' ? await compileFilterExpression(rule.pattern) : null,
+      })),
+  )
+  const ignores = await Promise.all(
+    rules.ignores
+      .filter((rule) => rule.enabled)
+      .map(async (rule) => ({ rule, pattern: await compilePattern(rule) })),
+  )
   const filters = new Map(
-    rules.filters.map((filter) => [filter.id, compileFilterExpression(filter.expression)]),
+    await Promise.all(
+      rules.filters.map(
+        async (filter): Promise<[string, Awaited<ReturnType<typeof compileFilterExpression>>]> => [
+          filter.id,
+          await compileFilterExpression(filter.expression),
+        ],
+      ),
+    ),
   )
   const cache = new WeakMap<NormalizedChatMessage, MessageClassification>()
   return {

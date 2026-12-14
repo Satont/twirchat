@@ -215,7 +215,7 @@ export async function captureOpenChatSnapshot(
     }),
   )
   signal?.throwIfAborted()
-  const engine = compileMessageRules(
+  const engine = await compileMessageRules(
     chatRulesStore.get().value,
     accountsStore.get(),
     (message) => ({ similar: getMessageSimilarity(message)?.similar }),
@@ -236,11 +236,11 @@ export async function captureOpenChatSnapshot(
   })
 }
 
-export function searchChatSnapshot(
+export async function searchChatSnapshot(
   snapshot: ChatSearchSnapshot,
   query: string,
-): { results: ChatSearchResult[]; error?: string } {
-  const search = compileChatSearch(query)
+): Promise<{ results: ChatSearchResult[]; error?: string }> {
+  const search = await compileChatSearch(query)
   return {
     results: snapshot.results.filter((result) => search.matches(result.message, result.details)),
     error: search.error,

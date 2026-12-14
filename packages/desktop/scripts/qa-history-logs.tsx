@@ -23,7 +23,7 @@ const { UserChatHistoryPanel } =
   await import('../src/gpuix/components/user-card-dialog/history-panel')
 const { ChatHistoryPanel } = await import('../src/gpuix/components/ChatHistoryPanel')
 const { ChatLoggingSettings } =
-  await import('../src/gpuix/components/chat-settings/ChatLoggingSettings')
+  await import('../src/gpuix/components/settings-panel/chat/editors/ChatLoggingSettings')
 const { nativeWindow } = await import('../src/gpuix/native-window')
 const { DesktopWindowManager } = await import('../src/gpuix/window-manager')
 const { createStore } = await import('../src/state/create-store')

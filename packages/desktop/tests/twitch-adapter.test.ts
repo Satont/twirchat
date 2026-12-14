@@ -339,7 +339,7 @@ describe('Twitch system notices', () => {
     expect(notices[2]?.author).toMatchObject({ id: '10', username: 'maya', displayName: 'Maya' })
   })
 
-  test('shows moderator anniversaries and watch streaks from Twitch IRC', () => {
+  test('shows moderator anniversaries and watch streaks from Twitch IRC', async () => {
     const { adapter, client, messages } = readerFixture('viewer', 'another')
     const notices: NormalizedChatMessage[] = []
     adapter.on('notice', (notice) => notices.push(notice))
@@ -391,7 +391,7 @@ describe('Twitch system notices', () => {
         sharedChat: { sourceChannelId: '421', sourceMessageId: 'origin' },
       },
     })
-    const watchStreak = compileChatSearch('is:watch-streak')
+    const watchStreak = await compileChatSearch('is:watch-streak')
     expect(notices.filter((notice) => watchStreak.matches(notice, {})).map(({ id }) => id)).toEqual(
       ['twitch:notice:streak'],
     )

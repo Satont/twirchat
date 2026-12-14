@@ -19,6 +19,21 @@ export const avatarRevisionStore = persistentResource('avatarRevision', () =>
 const avatarUrls = new Map<string, string>()
 const avatarRequested = new Set<string>()
 let avatarLookup: AvatarLookup | null = null
+const MAX_AVATAR_URLS = 2000
+const MAX_AVATAR_REQUESTED = 4000
+
+function capAvatarCaches(): void {
+  while (avatarUrls.size > MAX_AVATAR_URLS) {
+    const oldest = avatarUrls.keys().next().value
+    if (oldest === undefined) break
+    avatarUrls.delete(oldest)
+  }
+  while (avatarRequested.size > MAX_AVATAR_REQUESTED) {
+    const oldest = avatarRequested.keys().next().value
+    if (oldest === undefined) break
+    avatarRequested.delete(oldest)
+  }
+}
 
 export function initAvatarCache(lookup: AvatarLookup): void {
   avatarLookup = lookup
@@ -55,12 +70,14 @@ export function ensureAvatarForUser(
   const key = `${platform}:${userId}`
   if (!avatarLookup || avatarUrls.has(key) || avatarRequested.has(key)) return
   avatarRequested.add(key)
+  capAvatarCaches()
   runInBackground(
     avatarLookup({ platform, authorId: userId, ...(username ? { username } : {}) })
       .then((resolution) => {
         const url = normalizedUrl(resolution.avatarUrl)
         if (url) {
           avatarUrls.set(key, url)
+          capAvatarCaches()
           avatarRevisionStore.modify((value) => value + 1)
         }
       })
@@ -86,6 +103,7 @@ export function ensureAvatar(message: NormalizedChatMessage): void {
   if (supplied) {
     if (!avatarUrls.has(key)) {
       avatarUrls.set(key, supplied)
+      capAvatarCaches()
       avatarRevisionStore.modify((v) => v + 1)
     }
     return
@@ -93,6 +111,7 @@ export function ensureAvatar(message: NormalizedChatMessage): void {
   if (avatarUrls.has(key) || avatarRequested.has(key)) return
 
   avatarRequested.add(key)
+  capAvatarCaches()
   runInBackground(
     avatarLookup({
       platform,
@@ -103,6 +122,7 @@ export function ensureAvatar(message: NormalizedChatMessage): void {
         const url = normalizedUrl(resolution.avatarUrl)
         if (url) {
           avatarUrls.set(key, url)
+          capAvatarCaches()
           avatarRevisionStore.modify((v) => v + 1)
         }
       })

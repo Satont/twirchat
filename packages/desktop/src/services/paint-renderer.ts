@@ -66,9 +66,11 @@ export function loadSharp(): typeof import('sharp').default {
   const require: (specifier: string) => typeof import('sharp').default = createRequire(
     standalone ? join(dirname(process.execPath), 'package.json') : import.meta.url,
   )
-  sharpFactory = require(
+  const sharp = require(
     standalone ? join(dirname(process.execPath), 'node_modules/sharp/dist/index.cjs') : 'sharp',
   )
+  sharp.cache(false)
+  sharpFactory = sharp
   return sharpFactory
 }
 
@@ -117,7 +119,7 @@ export function createPaintRenderer(
       throw error
     })
     images.set(url, promise)
-    while (images.size > 48) deleteOldestEntry(images)
+    while (images.size > 24) deleteOldestEntry(images)
     return promise
   }
 
@@ -321,7 +323,7 @@ export function createPaintRenderer(
       throw error
     })
     renders.set(key, task)
-    while (renders.size > 256) deleteOldestEntry(renders)
+    while (renders.size > 128) deleteOldestEntry(renders)
     return task
   }
   return { render }

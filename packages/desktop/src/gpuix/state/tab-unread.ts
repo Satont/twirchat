@@ -60,7 +60,14 @@ export function wireTabUnread(backend: Pick<DesktopBackend, 'events'>): () => vo
   let homeRoutes = new Set(['home'])
   let previousAccounts: Account[] | undefined
   let previousRules = chatRulesStore.get().value
-  let ruleEngine = compileMessageRules(previousRules, [])
+  let ruleEngine: Awaited<ReturnType<typeof compileMessageRules>> | null = null
+  let ruleEngineVersion = 0
+  void compileMessageRules(previousRules, []).then(
+    (engine) => {
+      if (!disposed && ruleEngineVersion === 0) ruleEngine = engine
+    },
+    () => {},
+  )
 
   const refreshRouting = () => {
     const layouts = layoutStore.get()
@@ -121,10 +128,17 @@ export function wireTabUnread(backend: Pick<DesktopBackend, 'events'>): () => vo
     if (accounts !== previousAccounts || previousRules !== chatRulesStore.get().value) {
       previousAccounts = accounts
       previousRules = chatRulesStore.get().value
-      ruleEngine = compileMessageRules(previousRules, accounts, (message) => ({
+      const version = ++ruleEngineVersion
+      void compileMessageRules(previousRules, accounts, (message) => ({
         similar: getMessageSimilarity(message)?.similar,
-      }))
+      })).then(
+        (engine) => {
+          if (!disposed && version === ruleEngineVersion) ruleEngine = engine
+        },
+        () => {},
+      )
     }
+    if (!ruleEngine) return
     const classification = ruleEngine.classify(message)
     if (classification.hidden) return
     const similarity = getMessageSimilarity(message)

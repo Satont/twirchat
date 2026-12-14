@@ -2,15 +2,22 @@ import { createPCRE2, FLAGS, PCRE2MatchError, type PCRE2Regex } from 'pcre2-wasm
 
 import { t } from '../i18n'
 
+type Runtime = {
+  engine: Awaited<ReturnType<typeof createPCRE2>>
+  cache: Map<string, PCRE2Regex>
+}
+
 // One engine survives hot reloads. Handles are resolved on use so LRU eviction never
 // invalidates a compiled filter retained by a chat pane.
 declare global {
-  var __chatPcre2: ReturnType<typeof createRuntime> | undefined
+  var __chatPcre2: Promise<Runtime> | undefined
 }
-async function createRuntime() {
+async function createRuntime(): Promise<Runtime> {
   return { engine: await createPCRE2(), cache: new Map<string, PCRE2Regex>() }
 }
-const state = await (globalThis.__chatPcre2 ??= createRuntime())
+function getRuntime(): Promise<Runtime> {
+  return (globalThis.__chatPcre2 ??= createRuntime())
+}
 const LIMITS = '(*LIMIT_MATCH=10000)(*LIMIT_DEPTH=100)(*LIMIT_HEAP=512)'
 function options(subject: string) {
   // PCRE2 restarts its counter at each unanchored starting position. Scale the
@@ -21,30 +28,43 @@ function options(subject: string) {
   }
 }
 
-export class RuleRegex {
-  constructor(
+export interface TextMatcher {
+  test(subject: string): boolean
+  exec(subject: string): (string | undefined)[] | null
+  matchAll(subject: string): { index: number; text: string }[]
+}
+
+export class RuleRegex implements TextMatcher {
+  private constructor(
     readonly source: string,
-    readonly insensitive = false,
-  ) {
+    readonly insensitive: boolean,
+    private readonly runtime: Runtime,
+  ) {}
+
+  static async create(source: string, insensitive = false): Promise<RuleRegex> {
     if (source.length > 512) throw new Error(t('commands.rule.regexTooLong'))
-    this.handle()
+    const runtime = await getRuntime()
+    const regex = new RuleRegex(source, insensitive, runtime)
+    regex.handle()
+    return regex
   }
 
   private handle(): PCRE2Regex {
     const key = `${this.insensitive ? 'i' : ''}:${this.source}`
-    let handle = state.cache.get(key)
-    if (handle) state.cache.delete(key)
+    const { cache, engine } = this.runtime
+    let handle = cache.get(key)
+    if (handle) cache.delete(key)
     else {
-      handle = state.engine.compile(
+      handle = engine.compile(
         LIMITS + this.source,
         FLAGS.UCP | (this.insensitive ? FLAGS.CASELESS : 0),
       )
     }
-    state.cache.set(key, handle)
-    if (state.cache.size > 128) {
-      const oldest = state.cache.keys().next().value!
-      state.cache.get(oldest)!.destroy()
-      state.cache.delete(oldest)
+    cache.set(key, handle)
+    if (cache.size > 128) {
+      const oldest = cache.keys().next().value!
+      cache.get(oldest)!.destroy()
+      cache.delete(oldest)
     }
     return handle
   }
@@ -82,6 +102,90 @@ export class RuleRegex {
   }
 }
 
-export function compileRuleRegex(pattern: string, insensitive: boolean): RuleRegex {
-  return new RuleRegex(pattern, insensitive)
+export async function compileRuleRegex(pattern: string, insensitive: boolean): Promise<RuleRegex> {
+  return RuleRegex.create(pattern, insensitive)
+}
+
+export class PlainTextMatcher implements TextMatcher {
+  private readonly needle: string
+  private readonly wholeWord: boolean
+  private readonly boundary: RegExp | null
+
+  constructor(
+    pattern: string,
+    private readonly insensitive: boolean,
+    wholeWord: boolean,
+  ) {
+    this.needle = insensitive ? pattern.toLowerCase() : pattern
+    this.wholeWord = wholeWord
+    this.boundary = wholeWord ? /[\p{L}\p{N}_]/u : null
+  }
+
+  private haystack(subject: string): string {
+    const text = subject.slice(0, 8192)
+    return this.insensitive ? text.toLowerCase() : text
+  }
+
+  private isWholeWord(text: string, start: number, end: number): boolean {
+    if (!this.boundary) return true
+    const before = start > 0 ? text[start - 1]! : ''
+    const after = end < text.length ? text[end]! : ''
+    return !this.boundary.test(before) && !this.boundary.test(after)
+  }
+
+  test(subject: string): boolean {
+    if (!this.needle) return false
+    const text = this.haystack(subject)
+    let from = 0
+    while (from <= text.length - this.needle.length) {
+      const index = text.indexOf(this.needle, from)
+      if (index < 0) return false
+      const end = index + this.needle.length
+      if (this.isWholeWord(subject.slice(0, 8192), index, end)) return true
+      from = index + 1
+    }
+    return false
+  }
+
+  exec(subject: string): (string | undefined)[] | null {
+    if (!this.needle) return null
+    const source = subject.slice(0, 8192)
+    const text = this.insensitive ? source.toLowerCase() : source
+    let from = 0
+    while (from <= text.length - this.needle.length) {
+      const index = text.indexOf(this.needle, from)
+      if (index < 0) return null
+      const end = index + this.needle.length
+      if (this.isWholeWord(source, index, end)) return [source.slice(index, end)]
+      from = index + 1
+    }
+    return null
+  }
+
+  matchAll(subject: string): { index: number; text: string }[] {
+    if (!this.needle) return []
+    const source = subject.slice(0, 8192)
+    const text = this.insensitive ? source.toLowerCase() : source
+    const matches: { index: number; text: string }[] = []
+    let from = 0
+    while (from <= text.length - this.needle.length) {
+      const index = text.indexOf(this.needle, from)
+      if (index < 0) break
+      const end = index + this.needle.length
+      if (this.isWholeWord(source, index, end)) {
+        if (matches.length === 256) return []
+        matches.push({ index, text: source.slice(index, end) })
+        from = end || index + 1
+      } else from = index + 1
+    }
+    return matches
+  }
+}
+
+export function compilePlainTextMatcher(
+  pattern: string,
+  insensitive: boolean,
+  wholeWord: boolean,
+): PlainTextMatcher {
+  return new PlainTextMatcher(pattern, insensitive, wholeWord)
 }

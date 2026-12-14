@@ -137,7 +137,6 @@ import { useWindowPresentation } from '../state/window-presentation'
 import { useWindowScope } from '../state/window-scope'
 import { platformColor, withAlpha } from '../theme'
 import { useTheme } from '../theme-context'
-import { ChatAppearanceDialog } from './chat-settings/ChatAppearanceDialog'
 import { PaneAccountChip } from './ChatAccountControl'
 import { ChatFeedTargetPicker } from './ChatFeedControls'
 import { ChatHistoryPanel } from './ChatHistoryPanel'
@@ -149,6 +148,7 @@ import { ChatThreadPanel } from './ChatThreadPanel'
 import { ChatTwirNowPlaying } from './ChatTwirNowPlaying'
 import { DonationChatRow } from './DonationChatRow'
 import { PluginChatRow } from './PluginChatRow'
+import { ChatAppearanceDialog } from './settings-panel/chat/editors/ChatAppearanceDialog'
 import { TwitchActivitiesPanel } from './TwitchActivitiesPanel'
 import { TwitchAutoModChatRow } from './TwitchAutoModChatRow'
 import { Icon, type IconName } from './ui/Icon'
@@ -432,13 +432,34 @@ export function ChatView({
       ? watchedMessages
       : homeMessages
 
-  const ruleEngine = useMemo(
-    () =>
-      compileMessageRules(rules, ownAccounts, (message) => ({
-        similar: similarityReader.get(message)?.similar,
-      })),
-    [rules, ownAccounts, similarityReader],
+  const [ruleEngine, setRuleEngine] = useState<Awaited<ReturnType<typeof compileMessageRules>>>(
+    () => ({
+      classify: (message: NormalizedChatMessage) => ({
+        message,
+        hidden: false,
+        placeholder: false,
+        highlighted: false,
+        mention: false,
+        sound: false,
+        flash: false,
+        rules: [],
+      }),
+      matchesFilters: () => true,
+    }),
   )
+  useEffect(() => {
+    let cancelled = false
+    void compileMessageRules(rules, ownAccounts, (message) => ({
+      similar: similarityReader.get(message)?.similar,
+    }))
+      .then((engine) => {
+        if (!cancelled) setRuleEngine(engine)
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [rules, ownAccounts, similarityReader])
   const twitchChannel = watchedChannel
     ? watchedChannel.platform === 'twitch'
       ? watchedChannel.channelSlug
@@ -557,7 +578,20 @@ export function ChatView({
     if (!pausePreferences.doubleClickLinks) pauseController.remove('doubleClick')
   }, [pauseController, pausePreferences.hoverSeconds, pausePreferences.doubleClickLinks])
   const searchFocus = useTextInputFocusTracking()
-  const search = useMemo(() => compileChatSearch(searchQuery), [searchQuery])
+  const [search, setSearch] = useState<Awaited<ReturnType<typeof compileChatSearch>>>({
+    matches: () => true,
+  })
+  useEffect(() => {
+    let cancelled = false
+    void compileChatSearch(searchQuery)
+      .then((result) => {
+        if (!cancelled) setSearch(result)
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [searchQuery])
   const readingMessages = paused?.messages ?? activeMessages
   const readingFeedSources = paused?.feedSources ?? feedSnapshot.sourceByKey
   const readingFeed = useRef(readingFeedSources)

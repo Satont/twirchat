@@ -41,7 +41,7 @@ function message(id: string, timestamp: number): NormalizedChatMessage {
   }
 }
 
-test('keeps the chat snapshot by identity without donations and merges late donations in order', () => {
+test('keeps the chat snapshot by identity without donations and merges late donations in order', async () => {
   const chat = [message('before', 100), message('tied', 200), message('after', 300)]
   const feed = createDonationFeed()
   expect(mergeDonationTimeline(chat, feed.store.get().rows)).toBe(chat)
@@ -61,7 +61,7 @@ test('keeps the chat snapshot by identity without donations and merges late dona
   ])
 })
 
-test('lets later chat messages push a future-dated provider donation up', () => {
+test('lets later chat messages push a future-dated provider donation up', async () => {
   const feed = createDonationFeed()
   const donation = normalizeDonation(
     'donationalerts',
@@ -85,7 +85,7 @@ test('lets later chat messages push a future-dated provider donation up', () => 
   ])
 })
 
-test('deduplicates provider events, bounds retention and keeps a paused snapshot immutable', () => {
+test('deduplicates provider events, bounds retention and keeps a paused snapshot immutable', async () => {
   const feed = createDonationFeed()
   feed.receive(event('shared', 0))
   const original = feed.store.get()
@@ -103,22 +103,22 @@ test('deduplicates provider events, bounds retention and keeps a paused snapshot
   expect(original.rows[0]?.donation.timestamp).toBe(0)
 })
 
-test('treats donations as searchable events with provider, donor and amount', () => {
+test('treats donations as searchable events with provider, donor and amount', async () => {
   const feed = createDonationFeed()
   feed.receive(event('1', 100, 'donatepay'))
   const [row] = feed.store.get().rows
   if (!row) throw new Error('Expected a donation row')
   const searchable = donationSearchMessage(row)
   expect(
-    compileChatSearch('is:donation platform:donatepay from:viewer 123.45 RUB').matches(
+    (await compileChatSearch('is:donation platform:donatepay from:viewer 123.45 RUB')).matches(
       searchable,
       {},
     ),
   ).toBe(true)
-  expect(compileChatSearch('platform:twitch').matches(searchable, {})).toBe(false)
+  expect((await compileChatSearch('platform:twitch')).matches(searchable, {})).toBe(false)
 })
 
-test('keeps shared donations per watched chat, deduplicated and bounded by chat count', () => {
+test('keeps shared donations per watched chat, deduplicated and bounded by chat count', async () => {
   const feeds = createSharedDonationFeeds()
   feeds.receive({ channelKey: 'twitch:a', donation: event('1', 10) })
   feeds.receive({ channelKey: 'twitch:a', donation: event('1', 10) })

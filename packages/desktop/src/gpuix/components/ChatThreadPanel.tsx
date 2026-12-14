@@ -22,7 +22,7 @@ interface ChatThreadPanelProps {
   messages: readonly NormalizedChatMessage[]
   channelSlug?: string
   settings: AppSettings | null
-  ruleEngine: ReturnType<typeof compileMessageRules>
+  ruleEngine: Awaited<ReturnType<typeof compileMessageRules>>
   moderationView: ModerationView
   streamerMode: StreamerModeStatus
   clearedKeys: ReadonlySet<string>

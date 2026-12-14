@@ -169,9 +169,16 @@ export function wireHighlightNotifications(backend: {
   let channelAliases = kickChannelAliases(accounts, watchedChannels, watchedStatuses)
   let rules = chatRulesStore.get().value
   let ownMention = createMentionMatcher(accounts)
-  let engine = compileMessageRules(rules, accounts, (message) => ({
+  let engine: Awaited<ReturnType<typeof compileMessageRules>> | null = null
+  let engineVersion = 0
+  void compileMessageRules(rules, accounts, (message) => ({
     similar: getMessageSimilarity(message)?.similar,
-  }))
+  })).then(
+    (next) => {
+      if (engineVersion === 0) engine = next
+    },
+    () => {},
+  )
   const receive = (message: NormalizedChatMessage, watchedChannelId?: string) => {
     const key = chatMessageKey(message)
     if (seen.has(key)) return
@@ -223,10 +230,17 @@ export function wireHighlightNotifications(backend: {
       accounts = accountsStore.get()
       rules = chatRulesStore.get().value
       ownMention = createMentionMatcher(accounts)
-      engine = compileMessageRules(rules, accounts, (message) => ({
+      const version = ++engineVersion
+      void compileMessageRules(rules, accounts, (message) => ({
         similar: getMessageSimilarity(message)?.similar,
-      }))
+      })).then(
+        (next) => {
+          if (version === engineVersion) engine = next
+        },
+        () => {},
+      )
     }
+    if (!engine) return
     const classification = engine.classify(message)
     if (classification.hidden) return
     const own = accounts.some(

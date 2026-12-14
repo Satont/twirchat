@@ -15,7 +15,7 @@ const { initializeManagedRenderer } = await import('../src/gpuix/managed-rendere
 const { BackendContext } = await import('../src/gpuix/backend-context')
 const { createDesktopEvents } = await import('../src/gpuix/backend/events')
 const { ChatPauseSettings } =
-  await import('../src/gpuix/components/chat-settings/ChatPauseSettings')
+  await import('../src/gpuix/components/settings-panel/chat/editors/ChatPauseSettings')
 const { focusNativeQaWindow } = await import('../scripts/qa-x11')
 const { createDesktopApi } = await import('../src/gpuix/backend/api')
 const { ChatAggregator } = await import('../src/chat/aggregator')

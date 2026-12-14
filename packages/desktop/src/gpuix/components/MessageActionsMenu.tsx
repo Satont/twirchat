@@ -39,6 +39,7 @@ export function MessageActionsMenu({
   onMenuButtonClick,
   title,
   onHoverChange,
+  onOpenChange,
 }: {
   message: NormalizedChatMessage
   channelSlug?: string
@@ -51,6 +52,7 @@ export function MessageActionsMenu({
   onMenuButtonClick: () => void
   title?: string
   onHoverChange?: (hovered: boolean) => void
+  onOpenChange?: (open: boolean) => void
 }) {
   const backend = useBackend()
   const paneAccountId = usePaneAccountId()
@@ -58,6 +60,9 @@ export function MessageActionsMenu({
   const { t } = useT()
   const [open, setOpen] = useState(false)
   const [hovered, setHovered] = useState(false)
+  useEffect(() => {
+    onOpenChange?.(open)
+  }, [open, onOpenChange])
   const commands = useStoreSelector(customCommandsStore, (state) => state.commands)
   const rules = useStoreSelector(chatRulesStore, (state) => state.value)
   const abort = useRef<AbortController | null>(null)

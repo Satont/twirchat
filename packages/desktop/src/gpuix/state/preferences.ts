@@ -23,7 +23,7 @@ export interface PreferenceStore<T> {
 export function createPreferenceStore<T>(
   key: string,
   defaults: T,
-  validate: (value: unknown) => T,
+  validate: (value: unknown) => T | Promise<T>,
 ): PreferenceStore<T> {
   const initialDefaults = structuredClone(defaults)
   const store = createStore<PreferenceState<T>>({
@@ -46,7 +46,8 @@ export function createPreferenceStore<T>(
       loading = (async () => {
         try {
           const raw = await api.getUiState({ key })
-          const value = raw === null ? structuredClone(initialDefaults) : validate(JSON.parse(raw))
+          const value =
+            raw === null ? structuredClone(initialDefaults) : await validate(JSON.parse(raw))
           if (revision === requestedAt) store.update({ value, loaded: true, loading: false })
           else store.update({ loaded: true, loading: false })
         } catch (error) {
@@ -65,10 +66,10 @@ export function createPreferenceStore<T>(
       })()
       return loading
     },
-    save(api, value) {
+    async save(api, value) {
       let validated: T
       try {
-        validated = validate(structuredClone(value))
+        validated = await validate(structuredClone(value))
       } catch (error) {
         const failure = error instanceof Error ? error : new Error(String(error))
         store.update({ error: failure.message })

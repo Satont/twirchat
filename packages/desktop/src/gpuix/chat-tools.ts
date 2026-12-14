@@ -61,10 +61,10 @@ export type SearchableChatMessage = Omit<NormalizedChatMessage, 'platform' | 'ti
 type Predicate = (message: SearchableChatMessage, details: SearchDetails) => boolean
 
 /** Predicates are compiled once; regular expressions use bounded PCRE2 matching. */
-export function compileChatSearch(query: string): {
+export async function compileChatSearch(query: string): Promise<{
   matches: Predicate
   error?: string
-} {
+}> {
   const tokens: string[] = []
   let token = ''
   let quoted = false
@@ -83,7 +83,8 @@ export function compileChatSearch(query: string): {
   if (escaped) token += '\\'
   if (token) tokens.push(token)
   let error: string | undefined
-  const predicates: Predicate[] = tokens.map((raw) => {
+  const predicates: Predicate[] = []
+  for (const raw of tokens) {
     const negate = raw.length > 1 && (raw.startsWith('!') || raw.startsWith('-'))
     const original = negate ? raw.slice(1) : raw
     const term = original.toLowerCase()
@@ -95,11 +96,12 @@ export function compileChatSearch(query: string): {
     switch (key) {
       case 'regex':
         try {
-          const regex = compileRuleRegex(original.slice(colon + 1), true)
+          const regex = await compileRuleRegex(original.slice(colon + 1), true)
           predicate = (m) => regex.test(m.text)
         } catch (cause) {
           error = cause instanceof Error ? cause.message : String(cause)
-          return () => false
+          predicates.push(() => false)
+          continue
         }
         break
       case 'subtier':
@@ -220,8 +222,8 @@ export function compileChatSearch(query: string): {
             text?.toLowerCase().includes(term),
           )
     }
-    return negate ? (m, d) => !predicate(m, d) : predicate
-  })
+    predicates.push(negate ? (m, d) => !predicate(m, d) : predicate)
+  }
   return {
     matches: (message, details) => predicates.every((predicate) => predicate(message, details)),
     ...(quoted ? { error: t('misc.chatSearch.closeQuote') } : error ? { error } : {}),
