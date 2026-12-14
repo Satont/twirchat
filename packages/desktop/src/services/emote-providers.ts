@@ -1,5 +1,3 @@
-import { z } from 'zod'
-
 import { deleteOldestEntry } from './bounded-cache'
 import { createCommunityBadgeService, type CommunityBadgeSelection } from './community-badges'
 import {
@@ -22,9 +20,14 @@ import type { Badge, Platform } from '@twirchat/shared/types'
 
 export type ProviderFetch = (url: string, init?: RequestInit) => Promise<Response>
 const EMPTY_CACHED_CATALOG: EmoteCatalogEntry[] = []
-const rowSchema = z.record(z.string(), z.unknown())
-type Row = z.infer<typeof rowSchema>
-const row = (value: unknown): Row => rowSchema.safeParse(value).data ?? {}
+interface FfzBadgeCatalog {
+  byUserId: Map<string, Badge[]>
+  byBadgeId: Map<string, Badge>
+}
+type Row = Record<string, unknown>
+const isRow = (value: unknown): value is Row =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+const row = (value: unknown): Row => (isRow(value) ? value : {})
 const array = (value: unknown): unknown[] => (Array.isArray(value) ? value : [])
 const string = (value: unknown): string =>
   typeof value === 'string' ? value : typeof value === 'number' ? String(value) : ''
@@ -291,6 +294,100 @@ export function createEmoteProviderService(fetcher: ProviderFetch = fetchProvide
     while (channels.size > 250) deleteOldestEntry(channels)
     return merged
   }
+  const bttvBadgeIndexCache: { value: Map<string, Badge[]> | undefined; expires: number } = {
+    value: undefined,
+    expires: 0,
+  }
+  const ffzBadgeIndexCache: { value: FfzBadgeCatalog | undefined; expires: number } = {
+    value: undefined,
+    expires: 0,
+  }
+
+  const indexBttvBadges = (value: unknown): Map<string, Badge[]> => {
+    const index = new Map<string, Badge[]>()
+    for (const item of array(value)) {
+      if (!isRow(item)) continue
+      const providerId = string(item.providerId)
+      if (!providerId) continue
+      const badge = isRow(item.badge) ? item.badge : {}
+      const imageUrl = https(badge.svg)
+      if (!imageUrl) continue
+      const entry: Badge = {
+        id: `bttv:${string(badge.type)}`,
+        type: 'bttv',
+        text: string(badge.description),
+        imageUrl,
+      }
+      const existing = index.get(providerId)
+      if (existing) existing.push(entry)
+      else index.set(providerId, [entry])
+    }
+    return index
+  }
+
+  const indexFfzBadges = (value: unknown): FfzBadgeCatalog => {
+    const byUserId = new Map<string, Badge[]>()
+    const byBadgeId = new Map<string, Badge>()
+    const root = row(value)
+    for (const item of array(root.badges)) {
+      if (!isRow(item)) continue
+      const id = string(item.id)
+      if (!id) continue
+      const urls = isRow(item.urls) ? item.urls : {}
+      const imageUrl = https(urls['4'] ?? urls['2'] ?? item.image)
+      if (!imageUrl) continue
+      byBadgeId.set(id, {
+        id: `ffz:${id}`,
+        type: 'ffz',
+        text: string(item.title),
+        imageUrl,
+      })
+    }
+    const users = isRow(root.users) ? root.users : {}
+    for (const item of array(root.badges)) {
+      if (!isRow(item)) continue
+      const badgeId = string(item.id)
+      if (!badgeId) continue
+      const badge = byBadgeId.get(badgeId)
+      if (!badge) continue
+      for (const id of array(users[badgeId])) {
+        const assignedId = string(id)
+        if (!assignedId) continue
+        const key = assignedId.toLowerCase()
+        const existing = byUserId.get(key)
+        if (existing) existing.push(badge)
+        else byUserId.set(key, [badge])
+      }
+    }
+    return { byUserId, byBadgeId }
+  }
+
+  const getBttvBadgeIndex = async (): Promise<Map<string, Badge[]>> => {
+    const url = 'https://api.betterttv.net/3/cached/badges'
+    const ttl = 1_800_000
+    if (bttvBadgeIndexCache.value && bttvBadgeIndexCache.expires > Date.now())
+      return bttvBadgeIndexCache.value
+    const raw = await request(url, ttl)
+    const index = indexBttvBadges(raw)
+    cache.delete(url)
+    bttvBadgeIndexCache.value = index
+    bttvBadgeIndexCache.expires = Date.now() + ttl
+    return index
+  }
+
+  const getFfzBadgeCatalog = async (): Promise<FfzBadgeCatalog> => {
+    const url = 'https://api.frankerfacez.com/v1/badges'
+    const ttl = 1_800_000
+    if (ffzBadgeIndexCache.value && ffzBadgeIndexCache.expires > Date.now())
+      return ffzBadgeIndexCache.value
+    const raw = await request(url, ttl)
+    const index = indexFfzBadges(raw)
+    cache.delete(url)
+    ffzBadgeIndexCache.value = index
+    ffzBadgeIndexCache.expires = Date.now() + ttl
+    return index
+  }
+
   const badges = async (
     platform: Platform,
     userId: string,
@@ -298,44 +395,20 @@ export function createEmoteProviderService(fetcher: ProviderFetch = fetchProvide
     preferences: CommunityBadgeSelection = DEFAULT_EMOTE_PREFERENCES,
   ): Promise<Badge[]> => {
     if (platform !== 'twitch' || !preferences.badges) return []
-    const [bttv, ffz, community] = await Promise.all([
-      request('https://api.betterttv.net/3/cached/badges', 1_800_000),
-      request('https://api.frankerfacez.com/v1/badges', 1_800_000),
+    const [bttvIndex, ffzCatalog, community] = await Promise.all([
+      getBttvBadgeIndex(),
+      getFfzBadgeCatalog(),
       communityBadgeService.getBadges(platform, userId, preferences),
     ])
-    const result: Badge[] = array(bttv)
-      .map(row)
-      .filter((entry) => string(entry.providerId) === userId)
-      .flatMap((entry) => {
-        const badge = row(entry.badge),
-          imageUrl = https(badge.svg)
-        return imageUrl
-          ? [
-              {
-                id: `bttv:${string(badge.type)}`,
-                type: 'bttv',
-                text: string(badge.description),
-                imageUrl,
-              },
-            ]
-          : []
-      })
-    const root = row(ffz),
-      assignments = row(root.users)
-    for (const item of array(root.badges)) {
-      const badge = row(item)
-      const assigned = array(assignments[string(badge.id)]).map(string)
-      if (!assigned.some((id) => id === userId || id.toLowerCase() === username?.toLowerCase()))
-        continue
-      const urls = row(badge.urls),
-        imageUrl = https(urls['4'] ?? urls['2'] ?? badge.image)
-      if (imageUrl)
-        result.push({
-          id: `ffz:${string(badge.id)}`,
-          type: 'ffz',
-          text: string(badge.title),
-          imageUrl,
-        })
+    const result: Badge[] = [...(bttvIndex.get(userId) ?? [])]
+    const seen = new Set<string>()
+    for (const key of [userId.toLowerCase(), username?.toLowerCase()]) {
+      if (!key) continue
+      for (const badge of ffzCatalog.byUserId.get(key) ?? []) {
+        if (seen.has(badge.id)) continue
+        seen.add(badge.id)
+        result.push(badge)
+      }
     }
     result.push(...community)
     return result
@@ -343,11 +416,11 @@ export function createEmoteProviderService(fetcher: ProviderFetch = fetchProvide
   const channelBadges = async (
     channelId: string,
   ): Promise<{ moderator?: Badge; vip?: Badge; users: Record<string, Badge[]> }> => {
-    const [roomValue, badgeValue] = await Promise.all([
+    const [roomValue, ffzCatalog] = await Promise.all([
       request(
         `https://api.frankerfacez.com/v1/room/${/^\d+$/.test(channelId) ? 'id/' : ''}${encodeURIComponent(channelId.replace(/^#/, ''))}`,
       ),
-      request('https://api.frankerfacez.com/v1/badges', 1_800_000),
+      getFfzBadgeCatalog(),
     ])
     const roomData = row(row(roomValue).room)
     const badgeFor = (urls: unknown, role: string): Badge | undefined => {
@@ -362,22 +435,13 @@ export function createEmoteProviderService(fetcher: ProviderFetch = fetchProvide
           }
         : undefined
     }
-    const definitions = new Map(
-      array(row(badgeValue).badges).map((value) => {
-        const badge = row(value)
-        return [string(badge.id), badge] satisfies [string, Row]
-      }),
-    )
     const users: Record<string, Badge[]> = Object.create(null)
     for (const [badgeId, ids] of Object.entries(row(roomData.user_badge_ids))) {
-      const badge = definitions.get(badgeId)
+      const badge = ffzCatalog.byBadgeId.get(badgeId)
       if (!badge) continue
-      const urls = row(badge.urls),
-        imageUrl = https(urls['4'] ?? urls['2'] ?? badge.image)
-      if (!imageUrl) continue
       for (const id of array(ids).map(string)) {
         users[id] ??= []
-        users[id].push({ id: `ffz:${badgeId}`, type: 'ffz', text: string(badge.title), imageUrl })
+        users[id].push(badge)
       }
     }
     return {
@@ -399,6 +463,10 @@ export function createEmoteProviderService(fetcher: ProviderFetch = fetchProvide
       await Promise.allSettled(pending.values())
       cache.clear()
       channels.clear()
+      bttvBadgeIndexCache.value = undefined
+      bttvBadgeIndexCache.expires = 0
+      ffzBadgeIndexCache.value = undefined
+      ffzBadgeIndexCache.expires = 0
       errors.clear()
     },
     errors: () => [...errors].map(([url, error]) => ({ url, error })),
