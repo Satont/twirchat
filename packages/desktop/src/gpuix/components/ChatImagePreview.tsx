@@ -148,6 +148,7 @@ function ChatImageThumbnail({ url, messageId }: { url: string; messageId: string
   }
 
   if (telegram) {
+    const openLink = () => runUiTask(api.openExternalUrl({ url }))
     const imageBox: StyleDesc = channel
       ? {
           width: 80,
@@ -191,12 +192,12 @@ function ChatImageThumbnail({ url, messageId }: { url: string; messageId: string
             event.button !== 2 &&
             (event.clickCount ?? 1) === 1
           )
-            open()
+            openLink()
         }}
         onKeyDown={(event) => {
           if (event.key !== 'enter' && event.key !== 'space') return
           event.preventDefault()
-          open()
+          openLink()
         }}
         style={cardStyle}
       >
@@ -264,7 +265,7 @@ function ChatImageThumbnail({ url, messageId }: { url: string; messageId: string
                   style={{
                     fontSize: 11,
                     color: part.href ? theme.link : theme.text2,
-                    fontWeight: part.bold ? 700 : 400,
+                    fontWeight: part.bold ? 800 : 400,
                     // GPUIX has no italic style; action messages use opacity for it.
                     opacity: part.italic ? 0.75 : 1,
                     whiteSpace: 'normal',
