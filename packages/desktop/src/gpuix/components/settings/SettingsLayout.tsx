@@ -1,8 +1,10 @@
+import type { IconName } from '@desktop/gpuix/icons'
 import { createContext, useContext, useEffect, useId, useRef, type ReactNode } from 'react'
 
 import { useT } from '../../hooks/use-translation'
 import type { SettingsSectionId } from '../../settings-search'
 import { useTheme } from '../../theme-context'
+import { Icon } from '../ui'
 import { ActionButton } from '../ui/Form'
 import { HighlightText } from '../ui/HighlightText'
 import { Text } from '../ui/Text'
@@ -59,11 +61,13 @@ export function useSettingsDirtyReporting(id: SettingsSectionId, dirty: boolean)
 export function SettingsSection({
   id,
   title,
+  icon,
   desc,
   children,
 }: {
   id: SettingsSectionId
   title: string
+  icon?: IconName
   desc?: string
   children: ReactNode
 }) {
@@ -100,11 +104,32 @@ export function SettingsSection({
           marginBottom: desc ? 4 : 14,
         }}
       >
-        <HighlightText
-          text={title.toUpperCase()}
-          query={visibility.query}
-          style={{ fontSize: 16, fontWeight: 900, color: theme.text2 }}
-        />
+        <div
+          style={{
+            display: 'flex',
+            flexDirection: 'row',
+            alignItems: 'center',
+            gap: 8,
+          }}
+        >
+          <HighlightText
+            text={title.toUpperCase()}
+            query={visibility.query}
+            style={{ fontSize: 16, fontWeight: 900, color: theme.text2 }}
+          />
+          {icon ? (
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                marginTop: 2,
+              }}
+            >
+              <Icon name={icon} size={16} color={theme.text} />
+            </div>
+          ) : null}
+        </div>
         {dirty ? (
           <div style={{ display: 'flex', flexDirection: 'row', alignItems: 'center', gap: 5 }}>
             <div
@@ -166,7 +191,7 @@ export function SettingsRow({
         borderColor: theme.border,
       }}
     >
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 2, flexGrow: 1, minWidth: 0 }}>
         <HighlightText
           text={label}
           query={query}
@@ -190,7 +215,11 @@ export function SettingsRow({
  * narrow column layout, where the row stretches its children horizontally.
  */
 export function SettingsRowControl({ children }: { children?: ReactNode }) {
-  return <div style={{ display: 'flex', alignItems: 'center', minWidth: 0 }}>{children}</div>
+  return (
+    <div style={{ display: 'flex', alignItems: 'center', minWidth: 0, flexShrink: 0 }}>
+      {children}
+    </div>
+  )
 }
 
 /**

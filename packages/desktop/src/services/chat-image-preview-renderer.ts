@@ -1,5 +1,6 @@
 import { z } from 'zod'
 
+import { captionTokenSchema } from './chat-link-caption'
 import { loadSharp } from './paint-renderer'
 
 export const chatImagePreviewSchema = z
@@ -8,6 +9,9 @@ export const chatImagePreviewSchema = z
     full: z.string(),
     width: z.number().int().positive(),
     height: z.number().int().positive(),
+    title: z.string().optional(),
+    description: z.string().optional(),
+    caption: z.array(captionTokenSchema).optional(),
   })
   .optional()
 

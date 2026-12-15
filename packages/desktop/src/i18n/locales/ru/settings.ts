@@ -51,6 +51,8 @@ export const ruSettings = {
   'settings.category.twir.desc': 'Подсказки команд и текущий трек',
   'settings.category.plugins': 'Плагины',
   'settings.category.plugins.desc': 'Локальные и удалённые расширения, транспорты каналов',
+  'settings.category.integrations': 'Интеграции',
+  'settings.category.integrations.desc': 'Сторонние сервисы и подключения',
   'settings.category.donations': 'Донаты',
   'settings.category.donations.desc': 'Оповещения о донатах во вкладке «Мои каналы»',
   'settings.donations.checking': 'Проверяем доступность…',
@@ -79,6 +81,11 @@ export const ruSettings = {
   'settings.section.players.desc':
     'Открывайте трансляции в браузере, внешнем плеере или Streamlink',
   'settings.section.plugins': 'Плагины',
+  'settings.section.integrations': 'Интеграции',
+  'settings.section.integrations.desc': 'Подключение и управление сторонними сервисами',
+
+  'integrationSettings.intro': 'Подключайте сторонние сервисы, чтобы расширить TwirChat.',
+  'integrationSettings.empty': 'Интеграции пока не настроены.',
   'settings.section.donations': 'Сервисы донатов',
   'settings.section.streamer-mode': 'Режим стримера',
   'settings.section.streamer-mode.desc': 'Скрывайте личные данные во время стрима',

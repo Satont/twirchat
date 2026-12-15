@@ -8,7 +8,7 @@ import { filterHomeChatMessages } from '../../views/main/utils/chat-send-targets
 import { panelWatchedSources } from '../../views/main/utils/layout-tree'
 import type { DesktopBackend } from '../backend/contract'
 import { chatMessageKey } from '../chat-tools'
-import { compileMessageRules } from '../message-rules'
+import { compileMessageRules, compileMessageRulesSync, DEFAULT_CHAT_RULES } from '../message-rules'
 import { accountsStore } from './accounts'
 import {
   activeTabStore,
@@ -60,7 +60,22 @@ export function wireTabUnread(backend: Pick<DesktopBackend, 'events'>): () => vo
   let homeRoutes = new Set(['home'])
   let previousAccounts: Account[] | undefined
   let previousRules = chatRulesStore.get().value
-  let ruleEngine = compileMessageRules(previousRules, [])
+  let ruleEngineVersion = 0
+  let ruleEngine = compileMessageRulesSync(DEFAULT_CHAT_RULES, [])
+  try {
+    ruleEngine = compileMessageRulesSync(previousRules, [], (message) => ({
+      similar: getMessageSimilarity(message)?.similar,
+    }))
+  } catch {
+    void compileMessageRules(previousRules, [], (message) => ({
+      similar: getMessageSimilarity(message)?.similar,
+    })).then(
+      (engine) => {
+        if (!disposed && ruleEngineVersion === 0) ruleEngine = engine
+      },
+      () => {},
+    )
+  }
 
   const refreshRouting = () => {
     const layouts = layoutStore.get()
@@ -121,9 +136,20 @@ export function wireTabUnread(backend: Pick<DesktopBackend, 'events'>): () => vo
     if (accounts !== previousAccounts || previousRules !== chatRulesStore.get().value) {
       previousAccounts = accounts
       previousRules = chatRulesStore.get().value
-      ruleEngine = compileMessageRules(previousRules, accounts, (message) => ({
+      const version = ++ruleEngineVersion
+      const contextFor = (message: NormalizedChatMessage) => ({
         similar: getMessageSimilarity(message)?.similar,
-      }))
+      })
+      try {
+        ruleEngine = compileMessageRulesSync(previousRules, accounts, contextFor)
+      } catch {
+        void compileMessageRules(previousRules, accounts, contextFor).then(
+          (engine) => {
+            if (!disposed && version === ruleEngineVersion) ruleEngine = engine
+          },
+          () => {},
+        )
+      }
     }
     const classification = ruleEngine.classify(message)
     if (classification.hidden) return

@@ -7,6 +7,9 @@ export interface InlineEmoteImageOptions {
 const SEVENTV_HOSTS = new Set(['cdn.7tv.app', 'cdn.7tv.io'])
 const SEVENTV_IMAGE = /^(\/emote\/[A-Za-z0-9_-]{1,100}\/)[1-4]x(_static)?\.(webp|avif|gif|png)$/u
 const BETTERTTV_IMAGE = /^\/emote\/[A-Za-z0-9_-]{1,100}\/(?:static\/)?[1-3]x\.webp$/u
+const FRANKERFACEZ_IMAGE = /^\/emote\/[A-Za-z0-9_-]{1,100}\/(?:animated\/)?[124](?:\.[a-z0-9]+)?$/u
+const TWITCH_EMOTE_IMAGE =
+  /^\/emoticons\/v2\/[A-Za-z0-9_-]{1,100}\/[a-z0-9_-]+\/[a-z]+\/(?:1\.0|2\.0|3\.0)$/u
 const SEVENTV_PROXY_ID = /^[A-Za-z0-9_-]{1,100}$/u
 const SEVENTV_FORMATS = new Set(['webp', 'avif', 'gif', 'png'])
 
@@ -38,6 +41,14 @@ function sizedCdnUrl(source: string, physicalHeight: number): string {
   } else if (url.hostname === 'cdn.betterttv.net' && BETTERTTV_IMAGE.test(url.pathname)) {
     const variant = physicalHeight <= 28 ? 1 : physicalHeight <= 56 ? 2 : 3
     pathname = url.pathname.replace(/\/[1-3]x\.webp$/u, `/${variant}x.webp`)
+  } else if (url.hostname === 'cdn.frankerfacez.com' && FRANKERFACEZ_IMAGE.test(url.pathname)) {
+    const variant = physicalHeight <= 28 ? 1 : 2
+    pathname = url.pathname.replace(/\/(?:animated\/)?[124](?=\.[a-z0-9]+$|$)/u, (match) =>
+      match.replace(/[124](?=\.[a-z0-9]+$|$)/u, String(variant)),
+    )
+  } else if (url.hostname === 'static-cdn.jtvnw.net' && TWITCH_EMOTE_IMAGE.test(url.pathname)) {
+    const variant = physicalHeight <= 28 ? '1.0' : '2.0'
+    pathname = url.pathname.replace(/\/(?:1\.0|2\.0|3\.0)$/u, `/${variant}`)
   } else return source
   if (pathname === url.pathname) return source
   url.pathname = pathname

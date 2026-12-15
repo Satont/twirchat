@@ -86,7 +86,7 @@ const VARIABLES = new Set([
   'platform.name',
 ])
 
-function tokenize(source: string): Token[] {
+async function tokenize(source: string): Promise<Token[]> {
   if (source.length > 8192) throw new Error(t('commands.filter.tooLong'))
   const tokens: Token[] = []
   let i = 0
@@ -121,7 +121,7 @@ function tokenize(source: string): Token[] {
       tokens.push({
         kind: 'value',
         text,
-        value: regexPrefix ? compileRuleRegex(text, regexPrefix === 'ri') : text,
+        value: regexPrefix ? await compileRuleRegex(text, regexPrefix === 'ri') : text,
         at,
       })
       continue
@@ -173,8 +173,7 @@ function tokenize(source: string): Token[] {
   return tokens
 }
 
-function parse(source: string): Node {
-  const tokens = tokenize(source)
+function parseTokens(tokens: Token[]): Node {
   let index = 0
   let depth = 0
   const peek = () => tokens[index]!
@@ -509,12 +508,12 @@ function returnType(node: Node): ValueType {
   return 'number'
 }
 
-export function compileFilterExpression(source: string): {
+export async function compileFilterExpression(source: string): Promise<{
   matches: (message: NormalizedChatMessage, context?: FilterContext) => boolean
   error?: string
-} {
+}> {
   try {
-    const node = parse(source)
+    const node = parseTokens(await tokenize(source))
     if (returnType(node) !== 'boolean') throw new Error(t('commands.filter.mustReturnBoolean'))
     return { matches: (message, context = {}) => evaluate(node, message, context) === true }
   } catch (error) {

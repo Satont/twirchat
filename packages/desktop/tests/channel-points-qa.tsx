@@ -34,7 +34,8 @@ const { createDesktopApi, planTwitchActivitySnapshot, createTwitchActivitySnapsh
 const { createDesktopEvents } = await import('../src/gpuix/backend/events')
 const { ChatView } = await import('../src/gpuix/components/ChatView')
 const { TwitchDeviceDialog } = await import('../src/gpuix/components/TwitchDeviceDialog')
-const { TwitchSessionSettings } = await import('../src/gpuix/components/TwitchSessionSettings')
+const { TwitchSessionSettings } =
+  await import('../src/gpuix/components/settings-panel/twitch-session/TwitchSessionSettings')
 const { setLanguage } = await import('../src/i18n')
 const { registerHotkeyActions } = await import('../src/gpuix/state/hotkeys')
 const { nativeWindow } = await import('../src/gpuix/native-window')

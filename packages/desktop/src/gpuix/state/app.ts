@@ -378,12 +378,26 @@ export function emoteKey(platform: Platform, channelId: string): string {
   return `${platform}:${normalizeMessageChannel(platform, channelId)}`
 }
 
+const MAX_EMOTE_STORE_ENTRIES = 200
+
 export function setEmoteCatalog(
   platform: Platform,
   channelId: string,
   emotes: EmoteCatalogEntry[],
 ): void {
-  emoteStore.modify((current) => new Map(current).set(emoteKey(platform, channelId), emotes))
+  emoteStore.modify((current) => {
+    const next = new Map(current)
+    const key = emoteKey(platform, channelId)
+    next.delete(key)
+    next.set(key, emotes)
+    while (next.size > MAX_EMOTE_STORE_ENTRIES) {
+      const oldest = next.keys().next().value
+      if (oldest === undefined) break
+      if (oldest === key) break
+      next.delete(oldest)
+    }
+    return next
+  })
 }
 
 function sevenTVEntry(emote: SevenTVEmote): EmoteCatalogEntry {

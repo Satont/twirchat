@@ -446,6 +446,7 @@ function HoverActions({
   menuPosition,
   onMenuButtonClick,
   moreTitle,
+  onMenuOpenChange,
 }: {
   rowHovered: boolean
   onReply: () => void
@@ -459,6 +460,7 @@ function HoverActions({
   menuPosition?: { x: number; y: number } | null
   onMenuButtonClick: () => void
   moreTitle?: string
+  onMenuOpenChange?: (open: boolean) => void
 }) {
   const theme = useTheme()
   const [replyHover, setReplyHover] = useState(false)
@@ -515,6 +517,7 @@ function HoverActions({
         onMenuButtonClick={onMenuButtonClick}
         title={moreTitle}
         onHoverChange={setContainerHovered}
+        onOpenChange={onMenuOpenChange}
       />
     </div>
   )
@@ -646,6 +649,7 @@ const ChatMessageContent = memo(function ChatMessageContent(props: ChatMessagePr
   const [ignoredRevealed, setIgnoredRevealed] = useState(false)
   const [menuRequest, setMenuRequest] = useState(0)
   const [menuPosition, setMenuPosition] = useState<{ x: number; y: number } | null>(null)
+  const [actionsMenuOpen, setActionsMenuOpen] = useState(false)
   const clearMenuPosition = useCallback(() => setMenuPosition(null), [])
   const isTombstone = props.moderationOutcome?.isTombstone === true
   const mentionAvatarStyle = resolveMentionAvatarStyle(
@@ -1158,7 +1162,7 @@ const ChatMessageContent = memo(function ChatMessageContent(props: ChatMessagePr
               {props.moderationOutcome.label}
             </Text>
           ) : null}
-          {!isTombstone ? (
+          {!isTombstone && (hovered || actionsMenuOpen) ? (
             <HoverActions
               message={message}
               channelSlug={props.channelSlug}
@@ -1172,6 +1176,7 @@ const ChatMessageContent = memo(function ChatMessageContent(props: ChatMessagePr
               onCopy={copyMessage}
               copySuccess={copySuccess}
               moreTitle={t('chatMessages.actions.moreActions')}
+              onMenuOpenChange={setActionsMenuOpen}
             />
           ) : null}
         </div>
@@ -1323,7 +1328,7 @@ const ChatMessageContent = memo(function ChatMessageContent(props: ChatMessagePr
               {formatMessageTime(message.timestamp, props.timestampFormat)}
             </Text>
           ) : null}
-          {!isTombstone ? (
+          {!isTombstone && (hovered || actionsMenuOpen) ? (
             <HoverActions
               message={message}
               channelSlug={props.channelSlug}
@@ -1337,6 +1342,7 @@ const ChatMessageContent = memo(function ChatMessageContent(props: ChatMessagePr
               onCopy={copyMessage}
               copySuccess={copySuccess}
               moreTitle={t('chatMessages.actions.moreActions')}
+              onMenuOpenChange={setActionsMenuOpen}
             />
           ) : null}
         </div>

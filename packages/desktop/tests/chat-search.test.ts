@@ -96,7 +96,7 @@ afterEach(() => {
   noticeStore.set(null)
 })
 
-test('home searches target the actual split pane after the home layout is split', () => {
+test('home searches target the actual split pane after the home layout is split', async () => {
   const source = input()
   source.layouts = new Map(source.layouts).set('home', layout(['home', 'room']))
   const snapshot = buildChatSearchSnapshot(source)
@@ -224,7 +224,7 @@ test('closing search aborts pending layout hydration without mutating global lay
   expect(layoutStore.get().has('pending')).toBe(false)
 })
 
-test('captures actual open layout assignments, home panes and excludes unopened saved channel buffers', () => {
+test('captures actual open layout assignments, home panes and excludes unopened saved channel buffers', async () => {
   const snapshot = buildChatSearchSnapshot(input())
   expect(snapshot.results.map((result) => result.message.id).sort()).toEqual(['m', 'mine', 'other'])
   expect(snapshot.sourceCount).toBe(3)
@@ -235,7 +235,7 @@ test('captures actual open layout assignments, home panes and excludes unopened 
   ).toHaveLength(2)
 })
 
-test('combined feed search uses the source channel identity and navigates to the shared pane', () => {
+test('combined feed search uses the source channel identity and navigates to the shared pane', async () => {
   const source = input()
   source.tabIds = ['feed']
   source.layouts = new Map<string, WatchedChannelsLayout>([
@@ -266,7 +266,7 @@ test('combined feed search uses the source channel identity and navigates to the
   })
 })
 
-test('freezes nested messages, metadata and aliases until explicit new capture', () => {
+test('freezes nested messages, metadata and aliases until explicit new capture', async () => {
   const source = input()
   source.detailsFor = () => ({ alias: 'Friendly Alice', highlighted: true })
   const snapshot = buildChatSearchSnapshot(source, 123)
@@ -275,7 +275,7 @@ test('freezes nested messages, metadata and aliases until explicit new capture',
   required(source.watchedMessages.get('room')).push(message('later'))
   expect(snapshot.capturedAt).toBe(123)
   expect(
-    searchChatSnapshot(snapshot, 'from:"Friendly Alice" hello is:highlighted').results,
+    (await searchChatSnapshot(snapshot, 'from:"Friendly Alice" hello is:highlighted')).results,
   ).toHaveLength(3)
   expect(
     required(snapshot.results.find((result) => result.message.id === 'mine')).message.author
@@ -287,7 +287,7 @@ test('freezes nested messages, metadata and aliases until explicit new capture',
   ).toBe(true)
 })
 
-test('deduplicates only composite provider/channel/message identities and supports frozen PCRE queries', () => {
+test('deduplicates only composite provider/channel/message identities and supports frozen PCRE queries', async () => {
   const source = input()
   required(source.watchedMessages.get('room')).push(
     message('m', 'another'),
@@ -296,11 +296,11 @@ test('deduplicates only composite provider/channel/message identities and suppor
   const snapshot = buildChatSearchSnapshot(source)
   expect(snapshot.results.filter((result) => result.message.id === 'm')).toHaveLength(3)
   expect(
-    searchChatSnapshot(snapshot, String.raw`regex:"(?<=hello )\w+" platform:kick`).results,
+    (await searchChatSnapshot(snapshot, String.raw`regex:"(?<=hello )\w+" platform:kick`)).results,
   ).toHaveLength(1)
 })
 
-test('jump resolves another open pane if original closes and refuses evicted or wrong-channel IDs', () => {
+test('jump resolves another open pane if original closes and refuses evicted or wrong-channel IDs', async () => {
   const source = input()
   const result = required(
     buildChatSearchSnapshot(source).results.find((result) => result.message.id === 'm'),
@@ -315,7 +315,7 @@ test('jump resolves another open pane if original closes and refuses evicted or 
   expect(resolveChatSearchJump(result, source)).toBeNull()
 })
 
-test('jump activates exact split and completion cannot clear a newer request', () => {
+test('jump activates exact split and completion cannot clear a newer request', async () => {
   const source = input()
   tabChannelIdsStore.set([...source.tabIds])
   watchedChannelsStore.set([...source.channels])

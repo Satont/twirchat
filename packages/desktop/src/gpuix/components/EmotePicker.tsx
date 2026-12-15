@@ -10,6 +10,7 @@ import type { EmoteCatalogEntry, EmoteSource } from '@twirchat/shared/protocol'
 import type { Platform } from '@twirchat/shared/types'
 import { useEffect, useMemo, useRef, useState } from 'react'
 
+import { inlineEmoteImageSource } from '../../services/emote-image-source'
 import {
   filterEmoteEntries,
   groupEmoteCatalog,
@@ -631,29 +632,19 @@ export function EmotePicker({
                                   },
                                 }}
                               >
-                                {emote.provider === 'ffz' ? (
-                                  <img
-                                    src={emote.imageUrl}
-                                    objectFit="contain"
-                                    style={{
-                                      width: 32,
-                                      height: 32,
-                                      pointerEvents: 'none',
-                                      opacity: locked ? 0.45 : 1,
-                                    }}
-                                  />
-                                ) : (
-                                  <RemoteImage
-                                    url={emote.imageUrl}
-                                    objectFit="contain"
-                                    style={{
-                                      width: 32,
-                                      height: 32,
-                                      pointerEvents: 'none',
-                                      opacity: locked ? 0.45 : 1,
-                                    }}
-                                  />
-                                )}
+                                <RemoteImage
+                                  url={inlineEmoteImageSource(emote.imageUrl, {
+                                    height: 32,
+                                    scale: 2,
+                                  })}
+                                  objectFit="contain"
+                                  style={{
+                                    width: 32,
+                                    height: 32,
+                                    pointerEvents: 'none',
+                                    opacity: locked ? 0.45 : 1,
+                                  }}
+                                />
                                 {locked ? (
                                   <div
                                     testId={`emote-popup-locked-${emote.alias}`}

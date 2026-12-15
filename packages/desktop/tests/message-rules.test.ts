@@ -66,8 +66,8 @@ function ignore(patch: Partial<IgnoreRule> = {}): IgnoreRule {
 }
 
 describe('chat rule classification', () => {
-  test('custom highlights resolve all notification flags and cache immutable messages', () => {
-    const classifier = compileMessageRules(rules({ highlights: [highlight()] }), [account])
+  test('custom highlights resolve all notification flags and cache immutable messages', async () => {
+    const classifier = await compileMessageRules(rules({ highlights: [highlight()] }), [account])
     const result = classifier.classify(base)
     expect(result).toMatchObject({
       highlighted: true,
@@ -80,30 +80,37 @@ describe('chat rule classification', () => {
     })
     expect(classifier.classify(base)).toBe(result)
     expect(
-      compileMessageRules(rules({ highlights: [highlight({ enabled: false })] }), []).classify(base)
-        .highlighted,
+      (
+        await compileMessageRules(rules({ highlights: [highlight({ enabled: false })] }), [])
+      ).classify(base).highlighted,
     ).toBe(false)
   })
 
-  test('matches user and badge targets and respects whole words and case', () => {
+  test('matches user and badge targets and respects whole words and case', async () => {
     expect(
-      compileMessageRules(rules({ highlights: [highlight({ pattern: '\\1' })] }), []).classify({
+      (
+        await compileMessageRules(rules({ highlights: [highlight({ pattern: '\\1' })] }), [])
+      ).classify({
         ...base,
         text: 'literal \\1 text',
       }).highlighted,
     ).toBe(true)
     expect(
-      compileMessageRules(
-        rules({ highlights: [highlight({ target: 'user', pattern: 'ALICE' })] }),
-        [],
+      (
+        await compileMessageRules(
+          rules({ highlights: [highlight({ target: 'user', pattern: 'ALICE' })] }),
+          [],
+        )
       ).classify(base).highlighted,
     ).toBe(true)
     expect(
-      compileMessageRules(
-        rules({
-          highlights: [highlight({ target: 'user', pattern: 'ALICE', caseSensitive: true })],
-        }),
-        [],
+      (
+        await compileMessageRules(
+          rules({
+            highlights: [highlight({ target: 'user', pattern: 'ALICE', caseSensitive: true })],
+          }),
+          [],
+        )
       ).classify(base).highlighted,
     ).toBe(false)
     const badge = {
@@ -111,12 +118,14 @@ describe('chat rule classification', () => {
       author: { ...base.author, badges: [{ id: 'sub-12', type: 'subscriber', text: 'One year' }] },
     }
     expect(
-      compileMessageRules(
-        rules({ highlights: [highlight({ target: 'badge', pattern: 'subscriber' })] }),
-        [],
+      (
+        await compileMessageRules(
+          rules({ highlights: [highlight({ target: 'badge', pattern: 'subscriber' })] }),
+          [],
+        )
       ).classify(badge).highlighted,
     ).toBe(true)
-    const classifier = compileMessageRules(
+    const classifier = await compileMessageRules(
       rules({ highlights: [highlight({ pattern: 'cat', wholeWord: true })] }),
       [],
     )
@@ -124,7 +133,7 @@ describe('chat rule classification', () => {
     expect(classifier.classify({ ...base, text: 'category' }).highlighted).toBe(false)
   })
 
-  test('DSL highlight rules cover special provider and fork events', () => {
+  test('DSL highlight rules cover special provider and fork events', async () => {
     for (const flag of [
       'first_message',
       'sub_message',
@@ -134,7 +143,7 @@ describe('chat rule classification', () => {
       'watch_streak',
       'follow_message',
     ]) {
-      const classifier = compileMessageRules(
+      const classifier = await compileMessageRules(
         rules({ highlights: [highlight({ target: 'filter', pattern: `flags.${flag}` })] }),
         [],
       )
@@ -143,7 +152,7 @@ describe('chat rule classification', () => {
       ).toBe(true)
       expect(classifier.classify(base).highlighted).toBe(false)
     }
-    const classifier = compileMessageRules(
+    const classifier = await compileMessageRules(
       rules({
         highlights: [
           highlight({ target: 'filter', pattern: 'reward.cost >= 500 && flags.reward_message' }),
@@ -156,16 +165,19 @@ describe('chat rule classification', () => {
     ).toBe(true)
   })
 
-  test('own-message and reply options have independent effects', () => {
+  test('own-message and reply options have independent effects', async () => {
     const own = { ...base, author: { ...base.author, id: 'me' } }
     expect(
-      compileMessageRules(rules({ highlights: [highlight()] }), [account]).classify(own)
+      (await compileMessageRules(rules({ highlights: [highlight()] }), [account])).classify(own)
         .highlighted,
     ).toBe(false)
     expect(
-      compileMessageRules(rules({ highlightOwnMessages: true, highlights: [highlight()] }), [
-        account,
-      ]).classify(own).highlighted,
+      (
+        await compileMessageRules(
+          rules({ highlightOwnMessages: true, highlights: [highlight()] }),
+          [account],
+        )
+      ).classify(own).highlighted,
     ).toBe(true)
     const reply = {
       ...base,
@@ -175,24 +187,29 @@ describe('chat rule classification', () => {
         parentAuthor: { id: 'me', username: 'streamer', displayName: 'Streamer' },
       },
     }
-    expect(compileMessageRules(rules(), [account]).classify(reply).mention).toBe(true)
+    expect((await compileMessageRules(rules(), [account])).classify(reply).mention).toBe(true)
     expect(
-      compileMessageRules(rules({ highlightReplies: false }), [account]).classify(reply).mention,
+      (await compileMessageRules(rules({ highlightReplies: false }), [account])).classify(reply)
+        .mention,
     ).toBe(false)
   })
 
-  test('ignores can hide with placeholders or suppress every highlight without hiding', () => {
-    const hidden = compileMessageRules(
-      rules({ ignores: [ignore({ pattern: 'alice', target: 'user', placeholder: true })] }),
-      [],
+  test('ignores can hide with placeholders or suppress every highlight without hiding', async () => {
+    const hidden = (
+      await compileMessageRules(
+        rules({ ignores: [ignore({ pattern: 'alice', target: 'user', placeholder: true })] }),
+        [],
+      )
     ).classify(base)
     expect(hidden).toMatchObject({ hidden: true, placeholder: true })
-    const suppressed = compileMessageRules(
-      rules({
-        highlights: [highlight()],
-        ignores: [ignore({ pattern: 'alice', target: 'user', action: 'suppress-highlights' })],
-      }),
-      [],
+    const suppressed = (
+      await compileMessageRules(
+        rules({
+          highlights: [highlight()],
+          ignores: [ignore({ pattern: 'alice', target: 'user', action: 'suppress-highlights' })],
+        }),
+        [],
+      )
     ).classify({ ...base, metadata: { highlighted: true } })
     expect(suppressed).toMatchObject({
       hidden: false,
@@ -205,8 +222,8 @@ describe('chat rule classification', () => {
     expect(suppressed.color).toBeUndefined()
   })
 
-  test('platform and immutable user IDs constrain ignored users', () => {
-    const classifier = compileMessageRules(
+  test('platform and immutable user IDs constrain ignored users', async () => {
+    const classifier = await compileMessageRules(
       rules({
         ignores: [
           ignore({ target: 'user', pattern: 'unused', userId: 'viewer', platform: 'kick' }),
@@ -222,7 +239,7 @@ describe('chat rule classification', () => {
     ).toBe(false)
   })
 
-  test('replacement preserves whitespace and shifts retained emotes without changing originals', () => {
+  test('replacement preserves whitespace and shifts retained emotes without changing originals', async () => {
     const original: NormalizedChatMessage = {
       ...base,
       text: 'badly bad Kappa bad',
@@ -235,7 +252,7 @@ describe('chat rule classification', () => {
         },
       ],
     }
-    const classifier = compileMessageRules(
+    const classifier = await compileMessageRules(
       rules({
         ignores: [ignore({ pattern: 'bad', wholeWord: true, action: 'replace', replacement: 'X' })],
       }),
@@ -251,7 +268,7 @@ describe('chat rule classification', () => {
     expect(replaceMessageText(original, /Kappa/u, '').emotes).toEqual([])
   })
 
-  test('ANDs assigned filters and can exempt own messages without exempting other users', () => {
+  test('ANDs assigned filters and can exempt own messages without exempting other users', async () => {
     const config = rules({
       filters: [
         { id: 'long', name: 'Long', expression: 'message.length > 5' },
@@ -260,7 +277,7 @@ describe('chat rule classification', () => {
       paneFilters: { pane: ['long', 'kick'] },
       filterOwnMessages: false,
     })
-    const classifier = compileMessageRules(config, [account])
+    const classifier = await compileMessageRules(config, [account])
     expect(classifier.matchesFilters(base, 'pane')).toBe(false)
     expect(classifier.matchesFilters({ ...base, platform: 'kick' }, 'pane')).toBe(true)
     expect(classifier.matchesFilters({ ...base, platform: 'kick', text: 'hi' }, 'pane')).toBe(false)
@@ -272,8 +289,8 @@ describe('chat rule classification', () => {
 })
 
 describe('chat rule preference validation', () => {
-  test('normalizes optional options and removes deleted pane-filter IDs', () => {
-    const config = validateChatRules({
+  test('normalizes optional options and removes deleted pane-filter IDs', async () => {
+    const config = await validateChatRules({
       highlights: [],
       ignores: [],
       filters: [],
@@ -283,23 +300,23 @@ describe('chat rule preference validation', () => {
     expect(config.filterOwnMessages).toBe(true)
     expect(config.paneFilters.pane).toEqual([])
   })
-  test('rejects invalid expressions, duplicate IDs, invalid colors and unsupported ignore actions', () => {
-    expect(() => validateChatRules(rules({ highlights: [highlight({ color: 'red' })] }))).toThrow(
-      'color',
-    )
-    expect(() => validateChatRules(rules({ highlights: [highlight(), highlight()] }))).toThrow(
-      'duplicate',
-    )
-    expect(() =>
+  test('rejects invalid expressions, duplicate IDs, invalid colors and unsupported ignore actions', async () => {
+    await expect(
+      validateChatRules(rules({ highlights: [highlight({ color: 'red' })] })),
+    ).rejects.toThrow('color')
+    await expect(
+      validateChatRules(rules({ highlights: [highlight(), highlight()] })),
+    ).rejects.toThrow('duplicate')
+    await expect(
       validateChatRules(rules({ highlights: [highlight({ target: 'filter', pattern: '1' })] })),
-    ).toThrow('boolean')
-    expect(() =>
+    ).rejects.toThrow('boolean')
+    await expect(
       validateChatRules(rules({ ignores: [ignore({ target: 'user', action: 'replace' })] })),
-    ).toThrow('invalid')
-    expect(() =>
+    ).rejects.toThrow('invalid')
+    await expect(
       validateChatRules(
         rules({ filters: [{ id: 'f', name: 'Broken', expression: 'missing.variable' }] }),
       ),
-    ).toThrow('Broken')
+    ).rejects.toThrow('Broken')
   })
 })

@@ -10,7 +10,7 @@ import type { DesktopWatchedChannel } from '../../watched-channels/plugin-channe
 import type { DesktopApi } from '../backend/api'
 import type { DesktopBackend } from '../backend/contract'
 import { chatMessageKey, createMentionMatcher } from '../chat-tools'
-import { compileMessageRules } from '../message-rules'
+import { compileMessageRules, compileMessageRulesSync, DEFAULT_CHAT_RULES } from '../message-rules'
 import { accountsStore } from './accounts'
 import { watchedChannelsStore, watchedStatusesStore } from './app'
 import { avatarUrlFor } from './caches'
@@ -169,9 +169,21 @@ export function wireHighlightNotifications(backend: {
   let channelAliases = kickChannelAliases(accounts, watchedChannels, watchedStatuses)
   let rules = chatRulesStore.get().value
   let ownMention = createMentionMatcher(accounts)
-  let engine = compileMessageRules(rules, accounts, (message) => ({
+  let engineVersion = 0
+  const contextFor = (message: NormalizedChatMessage) => ({
     similar: getMessageSimilarity(message)?.similar,
-  }))
+  })
+  let engine = compileMessageRulesSync(DEFAULT_CHAT_RULES, [])
+  try {
+    engine = compileMessageRulesSync(rules, accounts, contextFor)
+  } catch {
+    void compileMessageRules(rules, accounts, contextFor).then(
+      (next) => {
+        if (engineVersion === 0) engine = next
+      },
+      () => {},
+    )
+  }
   const receive = (message: NormalizedChatMessage, watchedChannelId?: string) => {
     const key = chatMessageKey(message)
     if (seen.has(key)) return
@@ -223,10 +235,22 @@ export function wireHighlightNotifications(backend: {
       accounts = accountsStore.get()
       rules = chatRulesStore.get().value
       ownMention = createMentionMatcher(accounts)
-      engine = compileMessageRules(rules, accounts, (message) => ({
+      const version = ++engineVersion
+      const nextContext = (message: NormalizedChatMessage) => ({
         similar: getMessageSimilarity(message)?.similar,
-      }))
+      })
+      try {
+        engine = compileMessageRulesSync(rules, accounts, nextContext)
+      } catch {
+        void compileMessageRules(rules, accounts, nextContext).then(
+          (next) => {
+            if (version === engineVersion) engine = next
+          },
+          () => {},
+        )
+      }
     }
+    if (!engine) return
     const classification = engine.classify(message)
     if (classification.hidden) return
     const own = accounts.some(

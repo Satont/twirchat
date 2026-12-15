@@ -309,6 +309,80 @@ describe('provider fetching and badges', () => {
     expect(result[0]).toMatchObject({ alias: 'Mine', source: 'personal' })
   })
 
+  test('retries failed global badge catalog fetch instead of caching empty for 30 minutes', async () => {
+    let bttvCalls = 0
+    const service = createEmoteProviderService(async (url) => {
+      if (url.includes('betterttv')) {
+        bttvCalls++
+        if (bttvCalls === 1) return new Response('nope', { status: 500 })
+        return json([
+          {
+            providerId: '42',
+            badge: {
+              type: 1,
+              description: 'Developer',
+              svg: 'https://cdn.betterttv.net/badges/developer.svg',
+            },
+          },
+        ])
+      }
+      if (url.includes('frankerfacez.com/v1/badges')) return json({ badges: [], users: {} })
+      return json({})
+    })
+
+    const realNow = Date.now
+    let now = realNow()
+    Date.now = () => now
+    try {
+      expect(await service.getProviderBadges('twitch', '42')).toEqual([])
+      now += 31_000
+      expect((await service.getProviderBadges('twitch', '42')).map((badge) => badge.type)).toEqual([
+        'bttv',
+      ])
+      expect(bttvCalls).toBe(2)
+    } finally {
+      Date.now = realNow
+    }
+  })
+
+  test('keeps previous global badge index when refresh fails', async () => {
+    let bttvCalls = 0
+    const service = createEmoteProviderService(async (url) => {
+      if (url.includes('betterttv')) {
+        bttvCalls++
+        if (bttvCalls > 1) return new Response('nope', { status: 500 })
+        return json([
+          {
+            providerId: '42',
+            badge: {
+              type: 1,
+              description: 'Developer',
+              svg: 'https://cdn.betterttv.net/badges/developer.svg',
+            },
+          },
+        ])
+      }
+      if (url.includes('frankerfacez.com/v1/badges')) return json({ badges: [], users: {} })
+      return json({})
+    })
+
+    const realNow = Date.now
+    let now = realNow()
+    Date.now = () => now
+    try {
+      expect((await service.getProviderBadges('twitch', '42')).map((badge) => badge.type)).toEqual([
+        'bttv',
+      ])
+      now += 1_800_001
+      expect((await service.getProviderBadges('twitch', '42')).map((badge) => badge.type)).toEqual([
+        'bttv',
+      ])
+      expect(bttvCalls).toBe(2)
+    } finally {
+      Date.now = realNow
+    }
+  })
+
   test('maps global BTTV/FFZ badge assignments and channel authority/user badges', async () => {
     const service = createEmoteProviderService(async (url) => {
       if (url.includes('betterttv'))

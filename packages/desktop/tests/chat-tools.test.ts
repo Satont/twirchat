@@ -53,111 +53,111 @@ function replyTo(parent: Partial<NonNullable<NormalizedChatMessage['reply']>['pa
   }
 }
 
-function matches(query: string, message: NormalizedChatMessage, details: SearchDetails = {}) {
-  return compileChatSearch(query).matches(message, details)
+async function matches(query: string, message: NormalizedChatMessage, details: SearchDetails = {}) {
+  return (await compileChatSearch(query)).matches(message, details)
 }
 
 describe('chat search workflows', () => {
-  test('combines author, content and link filters with AND', () => {
+  test('combines author, content and link filters with AND', async () => {
     const linked = chat({ text: 'Here is the BUILD https://example.com/release' })
-    expect(matches('from:alice build has:link', linked)).toBe(true)
-    expect(matches('from:bob build has:link', linked)).toBe(false)
-    expect(matches('from:alice build has:link', chat({ text: 'build is ready' }))).toBe(false)
-    expect(matches('from:alice missing has:link', linked)).toBe(false)
+    expect(await matches('from:alice build has:link', linked)).toBe(true)
+    expect(await matches('from:bob build has:link', linked)).toBe(false)
+    expect(await matches('from:alice build has:link', chat({ text: 'build is ready' }))).toBe(false)
+    expect(await matches('from:alice missing has:link', linked)).toBe(false)
   })
 
-  test('quoted author names and phrases stay together', () => {
+  test('quoted author names and phrases stay together', async () => {
     const message = chat({ text: 'Please bring the green tea, thanks!' })
-    expect(matches('from:"Alice Viewer" "green tea"', message)).toBe(true)
-    expect(matches('from:"Alice Viewer" "tea green"', message)).toBe(false)
-    expect(matches('from:"Viewer Alice" "green tea"', message)).toBe(false)
+    expect(await matches('from:"Alice Viewer" "green tea"', message)).toBe(true)
+    expect(await matches('from:"Alice Viewer" "tea green"', message)).toBe(false)
+    expect(await matches('from:"Viewer Alice" "green tea"', message)).toBe(false)
   })
 
-  test('comma alternatives are OR within one filter and can resolve aliases', () => {
+  test('comma alternatives are OR within one filter and can resolve aliases', async () => {
     const message = chat({ author: { username: 'bob', displayName: 'Bob', id: '17' } })
-    expect(matches('from:alice,bob', message)).toBe(true)
-    expect(matches('from:@alice,@bob', message)).toBe(true)
-    expect(matches('from:17', message)).toBe(true)
-    expect(matches('from:"Favourite Mod"', message, { alias: 'Favourite Mod' })).toBe(true)
-    expect(matches('from:alice,charlie', message, { alias: 'Favourite Mod' })).toBe(false)
+    expect(await matches('from:alice,bob', message)).toBe(true)
+    expect(await matches('from:@alice,@bob', message)).toBe(true)
+    expect(await matches('from:17', message)).toBe(true)
+    expect(await matches('from:"Favourite Mod"', message, { alias: 'Favourite Mod' })).toBe(true)
+    expect(await matches('from:alice,charlie', message, { alias: 'Favourite Mod' })).toBe(false)
   })
 
-  test('negated author and content terms hide only matching messages', () => {
+  test('negated author and content terms hide only matching messages', async () => {
     const message = chat({ text: 'release is ready' })
-    expect(matches('!from:bob -spam release', message)).toBe(true)
-    expect(matches('!from:alice release', message)).toBe(false)
-    expect(matches('-ready', message)).toBe(false)
-    expect(matches('!has:link release', message)).toBe(true)
-    expect(matches('!has:link', chat({ text: 'see www.example.com' }))).toBe(false)
-    expect(matches('-"release is"', message)).toBe(false)
+    expect(await matches('!from:bob -spam release', message)).toBe(true)
+    expect(await matches('!from:alice release', message)).toBe(false)
+    expect(await matches('-ready', message)).toBe(false)
+    expect(await matches('!has:link release', message)).toBe(true)
+    expect(await matches('!has:link', chat({ text: 'see www.example.com' }))).toBe(false)
+    expect(await matches('-"release is"', message)).toBe(false)
   })
 
-  test('treats regular expression syntax as literal message text', () => {
-    expect(matches('[a-z]+', chat({ text: 'The pattern is [a-z]+ today' }))).toBe(true)
-    expect(matches('[a-z]+', chat({ text: 'abcdef' }))).toBe(false)
-    expect(matches('(a+)+$', chat({ text: 'a'.repeat(10_000) }))).toBe(false)
-    expect(matches('https://example.com/a?b=1', chat({ text: 'https://example.com/a?b=1' }))).toBe(
-      true,
-    )
+  test('treats regular expression syntax as literal message text', async () => {
+    expect(await matches('[a-z]+', chat({ text: 'The pattern is [a-z]+ today' }))).toBe(true)
+    expect(await matches('[a-z]+', chat({ text: 'abcdef' }))).toBe(false)
+    expect(await matches('(a+)+$', chat({ text: 'a'.repeat(10_000) }))).toBe(false)
+    expect(
+      await matches('https://example.com/a?b=1', chat({ text: 'https://example.com/a?b=1' })),
+    ).toBe(true)
   })
 
-  test('filters by platform and channel ID or readable channel name', () => {
+  test('filters by platform and channel ID or readable channel name', async () => {
     const message = chat({ platform: 'kick', channelId: '987' })
-    expect(matches('platform:twitch,kick in:#Satont', message, { channelName: 'satont' })).toBe(
-      true,
-    )
-    expect(matches('platform:KICK in:123,987', message)).toBe(true)
-    expect(matches('platform:youtube in:987', message)).toBe(false)
-    expect(matches('in:another', message, { channelName: 'satont' })).toBe(false)
+    expect(
+      await matches('platform:twitch,kick in:#Satont', message, { channelName: 'satont' }),
+    ).toBe(true)
+    expect(await matches('platform:KICK in:123,987', message)).toBe(true)
+    expect(await matches('platform:youtube in:987', message)).toBe(false)
+    expect(await matches('in:another', message, { channelName: 'satont' })).toBe(false)
   })
 
-  test('finds badges by role, badge ID or displayed label', () => {
+  test('finds badges by role, badge ID or displayed label', async () => {
     const message = chat({
       author: { badges: [{ id: 'sub-12', type: 'subscriber', text: '1 Year Subscriber' }] },
     })
-    expect(matches('badge:moderator,subscriber', message)).toBe(true)
-    expect(matches('badge:sub-12', message)).toBe(true)
-    expect(matches('badge:"1 Year Subscriber"', message)).toBe(true)
-    expect(matches('badge:moderator', message)).toBe(false)
-    expect(matches('badge:subscriber', chat())).toBe(false)
+    expect(await matches('badge:moderator,subscriber', message)).toBe(true)
+    expect(await matches('badge:sub-12', message)).toBe(true)
+    expect(await matches('badge:"1 Year Subscriber"', message)).toBe(true)
+    expect(await matches('badge:moderator', message)).toBe(false)
+    expect(await matches('badge:subscriber', chat())).toBe(false)
   })
 
-  test('finds emote messages and replies without matching their absence', () => {
+  test('finds emote messages and replies without matching their absence', async () => {
     const emoteMessage = chat({
       text: 'Kappa',
       emotes: [{ id: '25', name: 'Kappa', imageUrl: 'https://example.com/25.png', positions: [] }],
     })
-    expect(matches('has:emote', emoteMessage)).toBe(true)
-    expect(matches('has:emote', chat())).toBe(false)
-    expect(matches('has:reply', chat({ reply: replyTo({}) }))).toBe(true)
-    expect(matches('is:reply', chat({ reply: replyTo({}) }))).toBe(true)
-    expect(matches('is:reply', chat())).toBe(false)
+    expect(await matches('has:emote', emoteMessage)).toBe(true)
+    expect(await matches('has:emote', chat())).toBe(false)
+    expect(await matches('has:reply', chat({ reply: replyTo({}) }))).toBe(true)
+    expect(await matches('is:reply', chat({ reply: replyTo({}) }))).toBe(true)
+    expect(await matches('is:reply', chat())).toBe(false)
   })
 
-  test('uses resolved highlight/deletion state and message type', () => {
+  test('uses resolved highlight/deletion state and message type', async () => {
     const message = chat()
-    expect(matches('is:highlighted', message, { highlighted: true })).toBe(true)
-    expect(matches('is:mention', message, { highlighted: true })).toBe(true)
-    expect(matches('is:highlighted', message)).toBe(false)
-    expect(matches('is:deleted', message, { deleted: true })).toBe(true)
-    expect(matches('!is:deleted', message, { deleted: true })).toBe(false)
-    expect(matches('is:action', chat({ type: 'action' }))).toBe(true)
-    expect(matches('is:system', chat({ type: 'system' }))).toBe(true)
+    expect(await matches('is:highlighted', message, { highlighted: true })).toBe(true)
+    expect(await matches('is:mention', message, { highlighted: true })).toBe(true)
+    expect(await matches('is:highlighted', message)).toBe(false)
+    expect(await matches('is:deleted', message, { deleted: true })).toBe(true)
+    expect(await matches('!is:deleted', message, { deleted: true })).toBe(false)
+    expect(await matches('is:action', chat({ type: 'action' }))).toBe(true)
+    expect(await matches('is:system', chat({ type: 'system' }))).toBe(true)
   })
 
-  test('shows a useful hint while a quotation is unfinished and matches its partial phrase', () => {
-    const search = compileChatSearch('from:alice "green tea')
+  test('shows a useful hint while a quotation is unfinished and matches its partial phrase', async () => {
+    const search = await compileChatSearch('from:alice "green tea')
     expect(search.error).toContain('quotation mark')
     expect(search.matches(chat({ text: 'green tea' }), {})).toBe(true)
-    expect(compileChatSearch('from:alice "green tea"').error).toBeUndefined()
-    expect(matches('', chat())).toBe(true)
+    expect((await compileChatSearch('from:alice "green tea"')).error).toBeUndefined()
+    expect(await matches('', chat())).toBe(true)
   })
 })
 
 describe('mentions', () => {
   const mentions = createMentionMatcher([account])
 
-  test('recognizes bare or @ names, case-insensitively, across Unicode boundaries', () => {
+  test('recognizes bare or @ names, case-insensitively, across Unicode boundaries', async () => {
     for (const text of [
       'satont, hello',
       'Hello @SATONT!',
@@ -169,7 +169,7 @@ describe('mentions', () => {
     }
   })
 
-  test('does not highlight another username that merely contains the same text', () => {
+  test('does not highlight another username that merely contains the same text', async () => {
     for (const text of [
       'satont123',
       'test_satont',
@@ -182,7 +182,7 @@ describe('mentions', () => {
     }
   })
 
-  test('does not mistake a URL path for a mention but still sees names outside URLs', () => {
+  test('does not mistake a URL path for a mention but still sees names outside URLs', async () => {
     for (const text of [
       'https://example.com/satont',
       'http://example.com/@satont',
@@ -193,14 +193,14 @@ describe('mentions', () => {
     expect(mentions(chat({ text: 'https://example.com/satont — hello @satont' }))).toBe(true)
   })
 
-  test('ignores own messages, other platforms and system announcements', () => {
+  test('ignores own messages, other platforms and system announcements', async () => {
     expect(mentions(chat({ text: '@satont', author: { id: '42' } }))).toBe(false)
     expect(mentions(chat({ text: '@satont', author: { username: 'SATONT' } }))).toBe(false)
     expect(mentions(chat({ text: '@satont', platform: 'kick' }))).toBe(false)
     expect(mentions(chat({ text: '@satont added an emote', type: 'system' }))).toBe(false)
   })
 
-  test('recognizes replies to own platform ID or username without a textual mention', () => {
+  test('recognizes replies to own platform ID or username without a textual mention', async () => {
     expect(mentions(chat({ reply: replyTo({ id: '42' }) }))).toBe(true)
     expect(mentions(chat({ reply: replyTo({ username: 'SATONT' }) }))).toBe(true)
     expect(mentions(chat({ reply: replyTo({}) }))).toBe(false)
@@ -208,7 +208,7 @@ describe('mentions', () => {
     expect(mentions(chat({ author: { id: '42' }, reply: replyTo({ id: '42' }) }))).toBe(false)
   })
 
-  test('escapes punctuation in configured names instead of interpreting regular expressions', () => {
+  test('escapes punctuation in configured names instead of interpreting regular expressions', async () => {
     const specialName = createMentionMatcher([
       { ...account, username: 'user[1]', displayName: 'user[1]' },
     ])
@@ -218,7 +218,7 @@ describe('mentions', () => {
   })
 })
 
-test('message keys distinguish repeated provider IDs across platforms and channels', () => {
+test('message keys distinguish repeated provider IDs across platforms and channels', async () => {
   const keys = new Set([
     chatMessageKey(chat()),
     chatMessageKey(chat({ platform: 'kick' })),
@@ -228,7 +228,7 @@ test('message keys distinguish repeated provider IDs across platforms and channe
   expect(chatMessageKey(chat())).toBe(chatMessageKey(chat()))
 })
 
-test('chat transcripts keep visible order, authors, platforms and message content', () => {
+test('chat transcripts keep visible order, authors, platforms and message content', async () => {
   const first = chat({ text: 'first line' })
   const second = chat({ platform: 'kick', author: { displayName: 'Боб' }, text: 'second line' })
   const output = formatChatTranscript([first, second]).split('\n')
@@ -248,29 +248,31 @@ test('chat transcripts keep visible order, authors, platforms and message conten
   )
 })
 
-test('PCRE search preserves quoted escapes and case controls while ANDing predicates', () => {
+test('PCRE search preserves quoted escapes and case controls while ANDing predicates', async () => {
   expect(
-    matches(String.raw`regex:"(?-i:BUILD)\s+\d{2}" from:alice`, chat({ text: 'BUILD 42' })),
+    await matches(String.raw`regex:"(?-i:BUILD)\s+\d{2}" from:alice`, chat({ text: 'BUILD 42' })),
   ).toBe(true)
-  expect(matches(String.raw`regex:"(?-i:BUILD)\s+\d{2}"`, chat({ text: 'build 42' }))).toBe(false)
-  expect(matches(String.raw`regex:"(\w+) \1"`, chat({ text: 'привет привет' }))).toBe(true)
-  expect(matches('!regex:fail', chat({ text: 'passed' }))).toBe(true)
-  expect(compileChatSearch('!regex:[').error).toBeString()
-  expect(matches('!regex:[', chat())).toBe(false)
+  expect(await matches(String.raw`regex:"(?-i:BUILD)\s+\d{2}"`, chat({ text: 'build 42' }))).toBe(
+    false,
+  )
+  expect(await matches(String.raw`regex:"(\w+) \1"`, chat({ text: 'привет привет' }))).toBe(true)
+  expect(await matches('!regex:fail', chat({ text: 'passed' }))).toBe(true)
+  expect((await compileChatSearch('!regex:[')).error).toBeString()
+  expect(await matches('!regex:[', chat())).toBe(false)
 })
 
-test('search resolves subscriber tier and detected client with comma alternatives', () => {
+test('search resolves subscriber tier and detected client with comma alternatives', async () => {
   const message = chat({
     author: { badges: [{ id: 'subscriber/2006', type: 'subscriber', text: 'Subscriber' }] },
     metadata: { clientDetection: 'Leafyrino' },
   })
-  expect(matches('subtier:2,3 client:leafyrino,dankerino', message)).toBe(true)
-  expect(matches('-subtier:2', message)).toBe(false)
-  expect(matches('subtier:1', message)).toBe(false)
-  expect(matches('client:leafyrino', chat())).toBe(false)
+  expect(await matches('subtier:2,3 client:leafyrino,dankerino', message)).toBe(true)
+  expect(await matches('-subtier:2', message)).toBe(false)
+  expect(await matches('subtier:1', message)).toBe(false)
+  expect(await matches('client:leafyrino', chat())).toBe(false)
 })
 
-test('upstream event flags are searchable and system omits standalone timeout notices', () => {
+test('upstream event flags are searchable and system omits standalone timeout notices', async () => {
   const message = chat({
     metadata: {
       firstMessage: true,
@@ -300,10 +302,10 @@ test('upstream event flags are searchable and system omits standalone timeout no
     'repeated-messages',
     'watch-streak',
   ])
-    expect(matches(`is:${flag}`, message)).toBe(true)
+    expect(await matches(`is:${flag}`, message)).toBe(true)
   const moderation = chat({ type: 'system', metadata: { flags: { timeout: true } } })
-  expect(matches('is:system', moderation)).toBe(false)
-  expect(matches('is:system,ban', moderation)).toBe(true)
-  expect(matches('is:timeout', moderation)).toBe(true)
-  expect(matches('is:disabled', chat(), { deleted: true })).toBe(true)
+  expect(await matches('is:system', moderation)).toBe(false)
+  expect(await matches('is:system,ban', moderation)).toBe(true)
+  expect(await matches('is:timeout', moderation)).toBe(true)
+  expect(await matches('is:disabled', chat(), { deleted: true })).toBe(true)
 })

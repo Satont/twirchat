@@ -26,7 +26,7 @@ import { resolveTheme, resolveFont, ThemeContext, FontContext } from '../theme-c
 import { ChatNotice, UpdateToast } from './App'
 import { SavedAccounts } from './SavedAccounts'
 import { SearchAllChatsDialog } from './SearchAllChatsDialog'
-import { SettingsPanel } from './SettingsPanel'
+import { SettingsPanel } from './settings-panel'
 import { TwitchDeviceDialog } from './TwitchDeviceDialog'
 import { ActionButton } from './ui/Form'
 import { Modal } from './ui/Modal'

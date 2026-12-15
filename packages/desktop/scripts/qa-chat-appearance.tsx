@@ -12,7 +12,7 @@ const React = await import('react')
 const { createRenderer, createRoot, startFrameLoop, TooltipProvider } = await import('@gpuix/react')
 const { BackendContext } = await import('../src/gpuix/backend-context')
 const { ChatAppearanceDialog } =
-  await import('../src/gpuix/components/chat-settings/ChatAppearanceDialog')
+  await import('../src/gpuix/components/settings-panel/chat/editors/ChatAppearanceDialog')
 const { DEFAULT_SETTINGS } = await import('@twirchat/shared/types')
 const { darkTheme } = await import('../src/gpuix/theme')
 const { ThemeContext } = await import('../src/gpuix/theme-context')

@@ -71,34 +71,40 @@ export function SearchAllChatsDialog({ onClose }: { onClose: () => void }) {
 
   useEffect(() => {
     if (!snapshot) return
-    const compiled = compileChatSearch(query)
-    setSearchError(compiled.error ?? null)
+    let active = true
+    let timer: ReturnType<typeof setTimeout>
     setSearching(true)
     setSelected(0)
     setResults([])
-    let index = 0
-    let active = true
-    let timer: ReturnType<typeof setTimeout>
-    const matches: ChatSearchResult[] = []
-    const batch = () => {
-      if (!active) return
-      const start = performance.now()
-      do {
-        const result = snapshot.results[index++]
-        if (
-          result &&
-          !isMessageHiddenForStreamer(result.message, privacy) &&
-          compiled.matches(result.message, result.details)
-        )
-          matches.push(result)
-      } while (index < snapshot.results.length && performance.now() - start < 8)
-      if (index < snapshot.results.length) timer = setTimeout(batch, 0)
-      else {
-        setResults(matches)
-        setSearching(false)
-      }
-    }
-    timer = setTimeout(batch, 100)
+    void compileChatSearch(query)
+      .then((compiled) => {
+        if (!active) return
+        setSearchError(compiled.error ?? null)
+        let index = 0
+        const matches: ChatSearchResult[] = []
+        const batch = () => {
+          if (!active) return
+          const start = performance.now()
+          do {
+            const result = snapshot.results[index++]
+            if (
+              result &&
+              !isMessageHiddenForStreamer(result.message, privacy) &&
+              compiled.matches(result.message, result.details)
+            )
+              matches.push(result)
+          } while (index < snapshot.results.length && performance.now() - start < 8)
+          if (index < snapshot.results.length) timer = setTimeout(batch, 0)
+          else {
+            setResults(matches)
+            setSearching(false)
+          }
+        }
+        batch()
+      })
+      .catch(() => {
+        if (active) setSearching(false)
+      })
     return () => {
       active = false
       clearTimeout(timer)

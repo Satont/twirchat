@@ -181,7 +181,7 @@ export const ruChat = {
   'chat.appearance.toggle.mentionAvatar': 'Аватар упомянутого пользователя',
   'chat.appearance.toggle.badges': 'Значки',
   'chat.appearance.toggle.timestamp': 'Время',
-  'chat.imagePreview.setting': 'Превью изображений',
+  'chat.imagePreview.setting': 'Превью ссылок',
   'chat.imagePreview.privacy':
     'Ссылки из чата проверяются автоматически. Их владельцы могут видеть ваш IP-адрес.',
   'chat.imagePreview.unavailable': 'Изображение больше недоступно.',
