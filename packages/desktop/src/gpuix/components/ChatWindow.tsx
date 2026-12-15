@@ -33,7 +33,7 @@ import {
   ThemeContext,
 } from '../theme-context'
 import { ChatNotice, UpdateToast } from './App'
-import { SavedAccounts } from './saved-accounts'
+import { PlatformsPanel } from './platforms-panel'
 import { SearchAllChatsDialog } from './SearchAllChatsDialog'
 import { SettingsPanel } from './settings-panel'
 import { TwitchDeviceDialog } from './TwitchDeviceDialog'
@@ -176,8 +176,8 @@ export function ChatWindow({
               )}
               {search ? <SearchAllChatsDialog onClose={() => setSearch(false)} /> : null}
               {page === 'accounts' ? (
-                <Modal width={620} onClose={() => setPage('chat')}>
-                  <SavedAccounts />
+                <Modal width={980} onClose={() => setPage('chat')}>
+                  <PlatformsPanel />
                 </Modal>
               ) : null}
               <TwitchDeviceDialog />

@@ -218,6 +218,15 @@ function SavedAccountItem({
   const { t } = useT()
   const theme = useTheme()
 
+  const canActivate = !busy && !isActive
+
+  function activateOnKeyDown(event: { key?: string; preventDefault(): void }) {
+    if (canActivate && (event.key === 'enter' || event.key === 'space')) {
+      event.preventDefault()
+      onActivate()
+    }
+  }
+
   return (
     <div
       style={{
@@ -233,97 +242,109 @@ function SavedAccountItem({
       }}
     >
       <div
-        onClick={busy || isActive ? undefined : onActivate}
+        role={canActivate ? 'button' : undefined}
+        tabIndex={canActivate ? 0 : undefined}
+        onClick={canActivate ? onActivate : undefined}
+        onKeyDown={activateOnKeyDown}
         style={{
-          width: 34,
-          height: 34,
-          borderRadius: 17,
-          overflow: 'hidden',
-          flexShrink: 0,
           display: 'flex',
+          flexDirection: 'row',
           alignItems: 'center',
-          justifyContent: 'center',
-          backgroundColor: theme.fill,
-          cursor: busy || isActive ? 'default' : 'pointer',
-        }}
-      >
-        {account.avatarUrl ? (
-          <RemoteImage
-            url={account.avatarUrl}
-            thumbnailSize={32}
-            objectFit="cover"
-            style={{ width: '100%', height: '100%', borderRadius: 17 }}
-          />
-        ) : (
-          <Text style={{ fontSize: 13, fontWeight: 700, color: theme.text2 }}>
-            {initialsOf(account.displayName)}
-          </Text>
-        )}
-      </div>
-
-      <div
-        onClick={busy || isActive ? undefined : onActivate}
-        style={{
-          display: 'flex',
-          flexDirection: 'column',
-          gap: 4,
+          gap: 10,
           minWidth: 0,
           flexGrow: 1,
-          cursor: busy || isActive ? 'default' : 'pointer',
+          cursor: canActivate ? 'pointer' : 'default',
         }}
       >
         <div
           style={{
+            width: 34,
+            height: 34,
+            borderRadius: 17,
+            overflow: 'hidden',
+            flexShrink: 0,
             display: 'flex',
-            flexDirection: 'row',
             alignItems: 'center',
-            gap: 8,
-            minWidth: 0,
-            flexWrap: 'wrap',
+            justifyContent: 'center',
+            backgroundColor: theme.fill,
           }}
         >
-          <Text
+          {account.avatarUrl ? (
+            <RemoteImage
+              url={account.avatarUrl}
+              thumbnailSize={32}
+              objectFit="cover"
+              style={{ width: '100%', height: '100%', borderRadius: 17 }}
+            />
+          ) : (
+            <Text style={{ fontSize: 13, fontWeight: 700, color: theme.text2 }}>
+              {initialsOf(account.displayName)}
+            </Text>
+          )}
+        </div>
+
+        <div
+          style={{
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 4,
+            minWidth: 0,
+            flexGrow: 1,
+          }}
+        >
+          <div
             style={{
-              fontSize: 13,
-              fontWeight: 600,
-              color: theme.text,
-              overflow: 'hidden',
-              textOverflow: 'ellipsis',
-              whiteSpace: 'nowrap',
+              display: 'flex',
+              flexDirection: 'row',
+              alignItems: 'center',
+              gap: 8,
+              minWidth: 0,
+              flexWrap: 'wrap',
             }}
           >
-            {account.displayName}
-          </Text>
-          <Text
-            style={{
-              fontSize: 12,
-              color: theme.text2,
-              overflow: 'hidden',
-              textOverflow: 'ellipsis',
-              whiteSpace: 'nowrap',
-            }}
-          >
-            {`@${account.username}`}
-          </Text>
-          {isActive ? (
-            <div
+            <Text
               style={{
-                paddingTop: 2,
-                paddingBottom: 2,
-                paddingLeft: 8,
-                paddingRight: 8,
-                borderRadius: 999,
-                backgroundColor: 'rgba(34, 197, 94, 0.12)',
-                borderWidth: 1,
-                borderColor: 'rgba(34, 197, 94, 0.28)',
-                flexShrink: 0,
+                fontSize: 13,
+                fontWeight: 600,
+                color: theme.text,
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                whiteSpace: 'nowrap',
               }}
             >
-              <Text style={{ fontSize: 10, fontWeight: 700, color: '#22c55e' }}>
-                {t('app.accounts.active')}
-              </Text>
-            </div>
-          ) : null}
+              {account.displayName}
+            </Text>
+            <Text
+              style={{
+                fontSize: 12,
+                color: theme.text2,
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              {`@${account.username}`}
+            </Text>
+            {isActive ? (
+              <div
+                style={{
+                  paddingTop: 2,
+                  paddingBottom: 2,
+                  paddingLeft: 8,
+                  paddingRight: 8,
+                  borderRadius: 999,
+                  backgroundColor: 'rgba(34, 197, 94, 0.12)',
+                  borderWidth: 1,
+                  borderColor: 'rgba(34, 197, 94, 0.28)',
+                  flexShrink: 0,
+                }}
+              >
+                <Text style={{ fontSize: 10, fontWeight: 700, color: '#22c55e' }}>
+                  {t('app.accounts.active')}
+                </Text>
+              </div>
+            ) : null}
+          </div>
         </div>
       </div>
 

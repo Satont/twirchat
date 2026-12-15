@@ -33,7 +33,7 @@ export function PlatformCard({
   const hasAccounts = Boolean(account) || connectedCount > 0
   const canToggle = hasAccounts
   const statusText =
-    connectedCount > 1
+    status?.status === 'connected' && connectedCount > 1
       ? t('app.platforms.status.connectedCount', { count: String(connectedCount) })
       : statusLabel(status, t)
 
