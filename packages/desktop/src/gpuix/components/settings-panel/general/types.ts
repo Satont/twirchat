@@ -5,6 +5,7 @@ export type AppearanceSectionProps = Pick<
   | 'local'
   | 'patch'
   | 'appFooter'
+  | 'sliderWidth'
   | 'paletteInputs'
   | 'invalidPalette'
   | 'selectTheme'

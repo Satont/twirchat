@@ -152,6 +152,8 @@ export const chat = {
   'chat.appearance.preview': 'Preview',
   'chat.appearance.live': 'Live',
   'chat.appearance.sampleHint': 'Sample messages use your current theme, font and chat layout.',
+  'chat.appearance.chatFont': 'Chat font',
+  'chat.appearance.chatFontHint': 'Choose a bundled or system font just for chat.',
   'chat.appearance.fontSize': 'Font size',
   'chat.appearance.fontSizeHint': 'Ctrl + scroll over the chat to resize it.',
   'chat.appearance.display': 'Display',

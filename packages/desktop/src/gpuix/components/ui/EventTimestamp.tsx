@@ -2,7 +2,7 @@ import type { TimestampFormat } from '@twirchat/shared/types'
 
 import { useTheme } from '../../theme-context'
 import { timestampColumnWidth, timestampSize } from '../../timestamp-format'
-import { Text } from './Text'
+import { ChatText } from './Text'
 
 /**
  * Leading time label for event rows. In the compact layout it reserves the same
@@ -24,7 +24,7 @@ export function EventTimestamp({
   const theme = useTheme()
   const width = compact ? timestampColumnWidth(fontSize, format ?? 'HH:MM:SS') : undefined
   return (
-    <Text
+    <ChatText
       testId={testId}
       style={{
         color: theme.text2,
@@ -36,6 +36,6 @@ export function EventTimestamp({
       }}
     >
       {time}
-    </Text>
+    </ChatText>
   )
 }

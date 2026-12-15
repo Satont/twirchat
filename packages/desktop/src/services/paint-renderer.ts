@@ -134,7 +134,13 @@ export function createPaintRenderer(
     const text = truncateGraphemes(sanitizeDisplayText(name).trim(), 120)
     if (!text.trim() || paint.layers.length > 16)
       return Promise.reject(new Error('Invalid paint name or layers.'))
-    const family = /manrope/i.test(fontFamily) ? 'Manrope' : 'Inter'
+    const requestedFamily = fontFamily.trim()
+    const bundledFamily = /^manrope$/i.test(requestedFamily)
+      ? 'Manrope'
+      : /^inter$/i.test(requestedFamily)
+        ? 'Inter'
+        : null
+    const family = bundledFamily ?? (requestedFamily || 'Inter')
     const key = createHash('sha256')
       .update(JSON.stringify({ version: 4, text, paint, size, family }))
       .digest('hex')
@@ -181,25 +187,42 @@ export function createPaintRenderer(
           return { path, width: metadata.width, height: metadata.pageHeight ?? metadata.height }
         }
         const { fontsDir } = resolveOverlayRuntimePaths(join(import.meta.dir, '..'))
-        const fontFile = fontsDir
-          ? join(
-              fontsDir,
-              family === 'Manrope' ? 'manrope/Manrope-VariableFont_wght.ttf' : 'InterVariable.ttf',
-            )
-          : undefined
-        if (!fontFile || !(await Bun.file(fontFile).exists()))
-          throw new Error('Bundled font is missing for paint rendering.')
-        const glyph = await sharp({
-          text: {
-            text: `<span foreground="white" weight="bold">${escapeMarkup(text)}</span>`,
-            font: `${family} ${size}`,
-            fontfile: fontFile,
-            rgba: true,
-          },
-          limitInputPixels: 2_000_000,
-        })
-          .png()
-          .toBuffer({ resolveWithObject: true })
+        const bundledFontFile = (name: 'Inter' | 'Manrope') =>
+          fontsDir
+            ? join(
+                fontsDir,
+                name === 'Manrope' ? 'manrope/Manrope-VariableFont_wght.ttf' : 'InterVariable.ttf',
+              )
+            : undefined
+        const renderGlyph = async (targetFamily: string, fontfile?: string) =>
+          sharp({
+            text: {
+              text: `<span foreground="white" weight="bold">${escapeMarkup(text)}</span>`,
+              font: `${targetFamily} ${size}`,
+              ...(fontfile ? { fontfile } : {}),
+              rgba: true,
+            },
+            limitInputPixels: 2_000_000,
+          })
+            .png()
+            .toBuffer({ resolveWithObject: true })
+
+        let glyph: Awaited<ReturnType<typeof renderGlyph>>
+        if (bundledFamily) {
+          const fontFile = bundledFontFile(bundledFamily)
+          if (!fontFile || !(await Bun.file(fontFile).exists()))
+            throw new Error('Bundled font is missing for paint rendering.')
+          glyph = await renderGlyph(bundledFamily, fontFile)
+        } else {
+          try {
+            glyph = await renderGlyph(family)
+          } catch {
+            const fallbackFile = bundledFontFile('Inter')
+            if (!fallbackFile || !(await Bun.file(fallbackFile).exists()))
+              throw new Error('Bundled font is missing for paint rendering.')
+            glyph = await renderGlyph('Inter', fallbackFile)
+          }
+        }
         const width = glyph.info.width + 2 * PAINT_GLYPH_HORIZONTAL_PADDING
         const height = glyph.info.height + 2 * PAINT_GLYPH_VERTICAL_PADDING
         if (width > 2048 || height > 128) throw new Error('Paint name dimensions are too large.')

@@ -12,10 +12,10 @@ import { runUiTask } from '../hooks/run-ui-task'
 import { useT } from '../hooks/use-translation'
 import { decideTwitchAutoModMessage, type TwitchAutoModRow } from '../state/twitch-automod'
 import { semantic, withAlpha } from '../theme'
-import { useFont, useTheme } from '../theme-context'
+import { useChatFont, useTheme } from '../theme-context'
 import { formatMessageTime, timestampSize } from '../timestamp-format'
 import { Icon } from './ui/Icon'
-import { Text } from './ui/Text'
+import { ChatText } from './ui/Text'
 
 interface TwitchAutoModChatRowProps {
   row: TwitchAutoModRow
@@ -66,7 +66,7 @@ export const TwitchAutoModChatRow = memo(function TwitchAutoModChatRow({
 }: TwitchAutoModChatRowProps) {
   const { api } = useBackend()
   const theme = useTheme()
-  const fontFamily = useFont()
+  const fontFamily = useChatFont()
   const { t } = useT()
   const { hold } = row
   const compact = chatTheme === 'compact'
@@ -110,7 +110,7 @@ export const TwitchAutoModChatRow = memo(function TwitchAutoModChatRow({
   if (row.state === 'pending')
     status = (
       <div style={{ display: 'flex', flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-        <Text
+        <ChatText
           testId={`twitch-automod-approve-${hold.messageId}`}
           onClick={() => decide('approve')}
           style={{
@@ -122,9 +122,9 @@ export const TwitchAutoModChatRow = memo(function TwitchAutoModChatRow({
           }}
         >
           {t('chatMessages.autoMod.approve')}
-        </Text>
-        <Text style={{ ...small, color: theme.text2 }}>•</Text>
-        <Text
+        </ChatText>
+        <ChatText style={{ ...small, color: theme.text2 }}>•</ChatText>
+        <ChatText
           testId={`twitch-automod-deny-${hold.messageId}`}
           onClick={() => decide('deny')}
           style={{
@@ -136,12 +136,14 @@ export const TwitchAutoModChatRow = memo(function TwitchAutoModChatRow({
           }}
         >
           {t('chatMessages.autoMod.deny')}
-        </Text>
+        </ChatText>
       </div>
     )
   else if (row.state === 'deciding')
     status = (
-      <Text style={{ ...small, color: theme.text2 }}>{t('chatMessages.autoMod.submitting')}</Text>
+      <ChatText style={{ ...small, color: theme.text2 }}>
+        {t('chatMessages.autoMod.submitting')}
+      </ChatText>
     )
   else {
     const [plain, withName] = resolutionText[row.resolution]
@@ -174,7 +176,9 @@ export const TwitchAutoModChatRow = memo(function TwitchAutoModChatRow({
       <div style={{ ...wrappingRow, justifyContent: 'space-between', columnGap: 12, rowGap: 2 }}>
         <div style={{ ...wrappingRow, flexGrow: 1, flexBasis: 0 }}>
           <Icon name="alert" size={Math.round(fontSize * 0.95)} color={theme.warningText} />
-          <Text style={{ ...style, fontWeight: 700, marginLeft: 6, marginRight: 4 }}>AutoMod:</Text>
+          <ChatText style={{ ...style, fontWeight: 700, marginLeft: 6, marginRight: 4 }}>
+            AutoMod:
+          </ChatText>
           {wrapWords(
             headline,
             row.state === 'resolved'
@@ -195,19 +199,19 @@ export const TwitchAutoModChatRow = memo(function TwitchAutoModChatRow({
         }}
       >
         {showTimestamp ? (
-          <Text style={{ ...small, color: theme.text2, marginRight: 6 }}>
+          <ChatText style={{ ...small, color: theme.text2, marginRight: 6 }}>
             {formatMessageTime(new Date(hold.timestamp), timestampFormat)}
-          </Text>
+          </ChatText>
         ) : null}
-        <Text style={{ ...style, fontWeight: 700, marginRight: 4 }}>
+        <ChatText style={{ ...style, fontWeight: 700, marginRight: 4 }}>
           {`${sanitizeDisplayText(hold.displayName)}:`}
-        </Text>
+        </ChatText>
         {body}
       </div>
       {row.state === 'pending' && row.error ? (
-        <Text style={{ ...small, color: theme.dangerText }}>
+        <ChatText style={{ ...small, color: theme.dangerText }}>
           {truncateGraphemes(sanitizeDisplayText(row.error), 180)}
-        </Text>
+        </ChatText>
       ) : null}
     </div>
   )

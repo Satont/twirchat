@@ -1,9 +1,9 @@
 import type { ActionClickEvent } from '@gpuix/components/action-toast'
-import { withAlpha } from '@gpuix/theme'
+import { scaleUiFontSize, withAlpha } from '@gpuix/theme'
 import { useState, type ReactNode } from 'react'
 
 import { useTextInputFocusTracking } from '../../state/focus'
-import { useTheme } from '../../theme-context'
+import { useAppFontSize, useTheme } from '../../theme-context'
 import { Icon, type IconName } from './Icon'
 import { Text } from './Text'
 
@@ -107,6 +107,7 @@ export function FormInput({
   testId?: string
 }) {
   const theme = useTheme()
+  const appFontSize = useAppFontSize()
   const [focused, setFocused] = useState(false)
   const focus = useTextInputFocusTracking(setFocused)
   const props = {
@@ -120,7 +121,7 @@ export function FormInput({
     style: {
       width: '100%',
       minWidth: 0,
-      fontSize: 12,
+      fontSize: scaleUiFontSize(12, appFontSize),
       color: theme.text,
       backgroundColor: theme.surface2,
       borderWidth: 1,

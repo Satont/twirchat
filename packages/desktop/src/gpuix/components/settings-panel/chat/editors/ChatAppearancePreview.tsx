@@ -12,11 +12,11 @@ import { initialsOf } from '../../../../../views/shared/utils/display-text'
 import { useT } from '../../../../hooks/use-translation'
 import { inlineMentionAvatarSize, resolveMentionAvatarStyle } from '../../../../mention-avatar'
 import { platformColor, readableOn } from '../../../../theme'
-import { useFont, useTheme } from '../../../../theme-context'
+import { ChatFontContext, resolveChatFont, useTheme } from '../../../../theme-context'
 import { formatMessageTime, timestampColumnWidth } from '../../../../timestamp-format'
 import { formatChatAuthorName, PREVIEW_LOCALIZED_AUTHOR } from '../../../../username-display'
 import { PlatformIcon } from '../../../ui/Icon'
-import { Text } from '../../../ui/Text'
+import { ChatText } from '../../../ui/Text'
 
 interface PreviewBadge {
   text: string
@@ -156,7 +156,7 @@ function PreviewAvatar({ name, color, size }: { name: string; color: string; siz
         flexShrink: 0,
       }}
     >
-      <Text
+      <ChatText
         style={{
           fontSize: size >= 24 ? 10 : 7,
           fontWeight: 700,
@@ -164,7 +164,7 @@ function PreviewAvatar({ name, color, size }: { name: string; color: string; siz
         }}
       >
         {initialsOf(name)}
-      </Text>
+      </ChatText>
     </div>
   )
 }
@@ -195,9 +195,9 @@ function PreviewBadges({
             alignItems: 'center',
           }}
         >
-          <Text style={{ fontSize: size - 4, color: theme.text, lineHeight: size - 2 }}>
+          <ChatText style={{ fontSize: size - 4, color: theme.text, lineHeight: size - 2 }}>
             {badge.text}
-          </Text>
+          </ChatText>
         </div>
       ))}
     </div>
@@ -214,7 +214,6 @@ function PreviewTokens({
   mentionAvatarStyle: MentionAvatarStyle
 }) {
   const theme = useTheme()
-  const font = useFont()
   const lineHeight = Math.round(fontSize * 1.45)
   const avatarSize = inlineMentionAvatarSize(fontSize)
   return (
@@ -247,17 +246,16 @@ function PreviewTokens({
                 }}
               >
                 <PreviewAvatar name={mentionName} color={theme.accent.primary} size={avatarSize} />
-                <Text
+                <ChatText
                   style={{
                     color: theme.accent.primary,
                     fontWeight: 600,
                     fontSize,
-                    fontFamily: font,
                     lineHeight: Math.max(avatarSize, Math.round(fontSize * 1.15)),
                   }}
                 >
                   {token.text}
-                </Text>
+                </ChatText>
               </div>
             )
           }
@@ -274,21 +272,20 @@ function PreviewTokens({
               }}
             >
               <PreviewAvatar name={mentionName} color={theme.accent.primary} size={avatarSize} />
-              <Text
+              <ChatText
                 style={{
                   color: theme.accent.primary,
                   fontSize,
-                  fontFamily: font,
                   lineHeight,
                 }}
               >
                 {token.text}
-              </Text>
+              </ChatText>
             </div>
           )
         }
         return (
-          <Text
+          <ChatText
             key={`${token.kind}:${token.offset}`}
             style={{
               color:
@@ -298,12 +295,11 @@ function PreviewTokens({
                     ? theme.link
                     : theme.text,
               fontSize,
-              fontFamily: font,
               lineHeight,
             }}
           >
             {token.text}
-          </Text>
+          </ChatText>
         )
       })}
     </>
@@ -379,7 +375,7 @@ function PreviewRow({ message, settings }: { message: PreviewMessage; settings: 
       >
         {stripe}
         {settings.showTimestamp ? (
-          <Text
+          <ChatText
             style={{
               fontSize: tsSize,
               color: theme.text2,
@@ -391,7 +387,7 @@ function PreviewRow({ message, settings }: { message: PreviewMessage; settings: 
             }}
           >
             {time}
-          </Text>
+          </ChatText>
         ) : null}
         {settings.showAvatars ? (
           <div style={{ marginRight: 4, flexShrink: 0, display: 'flex' }}>
@@ -412,13 +408,13 @@ function PreviewRow({ message, settings }: { message: PreviewMessage; settings: 
             <PreviewBadges badges={message.badges} fontSize={fontSize} />
           </div>
         ) : null}
-        <Text
+        <ChatText
           testId={`appearance-preview-author-${message.id}`}
           style={{ fontSize, fontWeight: 600, color: authorColor, flexShrink: 0 }}
         >
           {authorName}
-        </Text>
-        <Text style={{ fontSize, color: theme.text }}>: </Text>
+        </ChatText>
+        <ChatText style={{ fontSize, color: theme.text }}>: </ChatText>
         {mentionChip}
         <PreviewTokens
           tokens={tokens}
@@ -495,15 +491,17 @@ function PreviewRow({ message, settings }: { message: PreviewMessage; settings: 
           {settings.showBadges ? (
             <PreviewBadges badges={message.badges} fontSize={fontSize} />
           ) : null}
-          <Text
+          <ChatText
             testId={`appearance-preview-author-${message.id}`}
             style={{ fontSize, fontWeight: 600, color: authorColor }}
           >
             {authorName}
-          </Text>
+          </ChatText>
           {mentionChip}
           {settings.showTimestamp ? (
-            <Text style={{ fontSize: timestampSize(fontSize), color: theme.text2 }}>{time}</Text>
+            <ChatText style={{ fontSize: timestampSize(fontSize), color: theme.text2 }}>
+              {time}
+            </ChatText>
           ) : null}
         </div>
         <div
@@ -535,24 +533,27 @@ export function ChatAppearancePreview({
   height?: number
 }) {
   const theme = useTheme()
+  const chatFont = resolveChatFont(settings)
   return (
-    <div
-      testId="appearance-chat-preview"
-      style={{
-        height,
-        backgroundColor: theme.bg,
-        borderWidth: 1,
-        borderColor: theme.border,
-        borderRadius: 10,
-        overflow: 'hidden',
-        display: 'flex',
-        flexDirection: 'column',
-        justifyContent: 'flex-end',
-      }}
-    >
-      {PREVIEW_MESSAGES.map((message) => (
-        <PreviewRow key={message.id} message={message} settings={settings} />
-      ))}
-    </div>
+    <ChatFontContext.Provider value={chatFont}>
+      <div
+        testId="appearance-chat-preview"
+        style={{
+          height,
+          backgroundColor: theme.bg,
+          borderWidth: 1,
+          borderColor: theme.border,
+          borderRadius: 10,
+          overflow: 'hidden',
+          display: 'flex',
+          flexDirection: 'column',
+          justifyContent: 'flex-end',
+        }}
+      >
+        {PREVIEW_MESSAGES.map((message) => (
+          <PreviewRow key={message.id} message={message} settings={settings} />
+        ))}
+      </div>
+    </ChatFontContext.Provider>
   )
 }

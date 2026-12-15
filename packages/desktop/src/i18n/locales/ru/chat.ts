@@ -158,6 +158,8 @@ export const ruChat = {
   'chat.appearance.preview': 'Предпросмотр',
   'chat.appearance.live': 'Вживую',
   'chat.appearance.sampleHint': 'Примеры сообщений используют текущую тему, шрифт и макет чата.',
+  'chat.appearance.chatFont': 'Шрифт чата',
+  'chat.appearance.chatFontHint': 'Выберите встроенный или системный шрифт только для чата.',
   'chat.appearance.fontSize': 'Размер шрифта',
   'chat.appearance.fontSizeHint': 'Ctrl + прокрутка над чатом меняет размер.',
   'chat.appearance.display': 'Отображение',

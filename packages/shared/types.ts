@@ -299,6 +299,15 @@ export const CHAT_HEADER_ACTIONS: [ChatHeaderAction, ...ChatHeaderAction[]] = [
   'settings',
 ]
 
+export type BuiltinFontFamily = 'inter' | 'manrope' | 'system'
+export type FontFamilySetting = string
+export type ChatFontFamilySetting = string
+
+export const CHAT_FONT_INHERIT = 'inherit'
+export const APP_FONT_SIZE_DEFAULT = 14
+export const APP_FONT_SIZE_MIN = 11
+export const APP_FONT_SIZE_MAX = 20
+
 export interface AppSettings {
   /** UI language; new installs start in English. */
   language: Language
@@ -306,7 +315,11 @@ export interface AppSettings {
   themeMode: ThemeMode
   customPalette?: CustomPalette
   chatTheme: 'modern' | 'compact'
-  fontFamily: 'inter' | 'manrope' | 'system'
+  fontFamily: FontFamilySetting
+  /** Base font size (px) for the application UI; scales UI text proportionally around 14px. */
+  appFontSize?: number
+  /** Separate font for chat messages; `'inherit'` follows `fontFamily`. */
+  chatFontFamily?: ChatFontFamilySetting
   fontSize: number
   showPlatformColorStripe: boolean
   showPlatformIcon: boolean
@@ -371,6 +384,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   chatTheme: 'modern',
   language: 'en',
   fontFamily: 'inter',
+  appFontSize: APP_FONT_SIZE_DEFAULT,
+  chatFontFamily: CHAT_FONT_INHERIT,
   fontSize: 14,
   hotkeys: {
     newTab: 'ctrl+t',

@@ -41,6 +41,8 @@ import type {
   UsernameDisplayMode,
 } from '@twirchat/shared/types'
 import {
+  APP_FONT_SIZE_MAX,
+  APP_FONT_SIZE_MIN,
   CHAT_HEADER_ACTIONS,
   DEFAULT_SETTINGS,
   MENTION_AVATAR_STYLES,
@@ -344,6 +346,23 @@ const moderationButtonsSchema = z
     message: 'Moderation button IDs must be unique',
   })
 
+function hasControlChar(value: string): boolean {
+  for (let index = 0; index < value.length; index++) {
+    const code = value.charCodeAt(index)
+    if (code < 0x20 || code === 0x7f) return true
+  }
+  return false
+}
+
+const fontFamilySchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(120)
+  .refine((value) => !hasControlChar(value), {
+    message: 'Font family must not contain control characters',
+  })
+
 export const appSettingsSchema = z.toZod<AppSettings>()(
   z.object({
     language: languageSchema,
@@ -351,7 +370,9 @@ export const appSettingsSchema = z.toZod<AppSettings>()(
     themeMode: themeModeSchema,
     customPalette: customPaletteSchema.optional(),
     chatTheme: z.union([z.literal('modern'), z.literal('compact')]),
-    fontFamily: z.union([z.literal('inter'), z.literal('manrope'), z.literal('system')]),
+    fontFamily: fontFamilySchema,
+    appFontSize: z.number().int().min(APP_FONT_SIZE_MIN).max(APP_FONT_SIZE_MAX).optional(),
+    chatFontFamily: fontFamilySchema.optional(),
     fontSize: z.number(),
     showPlatformColorStripe: z.boolean(),
     showPlatformIcon: z.boolean(),

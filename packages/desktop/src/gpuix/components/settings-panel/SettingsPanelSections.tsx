@@ -36,6 +36,7 @@ export function SettingsPanelSections(props: SettingsSectionsProps) {
         local={props.local}
         patch={props.patch}
         appFooter={props.appFooter}
+        sliderWidth={props.sliderWidth}
         paletteInputs={props.paletteInputs}
         invalidPalette={props.invalidPalette}
         selectTheme={props.selectTheme}

@@ -5,10 +5,10 @@ import { memo } from 'react'
 import { chunkGraphemes } from '../../views/shared/utils/display-text'
 import { donationAmount } from '../chat-timeline'
 import { readableOn } from '../theme'
-import { useFont, useTheme } from '../theme-context'
+import { useChatFont, useTheme } from '../theme-context'
 import { formatMessageTime, timestampSize } from '../timestamp-format'
 import { DONATION_BRAND_ACCENTS, DonationBrandMark } from './DonationBrandMark'
-import { Text } from './ui/Text'
+import { ChatText } from './ui/Text'
 
 interface DonationChatRowProps {
   donation: DonationEvent
@@ -34,7 +34,7 @@ export const DonationChatRow = memo(function DonationChatRow({
   chatTheme = DEFAULT_SETTINGS.chatTheme,
 }: DonationChatRowProps) {
   const theme = useTheme()
-  const fontFamily = useFont()
+  const fontFamily = useChatFont()
   const compact = chatTheme === 'compact'
   const amountColor = readableOn(DONATION_BRAND_ACCENTS[donation.provider], theme.surface)
   const provider = DONATION_PROVIDER_LABELS[donation.provider]
@@ -91,7 +91,7 @@ export const DonationChatRow = memo(function DonationChatRow({
           }}
         >
           <div style={{ ...wrappingRow, columnGap: 6, maxWidth: '100%' }}>
-            <Text
+            <ChatText
               style={{
                 ...style,
                 color: theme.text,
@@ -103,12 +103,14 @@ export const DonationChatRow = memo(function DonationChatRow({
               }}
             >
               {donation.username}
-            </Text>
-            <Text style={{ ...style, color: amountColor, fontWeight: 650 }}>
+            </ChatText>
+            <ChatText style={{ ...style, color: amountColor, fontWeight: 650 }}>
               {`donated ${donationAmount(donation)}`}
-            </Text>
+            </ChatText>
           </div>
-          <Text style={{ fontSize: timestampSize(fontSize), color: theme.text2 }}>{source}</Text>
+          <ChatText style={{ fontSize: timestampSize(fontSize), color: theme.text2 }}>
+            {source}
+          </ChatText>
         </div>
         {body.length > 0 ? <div style={wrappingRow}>{body}</div> : null}
       </div>

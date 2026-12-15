@@ -5,7 +5,7 @@ import { chunkGraphemes, sanitizeDisplayText } from '../../views/shared/utils/di
 import { buildMessageParts } from '../../views/shared/utils/messageParts'
 import type { PluginChannelMessage } from '../../watched-channels/plugin-channels'
 import { readableOn } from '../theme'
-import { useFont, useTheme } from '../theme-context'
+import { useChatFont, useTheme } from '../theme-context'
 import { formatMessageTime, timestampColumnWidth, timestampSize } from '../timestamp-format'
 import { EmoteArtwork } from './ui/EmoteArtwork'
 
@@ -39,7 +39,7 @@ export const PluginChatRow = memo(function PluginChatRow({
   chatTheme = DEFAULT_SETTINGS.chatTheme,
 }: PluginChatRowProps) {
   const theme = useTheme()
-  const fontFamily = useFont()
+  const fontFamily = useChatFont()
   const compact = chatTheme === 'compact'
   const isMessage = message.kind === 'message'
   const color = isMessage ? message.author.color : undefined

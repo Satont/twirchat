@@ -1,12 +1,13 @@
 import { useGpuixRequired, useWindowSize } from '@gpuix/react'
 import {
+  CHAT_FONT_INHERIT,
   CHAT_HEADER_ACTIONS,
   DEFAULT_SETTINGS,
   type AppSettings,
   type ChatHeaderAction,
   type UsernameDisplayMode,
 } from '@twirchat/shared/types'
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 
 import { type MessageKey } from '../../../../../i18n'
 import { useBackend } from '../../../../backend-context'
@@ -21,6 +22,7 @@ import { settingsStore } from '../../../../state/app'
 import { CHAT_FONT_SIZE_MAX, CHAT_FONT_SIZE_MIN } from '../../../../state/chat-font-size'
 import { useTheme } from '../../../../theme-context'
 import { formatChatAuthorName, PREVIEW_LOCALIZED_AUTHOR } from '../../../../username-display'
+import { FontPicker, FontPickerModal } from '../../../ui/FontPicker'
 import { Icon } from '../../../ui/Icon'
 import { Modal } from '../../../ui/Modal'
 import { Slider } from '../../../ui/Slider'
@@ -61,6 +63,10 @@ export function ChatAppearanceDialog({
   const renderer = useGpuixRequired()
   const windowSize = useWindowSize()
   const narrow = windowSize.width < 820
+  const [fontPickerOpen, setFontPickerOpen] = useState(false)
+  const chatFontSetting = settings.chatFontFamily ?? CHAT_FONT_INHERIT
+  const hasCustomChatFont =
+    Boolean(chatFontSetting.trim()) && chatFontSetting.trim() !== CHAT_FONT_INHERIT
 
   // Clicking the trigger doesn't blur a focused text editor, which would
   // block the window-level ESC handler — drop that focus on open.
@@ -104,166 +110,381 @@ export function ChatAppearanceDialog({
   ]
 
   return (
-    <Modal width={780} onClose={() => onClose?.()}>
-      <div
-        testId="appearance-dialog"
-        style={{ flexGrow: 1, display: 'flex', flexDirection: 'column', minHeight: 0 }}
-      >
+    <>
+      <Modal width={780} onClose={() => onClose?.()}>
         <div
-          style={{
-            flexShrink: 0,
-            paddingTop: 18,
-            paddingBottom: 18,
-            paddingLeft: 20,
-            paddingRight: 20,
-            borderBottomWidth: 1,
-            borderColor: theme.border,
-            display: 'flex',
-            flexDirection: 'row',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: 12,
-          }}
+          testId="appearance-dialog"
+          style={{ flexGrow: 1, display: 'flex', flexDirection: 'column', minHeight: 0 }}
         >
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-            <Text style={{ fontSize: 16, fontWeight: 700, color: theme.text }}>
-              {t('chat.appearance.title')}
-            </Text>
-            <Text style={{ fontSize: 11, color: theme.text2 }}>
-              {t('chat.appearance.subtitle')}
-            </Text>
-          </div>
           <div
-            testId="appearance-close"
-            role="button"
-            aria-label={t('chat.appearance.closeLabel')}
-            tabIndex={0}
-            onClick={() => onClose?.()}
-            onKeyDown={(event) => {
-              if (event.key === 'enter' || event.key === 'space') {
-                event.preventDefault()
-                onClose?.()
-              }
-            }}
             style={{
-              width: 30,
-              height: 30,
-              borderRadius: 7,
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              cursor: 'pointer',
               flexShrink: 0,
-              hover: { backgroundColor: theme.fillHover },
-            }}
-          >
-            <Icon name="close" size={18} color={theme.text2} />
-          </div>
-        </div>
-
-        <div
-          testId="appearance-scroll"
-          style={{
-            flexGrow: 1,
-            minHeight: 0,
-            overflowY: 'scroll',
-            scrollbarColor: theme.scrollbar,
-            scrollbarWidth: 2,
-            padding: 20,
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 16,
-          }}
-        >
-          <div
-            style={{
-              minWidth: 0,
-              backgroundColor: theme.surface,
-              borderWidth: 1,
+              paddingTop: 18,
+              paddingBottom: 18,
+              paddingLeft: 20,
+              paddingRight: 20,
+              borderBottomWidth: 1,
               borderColor: theme.border,
-              borderRadius: 12,
-              padding: 16,
               display: 'flex',
-              flexDirection: 'column',
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'space-between',
               gap: 12,
             }}
           >
-            <div
-              style={{
-                display: 'flex',
-                flexDirection: 'row',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-              }}
-            >
-              <div
-                style={{
-                  display: 'flex',
-                  flexDirection: 'row',
-                  alignItems: 'center',
-                  gap: 6,
-                  paddingLeft: 6,
-                }}
-              >
-                <Icon name="eye" size={12} color={theme.text2} />
-                <Text
-                  style={{
-                    fontSize: 12,
-                    fontWeight: 700,
-                    color: theme.text2,
-                  }}
-                >
-                  {t('chat.appearance.preview').toUpperCase()}
-                </Text>
-              </div>
-              <Text
-                style={{
-                  display: 'flex',
-                  flexDirection: 'row',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  gap: 4,
-                  fontSize: 10,
-                  color: theme.text2,
-                  paddingRight: 8,
-                }}
-              >
-                <div
-                  style={{
-                    display: 'flex',
-                    backgroundColor: 'green',
-                    borderRadius: 12,
-                    padding: 2,
-                  }}
-                />
-                {t('chat.appearance.live').toUpperCase()}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+              <Text style={{ fontSize: 16, fontWeight: 700, color: theme.text }}>
+                {t('chat.appearance.title')}
+              </Text>
+              <Text style={{ fontSize: 11, color: theme.text2 }}>
+                {t('chat.appearance.subtitle')}
               </Text>
             </div>
-            <ChatAppearancePreview settings={settings} height={narrow ? 240 : 320} />
+            <div
+              testId="appearance-close"
+              role="button"
+              aria-label={t('chat.appearance.closeLabel')}
+              tabIndex={0}
+              onClick={() => onClose?.()}
+              onKeyDown={(event) => {
+                if (event.key === 'enter' || event.key === 'space') {
+                  event.preventDefault()
+                  onClose?.()
+                }
+              }}
+              style={{
+                width: 30,
+                height: 30,
+                borderRadius: 7,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                cursor: 'pointer',
+                flexShrink: 0,
+                hover: { backgroundColor: theme.fillHover },
+              }}
+            >
+              <Icon name="close" size={18} color={theme.text2} />
+            </div>
           </div>
 
           <div
+            testId="appearance-scroll"
             style={{
+              flexGrow: 1,
+              minHeight: 0,
+              overflowY: 'scroll',
+              scrollbarColor: theme.scrollbar,
+              scrollbarWidth: 2,
+              padding: 20,
               display: 'flex',
-              flexDirection: narrow ? 'column' : 'row',
-              alignItems: 'stretch',
+              flexDirection: 'column',
               gap: 16,
             }}
           >
             <div
               style={{
-                flexGrow: 1,
-                flexShrink: 1,
-                flexBasis: 0,
                 minWidth: 0,
-                width: narrow ? '100%' : undefined,
+                backgroundColor: theme.surface,
+                borderWidth: 1,
+                borderColor: theme.border,
+                borderRadius: 12,
+                padding: 16,
                 display: 'flex',
                 flexDirection: 'column',
+                gap: 12,
+              }}
+            >
+              <div
+                style={{
+                  display: 'flex',
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                }}
+              >
+                <div
+                  style={{
+                    display: 'flex',
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    gap: 6,
+                    paddingLeft: 6,
+                  }}
+                >
+                  <Icon name="eye" size={12} color={theme.text2} />
+                  <Text
+                    style={{
+                      fontSize: 12,
+                      fontWeight: 700,
+                      color: theme.text2,
+                    }}
+                  >
+                    {t('chat.appearance.preview').toUpperCase()}
+                  </Text>
+                </div>
+                <Text
+                  style={{
+                    display: 'flex',
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: 4,
+                    fontSize: 10,
+                    color: theme.text2,
+                    paddingRight: 8,
+                  }}
+                >
+                  <div
+                    style={{
+                      display: 'flex',
+                      backgroundColor: 'green',
+                      borderRadius: 12,
+                      padding: 2,
+                    }}
+                  />
+                  {t('chat.appearance.live').toUpperCase()}
+                </Text>
+              </div>
+              <ChatAppearancePreview settings={settings} height={narrow ? 240 : 320} />
+            </div>
+
+            <div
+              style={{
+                display: 'flex',
+                flexDirection: narrow ? 'column' : 'row',
+                alignItems: 'stretch',
                 gap: 16,
               }}
             >
               <div
                 style={{
+                  flexGrow: 1,
+                  flexShrink: 1,
+                  flexBasis: 0,
+                  minWidth: 0,
+                  width: narrow ? '100%' : undefined,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 16,
+                }}
+              >
+                <div
+                  style={{
+                    backgroundColor: theme.surface,
+                    borderWidth: 1,
+                    borderColor: theme.border,
+                    borderRadius: 12,
+                    padding: 16,
+                    display: 'flex',
+                    flexDirection: 'column',
+                  }}
+                >
+                  {/* Font size */}
+                  <div style={{ marginBottom: 16, display: 'flex', flexDirection: 'column' }}>
+                    <div
+                      style={{
+                        display: 'flex',
+                        flexDirection: 'row',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        marginBottom: 10,
+                      }}
+                    >
+                      <div
+                        style={{
+                          display: 'flex',
+                          flexDirection: 'row',
+                          alignItems: 'center',
+                          gap: 6,
+                        }}
+                      >
+                        <Icon name="sliders" size={12} color={theme.text2} />
+                        <Text style={{ fontSize: 12, fontWeight: 600, color: theme.text2 }}>
+                          {t('chat.appearance.fontSize').toUpperCase()}
+                        </Text>
+                      </div>
+                      <Text style={{ fontSize: 12, fontWeight: 500, color: theme.text }}>
+                        {`${settings.fontSize}px`}
+                      </Text>
+                    </div>
+                    <Slider
+                      value={settings.fontSize}
+                      min={CHAT_FONT_SIZE_MIN}
+                      max={CHAT_FONT_SIZE_MAX}
+                      width={narrow ? 208 : 260}
+                      onChange={(fontSize) => patch({ fontSize })}
+                    />
+                    <div
+                      style={{
+                        display: 'flex',
+                        flexDirection: 'row',
+                        justifyContent: 'space-between',
+                        marginTop: 4,
+                      }}
+                    >
+                      <Text style={{ fontSize: 10, color: theme.text2 }}>{CHAT_FONT_SIZE_MIN}</Text>
+                      <Text style={{ fontSize: 10, color: theme.text2 }}>{CHAT_FONT_SIZE_MAX}</Text>
+                    </div>
+                    <Text style={{ fontSize: 10, color: theme.text2, marginTop: 4 }}>
+                      {t('chat.appearance.fontSizeHint')}
+                    </Text>
+                  </div>
+
+                  {/* Display toggles */}
+                  <div style={{ marginBottom: 16, display: 'flex', flexDirection: 'column' }}>
+                    <div
+                      style={{
+                        display: 'flex',
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        gap: 6,
+                        marginBottom: 10,
+                      }}
+                    >
+                      <Icon name="settings" size={12} color={theme.text2} />
+                      <Text style={{ fontSize: 12, fontWeight: 600, color: theme.text2 }}>
+                        {t('chat.appearance.display').toUpperCase()}
+                      </Text>
+                    </div>
+                    {toggles.map((toggle, index) => (
+                      <div
+                        key={toggle.key}
+                        style={{
+                          display: 'flex',
+                          flexDirection: 'row',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          paddingTop: index === 0 ? 0 : 7,
+                          paddingBottom: 7,
+                          borderBottomWidth: index === toggles.length - 1 ? 0 : 1,
+                          borderColor: theme.divider,
+                        }}
+                      >
+                        <div style={{ minWidth: 0, flexGrow: 1, paddingRight: 8, gap: 2 }}>
+                          <Text style={{ fontSize: 13, color: theme.text }}>{toggle.label}</Text>
+                          {toggle.key === 'showChatImagePreviews' ? (
+                            <Text style={{ fontSize: 11, color: theme.text2 }}>
+                              {t('chat.imagePreview.privacy')}
+                            </Text>
+                          ) : null}
+                        </div>
+                        <Switch
+                          small
+                          aria-label={toggle.label}
+                          checked={Boolean(settings[toggle.key] ?? DEFAULT_SETTINGS[toggle.key])}
+                          onChange={(value) => patch({ [toggle.key]: value })}
+                        />
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                <div
+                  style={{
+                    backgroundColor: theme.surface,
+                    borderWidth: 1,
+                    borderColor: theme.border,
+                    borderRadius: 12,
+                    padding: 16,
+                    display: 'flex',
+                    flexDirection: 'column',
+                  }}
+                >
+                  {/* Mentioned user avatar */}
+                  <div style={{ marginBottom: 16, display: 'flex', flexDirection: 'column' }}>
+                    <div
+                      style={{
+                        display: 'flex',
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        gap: 6,
+                        marginBottom: 8,
+                      }}
+                    >
+                      <Icon name="users" size={12} color={theme.text2} />
+                      <Text style={{ fontSize: 12, fontWeight: 600, color: theme.text2 }}>
+                        {t('chat.appearance.mentionAvatar').toUpperCase()}
+                      </Text>
+                    </div>
+                    <div
+                      style={{ display: 'flex', flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}
+                    >
+                      {MENTION_AVATAR_OPTIONS.map((option) => {
+                        const active = activeMentionAvatarStyle === option.value
+                        const label = t(option.labelKey)
+                        const selectStyle = () =>
+                          patch({
+                            mentionAvatarStyle: option.value,
+                            showMentionAvatar: option.value !== 'off',
+                          })
+                        return (
+                          <div
+                            key={option.value}
+                            testId={`appearance-mention-avatar-${option.value}`}
+                            role="button"
+                            aria-label={label}
+                            aria-description={active ? t('misc.toggle.selected') : undefined}
+                            aria-pressed={active}
+                            tabIndex={0}
+                            onClick={selectStyle}
+                            onKeyDown={(event) => {
+                              if (event.key === 'enter' || event.key === 'space') {
+                                event.preventDefault()
+                                selectStyle()
+                              }
+                            }}
+                            style={{
+                              display: 'flex',
+                              flexDirection: 'row',
+                              alignItems: 'center',
+                              gap: 5,
+                              paddingTop: 5,
+                              paddingBottom: 5,
+                              paddingLeft: 9,
+                              paddingRight: 10,
+                              borderRadius: 14,
+                              borderWidth: 1,
+                              borderColor: active ? theme.accent.primary : theme.hairline,
+                              backgroundColor: active ? theme.accent.tint12 : theme.fill,
+                              cursor: 'pointer',
+                              hover: {
+                                backgroundColor: active ? theme.accent.tint20 : theme.fillHover,
+                              },
+                              focusVisible: {
+                                outlineWidth: 1,
+                                outlineColor: theme.link,
+                                outlineOffset: -2,
+                              },
+                            }}
+                          >
+                            <Text
+                              style={{
+                                fontSize: 11,
+                                fontWeight: active ? 600 : 500,
+                                color: active ? theme.accent.primary : theme.text,
+                              }}
+                            >
+                              {label}
+                            </Text>
+                          </div>
+                        )
+                      })}
+                    </div>
+                    <Text style={{ fontSize: 10, color: theme.text2, marginTop: 6 }}>
+                      {t(MENTION_AVATAR_OPTION_BY_STYLE[activeMentionAvatarStyle].hintKey)}
+                    </Text>
+                  </div>
+                </div>
+              </div>
+
+              <div
+                style={{
+                  flexGrow: 1,
+                  flexShrink: 1,
+                  flexBasis: 0,
+                  minWidth: 0,
+                  width: narrow ? '100%' : undefined,
                   backgroundColor: theme.surface,
                   borderWidth: 1,
                   borderColor: theme.border,
@@ -273,15 +494,15 @@ export function ChatAppearanceDialog({
                   flexDirection: 'column',
                 }}
               >
-                {/* Font size */}
-                <div style={{ marginBottom: 16, display: 'flex', flexDirection: 'column' }}>
+                {/* Chat font */}
+                <div style={{ marginBottom: 16, display: 'flex', flexDirection: 'column', gap: 8 }}>
                   <div
                     style={{
                       display: 'flex',
                       flexDirection: 'row',
-                      justifyContent: 'space-between',
                       alignItems: 'center',
-                      marginBottom: 10,
+                      justifyContent: 'space-between',
+                      gap: 8,
                     }}
                   >
                     <div
@@ -292,99 +513,63 @@ export function ChatAppearanceDialog({
                         gap: 6,
                       }}
                     >
-                      <Icon name="sliders" size={12} color={theme.text2} />
+                      <Icon name="type" size={12} color={theme.text2} />
                       <Text style={{ fontSize: 12, fontWeight: 600, color: theme.text2 }}>
-                        {t('chat.appearance.fontSize').toUpperCase()}
+                        {t('chat.appearance.chatFont').toUpperCase()}
                       </Text>
                     </div>
-                    <Text style={{ fontSize: 12, fontWeight: 500, color: theme.text }}>
-                      {`${settings.fontSize}px`}
-                    </Text>
+                    {hasCustomChatFont ? (
+                      <div
+                        testId="chat-appearance-font-picker-reset"
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => patch({ chatFontFamily: CHAT_FONT_INHERIT })}
+                        onKeyDown={(event) => {
+                          if (event.key === 'enter' || event.key === 'space') {
+                            event.preventDefault()
+                            patch({ chatFontFamily: CHAT_FONT_INHERIT })
+                          }
+                        }}
+                        style={{
+                          cursor: 'pointer',
+                          paddingTop: 1,
+                          paddingBottom: 1,
+                          paddingLeft: 6,
+                          paddingRight: 6,
+                          borderRadius: 5,
+                          hover: { backgroundColor: theme.fillHover },
+                        }}
+                      >
+                        <Text
+                          style={{
+                            fontSize: 11,
+                            fontWeight: 500,
+                            color: theme.accent.primary,
+                            pointerEvents: 'none',
+                            userSelect: 'none',
+                          }}
+                        >
+                          {t('settings.appearance.font.resetToApp')}
+                        </Text>
+                      </div>
+                    ) : null}
                   </div>
-                  <Slider
-                    value={settings.fontSize}
-                    min={CHAT_FONT_SIZE_MIN}
-                    max={CHAT_FONT_SIZE_MAX}
-                    width={narrow ? 208 : 260}
-                    onChange={(fontSize) => patch({ fontSize })}
+                  <FontPicker
+                    testId="chat-appearance-font-picker"
+                    mode="chat"
+                    fullWidth
+                    showResetButton={false}
+                    value={chatFontSetting}
+                    appFontValue={settings.fontFamily}
+                    onOpenRequest={() => setFontPickerOpen(true)}
+                    onChange={(chatFontFamily) => patch({ chatFontFamily })}
                   />
-                  <div
-                    style={{
-                      display: 'flex',
-                      flexDirection: 'row',
-                      justifyContent: 'space-between',
-                      marginTop: 4,
-                    }}
-                  >
-                    <Text style={{ fontSize: 10, color: theme.text2 }}>{CHAT_FONT_SIZE_MIN}</Text>
-                    <Text style={{ fontSize: 10, color: theme.text2 }}>{CHAT_FONT_SIZE_MAX}</Text>
-                  </div>
-                  <Text style={{ fontSize: 10, color: theme.text2, marginTop: 4 }}>
-                    {t('chat.appearance.fontSizeHint')}
+                  <Text style={{ fontSize: 10, color: theme.text2 }}>
+                    {t('chat.appearance.chatFontHint')}
                   </Text>
                 </div>
 
-                {/* Display toggles */}
-                <div style={{ marginBottom: 16, display: 'flex', flexDirection: 'column' }}>
-                  <div
-                    style={{
-                      display: 'flex',
-                      flexDirection: 'row',
-                      alignItems: 'center',
-                      gap: 6,
-                      marginBottom: 10,
-                    }}
-                  >
-                    <Icon name="settings" size={12} color={theme.text2} />
-                    <Text style={{ fontSize: 12, fontWeight: 600, color: theme.text2 }}>
-                      {t('chat.appearance.display').toUpperCase()}
-                    </Text>
-                  </div>
-                  {toggles.map((toggle, index) => (
-                    <div
-                      key={toggle.key}
-                      style={{
-                        display: 'flex',
-                        flexDirection: 'row',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        paddingTop: index === 0 ? 0 : 7,
-                        paddingBottom: 7,
-                        borderBottomWidth: index === toggles.length - 1 ? 0 : 1,
-                        borderColor: theme.divider,
-                      }}
-                    >
-                      <div style={{ minWidth: 0, flexGrow: 1, paddingRight: 8, gap: 2 }}>
-                        <Text style={{ fontSize: 13, color: theme.text }}>{toggle.label}</Text>
-                        {toggle.key === 'showChatImagePreviews' ? (
-                          <Text style={{ fontSize: 11, color: theme.text2 }}>
-                            {t('chat.imagePreview.privacy')}
-                          </Text>
-                        ) : null}
-                      </div>
-                      <Switch
-                        small
-                        aria-label={toggle.label}
-                        checked={Boolean(settings[toggle.key] ?? DEFAULT_SETTINGS[toggle.key])}
-                        onChange={(value) => patch({ [toggle.key]: value })}
-                      />
-                    </div>
-                  ))}
-                </div>
-              </div>
-
-              <div
-                style={{
-                  backgroundColor: theme.surface,
-                  borderWidth: 1,
-                  borderColor: theme.border,
-                  borderRadius: 12,
-                  padding: 16,
-                  display: 'flex',
-                  flexDirection: 'column',
-                }}
-              >
-                {/* Mentioned user avatar */}
+                {/* Pane header buttons */}
                 <div style={{ marginBottom: 16, display: 'flex', flexDirection: 'column' }}>
                   <div
                     style={{
@@ -395,34 +580,30 @@ export function ChatAppearanceDialog({
                       marginBottom: 8,
                     }}
                   >
-                    <Icon name="users" size={12} color={theme.text2} />
+                    <Icon name="grip" size={12} color={theme.text2} />
                     <Text style={{ fontSize: 12, fontWeight: 600, color: theme.text2 }}>
-                      {t('chat.appearance.mentionAvatar').toUpperCase()}
+                      {t('chat.appearance.buttons').toUpperCase()}
                     </Text>
                   </div>
                   <div style={{ display: 'flex', flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
-                    {MENTION_AVATAR_OPTIONS.map((option) => {
-                      const active = activeMentionAvatarStyle === option.value
-                      const label = t(option.labelKey)
-                      const selectStyle = () =>
-                        patch({
-                          mentionAvatarStyle: option.value,
-                          showMentionAvatar: option.value !== 'off',
-                        })
+                    {CHAT_HEADER_ACTIONS.map((action) => {
+                      const meta = CHAT_HEADER_ACTION_META[action]
+                      const label = t(meta.labelKey)
+                      const active = (settings.chatHeaderActions ?? []).includes(action)
                       return (
                         <div
-                          key={option.value}
-                          testId={`appearance-mention-avatar-${option.value}`}
+                          key={action}
+                          testId={`appearance-header-action-${action}`}
                           role="button"
                           aria-label={label}
                           aria-description={active ? t('misc.toggle.selected') : undefined}
                           aria-pressed={active}
                           tabIndex={0}
-                          onClick={selectStyle}
+                          onClick={() => toggleHeaderAction(action)}
                           onKeyDown={(event) => {
                             if (event.key === 'enter' || event.key === 'space') {
                               event.preventDefault()
-                              selectStyle()
+                              toggleHeaderAction(action)
                             }
                           }}
                           style={{
@@ -432,9 +613,93 @@ export function ChatAppearanceDialog({
                             gap: 5,
                             paddingTop: 5,
                             paddingBottom: 5,
-                            paddingLeft: 9,
-                            paddingRight: 10,
+                            paddingLeft: 8,
+                            paddingRight: 9,
                             borderRadius: 14,
+                            borderWidth: 1,
+                            borderColor: active ? theme.accent.primary : theme.hairline,
+                            backgroundColor: active ? theme.accent.tint12 : theme.fill,
+                            cursor: 'pointer',
+                            hover: {
+                              backgroundColor: active ? theme.accent.tint20 : theme.fillHover,
+                            },
+                            focusVisible: {
+                              outlineWidth: 1,
+                              outlineColor: theme.link,
+                              outlineOffset: -2,
+                            },
+                          }}
+                        >
+                          <Icon
+                            name={active ? 'check' : meta.icon}
+                            size={12}
+                            color={active ? theme.accent.primary : theme.text2}
+                          />
+                          <Text
+                            style={{
+                              fontSize: 11,
+                              fontWeight: active ? 600 : 500,
+                              color: active ? theme.accent.primary : theme.text,
+                            }}
+                          >
+                            {label}
+                          </Text>
+                        </div>
+                      )
+                    })}
+                  </div>
+                  <Text style={{ fontSize: 10, color: theme.text2, marginTop: 6 }}>
+                    {t('chat.appearance.buttonsHint')}
+                  </Text>
+                </div>
+
+                {/* Username display */}
+                <div style={{ marginBottom: 16, display: 'flex', flexDirection: 'column' }}>
+                  <div
+                    style={{
+                      display: 'flex',
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      gap: 6,
+                      marginBottom: 8,
+                    }}
+                  >
+                    <Icon name="globe" size={12} color={theme.text2} />
+                    <Text style={{ fontSize: 12, fontWeight: 600, color: theme.text2 }}>
+                      {t('chat.appearance.usernames').toUpperCase()}
+                    </Text>
+                  </div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    {USERNAME_DISPLAY_OPTIONS.map((option) => {
+                      const active = settings.usernameDisplayMode === option.value
+                      const label = t(option.labelKey)
+                      const example = formatChatAuthorName(PREVIEW_LOCALIZED_AUTHOR, option.value)
+                      return (
+                        <div
+                          key={option.value}
+                          testId={`appearance-username-display-${option.value}`}
+                          role="button"
+                          aria-label={label}
+                          aria-description={active ? t('misc.toggle.selected') : undefined}
+                          tabIndex={0}
+                          onClick={() => patch({ usernameDisplayMode: option.value })}
+                          onKeyDown={(event) => {
+                            if (event.key === 'enter' || event.key === 'space') {
+                              event.preventDefault()
+                              patch({ usernameDisplayMode: option.value })
+                            }
+                          }}
+                          style={{
+                            display: 'flex',
+                            flexDirection: 'row',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            gap: 8,
+                            paddingTop: 6,
+                            paddingBottom: 6,
+                            paddingLeft: 10,
+                            paddingRight: 10,
+                            borderRadius: 8,
                             borderWidth: 1,
                             borderColor: active ? theme.accent.primary : theme.hairline,
                             backgroundColor: active ? theme.accent.tint12 : theme.fill,
@@ -451,239 +716,68 @@ export function ChatAppearanceDialog({
                         >
                           <Text
                             style={{
-                              fontSize: 11,
+                              fontSize: 12,
                               fontWeight: active ? 600 : 500,
                               color: active ? theme.accent.primary : theme.text,
                             }}
                           >
                             {label}
                           </Text>
+                          <Text style={{ fontSize: 11, color: theme.text2, flexShrink: 0 }}>
+                            {example}
+                          </Text>
                         </div>
                       )
                     })}
                   </div>
-                  <Text style={{ fontSize: 10, color: theme.text2, marginTop: 6 }}>
-                    {t(MENTION_AVATAR_OPTION_BY_STYLE[activeMentionAvatarStyle].hintKey)}
-                  </Text>
                 </div>
-              </div>
-            </div>
 
-            <div
-              style={{
-                flexGrow: 1,
-                flexShrink: 1,
-                flexBasis: 0,
-                minWidth: 0,
-                width: narrow ? '100%' : undefined,
-                backgroundColor: theme.surface,
-                borderWidth: 1,
-                borderColor: theme.border,
-                borderRadius: 12,
-                padding: 16,
-                display: 'flex',
-                flexDirection: 'column',
-              }}
-            >
-              {/* Pane header buttons */}
-              <div style={{ marginBottom: 16, display: 'flex', flexDirection: 'column' }}>
-                <div
-                  style={{
-                    display: 'flex',
-                    flexDirection: 'row',
-                    alignItems: 'center',
-                    gap: 6,
-                    marginBottom: 8,
-                  }}
-                >
-                  <Icon name="grip" size={12} color={theme.text2} />
-                  <Text style={{ fontSize: 12, fontWeight: 600, color: theme.text2 }}>
-                    {t('chat.appearance.buttons').toUpperCase()}
-                  </Text>
-                </div>
-                <div style={{ display: 'flex', flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
-                  {CHAT_HEADER_ACTIONS.map((action) => {
-                    const meta = CHAT_HEADER_ACTION_META[action]
-                    const label = t(meta.labelKey)
-                    const active = (settings.chatHeaderActions ?? []).includes(action)
-                    return (
-                      <div
-                        key={action}
-                        testId={`appearance-header-action-${action}`}
-                        role="button"
-                        aria-label={label}
-                        aria-description={active ? t('misc.toggle.selected') : undefined}
-                        aria-pressed={active}
-                        tabIndex={0}
-                        onClick={() => toggleHeaderAction(action)}
-                        onKeyDown={(event) => {
-                          if (event.key === 'enter' || event.key === 'space') {
-                            event.preventDefault()
-                            toggleHeaderAction(action)
-                          }
-                        }}
-                        style={{
-                          display: 'flex',
-                          flexDirection: 'row',
-                          alignItems: 'center',
-                          gap: 5,
-                          paddingTop: 5,
-                          paddingBottom: 5,
-                          paddingLeft: 8,
-                          paddingRight: 9,
-                          borderRadius: 14,
-                          borderWidth: 1,
-                          borderColor: active ? theme.accent.primary : theme.hairline,
-                          backgroundColor: active ? theme.accent.tint12 : theme.fill,
-                          cursor: 'pointer',
-                          hover: {
-                            backgroundColor: active ? theme.accent.tint20 : theme.fillHover,
-                          },
-                          focusVisible: {
-                            outlineWidth: 1,
-                            outlineColor: theme.link,
-                            outlineOffset: -2,
-                          },
-                        }}
-                      >
-                        <Icon
-                          name={active ? 'check' : meta.icon}
-                          size={12}
-                          color={active ? theme.accent.primary : theme.text2}
-                        />
-                        <Text
-                          style={{
-                            fontSize: 11,
-                            fontWeight: active ? 600 : 500,
-                            color: active ? theme.accent.primary : theme.text,
-                          }}
-                        >
-                          {label}
-                        </Text>
-                      </div>
-                    )
-                  })}
-                </div>
-                <Text style={{ fontSize: 10, color: theme.text2, marginTop: 6 }}>
-                  {t('chat.appearance.buttonsHint')}
-                </Text>
-              </div>
-
-              {/* Username display */}
-              <div style={{ marginBottom: 16, display: 'flex', flexDirection: 'column' }}>
-                <div
-                  style={{
-                    display: 'flex',
-                    flexDirection: 'row',
-                    alignItems: 'center',
-                    gap: 6,
-                    marginBottom: 8,
-                  }}
-                >
-                  <Icon name="globe" size={12} color={theme.text2} />
-                  <Text style={{ fontSize: 12, fontWeight: 600, color: theme.text2 }}>
-                    {t('chat.appearance.usernames').toUpperCase()}
-                  </Text>
-                </div>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                  {USERNAME_DISPLAY_OPTIONS.map((option) => {
-                    const active = settings.usernameDisplayMode === option.value
-                    const label = t(option.labelKey)
-                    const example = formatChatAuthorName(PREVIEW_LOCALIZED_AUTHOR, option.value)
-                    return (
-                      <div
-                        key={option.value}
-                        testId={`appearance-username-display-${option.value}`}
-                        role="button"
-                        aria-label={label}
-                        aria-description={active ? t('misc.toggle.selected') : undefined}
-                        tabIndex={0}
-                        onClick={() => patch({ usernameDisplayMode: option.value })}
-                        onKeyDown={(event) => {
-                          if (event.key === 'enter' || event.key === 'space') {
-                            event.preventDefault()
-                            patch({ usernameDisplayMode: option.value })
-                          }
-                        }}
-                        style={{
-                          display: 'flex',
-                          flexDirection: 'row',
-                          alignItems: 'center',
-                          justifyContent: 'space-between',
-                          gap: 8,
-                          paddingTop: 6,
-                          paddingBottom: 6,
-                          paddingLeft: 10,
-                          paddingRight: 10,
-                          borderRadius: 8,
-                          borderWidth: 1,
-                          borderColor: active ? theme.accent.primary : theme.hairline,
-                          backgroundColor: active ? theme.accent.tint12 : theme.fill,
-                          cursor: 'pointer',
-                          hover: {
-                            backgroundColor: active ? theme.accent.tint20 : theme.fillHover,
-                          },
-                          focusVisible: {
-                            outlineWidth: 1,
-                            outlineColor: theme.link,
-                            outlineOffset: -2,
-                          },
-                        }}
-                      >
-                        <Text
-                          style={{
-                            fontSize: 12,
-                            fontWeight: active ? 600 : 500,
-                            color: active ? theme.accent.primary : theme.text,
-                          }}
-                        >
-                          {label}
-                        </Text>
-                        <Text style={{ fontSize: 11, color: theme.text2, flexShrink: 0 }}>
-                          {example}
-                        </Text>
-                      </div>
-                    )
-                  })}
-                </div>
-              </div>
-
-              {/* Theme cards */}
-              <div style={{ display: 'flex', flexDirection: 'column' }}>
-                <div
-                  style={{
-                    display: 'flex',
-                    flexDirection: 'row',
-                    alignItems: 'center',
-                    gap: 6,
-                    marginBottom: 10,
-                  }}
-                >
-                  <Icon name="chat" size={12} color={theme.text2} />
-                  <Text style={{ fontSize: 12, fontWeight: 600, color: theme.text2 }}>
-                    {t('chat.appearance.layout').toUpperCase()}
-                  </Text>
-                </div>
-                <div style={{ display: 'flex', flexDirection: 'row', gap: 10 }}>
-                  <ThemeCard
-                    label={t('chat.appearance.modern')}
-                    active={settings.chatTheme === 'modern'}
-                    onClick={() => patch({ chatTheme: 'modern' })}
-                    preview="modern"
-                  />
-                  <ThemeCard
-                    label={t('chat.appearance.compact')}
-                    active={settings.chatTheme === 'compact'}
-                    onClick={() => patch({ chatTheme: 'compact' })}
-                    preview="compact"
-                  />
+                {/* Theme cards */}
+                <div style={{ display: 'flex', flexDirection: 'column' }}>
+                  <div
+                    style={{
+                      display: 'flex',
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      gap: 6,
+                      marginBottom: 10,
+                    }}
+                  >
+                    <Icon name="chat" size={12} color={theme.text2} />
+                    <Text style={{ fontSize: 12, fontWeight: 600, color: theme.text2 }}>
+                      {t('chat.appearance.layout').toUpperCase()}
+                    </Text>
+                  </div>
+                  <div style={{ display: 'flex', flexDirection: 'row', gap: 10 }}>
+                    <ThemeCard
+                      label={t('chat.appearance.modern')}
+                      active={settings.chatTheme === 'modern'}
+                      onClick={() => patch({ chatTheme: 'modern' })}
+                      preview="modern"
+                    />
+                    <ThemeCard
+                      label={t('chat.appearance.compact')}
+                      active={settings.chatTheme === 'compact'}
+                      onClick={() => patch({ chatTheme: 'compact' })}
+                      preview="compact"
+                    />
+                  </div>
                 </div>
               </div>
             </div>
           </div>
         </div>
-      </div>
-    </Modal>
+      </Modal>
+      {fontPickerOpen ? (
+        <FontPickerModal
+          mode="chat"
+          value={chatFontSetting}
+          appFontValue={settings.fontFamily}
+          onSelect={(chatFontFamily) => patch({ chatFontFamily })}
+          onClose={() => setFontPickerOpen(false)}
+        />
+      ) : null}
+    </>
   )
 }
 

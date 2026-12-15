@@ -4,7 +4,7 @@ import { useT } from '../hooks/use-translation'
 import { readableOn, withAlpha } from '../theme'
 import { useTheme } from '../theme-context'
 import { Icon } from './ui/Icon'
-import { Text } from './ui/Text'
+import { ChatText } from './ui/Text'
 
 function announcementColor(color: string): string {
   switch (color) {
@@ -63,9 +63,9 @@ export function ChatAnnouncement({
         }}
       >
         <Icon name="twitch" size={Math.max(10, Math.round(fontSize * 0.85))} color={foreground} />
-        <Text style={{ fontSize, fontWeight: 700, color: theme.text }}>
+        <ChatText style={{ fontSize, fontWeight: 700, color: theme.text }}>
           {t('chatMessages.announcement')}
-        </Text>
+        </ChatText>
       </div>
       {children}
     </div>
