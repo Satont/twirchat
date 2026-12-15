@@ -22,7 +22,7 @@ import { emotePreferencesStore } from '../state/emote-preferences'
 import { mentionAppearanceKey, mentionAppearances } from '../state/mention-appearances'
 import { useStoreSelector } from '../state/use-store'
 import { readableOn } from '../theme'
-import { useFont, useTheme } from '../theme-context'
+import { useChatFont, useTheme } from '../theme-context'
 import { MentionAvatar, useMentionAvatar } from './MentionAvatar'
 import { ImageLoadingContext } from './ui/RemoteImage'
 
@@ -70,7 +70,7 @@ export function MessageMention({
 }: MessageMentionProps) {
   const backend = useBackend()
   const theme = useTheme()
-  const font = useFont()
+  const font = useChatFont()
   const windows = useDesktopWindows()
   const interactive = Boolean(onOpenUserCard || windows)
   const username = token.username

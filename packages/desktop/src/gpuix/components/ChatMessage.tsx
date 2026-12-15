@@ -48,7 +48,7 @@ import type { ResolvedModerationOutcome } from '../state/app'
 import { avatarRevisionStore, avatarUrlFor, ensureAvatar } from '../state/caches'
 import { useStoreSelector } from '../state/use-store'
 import { semantic, platformColor, readableOn } from '../theme'
-import { useFont, useTheme } from '../theme-context'
+import { useTheme } from '../theme-context'
 import { formatMessageTime, timestampColumnWidth, timestampSize } from '../timestamp-format'
 import { formatChatAuthorName } from '../username-display'
 import { ChatAnnouncement } from './ChatAnnouncement'
@@ -67,7 +67,7 @@ import { BadgeTooltip } from './ui/BadgeTooltip'
 import { EventTimestamp } from './ui/EventTimestamp'
 import { Icon, PlatformIcon } from './ui/Icon'
 import { ImageLoadingContext, RemoteImage } from './ui/RemoteImage'
-import { Text } from './ui/Text'
+import { ChatText, Text } from './ui/Text'
 import { hexMix } from './user-card/format'
 
 const DEFAULT_FONT_SIZE = 14
@@ -337,7 +337,7 @@ function ReplyPreview({
       }}
     >
       <Icon name="reply" size={Math.round(fontSize * 0.85)} color={theme.text2} />
-      <Text
+      <ChatText
         style={{
           fontSize: Math.round(fontSize * 0.8),
           color: theme.text,
@@ -346,13 +346,13 @@ function ReplyPreview({
         }}
       >
         {formatChatAuthorName(reply.parentAuthor, usernameDisplayMode)}
-      </Text>
-      <Text
+      </ChatText>
+      <ChatText
         style={{ fontSize: Math.round(fontSize * 0.8), color: theme.text2, whiteSpace: 'nowrap' }}
       >
         :
-      </Text>
-      <Text
+      </ChatText>
+      <ChatText
         style={{
           fontSize: Math.round(fontSize * 0.8),
           color: theme.text2,
@@ -364,7 +364,7 @@ function ReplyPreview({
         }}
       >
         {text}
-      </Text>
+      </ChatText>
     </div>
   )
 }
@@ -642,7 +642,6 @@ function wrapTwitchMessage(
 const ChatMessageContent = memo(function ChatMessageContent(props: ChatMessageProps) {
   const { message } = props
   const theme = useTheme()
-  const font = useFont()
   const backend = useBackend()
   const [hovered, setHovered] = useState(false)
   const [copySuccess, setCopySuccess] = useState(false)
@@ -689,7 +688,7 @@ const ChatMessageContent = memo(function ChatMessageContent(props: ChatMessagePr
       }}
     >
       <PlatformIcon platform={source.platform} size={platformIconSize(fontSize)} />
-      <Text
+      <ChatText
         style={{
           fontSize: timestampSize(fontSize),
           color: theme.text2,
@@ -699,7 +698,7 @@ const ChatMessageContent = memo(function ChatMessageContent(props: ChatMessagePr
         }}
       >
         {sanitizeDisplayText(source.displayName)}
-      </Text>
+      </ChatText>
     </div>
   ) : null
   const isSystem = message.type === 'system'
@@ -827,9 +826,9 @@ const ChatMessageContent = memo(function ChatMessageContent(props: ChatMessagePr
           borderColor: theme.divider,
         }}
       >
-        <Text style={{ fontSize: Math.round(fontSize * 0.85), color: theme.text2 }}>
+        <ChatText style={{ fontSize: Math.round(fontSize * 0.85), color: theme.text2 }}>
           {props.hiddenLabel}
-        </Text>
+        </ChatText>
       </div>
     )
 
@@ -1069,7 +1068,7 @@ const ChatMessageContent = memo(function ChatMessageContent(props: ChatMessagePr
           }}
         >
           {props.showTimestamp ? (
-            <Text
+            <ChatText
               testId={`chat-timestamp-${message.id}`}
               style={{
                 fontSize: tsSize,
@@ -1082,7 +1081,7 @@ const ChatMessageContent = memo(function ChatMessageContent(props: ChatMessagePr
               }}
             >
               {formatMessageTime(message.timestamp, props.timestampFormat)}
-            </Text>
+            </ChatText>
           ) : null}
           {sourceLabel}
           {moderationButtons}
@@ -1136,16 +1135,15 @@ const ChatMessageContent = memo(function ChatMessageContent(props: ChatMessagePr
               <FirstMessageLabel />
             </BadgeComponent>
           ) : null}
-          <Text
+          <ChatText
             style={{
               color: theme.text,
               fontSize,
-              fontFamily: font,
               lineHeight: Math.round(fontSize * 1.45),
             }}
           >
             {isAction ? ' ' : ': '}
-          </Text>
+          </ChatText>
           {mentionChip}
           <MessageTokens
             message={message}
@@ -1158,9 +1156,9 @@ const ChatMessageContent = memo(function ChatMessageContent(props: ChatMessagePr
             mentionAvatarStyle={inlineMentionAvatarStyle}
           />
           {props.moderationOutcome ? (
-            <Text style={{ fontSize: Math.round(fontSize * 0.82), color: theme.text2 }}>
+            <ChatText style={{ fontSize: Math.round(fontSize * 0.82), color: theme.text2 }}>
               {props.moderationOutcome.label}
-            </Text>
+            </ChatText>
           ) : null}
           {!isTombstone && (hovered || actionsMenuOpen) ? (
             <HoverActions
@@ -1318,7 +1316,7 @@ const ChatMessageContent = memo(function ChatMessageContent(props: ChatMessagePr
             </BadgeComponent>
           ) : null}
           {props.showTimestamp ? (
-            <Text
+            <ChatText
               style={{
                 fontSize: timestampSize(fontSize),
                 color: theme.text2,
@@ -1326,7 +1324,7 @@ const ChatMessageContent = memo(function ChatMessageContent(props: ChatMessagePr
               }}
             >
               {formatMessageTime(message.timestamp, props.timestampFormat)}
-            </Text>
+            </ChatText>
           ) : null}
           {!isTombstone && (hovered || actionsMenuOpen) ? (
             <HoverActions
@@ -1363,11 +1361,11 @@ const ChatMessageContent = memo(function ChatMessageContent(props: ChatMessagePr
         ) : null}
 
         {props.moderationOutcome ? (
-          <Text
+          <ChatText
             style={{ fontSize: Math.round(fontSize * 0.82), color: theme.text2, marginLeft: 4 }}
           >
             {props.moderationOutcome.label}
-          </Text>
+          </ChatText>
         ) : null}
       </div>
 

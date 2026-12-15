@@ -14,7 +14,7 @@ import { withAlpha } from '../theme'
 import { useTheme } from '../theme-context'
 import { EventTimestamp } from './ui/EventTimestamp'
 import { Icon } from './ui/Icon'
-import { Text } from './ui/Text'
+import { ChatText } from './ui/Text'
 
 const palette = {
   subscription: { dark: '#c4a9ff', light: '#6635a8' },
@@ -100,7 +100,7 @@ export function TwitchChatNotice({
         {sourceLabel ? (
           <div style={{ display: 'flex', flexShrink: 0, marginRight: 4 }}>{sourceLabel}</div>
         ) : null}
-        <Text
+        <ChatText
           style={{
             color: theme.text2,
             fontSize: labelSize,
@@ -113,7 +113,7 @@ export function TwitchChatNotice({
           {t(kind === 'join' ? 'chatMessages.notice.join' : 'chatMessages.notice.part', {
             users: sanitizeDisplayText(summary),
           })}
-        </Text>
+        </ChatText>
       </div>
     )
   }
@@ -171,18 +171,20 @@ export function TwitchChatNotice({
             >
               {sourceLabel}
               {label ? (
-                <Text style={{ color, fontWeight: 700, fontSize: labelSize }}>{t(label)}</Text>
+                <ChatText style={{ color, fontWeight: 700, fontSize: labelSize }}>
+                  {t(label)}
+                </ChatText>
               ) : null}
               {summary ? (
-                <Text style={{ color: theme.text, fontSize, minWidth: 0, flexShrink: 1 }}>
+                <ChatText style={{ color: theme.text, fontSize, minWidth: 0, flexShrink: 1 }}>
                   {sanitizeDisplayText(summary)}
-                </Text>
+                </ChatText>
               ) : null}
             </div>
             {detail ? (
-              <Text style={{ color: theme.text, fontSize, paddingTop: 2, minWidth: 0 }}>
+              <ChatText style={{ color: theme.text, fontSize, paddingTop: 2, minWidth: 0 }}>
                 {sanitizeDisplayText(detail)}
-              </Text>
+              </ChatText>
             ) : null}
           </div>
         </div>

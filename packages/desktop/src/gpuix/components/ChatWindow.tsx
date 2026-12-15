@@ -22,7 +22,14 @@ import { useStore } from '../state/use-store'
 import { changeWindowPresentation } from '../state/window-presentation'
 import { useWindowScope } from '../state/window-scope'
 import { withAlpha } from '../theme'
-import { resolveTheme, resolveFont, ThemeContext, FontContext } from '../theme-context'
+import {
+  ChatFontContext,
+  FontContext,
+  resolveChatFont,
+  resolveFont,
+  resolveTheme,
+  ThemeContext,
+} from '../theme-context'
 import { ChatNotice, UpdateToast } from './App'
 import { SavedAccounts } from './SavedAccounts'
 import { SearchAllChatsDialog } from './SearchAllChatsDialog'
@@ -135,41 +142,43 @@ export function ChatWindow({
   return (
     <ThemeContext.Provider value={theme}>
       <FontContext.Provider value={resolveFont(settings)}>
-        <div
-          style={{
-            display: 'flex',
-            flexDirection: 'column',
-            width: '100%',
-            height: '100%',
-            backgroundColor: theme.bg,
-            selectionColor: withAlpha(theme.accent.primary, 0.35),
-            position: 'relative',
-          }}
-        >
-          {page !== 'chat' ? (
-            <div style={{ padding: 8 }}>
-              <ActionButton onClick={() => goToPage('chat')}>
-                {t('app.window.backToChat')}
-              </ActionButton>
-            </div>
-          ) : null}
-          {page === 'settings' ? (
-            <SettingsPanel />
-          ) : descriptor.kind === 'user' ? (
-            <UserCardDialog target={descriptor.target} standalone onClose={closeUserCard} />
-          ) : (
-            <WatchedView tabId={descriptor.tabId} onGoToPlatforms={() => goToPage('accounts')} />
-          )}
-          {search ? <SearchAllChatsDialog onClose={() => setSearch(false)} /> : null}
-          {page === 'accounts' ? (
-            <Modal width={620} onClose={() => setPage('chat')}>
-              <SavedAccounts />
-            </Modal>
-          ) : null}
-          <TwitchDeviceDialog />
-          <ChatNotice />
-          <UpdateToast />
-        </div>
+        <ChatFontContext.Provider value={resolveChatFont(settings)}>
+          <div
+            style={{
+              display: 'flex',
+              flexDirection: 'column',
+              width: '100%',
+              height: '100%',
+              backgroundColor: theme.bg,
+              selectionColor: withAlpha(theme.accent.primary, 0.35),
+              position: 'relative',
+            }}
+          >
+            {page !== 'chat' ? (
+              <div style={{ padding: 8 }}>
+                <ActionButton onClick={() => goToPage('chat')}>
+                  {t('app.window.backToChat')}
+                </ActionButton>
+              </div>
+            ) : null}
+            {page === 'settings' ? (
+              <SettingsPanel />
+            ) : descriptor.kind === 'user' ? (
+              <UserCardDialog target={descriptor.target} standalone onClose={closeUserCard} />
+            ) : (
+              <WatchedView tabId={descriptor.tabId} onGoToPlatforms={() => goToPage('accounts')} />
+            )}
+            {search ? <SearchAllChatsDialog onClose={() => setSearch(false)} /> : null}
+            {page === 'accounts' ? (
+              <Modal width={620} onClose={() => setPage('chat')}>
+                <SavedAccounts />
+              </Modal>
+            ) : null}
+            <TwitchDeviceDialog />
+            <ChatNotice />
+            <UpdateToast />
+          </div>
+        </ChatFontContext.Provider>
       </FontContext.Provider>
     </ThemeContext.Provider>
   )

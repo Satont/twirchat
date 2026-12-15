@@ -119,6 +119,7 @@ import {
   createSupibotCommandsClient,
   type SupibotCommandTarget,
 } from '../../services/supibot-commands'
+import { systemFonts } from '../../services/system-fonts'
 import { systemIntegration } from '../../services/system-integration'
 import { createTwirChannelLookup } from '../../services/twir-api'
 import type { TwirChannelTarget } from '../../services/twir-channels'
@@ -262,6 +263,7 @@ export interface DesktopApi
   forgetAccount(params: { accountId: string }): Promise<void>
   getSettings(): Promise<AppSettings>
   saveSettings(params: AppSettings): Promise<void>
+  getSystemFonts(params?: { refresh?: boolean }): Promise<string[]>
   getTwirCommands(
     targets: readonly TwirChannelTarget[],
     options?: TwirCommandsOptions,
@@ -1088,6 +1090,8 @@ export function createDesktopApi(ctx: DesktopApiContext): DesktopApi {
     saveSettings: async (params) => {
       SettingsStore.set(params)
     },
+
+    getSystemFonts: (params) => systemFonts.list(params),
 
     getUserAliases: async () => UserAliasStore.findAll(),
 

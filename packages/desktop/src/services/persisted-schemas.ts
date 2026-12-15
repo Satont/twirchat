@@ -344,6 +344,23 @@ const moderationButtonsSchema = z
     message: 'Moderation button IDs must be unique',
   })
 
+function hasControlChar(value: string): boolean {
+  for (let index = 0; index < value.length; index++) {
+    const code = value.charCodeAt(index)
+    if (code < 0x20 || code === 0x7f) return true
+  }
+  return false
+}
+
+const fontFamilySchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(120)
+  .refine((value) => !hasControlChar(value), {
+    message: 'Font family must not contain control characters',
+  })
+
 export const appSettingsSchema = z.toZod<AppSettings>()(
   z.object({
     language: languageSchema,
@@ -351,7 +368,8 @@ export const appSettingsSchema = z.toZod<AppSettings>()(
     themeMode: themeModeSchema,
     customPalette: customPaletteSchema.optional(),
     chatTheme: z.union([z.literal('modern'), z.literal('compact')]),
-    fontFamily: z.union([z.literal('inter'), z.literal('manrope'), z.literal('system')]),
+    fontFamily: fontFamilySchema,
+    chatFontFamily: fontFamilySchema.optional(),
     fontSize: z.number(),
     showPlatformColorStripe: z.boolean(),
     showPlatformIcon: z.boolean(),

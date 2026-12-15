@@ -4,7 +4,7 @@ import { formatChatAuthorName, PREVIEW_LOCALIZED_AUTHOR } from '../../../usernam
 import { SettingsRow, SettingsRowControl, SettingsSection } from '../../settings/SettingsLayout'
 import { ColorPicker } from '../../ui/ColorPicker'
 import { Switch } from '../../ui/Switch'
-import { Text } from '../../ui/Text'
+import { ChatText } from '../../ui/Text'
 import { ToggleGroup } from '../../ui/ToggleGroup'
 import { RetainedSettingsEditor } from '../RetainedSettingsEditor'
 import { ChatLoggingSettings } from './editors/ChatLoggingSettings'
@@ -288,14 +288,14 @@ export function SelfPingSection({ local, patch, appFooter }: ChatSimpleSectionPr
             backgroundColor: local.selfPing.enabled ? local.selfPing.color : undefined,
           }}
         >
-          <Text
+          <ChatText
             style={{ fontSize: 13, fontWeight: 700, color: theme.accent.primary, flexShrink: 0 }}
           >
             {t('settings.selfPing.previewAuthor')}
-          </Text>
-          <Text style={{ fontSize: 13, color: theme.text }}>
+          </ChatText>
+          <ChatText style={{ fontSize: 13, color: theme.text }}>
             {t('settings.selfPing.previewMessage', { name: '@YourName' })}
-          </Text>
+          </ChatText>
         </div>
       </SettingsRow>
       {appFooter('self-ping')}

@@ -33,6 +33,7 @@ export const SettingsStore = {
       return appSettingsSchema.parse({
         ...DEFAULT_SETTINGS,
         ...parsed,
+        chatFontFamily: parsed.chatFontFamily ?? DEFAULT_SETTINGS.chatFontFamily,
         mentionAvatarStyle,
         showMentionAvatar: mentionAvatarStyle !== 'off',
         moderationButtons: cloneModerationButtons(
@@ -62,6 +63,7 @@ export const SettingsStore = {
       (settings.showMentionAvatar === false ? 'off' : DEFAULT_SETTINGS.mentionAvatarStyle)
     const validated = appSettingsSchema.parse({
       ...settings,
+      chatFontFamily: settings.chatFontFamily ?? DEFAULT_SETTINGS.chatFontFamily,
       mentionAvatarStyle,
       showMentionAvatar: mentionAvatarStyle !== 'off',
       moderationButtons: cloneModerationButtons(

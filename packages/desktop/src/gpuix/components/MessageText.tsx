@@ -22,7 +22,7 @@ import { authorEmoteStore, emoteKey, emoteStore } from '../state/app'
 import { chatPauseStore } from '../state/chat-pause'
 import { emotePreferencesStore } from '../state/emote-preferences'
 import { useStoreSelector } from '../state/use-store'
-import { useFont, useTheme } from '../theme-context'
+import { useChatFont, useTheme } from '../theme-context'
 import { MessageMention } from './MessageMention'
 import { EmoteArtwork } from './ui/EmoteArtwork'
 import { EmoteTooltip } from './ui/EmoteTooltip'
@@ -62,7 +62,7 @@ export const MessageTokens = memo(function MessageTokens({
   standalone?: boolean
 }) {
   const theme = useTheme()
-  const font = useFont()
+  const font = useChatFont()
   const backend = useBackend()
   const doubleClickLinks = useStoreSelector(chatPauseStore, (state) => state.value.doubleClickLinks)
 

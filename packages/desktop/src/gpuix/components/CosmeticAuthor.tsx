@@ -7,10 +7,10 @@ import { usePaintImage, useUserCosmetics } from '../hooks/use-cosmetics'
 import { claimMessageRowClick, claimMessageRowContextMenu } from '../message-row-click'
 import { emotePreferencesStore } from '../state/emote-preferences'
 import { useStoreSelector } from '../state/use-store'
-import { useFont } from '../theme-context'
+import { useChatFont } from '../theme-context'
 import { BadgeTooltip } from './ui/BadgeTooltip'
 import { RemoteImage } from './ui/RemoteImage'
-import { Text } from './ui/Text'
+import { ChatText } from './ui/Text'
 
 export function useAuthorCosmetics(message: NormalizedChatMessage, visible = true) {
   const preferences = useStoreSelector(emotePreferencesStore, (state) => state.value)
@@ -45,7 +45,7 @@ export function CosmeticAuthorName({
   onMention?: () => void
   testId?: string
 }) {
-  const font = useFont()
+  const font = useChatFont()
   const enabled = useStoreSelector(emotePreferencesStore, (state) => state.value.paints)
   const image = usePaintImage(name, enabled ? paint : undefined, fontSize, font)
   return (
@@ -75,18 +75,17 @@ export function CosmeticAuthorName({
       {image ? (
         <img alt={name} src={image.path} style={{ width: image.width, height: image.height }} />
       ) : (
-        <Text
+        <ChatText
           style={{
             fontSize,
             fontWeight: 700,
             color,
             cursor: 'pointer',
-            fontFamily: font,
             lineHeight: Math.round(fontSize * 1.45),
           }}
         >
           {name}
-        </Text>
+        </ChatText>
       )}
     </div>
   )

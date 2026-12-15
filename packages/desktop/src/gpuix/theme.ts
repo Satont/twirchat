@@ -1,4 +1,10 @@
-import type { AppSettings, CustomPalette, ThemeMode, ThemePreset } from '@twirchat/shared/types'
+import {
+  CHAT_FONT_INHERIT,
+  type AppSettings,
+  type CustomPalette,
+  type ThemeMode,
+  type ThemePreset,
+} from '@twirchat/shared/types'
 
 import { normalizePaletteColor } from '../shared/theme-palette'
 import { OPENCODE_THEME_PRESETS, type ThemePresetPalette } from './theme-presets'
@@ -524,11 +530,27 @@ export function resolveTheme(settings: ThemeResolutionSettings | null): Theme {
 }
 
 /**
- * Resolve the font family name for GPUIX. GPUI resolves fonts from the OS,
- * so we pass the family name and let the system resolve / fall back.
+ * Resolve the font family name for GPUIX. GPUI resolves fonts from the OS
+ * (plus bundled Inter/Manrope registered at startup), so built-in presets map
+ * to their registered names, `'system'` lets GPUI pick its default OS font,
+ * and any other non-empty family name is forwarded directly.
  */
-export function fontFamily(setting: 'inter' | 'manrope' | 'system'): string | undefined {
-  if (setting === 'inter') return 'Inter'
-  if (setting === 'manrope') return 'Manrope'
-  return undefined
+export function fontFamily(setting: string | undefined): string | undefined {
+  const trimmed = setting?.trim()
+  if (!trimmed || trimmed === 'system') return undefined
+  if (trimmed === 'inter') return 'Inter'
+  if (trimmed === 'manrope') return 'Manrope'
+  return trimmed
+}
+
+/**
+ * Resolve the chat font family name. `'inherit'` (or unset) follows the app font.
+ */
+export function chatFontFamily(
+  chatSetting: string | undefined,
+  appSetting: string | undefined,
+): string | undefined {
+  const trimmed = chatSetting?.trim()
+  if (!trimmed || trimmed === CHAT_FONT_INHERIT) return fontFamily(appSetting)
+  return fontFamily(trimmed)
 }

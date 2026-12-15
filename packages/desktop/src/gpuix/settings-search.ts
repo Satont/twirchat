@@ -268,7 +268,7 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionMetadata[] = [
     title: 'Appearance',
     saveMode: 'section',
     searchPrefixes: ['settings.appearance.', 'themeSettings.'],
-    keywords: `${THEME_PRESETS.map((preset) => preset.label).join(' ')} theme custom palette color mode variant hex accent font fontFamily Inter Manrope system appearance typography language locale English Russian язык локаль английский русский шрифт тема темная светлая палитра цвет акцент`,
+    keywords: `${THEME_PRESETS.map((preset) => preset.label).join(' ')} theme custom palette color mode variant hex accent font fontFamily chatFontFamily app font chat font system font installed Inter Manrope system appearance typography language locale English Russian язык локаль английский русский шрифт шрифт приложения шрифт чата системный шрифт тема темная светлая палитра цвет акцент`,
   },
   {
     id: 'updates',
