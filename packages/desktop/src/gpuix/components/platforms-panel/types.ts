@@ -3,9 +3,11 @@ import type { Account, Platform, PlatformStatusInfo } from '@twirchat/shared/typ
 export interface PlatformCardProps {
   platform: Platform
   account?: Account
+  savedAccounts: Account[]
   status?: PlatformStatusInfo
   authLoading: boolean
   onStartAuth: () => void
+  onCopyAuthLink: () => void
   onLogout: () => void
 }
 

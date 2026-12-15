@@ -1,9 +1,10 @@
 import type { Platform } from '@twirchat/shared/types'
-import { useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 
 import { useBackend, useBackendEvent } from '../../backend-context'
 import { runUiTask } from '../../hooks/run-ui-task'
 import { useT } from '../../hooks/use-translation'
+import { platformLabel } from '../../platforms'
 import { accountsStore } from '../../state/accounts'
 import { channelStatusStore, showNotice } from '../../state/app'
 import { useStore } from '../../state/use-store'
@@ -16,10 +17,29 @@ export function usePlatformsPanel() {
   const windowScope = useWindowScope()
   const accounts = useStore(accountsStore)
   const statuses = useStore(channelStatusStore)
+  const [savedAccounts, setSavedAccounts] = useState(accounts)
   const [authLoading, setAuthLoading] = useState<AuthLoadingState>({})
 
+  const reloadAccounts = useCallback(async () => {
+    const [all, selected] = await Promise.all([api.getSavedAccounts(), api.getAccounts()])
+    setSavedAccounts(all)
+    accountsStore.set(selected)
+  }, [api])
+
+  useEffect(() => {
+    void reloadAccounts().catch((error) => {
+      showNotice('error', error instanceof Error ? error.message : String(error))
+    })
+  }, [reloadAccounts])
+
+  useBackendEvent('accounts_changed', () => {
+    void reloadAccounts().catch((error) => {
+      showNotice('error', error instanceof Error ? error.message : String(error))
+    })
+  })
+
   useBackendEvent('auth_success', ({ displayName }) => {
-    runUiTask(api.getAccounts().then((updated) => accountsStore.set(updated)))
+    void reloadAccounts().catch(() => undefined)
     showNotice('success', t('app.platforms.connectedAs', { name: displayName }), 4000)
   })
 
@@ -44,15 +64,23 @@ export function usePlatformsPanel() {
     } catch (error) {
       showNotice('error', error instanceof Error ? error.message : String(error))
     } finally {
-      accountsStore.set(await api.getAccounts())
+      await reloadAccounts()
     }
+  }
+
+  async function copyAuthLink(platform: Platform) {
+    const { url } = await api.authLink({ platform, windowScope })
+    await api.copyText({ text: url })
+    showNotice('success', t('app.accounts.linkCopied', { platform: platformLabel(platform) }), 3000)
   }
 
   return {
     accounts,
+    savedAccounts,
     statuses,
     authLoading,
     startAuth: (platform: Platform) => runUiTask(startAuth(platform)),
     logout: (platform: Platform) => runUiTask(logout(platform)),
+    copyAuthLink: (platform: Platform) => runUiTask(copyAuthLink(platform)),
   }
 }

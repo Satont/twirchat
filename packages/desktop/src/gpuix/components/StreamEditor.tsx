@@ -1,3 +1,4 @@
+import { Tooltip, TooltipContent, TooltipTrigger } from '@gpuix/react'
 import type { CategorySearchResult } from '@twirchat/shared/protocol'
 /**
  * Stream editor — port of StreamEditor.vue: shows the stream status of a
@@ -189,25 +190,18 @@ export function StreamEditor({ platform, channelId }: StreamEditorProps) {
     paddingLeft: 10,
     paddingRight: 10,
   })
-  const labelStyle = {
-    fontSize: 11,
-    fontWeight: 700,
-    color: theme.text2,
-    marginTop: 4,
-  }
 
   return (
     <div
       style={{
-        paddingTop: 12,
-        paddingBottom: 14,
-        paddingLeft: 20,
-        paddingRight: 20,
-        borderTopWidth: 1,
-        borderColor: theme.border,
+        paddingTop: 14,
+        paddingBottom: 16,
+        paddingLeft: 16,
+        paddingRight: 16,
         display: 'flex',
         flexDirection: 'column',
         gap: 6,
+        width: '100%',
       }}
     >
       {/* Loading / error */}
@@ -261,16 +255,16 @@ export function StreamEditor({ platform, channelId }: StreamEditorProps) {
                 borderWidth: 1,
                 borderColor: theme.accent.tint20,
                 borderRadius: 6,
-                paddingTop: 3,
-                paddingBottom: 3,
-                paddingLeft: 10,
-                paddingRight: 10,
+                paddingTop: 2,
+                paddingBottom: 2,
+                paddingLeft: 8,
+                paddingRight: 8,
                 cursor: 'pointer',
                 hover: { backgroundColor: theme.accent.tint20 },
               }}
             >
-              <Icon name="edit" size={14} color={theme.accent.primary} />
-              <Text style={{ fontSize: 12, fontWeight: 600, color: theme.accent.primary }}>
+              <Icon name="edit" size={12} color={theme.accent.primary} />
+              <Text style={{ fontSize: 11, fontWeight: 600, color: theme.accent.primary }}>
                 {t('app.stream.edit')}
               </Text>
             </div>
@@ -296,7 +290,115 @@ export function StreamEditor({ platform, channelId }: StreamEditorProps) {
       ) : (
         /* Edit form */
         <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-          <Text style={labelStyle}>{t('app.stream.titleLabel').toUpperCase()}</Text>
+          <div
+            style={{
+              display: 'flex',
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'flex-end',
+              gap: 6,
+            }}
+          >
+            <Tooltip delayDuration={250}>
+              <TooltipTrigger asChild>
+                <div
+                  testId="stream-cancel"
+                  onClick={saving ? undefined : () => setEditing(false)}
+                  style={{
+                    width: 28,
+                    height: 28,
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    backgroundColor: theme.fill,
+                    borderWidth: 1,
+                    borderColor: theme.border,
+                    borderRadius: 7,
+                    cursor: saving ? 'not-allowed' : 'pointer',
+                    opacity: saving ? 0.45 : 1,
+                    hover: saving ? undefined : { backgroundColor: theme.fillHover },
+                  }}
+                >
+                  <Icon name="close" size={14} color={theme.text2} />
+                </div>
+              </TooltipTrigger>
+              <TooltipContent
+                side="bottom"
+                align="center"
+                style={{
+                  backgroundColor: theme.popover,
+                  borderWidth: 1,
+                  borderColor: theme.border,
+                  borderRadius: 6,
+                  paddingTop: 4,
+                  paddingBottom: 4,
+                  paddingLeft: 8,
+                  paddingRight: 8,
+                }}
+              >
+                <Text style={{ fontSize: 11, color: theme.text }}>{t('common.cancel')}</Text>
+              </TooltipContent>
+            </Tooltip>
+            <Tooltip delayDuration={250}>
+              <TooltipTrigger asChild>
+                <div
+                  testId="stream-save"
+                  onClick={saving ? undefined : () => void save()}
+                  style={{
+                    width: 28,
+                    height: 28,
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    backgroundColor: theme.accent.primary,
+                    borderRadius: 7,
+                    cursor: saving ? 'not-allowed' : 'pointer',
+                    opacity: saving ? 0.45 : 1,
+                    hover: saving ? undefined : { opacity: 0.88 },
+                  }}
+                >
+                  <Icon name="check" size={14} color={theme.accent.onPrimary} />
+                </div>
+              </TooltipTrigger>
+              <TooltipContent
+                side="bottom"
+                align="center"
+                style={{
+                  backgroundColor: theme.popover,
+                  borderWidth: 1,
+                  borderColor: theme.border,
+                  borderRadius: 6,
+                  paddingTop: 4,
+                  paddingBottom: 4,
+                  paddingLeft: 8,
+                  paddingRight: 8,
+                }}
+              >
+                <Text style={{ fontSize: 11, color: theme.text }}>
+                  {saveSuccess
+                    ? t('app.stream.saved')
+                    : saving
+                      ? t('common.saving')
+                      : t('common.save')}
+                </Text>
+              </TooltipContent>
+            </Tooltip>
+          </div>
+
+          <div
+            style={{
+              display: 'flex',
+              flexDirection: 'row',
+              alignItems: 'center',
+              gap: 6,
+              paddingLeft: 4,
+            }}
+          >
+            <Icon name="pencil" size={12} color={theme.text2} />
+            <Text style={{ fontSize: 11, fontWeight: 700, color: theme.text2 }}>
+              {t('app.stream.titleLabel').toUpperCase()}
+            </Text>
+          </div>
           <input
             value={editTitle}
             placeholder={t('app.stream.titlePlaceholder')}
@@ -306,7 +408,21 @@ export function StreamEditor({ platform, channelId }: StreamEditorProps) {
             style={inputStyle(focusedField === 'title')}
           />
 
-          <Text style={labelStyle}>{t('app.stream.categoryLabel').toUpperCase()}</Text>
+          <div
+            style={{
+              display: 'flex',
+              flexDirection: 'row',
+              alignItems: 'center',
+              gap: 6,
+              paddingLeft: 4,
+              marginTop: 4,
+            }}
+          >
+            <Icon name="search" size={12} color={theme.text2} />
+            <Text style={{ fontSize: 11, fontWeight: 700, color: theme.text2 }}>
+              {t('app.stream.categoryLabel').toUpperCase()}
+            </Text>
+          </div>
           <div style={{ position: 'relative', display: 'flex', flexDirection: 'column' }}>
             <input
               value={categoryQuery}
@@ -389,66 +505,6 @@ export function StreamEditor({ platform, channelId }: StreamEditorProps) {
           ) : null}
 
           {saveError ? <Text style={{ fontSize: 12, color: '#ef4444' }}>{saveError}</Text> : null}
-
-          <div
-            style={{
-              display: 'flex',
-              flexDirection: 'row',
-              gap: 8,
-              justifyContent: 'flex-end',
-              marginTop: 4,
-            }}
-          >
-            <div
-              testId="stream-cancel"
-              onClick={saving ? undefined : () => setEditing(false)}
-              style={{
-                backgroundColor: theme.fill,
-                borderWidth: 1,
-                borderColor: theme.border,
-                borderRadius: 7,
-                paddingTop: 6,
-                paddingBottom: 6,
-                paddingLeft: 16,
-                paddingRight: 16,
-                cursor: saving ? 'not-allowed' : 'pointer',
-                opacity: saving ? 0.45 : 1,
-                hover: saving ? undefined : { backgroundColor: theme.fillHover },
-              }}
-            >
-              <Text style={{ fontSize: 13, fontWeight: 600, color: theme.text2 }}>
-                {t('common.cancel')}
-              </Text>
-            </div>
-            <div
-              testId="stream-save"
-              onClick={saving ? undefined : () => void save()}
-              style={{
-                display: 'flex',
-                flexDirection: 'row',
-                alignItems: 'center',
-                gap: 5,
-                backgroundColor: theme.accent.primary,
-                borderRadius: 7,
-                paddingTop: 6,
-                paddingBottom: 6,
-                paddingLeft: 16,
-                paddingRight: 16,
-                cursor: saving ? 'not-allowed' : 'pointer',
-                opacity: saving ? 0.45 : 1,
-                hover: saving ? undefined : { opacity: 0.88 },
-              }}
-            >
-              {saveSuccess ? <Icon name="check" size={13} color={theme.accent.onPrimary} /> : null}
-              <Text style={{ fontSize: 13, fontWeight: 600, color: theme.accent.onPrimary }}>
-                {saveSuccess
-                  ? t('app.stream.saved')
-                  : saving
-                    ? t('common.saving')
-                    : t('common.save')}
-              </Text>
-            </div>
-          </div>
         </div>
       )}
     </div>

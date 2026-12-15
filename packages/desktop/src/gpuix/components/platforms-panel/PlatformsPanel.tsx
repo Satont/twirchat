@@ -1,6 +1,6 @@
 import { useT } from '../../hooks/use-translation'
 import { useTheme } from '../../theme-context'
-import { SavedAccounts } from '../SavedAccounts'
+import { SavedAccounts } from '../saved-accounts'
 import { Icon } from '../ui/Icon'
 import { Text } from '../ui/Text'
 import { PlatformCard } from './PlatformCard'
@@ -10,7 +10,8 @@ import { PLATFORM_ORDER } from './utils'
 export function PlatformsPanel() {
   const { t } = useT()
   const theme = useTheme()
-  const { accounts, statuses, authLoading, startAuth, logout } = usePlatformsPanel()
+  const { accounts, savedAccounts, statuses, authLoading, startAuth, logout, copyAuthLink } =
+    usePlatformsPanel()
 
   return (
     <div
@@ -29,28 +30,45 @@ export function PlatformsPanel() {
         gap: 24,
       }}
     >
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 4, paddingLeft: 8 }}>
         <div style={{ display: 'flex', flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-          <Icon name="globe" size={20} color={theme.text} />
-          <Text style={{ fontSize: 20, fontWeight: 700, color: theme.text }}>
+          <Icon name="globe" size={30} color={theme.text} />
+          <Text style={{ fontSize: 30, fontWeight: 700, color: theme.text }}>
             {t('app.platforms.title')}
           </Text>
         </div>
-        <Text style={{ fontSize: 13, color: theme.text2 }}>{t('app.platforms.subtitle')}</Text>
+        <Text style={{ fontSize: 18, color: theme.text2, textDecoration: 'underline' }}>
+          {t('app.platforms.subtitle')}
+        </Text>
       </div>
 
-      <div style={{ display: 'flex', flexDirection: 'row', gap: 16, alignItems: 'stretch' }}>
-        {PLATFORM_ORDER.map((platform) => (
-          <PlatformCard
-            key={platform}
-            platform={platform}
-            account={accounts.find((account) => account.platform === platform)}
-            status={statuses[platform]}
-            authLoading={authLoading[platform] ?? false}
-            onStartAuth={() => startAuth(platform)}
-            onLogout={() => logout(platform)}
-          />
-        ))}
+      <div
+        style={{
+          display: 'flex',
+          flexDirection: 'row',
+          flexWrap: 'wrap',
+          gap: 16,
+          alignItems: 'stretch',
+        }}
+      >
+        {PLATFORM_ORDER.map((platform) => {
+          const account = accounts.find((item) => item.platform === platform)
+          const platformSavedAccounts = savedAccounts.filter((item) => item.platform === platform)
+
+          return (
+            <PlatformCard
+              key={platform}
+              platform={platform}
+              account={account}
+              savedAccounts={platformSavedAccounts}
+              status={statuses[platform]}
+              authLoading={authLoading[platform] ?? false}
+              onStartAuth={() => startAuth(platform)}
+              onCopyAuthLink={() => copyAuthLink(platform)}
+              onLogout={() => logout(platform)}
+            />
+          )
+        })}
       </div>
 
       <SavedAccounts />

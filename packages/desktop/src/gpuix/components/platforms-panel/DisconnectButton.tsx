@@ -25,6 +25,7 @@ export function DisconnectButton({ onClick }: { onClick: () => void }) {
         paddingLeft: 14,
         paddingRight: 14,
         cursor: 'pointer',
+        flexShrink: 0,
       }}
     >
       <Text

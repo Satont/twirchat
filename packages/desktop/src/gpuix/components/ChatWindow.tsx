@@ -33,7 +33,7 @@ import {
   ThemeContext,
 } from '../theme-context'
 import { ChatNotice, UpdateToast } from './App'
-import { SavedAccounts } from './SavedAccounts'
+import { SavedAccounts } from './saved-accounts'
 import { SearchAllChatsDialog } from './SearchAllChatsDialog'
 import { SettingsPanel } from './settings-panel'
 import { TwitchDeviceDialog } from './TwitchDeviceDialog'
