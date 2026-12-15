@@ -264,7 +264,7 @@ function ChatImageThumbnail({ url, messageId }: { url: string; messageId: string
                   key={part.key}
                   style={{
                     fontSize: 11,
-                    color: part.href ? theme.link : theme.text2,
+                    color: part.href ? theme.link : part.bold ? theme.text : theme.text2,
                     fontWeight: part.bold ? 800 : 400,
                     // GPUIX has no italic style; action messages use opacity for it.
                     opacity: part.italic ? 0.75 : 1,

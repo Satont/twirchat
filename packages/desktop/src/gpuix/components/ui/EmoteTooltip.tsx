@@ -12,7 +12,7 @@ import { sanitizeDisplayText } from '../../../views/shared/utils/display-text'
 import { useBackend } from '../../backend-context'
 import { runUiTask } from '../../hooks/run-ui-task'
 import { useT } from '../../hooks/use-translation'
-import { PREFIX_MODIFIERS, SUFFIX_MODIFIERS, type EmoteModifier } from '../../message-tokens'
+import type { EmoteModifier } from '../../message-tokens'
 import { showNotice } from '../../state/app'
 import {
   emotePreferencesStore,
@@ -212,12 +212,6 @@ function EmoteModifierDetails({
           {t('misc.emote.appliedModifiers', { effects: effects.join(', ') })}
         </text>
       ) : null}
-      <text style={style}>
-        {t('misc.emote.prefixModifiers', { codes: Object.keys(PREFIX_MODIFIERS).join(' ') })}
-      </text>
-      <text style={style}>
-        {t('misc.emote.suffixModifiers', { codes: Object.keys(SUFFIX_MODIFIERS).join(' ') })}
-      </text>
     </div>
   )
 }
