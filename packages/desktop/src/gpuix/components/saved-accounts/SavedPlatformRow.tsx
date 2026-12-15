@@ -398,6 +398,7 @@ export function SavedPlatformRow(props: SavedPlatformRowProps) {
         gap: 16,
         paddingTop: 14,
         paddingBottom: 14,
+        paddingLeft: 8,
       }}
     >
       <SavedPlatformIdentity
