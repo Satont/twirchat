@@ -41,6 +41,8 @@ import type {
   UsernameDisplayMode,
 } from '@twirchat/shared/types'
 import {
+  APP_FONT_SIZE_MAX,
+  APP_FONT_SIZE_MIN,
   CHAT_HEADER_ACTIONS,
   DEFAULT_SETTINGS,
   MENTION_AVATAR_STYLES,
@@ -369,6 +371,7 @@ export const appSettingsSchema = z.toZod<AppSettings>()(
     customPalette: customPaletteSchema.optional(),
     chatTheme: z.union([z.literal('modern'), z.literal('compact')]),
     fontFamily: fontFamilySchema,
+    appFontSize: z.number().int().min(APP_FONT_SIZE_MIN).max(APP_FONT_SIZE_MAX).optional(),
     chatFontFamily: fontFamilySchema.optional(),
     fontSize: z.number(),
     showPlatformColorStripe: z.boolean(),

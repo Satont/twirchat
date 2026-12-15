@@ -1,4 +1,7 @@
 import {
+  APP_FONT_SIZE_DEFAULT,
+  APP_FONT_SIZE_MAX,
+  APP_FONT_SIZE_MIN,
   CHAT_FONT_INHERIT,
   type AppSettings,
   type CustomPalette,
@@ -553,4 +556,18 @@ export function chatFontFamily(
   const trimmed = chatSetting?.trim()
   if (!trimmed || trimmed === CHAT_FONT_INHERIT) return fontFamily(appSetting)
   return fontFamily(trimmed)
+}
+
+export function clampAppFontSize(value: number | undefined): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return APP_FONT_SIZE_DEFAULT
+  return Math.max(APP_FONT_SIZE_MIN, Math.min(APP_FONT_SIZE_MAX, Math.round(value)))
+}
+
+/**
+ * Scale a UI pixel measurement (font size or line height) proportionally around
+ * the 14px baseline. Returns `base` unchanged at the default 14px size.
+ */
+export function scaleUiFontSize(base: number, appFontSize: number): number {
+  if (appFontSize === APP_FONT_SIZE_DEFAULT) return base
+  return Math.max(8, Math.round((base * appFontSize) / APP_FONT_SIZE_DEFAULT))
 }

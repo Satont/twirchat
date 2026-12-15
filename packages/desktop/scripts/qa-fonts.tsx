@@ -9,7 +9,8 @@ assertGuiQaEnvironment()
 
 const React = await import('react')
 const { createRenderer, createRoot, startFrameLoop, TooltipProvider } = await import('@gpuix/react')
-const { CHAT_FONT_INHERIT, DEFAULT_SETTINGS } = await import('@twirchat/shared/types')
+const { APP_FONT_SIZE_DEFAULT, CHAT_FONT_INHERIT, DEFAULT_SETTINGS } =
+  await import('@twirchat/shared/types')
 const { BackendContext } = await import('../src/gpuix/backend-context')
 const { createDesktopEvents } = await import('../src/gpuix/backend/events')
 const { registerBundledFonts } = await import('../src/gpuix/fonts')
@@ -18,8 +19,16 @@ const { ChatAppearanceDialog } =
   await import('../src/gpuix/components/settings-panel/chat/editors/ChatAppearanceDialog')
 const { settingsStore } = await import('../src/gpuix/state/app')
 const { useStore } = await import('../src/gpuix/state/use-store')
-const { ChatFontContext, FontContext, resolveChatFont, resolveFont, resolveTheme, ThemeContext } =
-  await import('../src/gpuix/theme-context')
+const {
+  AppFontSizeContext,
+  ChatFontContext,
+  FontContext,
+  resolveAppFontSize,
+  resolveChatFont,
+  resolveFont,
+  resolveTheme,
+  ThemeContext,
+} = await import('../src/gpuix/theme-context')
 const { systemFonts } = await import('../src/services/system-fonts')
 const { captureGuiQaDisplay } = await import('../src/services/gui-qa-screenshot')
 
@@ -179,6 +188,7 @@ function Harness({ view }: { view: 'settings' | 'chat-dialog' }) {
   const settings = useStore(settingsStore) ?? durableSettings
   const theme = resolveTheme(settings)
   const uiFont = resolveFont(settings)
+  const appFontSize = resolveAppFontSize(settings)
   const chatFont = resolveChatFont(settings)
   return React.createElement(
     BackendContext.Provider,
@@ -186,23 +196,25 @@ function Harness({ view }: { view: 'settings' | 'chat-dialog' }) {
     <TooltipProvider>
       <ThemeContext.Provider value={theme}>
         <FontContext.Provider value={uiFont}>
-          <ChatFontContext.Provider value={chatFont}>
-            <div
-              style={{
-                width: '100%',
-                height: '100%',
-                display: 'flex',
-                flexDirection: 'column',
-                backgroundColor: theme.bg,
-              }}
-            >
-              {view === 'settings' ? (
-                <SettingsPanel />
-              ) : (
-                <ChatAppearanceDialog settings={settings} onClose={() => {}} />
-              )}
-            </div>
-          </ChatFontContext.Provider>
+          <AppFontSizeContext.Provider value={appFontSize}>
+            <ChatFontContext.Provider value={chatFont}>
+              <div
+                style={{
+                  width: '100%',
+                  height: '100%',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  backgroundColor: theme.bg,
+                }}
+              >
+                {view === 'settings' ? (
+                  <SettingsPanel />
+                ) : (
+                  <ChatAppearanceDialog settings={settings} onClose={() => {}} />
+                )}
+              </div>
+            </ChatFontContext.Provider>
+          </AppFontSizeContext.Provider>
         </FontContext.Provider>
       </ThemeContext.Provider>
     </TooltipProvider>,
@@ -265,6 +277,14 @@ try {
 
   await clickTestId(`font-option-${chatTargetFont}`)
   await until(() => !find('font-picker-modal-chat'), 'chat font picker closed')
+  await Bun.sleep(160)
+
+  // Increase App font size from 14px to 17px and verify live scaling.
+  await clickTestId('appearance-app-font-size-inc')
+  await clickTestId('appearance-app-font-size-inc')
+  await clickTestId('appearance-app-font-size-inc')
+  await until(() => settingsStore.get()?.appFontSize === 17, 'app font size increased to 17px')
+  await scrollSettingsTo('appearance-font-preview')
   await Bun.sleep(220)
 
   const shot4 = await captureGuiQaDisplay('04-settings-dual-fonts-selected')
@@ -275,11 +295,17 @@ try {
   await until(
     () =>
       durableSettings.fontFamily === appTargetFont &&
+      durableSettings.appFontSize === 17 &&
       durableSettings.chatFontFamily === chatTargetFont,
-    'settings saved with both system fonts',
+    'settings saved with system fonts and app font size',
   )
 
-  // Verify reset-to-app button works and re-apply chatTargetFont for ChatAppearanceDialog shot.
+  // Verify reset buttons restore defaults.
+  await clickTestId('appearance-app-font-size-reset')
+  await until(
+    () => settingsStore.get()?.appFontSize === APP_FONT_SIZE_DEFAULT,
+    'app font size reset to 14px',
+  )
   await clickTestId('appearance-chat-font-picker-reset')
   await until(
     () => settingsStore.get()?.chatFontFamily === CHAT_FONT_INHERIT,

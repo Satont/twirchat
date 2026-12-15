@@ -21,8 +21,8 @@ import { useT } from '../../hooks/use-translation'
 import { useTextInputFocusTracking } from '../../state/focus'
 import { loadSystemFonts, systemFontsStore } from '../../state/system-fonts'
 import { useStore } from '../../state/use-store'
-import { chatFontFamily, fontFamily, withAlpha } from '../../theme'
-import { useTheme } from '../../theme-context'
+import { chatFontFamily, fontFamily, scaleUiFontSize, withAlpha } from '../../theme'
+import { useAppFontSize, useTheme } from '../../theme-context'
 import { Icon } from './Icon'
 import { Modal } from './Modal'
 import { Text } from './Text'
@@ -92,6 +92,7 @@ function FontPreviewSpecimen({
   option: FontOption | undefined
 }) {
   const theme = useTheme()
+  const appFontSize = useAppFontSize()
   const { t } = useT()
   const previewFamily = option?.previewFamily
   const fontStyle = previewFamily ? { fontFamily: previewFamily } : {}
@@ -192,10 +193,23 @@ function FontPreviewSpecimen({
             borderColor: theme.divider,
           }}
         >
-          <text style={{ ...fontStyle, fontSize: 14, fontWeight: 700, color: theme.text }}>
+          <text
+            style={{
+              ...fontStyle,
+              fontSize: scaleUiFontSize(14, appFontSize),
+              fontWeight: 700,
+              color: theme.text,
+            }}
+          >
             {t('settings.appearance.font.picker.previewAppTitle')}
           </text>
-          <text style={{ ...fontStyle, fontSize: 12, color: theme.text2 }}>
+          <text
+            style={{
+              ...fontStyle,
+              fontSize: scaleUiFontSize(12, appFontSize),
+              color: theme.text2,
+            }}
+          >
             {t('settings.appearance.font.picker.previewAppBody')}
           </text>
         </div>
@@ -755,6 +769,7 @@ export function FontPicker({
   onOpenRequest,
 }: FontPickerProps) {
   const theme = useTheme()
+  const appFontSize = useAppFontSize()
   const { t } = useT()
   const systemState = useStore(systemFontsStore)
   const [open, setOpen] = useState(false)
@@ -845,7 +860,7 @@ export function FontPicker({
           <text
             style={{
               ...(resolved ? { fontFamily: resolved } : {}),
-              fontSize: 13,
+              fontSize: scaleUiFontSize(13, appFontSize),
               fontWeight: 500,
               color: theme.text,
               overflow: 'hidden',

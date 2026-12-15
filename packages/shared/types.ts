@@ -304,6 +304,9 @@ export type FontFamilySetting = string
 export type ChatFontFamilySetting = string
 
 export const CHAT_FONT_INHERIT = 'inherit'
+export const APP_FONT_SIZE_DEFAULT = 14
+export const APP_FONT_SIZE_MIN = 11
+export const APP_FONT_SIZE_MAX = 20
 
 export interface AppSettings {
   /** UI language; new installs start in English. */
@@ -313,6 +316,8 @@ export interface AppSettings {
   customPalette?: CustomPalette
   chatTheme: 'modern' | 'compact'
   fontFamily: FontFamilySetting
+  /** Base font size (px) for the application UI; scales UI text proportionally around 14px. */
+  appFontSize?: number
   /** Separate font for chat messages; `'inherit'` follows `fontFamily`. */
   chatFontFamily?: ChatFontFamilySetting
   fontSize: number
@@ -379,6 +384,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   chatTheme: 'modern',
   language: 'en',
   fontFamily: 'inter',
+  appFontSize: APP_FONT_SIZE_DEFAULT,
   chatFontFamily: CHAT_FONT_INHERIT,
   fontSize: 14,
   hotkeys: {

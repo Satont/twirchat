@@ -1,6 +1,12 @@
 import { describe, expect, test } from 'bun:test'
 
-import { CHAT_FONT_INHERIT, DEFAULT_SETTINGS } from '@twirchat/shared/types'
+import {
+  APP_FONT_SIZE_DEFAULT,
+  APP_FONT_SIZE_MAX,
+  APP_FONT_SIZE_MIN,
+  CHAT_FONT_INHERIT,
+  DEFAULT_SETTINGS,
+} from '@twirchat/shared/types'
 
 import { appSectionDirty, makeLocal } from '../src/gpuix/components/settings-panel/utils'
 import {
@@ -10,8 +16,8 @@ import {
   fontSettingLabel,
   type FontPickerLabels,
 } from '../src/gpuix/font-picker'
-import { chatFontFamily, fontFamily } from '../src/gpuix/theme'
-import { resolveChatFont, resolveFont } from '../src/gpuix/theme-context'
+import { chatFontFamily, clampAppFontSize, fontFamily, scaleUiFontSize } from '../src/gpuix/theme'
+import { resolveAppFontSize, resolveChatFont, resolveFont } from '../src/gpuix/theme-context'
 import { appSettingsSchema, partialAppSettingsSchema } from '../src/services/persisted-schemas'
 
 const LABELS: FontPickerLabels = {
@@ -60,6 +66,22 @@ describe('font resolution', () => {
     }
     expect(resolveFont(inherited)).toBe('Georgia')
     expect(resolveChatFont(inherited)).toBe('Georgia')
+  })
+
+  test('clamps and scales UI font sizes proportionally around the 14px baseline', () => {
+    expect(clampAppFontSize(undefined)).toBe(APP_FONT_SIZE_DEFAULT)
+    expect(clampAppFontSize(Number.NaN)).toBe(APP_FONT_SIZE_DEFAULT)
+    expect(clampAppFontSize(4)).toBe(APP_FONT_SIZE_MIN)
+    expect(clampAppFontSize(40)).toBe(APP_FONT_SIZE_MAX)
+    expect(clampAppFontSize(16.4)).toBe(16)
+
+    expect(scaleUiFontSize(12, APP_FONT_SIZE_DEFAULT)).toBe(12)
+    expect(scaleUiFontSize(14, 18)).toBe(18)
+    expect(scaleUiFontSize(12, 18)).toBe(15)
+    expect(scaleUiFontSize(10, 11)).toBe(8)
+
+    expect(resolveAppFontSize(null)).toBe(APP_FONT_SIZE_DEFAULT)
+    expect(resolveAppFontSize({ ...DEFAULT_SETTINGS, appFontSize: 17 })).toBe(17)
   })
 })
 
@@ -144,16 +166,33 @@ describe('persisted settings schema and dirty tracking', () => {
     const valid = appSettingsSchema.parse({
       ...DEFAULT_SETTINGS,
       fontFamily: 'Noto Sans',
+      appFontSize: 17,
       chatFontFamily: 'JetBrains Mono',
     })
     expect(valid.fontFamily).toBe('Noto Sans')
+    expect(valid.appFontSize).toBe(17)
     expect(valid.chatFontFamily).toBe('JetBrains Mono')
 
     const legacy = partialAppSettingsSchema.parse({
       fontFamily: 'manrope',
     })
     expect(legacy.fontFamily).toBe('manrope')
+    expect(legacy.appFontSize).toBeUndefined()
     expect(legacy.chatFontFamily).toBeUndefined()
+
+    expect(() =>
+      appSettingsSchema.parse({
+        ...DEFAULT_SETTINGS,
+        appFontSize: APP_FONT_SIZE_MIN - 1,
+      }),
+    ).toThrow()
+
+    expect(() =>
+      appSettingsSchema.parse({
+        ...DEFAULT_SETTINGS,
+        appFontSize: APP_FONT_SIZE_MAX + 1,
+      }),
+    ).toThrow()
 
     expect(() =>
       appSettingsSchema.parse({
@@ -170,10 +209,12 @@ describe('persisted settings schema and dirty tracking', () => {
     ).toThrow()
   })
 
-  test('marks appearance section dirty when chatFontFamily changes', () => {
+  test('marks appearance section dirty when chatFontFamily or appFontSize changes', () => {
     const persisted = makeLocal(DEFAULT_SETTINGS)
-    const draft = makeLocal({ ...DEFAULT_SETTINGS, chatFontFamily: 'JetBrains Mono' })
-    expect(appSectionDirty('appearance', draft, persisted)).toBe(true)
+    const draftChatFont = makeLocal({ ...DEFAULT_SETTINGS, chatFontFamily: 'JetBrains Mono' })
+    const draftAppSize = makeLocal({ ...DEFAULT_SETTINGS, appFontSize: 17 })
+    expect(appSectionDirty('appearance', draftChatFont, persisted)).toBe(true)
+    expect(appSectionDirty('appearance', draftAppSize, persisted)).toBe(true)
     expect(appSectionDirty('appearance', persisted, persisted)).toBe(false)
   })
 })

@@ -48,6 +48,8 @@ describe('settings search index', () => {
   test('field names, providers, aliases and Russian terms find editors outside the current category', () => {
     const queries: [string, SettingsSectionId][] = [
       ['fontFamily', 'appearance'],
+      ['appFontSize', 'appearance'],
+      ['размер шрифта приложения', 'appearance'],
       ['chatFontFamily', 'appearance'],
       ['шрифт чата', 'appearance'],
       ['Inter', 'appearance'],

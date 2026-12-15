@@ -1,10 +1,16 @@
-import { CHAT_FONT_INHERIT } from '@twirchat/shared/types'
+import {
+  APP_FONT_SIZE_DEFAULT,
+  APP_FONT_SIZE_MAX,
+  APP_FONT_SIZE_MIN,
+  CHAT_FONT_INHERIT,
+} from '@twirchat/shared/types'
 
 import { useT } from '../../../hooks/use-translation'
-import { chatFontFamily, fontFamily } from '../../../theme'
+import { chatFontFamily, clampAppFontSize, fontFamily, scaleUiFontSize } from '../../../theme'
 import { useTheme } from '../../../theme-context'
 import { SettingsRow, SettingsRowControl, SettingsSection } from '../../settings/SettingsLayout'
 import { FontPicker } from '../../ui/FontPicker'
+import { Slider } from '../../ui/Slider'
 import { Switch } from '../../ui/Switch'
 import { Text } from '../../ui/Text'
 import { ToggleGroup } from '../../ui/ToggleGroup'
@@ -12,12 +18,79 @@ import { ThemeSettings } from './ThemeSettings'
 import type { AppearanceSectionProps } from './types'
 import { customPaletteFor } from './utils'
 
+function StepperButton({
+  label,
+  ariaLabel,
+  disabled,
+  testId,
+  onClick,
+}: {
+  label: string
+  ariaLabel: string
+  disabled: boolean
+  testId: string
+  onClick: () => void
+}) {
+  const theme = useTheme()
+  return (
+    <div
+      testId={testId}
+      role="button"
+      aria-label={ariaLabel}
+      aria-disabled={disabled}
+      tabIndex={disabled ? undefined : 0}
+      onClick={() => {
+        if (!disabled) onClick()
+      }}
+      onKeyDown={(event) => {
+        if (!disabled && (event.key === 'enter' || event.key === 'space')) {
+          event.preventDefault()
+          onClick()
+        }
+      }}
+      style={{
+        width: 26,
+        height: 26,
+        borderRadius: 6,
+        borderWidth: 1,
+        borderColor: theme.border,
+        backgroundColor: theme.fill,
+        opacity: disabled ? 0.4 : 1,
+        cursor: disabled ? 'default' : 'pointer',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        flexShrink: 0,
+        userSelect: 'none',
+        hover: disabled ? {} : { backgroundColor: theme.fillHover },
+        focusVisible: { outlineWidth: 1, outlineColor: theme.link, outlineOffset: -2 },
+      }}
+    >
+      <Text
+        style={{
+          fontSize: 13,
+          fontWeight: 600,
+          color: theme.text,
+          pointerEvents: 'none',
+          userSelect: 'none',
+        }}
+      >
+        {label}
+      </Text>
+    </div>
+  )
+}
+
 function TypographyPreview({
   appFont,
+  appFontSize,
   chatFont,
+  chatFontSize,
 }: {
   appFont: string
+  appFontSize: number
   chatFont: string | undefined
+  chatFontSize: number
 }) {
   const theme = useTheme()
   const { t } = useT()
@@ -25,6 +98,7 @@ function TypographyPreview({
   const resolvedChat = chatFontFamily(chatFont, appFont)
   const appStyle = resolvedApp ? { fontFamily: resolvedApp } : {}
   const chatStyle = resolvedChat ? { fontFamily: resolvedChat } : {}
+  const previewChatSize = Math.max(11, Math.min(18, Math.round(chatFontSize)))
 
   return (
     <div
@@ -54,12 +128,12 @@ function TypographyPreview({
         }}
       >
         <Text style={{ fontSize: 10, fontWeight: 700, color: theme.text2 }}>
-          {t('settings.appearance.font.previewCard.uiLabel').toUpperCase()}
+          {`${t('settings.appearance.font.previewCard.uiLabel').toUpperCase()} · ${appFontSize}px`}
         </Text>
         <text
           style={{
             ...appStyle,
-            fontSize: 13,
+            fontSize: scaleUiFontSize(13, appFontSize),
             fontWeight: 700,
             color: theme.text,
             whiteSpace: 'normal',
@@ -67,7 +141,14 @@ function TypographyPreview({
         >
           {t('settings.appearance.font.picker.previewAppTitle')}
         </text>
-        <text style={{ ...appStyle, fontSize: 11, color: theme.text2, whiteSpace: 'normal' }}>
+        <text
+          style={{
+            ...appStyle,
+            fontSize: scaleUiFontSize(11, appFontSize),
+            color: theme.text2,
+            whiteSpace: 'normal',
+          }}
+        >
           {t('settings.appearance.font.picker.previewAppBody')}
         </text>
       </div>
@@ -89,7 +170,7 @@ function TypographyPreview({
         }}
       >
         <Text style={{ fontSize: 10, fontWeight: 700, color: theme.text2 }}>
-          {t('settings.appearance.font.previewCard.chatLabel').toUpperCase()}
+          {`${t('settings.appearance.font.previewCard.chatLabel').toUpperCase()} · ${chatFontSize}px`}
         </Text>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>
           <div
@@ -100,15 +181,25 @@ function TypographyPreview({
               gap: 5,
             }}
           >
-            <text style={{ ...chatStyle, fontSize: 11, color: theme.text2 }}>21:42</text>
-            <text style={{ ...chatStyle, fontSize: 13, fontWeight: 700, color: '#53fc18' }}>
+            <text
+              style={{
+                ...chatStyle,
+                fontSize: Math.max(10, Math.round(previewChatSize * 0.78)),
+                color: theme.text2,
+              }}
+            >
+              21:42
+            </text>
+            <text
+              style={{ ...chatStyle, fontSize: previewChatSize, fontWeight: 700, color: '#53fc18' }}
+            >
               pixelpanda
             </text>
           </div>
           <text
             style={{
               ...chatStyle,
-              fontSize: 12,
+              fontSize: previewChatSize,
               color: theme.text,
               whiteSpace: 'normal',
             }}
@@ -125,6 +216,7 @@ export function AppearanceSection({
   local,
   patch,
   appFooter,
+  sliderWidth,
   paletteInputs,
   invalidPalette,
   selectTheme,
@@ -132,7 +224,13 @@ export function AppearanceSection({
   editPalette,
   resetPalette,
 }: AppearanceSectionProps) {
+  const theme = useTheme()
   const { t } = useT()
+  const appFontSize = clampAppFontSize(local.appFontSize)
+  const setAppFontSize = (next: number) =>
+    patch((draft) => {
+      draft.appFontSize = clampAppFontSize(next)
+    })
 
   return (
     <SettingsSection id="appearance" icon="brush" title={t('settings.section.appearance')}>
@@ -199,6 +297,99 @@ export function AppearanceSection({
         </SettingsRowControl>
       </SettingsRow>
       <SettingsRow
+        label={t('settings.appearance.appFontSize')}
+        hint={t('settings.appearance.appFontSizeHint')}
+      >
+        <SettingsRowControl>
+          <div
+            testId="appearance-app-font-size"
+            style={{
+              display: 'flex',
+              flexDirection: 'row',
+              alignItems: 'center',
+              flexWrap: 'wrap',
+              gap: 8,
+            }}
+          >
+            <StepperButton
+              testId="appearance-app-font-size-dec"
+              label="−"
+              ariaLabel={t('settings.appearance.appFontSize.decrease')}
+              disabled={appFontSize <= APP_FONT_SIZE_MIN}
+              onClick={() => setAppFontSize(appFontSize - 1)}
+            />
+            <Slider
+              value={appFontSize}
+              min={APP_FONT_SIZE_MIN}
+              max={APP_FONT_SIZE_MAX}
+              width={Math.min(140, sliderWidth)}
+              onChange={setAppFontSize}
+            />
+            <StepperButton
+              testId="appearance-app-font-size-inc"
+              label="+"
+              ariaLabel={t('settings.appearance.appFontSize.increase')}
+              disabled={appFontSize >= APP_FONT_SIZE_MAX}
+              onClick={() => setAppFontSize(appFontSize + 1)}
+            />
+            <Text
+              testId="appearance-app-font-size-value"
+              style={{
+                fontSize: 12,
+                fontWeight: 600,
+                color: theme.text,
+                minWidth: 36,
+                textAlign: 'right',
+              }}
+            >
+              {`${appFontSize}px`}
+            </Text>
+            {appFontSize !== APP_FONT_SIZE_DEFAULT ? (
+              <div
+                testId="appearance-app-font-size-reset"
+                role="button"
+                aria-label={t('settings.appearance.appFontSize.reset')}
+                tabIndex={0}
+                onClick={() => setAppFontSize(APP_FONT_SIZE_DEFAULT)}
+                onKeyDown={(event) => {
+                  if (event.key === 'enter' || event.key === 'space') {
+                    event.preventDefault()
+                    setAppFontSize(APP_FONT_SIZE_DEFAULT)
+                  }
+                }}
+                style={{
+                  paddingTop: 5,
+                  paddingBottom: 5,
+                  paddingLeft: 8,
+                  paddingRight: 8,
+                  borderRadius: 6,
+                  borderWidth: 1,
+                  borderColor: theme.border,
+                  backgroundColor: theme.fill,
+                  cursor: 'pointer',
+                  userSelect: 'none',
+                  hover: { backgroundColor: theme.fillHover },
+                  focusVisible: { outlineWidth: 1, outlineColor: theme.link, outlineOffset: -2 },
+                }}
+              >
+                <Text
+                  style={{
+                    fontSize: 11,
+                    fontWeight: 500,
+                    color: theme.text2,
+                    whiteSpace: 'nowrap',
+                    pointerEvents: 'none',
+                    userSelect: 'none',
+                  }}
+                >
+                  {t('settings.appearance.appFontSize.reset')}
+                </Text>
+              </div>
+            ) : null}
+          </div>
+        </SettingsRowControl>
+      </SettingsRow>
+      <SettingsRow
         last
         label={t('settings.appearance.chatFont')}
         hint={t('settings.appearance.chatFontHint')}
@@ -218,7 +409,12 @@ export function AppearanceSection({
         </SettingsRowControl>
       </SettingsRow>
       <div style={{ paddingTop: 12 }}>
-        <TypographyPreview appFont={local.fontFamily} chatFont={local.chatFontFamily} />
+        <TypographyPreview
+          appFont={local.fontFamily}
+          appFontSize={appFontSize}
+          chatFont={local.chatFontFamily}
+          chatFontSize={local.fontSize}
+        />
       </div>
       {appFooter('appearance')}
     </SettingsSection>

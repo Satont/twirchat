@@ -53,8 +53,10 @@ import { changeWindowPresentation, useWindowPresentation } from '../state/window
 import { useWindowScope } from '../state/window-scope'
 import { withAlpha } from '../theme'
 import {
+  AppFontSizeContext,
   ChatFontContext,
   FontContext,
+  resolveAppFontSize,
   resolveChatFont,
   resolveFont,
   resolveTheme,
@@ -371,6 +373,7 @@ export function App() {
 
   const theme = resolveTheme(settings)
   const font = resolveFont(settings)
+  const appFontSize = resolveAppFontSize(settings)
   const chatFont = resolveChatFont(settings)
 
   useEffect(() => {
@@ -585,115 +588,117 @@ export function App() {
   return (
     <ThemeContext.Provider value={theme}>
       <FontContext.Provider value={font}>
-        <ChatFontContext.Provider value={chatFont}>
-          <div
-            style={{
-              position: 'relative',
-              display: 'flex',
-              flexDirection: 'column',
-              width: '100%',
-              height: '100%',
-              backgroundColor: theme.bg,
-              // Inherited by every text subtree (GPUI's default wash is blue).
-              selectionColor: withAlpha(theme.accent.primary, 0.35),
-            }}
-          >
-            <div
-              testId="app-header"
-              style={{
-                flexShrink: 0,
-                backgroundColor: theme.navBg,
-                borderBottomWidth: 1,
-                borderColor: theme.border,
-              }}
-            >
-              <ChannelTabBar
-                leading={<AppNavigation onSearchAll={() => setShowAllChatSearch(true)} />}
-                tabs={
-                  activeTab === 'chat' && presentation.tabVisibility !== 'off'
-                    ? {
-                        watchedChannels: visibleTabs,
-                        activeTabId: activeWatchedTab,
-                        watchedLiveStatuses,
-                        tabChannelNames,
-                        onSelectTab: selectWatchedTab,
-                        onAddChannel: () => setShowAddModal(true),
-                        onRemoveChannel: (id) => void onRemoveChannel(id),
-                      }
-                    : undefined
-                }
-              />
-            </div>
-
+        <AppFontSizeContext.Provider value={appFontSize}>
+          <ChatFontContext.Provider value={chatFont}>
             <div
               style={{
-                flexGrow: 1,
-                minHeight: 0,
+                position: 'relative',
                 display: 'flex',
                 flexDirection: 'column',
+                width: '100%',
+                height: '100%',
+                backgroundColor: theme.bg,
+                // Inherited by every text subtree (GPUI's default wash is blue).
+                selectionColor: withAlpha(theme.accent.primary, 0.35),
               }}
             >
-              {activeTab === 'chat' ? (
-                <WatchedView
-                  tabId={activeWatchedTab}
-                  onGoToPlatforms={() => setMainTab('platforms')}
+              <div
+                testId="app-header"
+                style={{
+                  flexShrink: 0,
+                  backgroundColor: theme.navBg,
+                  borderBottomWidth: 1,
+                  borderColor: theme.border,
+                }}
+              >
+                <ChannelTabBar
+                  leading={<AppNavigation onSearchAll={() => setShowAllChatSearch(true)} />}
+                  tabs={
+                    activeTab === 'chat' && presentation.tabVisibility !== 'off'
+                      ? {
+                          watchedChannels: visibleTabs,
+                          activeTabId: activeWatchedTab,
+                          watchedLiveStatuses,
+                          tabChannelNames,
+                          onSelectTab: selectWatchedTab,
+                          onAddChannel: () => setShowAddModal(true),
+                          onRemoveChannel: (id) => void onRemoveChannel(id),
+                        }
+                      : undefined
+                  }
+                />
+              </div>
+
+              <div
+                style={{
+                  flexGrow: 1,
+                  minHeight: 0,
+                  display: 'flex',
+                  flexDirection: 'column',
+                }}
+              >
+                {activeTab === 'chat' ? (
+                  <WatchedView
+                    tabId={activeWatchedTab}
+                    onGoToPlatforms={() => setMainTab('platforms')}
+                  />
+                ) : null}
+                {activeTab === 'platforms' ? <PlatformsPanel /> : null}
+                {activeTab === 'settings' ? <SettingsPanel /> : null}
+                {hasOpenedObsRemote ? <ObsRemoteController active={obsRemoteActive} /> : null}
+              </div>
+
+              {showAddModal ? (
+                <AddChannelModal
+                  onConfirm={(platform, slug) => void onAddChannel(platform, slug)}
+                  onCreateFeed={(sources) => createChatFeedTab(backend, sources)}
+                  onCancel={() => setShowAddModal(false)}
                 />
               ) : null}
-              {activeTab === 'platforms' ? <PlatformsPanel /> : null}
-              {activeTab === 'settings' ? <SettingsPanel /> : null}
-              {hasOpenedObsRemote ? <ObsRemoteController active={obsRemoteActive} /> : null}
+
+              {showTabSelector ? (
+                <TabSelectorModal
+                  tabs={tabSelectorItems}
+                  activeTabId={activeWatchedTab}
+                  onSelect={selectWatchedTab}
+                  onClose={() => setShowTabSelector(false)}
+                />
+              ) : null}
+              {showAllChatSearch ? (
+                <SearchAllChatsDialog onClose={() => setShowAllChatSearch(false)} />
+              ) : null}
+              {showAccounts ? (
+                <Modal width={660} onClose={() => setShowAccounts(false)}>
+                  <SavedAccounts />
+                </Modal>
+              ) : null}
+              <TwitchDeviceDialog />
+              {showFollowing ? (
+                <TwitchActivitiesPanel
+                  channelSlug={
+                    accounts.find((account) => account.platform === 'twitch')?.username ?? ''
+                  }
+                  initialTab="following"
+                  onClose={() => setShowFollowing(false)}
+                />
+              ) : null}
+              {showChangelog && changelogData ? (
+                <UpdateChangelogModal
+                  version={changelogData.version}
+                  releaseNotes={changelogData.releaseNotes}
+                  publishedAt={changelogData.publishedAt}
+                  onClose={() => {
+                    setShowChangelog(false)
+                    setChangelogData(null)
+                  }}
+                />
+              ) : null}
+
+              <ChatNotice />
+              <UpdateToast />
             </div>
-
-            {showAddModal ? (
-              <AddChannelModal
-                onConfirm={(platform, slug) => void onAddChannel(platform, slug)}
-                onCreateFeed={(sources) => createChatFeedTab(backend, sources)}
-                onCancel={() => setShowAddModal(false)}
-              />
-            ) : null}
-
-            {showTabSelector ? (
-              <TabSelectorModal
-                tabs={tabSelectorItems}
-                activeTabId={activeWatchedTab}
-                onSelect={selectWatchedTab}
-                onClose={() => setShowTabSelector(false)}
-              />
-            ) : null}
-            {showAllChatSearch ? (
-              <SearchAllChatsDialog onClose={() => setShowAllChatSearch(false)} />
-            ) : null}
-            {showAccounts ? (
-              <Modal width={660} onClose={() => setShowAccounts(false)}>
-                <SavedAccounts />
-              </Modal>
-            ) : null}
-            <TwitchDeviceDialog />
-            {showFollowing ? (
-              <TwitchActivitiesPanel
-                channelSlug={
-                  accounts.find((account) => account.platform === 'twitch')?.username ?? ''
-                }
-                initialTab="following"
-                onClose={() => setShowFollowing(false)}
-              />
-            ) : null}
-            {showChangelog && changelogData ? (
-              <UpdateChangelogModal
-                version={changelogData.version}
-                releaseNotes={changelogData.releaseNotes}
-                publishedAt={changelogData.publishedAt}
-                onClose={() => {
-                  setShowChangelog(false)
-                  setChangelogData(null)
-                }}
-              />
-            ) : null}
-
-            <ChatNotice />
-            <UpdateToast />
-          </div>
-        </ChatFontContext.Provider>
+          </ChatFontContext.Provider>
+        </AppFontSizeContext.Provider>
       </FontContext.Provider>
     </ThemeContext.Provider>
   )

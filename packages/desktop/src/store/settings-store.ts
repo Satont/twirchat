@@ -33,6 +33,7 @@ export const SettingsStore = {
       return appSettingsSchema.parse({
         ...DEFAULT_SETTINGS,
         ...parsed,
+        appFontSize: parsed.appFontSize ?? DEFAULT_SETTINGS.appFontSize,
         chatFontFamily: parsed.chatFontFamily ?? DEFAULT_SETTINGS.chatFontFamily,
         mentionAvatarStyle,
         showMentionAvatar: mentionAvatarStyle !== 'off',
@@ -63,6 +64,7 @@ export const SettingsStore = {
       (settings.showMentionAvatar === false ? 'off' : DEFAULT_SETTINGS.mentionAvatarStyle)
     const validated = appSettingsSchema.parse({
       ...settings,
+      appFontSize: settings.appFontSize ?? DEFAULT_SETTINGS.appFontSize,
       chatFontFamily: settings.chatFontFamily ?? DEFAULT_SETTINGS.chatFontFamily,
       mentionAvatarStyle,
       showMentionAvatar: mentionAvatarStyle !== 'off',

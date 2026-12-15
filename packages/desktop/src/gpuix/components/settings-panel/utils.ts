@@ -55,6 +55,7 @@ export function appSectionFields(
         themeMode: source.themeMode,
         customPalette: source.customPalette,
         fontFamily: source.fontFamily,
+        appFontSize: source.appFontSize,
         chatFontFamily: source.chatFontFamily,
         showObsRemoteButton: source.showObsRemoteButton,
       }

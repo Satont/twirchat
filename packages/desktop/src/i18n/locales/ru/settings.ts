@@ -170,6 +170,12 @@ export const ruSettings = {
   'settings.appearance.fontFamily': 'Семейство шрифтов',
   'settings.appearance.appFont': 'Шрифт приложения',
   'settings.appearance.appFontHint': 'Шрифт для меню, вкладок, настроек и диалогов',
+  'settings.appearance.appFontSize': 'Размер шрифта приложения',
+  'settings.appearance.appFontSizeHint':
+    'Масштабирует текст в меню, вкладках, настройках и диалогах',
+  'settings.appearance.appFontSize.decrease': 'Уменьшить размер шрифта приложения',
+  'settings.appearance.appFontSize.increase': 'Увеличить размер шрифта приложения',
+  'settings.appearance.appFontSize.reset': 'Сбросить',
   'settings.appearance.chatFont': 'Шрифт чата',
   'settings.appearance.chatFontHint': 'Отдельный шрифт для сообщений чата или как у приложения',
   'settings.appearance.font.inter': 'Inter',
