@@ -149,11 +149,12 @@ function ChatImageThumbnail({ url, messageId }: { url: string; messageId: string
 
   if (telegram) {
     const openLink = () => runUiTask(api.openExternalUrl({ url }))
-    const imageBox: StyleDesc = channel
+    const avatar = channel || preview.avatar === true
+    const imageBox: StyleDesc = avatar
       ? {
           width: 80,
           height: 80,
-          borderRadius: 40,
+          borderRadius: 9999,
           backgroundColor: theme.fill,
           overflow: 'hidden',
           display: 'flex',
@@ -178,6 +179,8 @@ function ChatImageThumbnail({ url, messageId }: { url: string; messageId: string
       display: 'flex',
       flexDirection: 'column',
       backgroundColor: theme.bg,
+      paddingTop: 10,
+      paddingBottom: 10,
     }
     return (
       <div
@@ -204,14 +207,14 @@ function ChatImageThumbnail({ url, messageId }: { url: string; messageId: string
         <div testId={`chat-telegram-avatar-${messageId}`} style={imageBox}>
           <img
             src={preview.thumbnail}
-            objectFit={channel ? 'scaleDown' : undefined}
+            objectFit={avatar ? 'scaleDown' : undefined}
             style={
-              channel
-                ? { width: '100%', height: '100%', borderRadius: 40 }
+              avatar
+                ? { width: '100%', height: '100%', borderRadius: 9999 }
                 : { width: preview.width, height: preview.height }
             }
           />
-          {channel ? null : (
+          {avatar ? null : (
             <div
               style={{
                 position: 'absolute',

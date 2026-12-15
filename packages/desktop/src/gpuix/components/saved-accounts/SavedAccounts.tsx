@@ -8,7 +8,6 @@ import { SavedPlatformRow } from './SavedPlatformRow'
 import { useSavedAccounts } from './use-saved-accounts'
 import { SAVED_ACCOUNT_PLATFORMS } from './utils'
 
-/** Saved credentials and the currently active identity are deliberately separate. */
 export function SavedAccounts() {
   const { t } = useT()
   const theme = useTheme()

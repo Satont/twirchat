@@ -12,6 +12,7 @@ export const chatImagePreviewSchema = z
     title: z.string().optional(),
     description: z.string().optional(),
     caption: z.array(captionTokenSchema).optional(),
+    avatar: z.boolean().optional(),
   })
   .optional()
 
