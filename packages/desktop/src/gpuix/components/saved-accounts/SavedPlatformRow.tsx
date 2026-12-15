@@ -223,7 +223,7 @@ function SavedAccountItem({
       style={{
         display: 'flex',
         flexDirection: 'row',
-        alignItems: 'flex-start',
+        alignItems: 'center',
         gap: 10,
         paddingTop: 2,
         paddingBottom: 10,
