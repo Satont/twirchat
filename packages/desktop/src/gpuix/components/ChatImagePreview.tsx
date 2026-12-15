@@ -50,7 +50,7 @@ function captionLines(
   const source: CaptionToken[] = caption?.length
     ? caption
     : description
-      ? description.split('\n').map((text) => ({ text }))
+      ? [{ text: description }]
       : []
   if (source.length === 0) return []
   const lines: CaptionPart[][] = [[]]
@@ -65,7 +65,7 @@ function captionLines(
     pieces.forEach((piece, index) => {
       if (index > 0) lines.push([])
       if (!piece) return
-      for (const word of piece.match(/\S+\s*/gu) ?? [piece]) {
+      for (const word of piece.match(/\s*\S+\s*/gu) ?? [piece]) {
         lines.at(-1)?.push({
           key: keyFor(
             `${word}\u0000${token.bold === true}\u0000${token.italic === true}\u0000${token.underline === true}\u0000${token.strikethrough === true}\u0000${token.href ?? ''}`,

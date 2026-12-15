@@ -67,6 +67,12 @@ async function compilePattern(rule: TextRule): Promise<TextMatcher> {
   return compileRuleRegex(pattern, !rule.caseSensitive)
 }
 
+function compilePatternSync(rule: TextRule): TextMatcher {
+  if (!rule.pattern) throw new Error(t('commands.rule.enterPattern'))
+  if (rule.regex) throw new Error('Regex rules require async compilation')
+  return compilePlainTextMatcher(rule.pattern, !rule.caseSensitive, rule.wholeWord)
+}
+
 const textRuleSchema = z.object({
   id: z.string().min(1),
   name: z.string().max(100).optional(),
@@ -209,36 +215,25 @@ export function replaceMessageText(
   return { ...message, text, emotes }
 }
 
-export async function compileMessageRules(
+interface CompiledHighlight {
+  rule: HighlightRule
+  pattern: TextMatcher | null
+  filter: Awaited<ReturnType<typeof compileFilterExpression>> | null
+}
+interface CompiledIgnore {
+  rule: IgnoreRule
+  pattern: TextMatcher
+}
+
+function buildMessageRulesEngine(
   rules: ChatRules,
   accounts: Account[],
+  highlights: CompiledHighlight[],
+  ignores: CompiledIgnore[],
+  filters: Map<string, Awaited<ReturnType<typeof compileFilterExpression>>>,
   contextFor?: (message: NormalizedChatMessage) => FilterContext,
 ) {
   const ownMention = createMentionMatcher(accounts)
-  const highlights = await Promise.all(
-    rules.highlights
-      .filter((rule) => rule.enabled)
-      .map(async (rule) => ({
-        rule,
-        pattern: rule.target === 'filter' ? null : await compilePattern(rule),
-        filter: rule.target === 'filter' ? await compileFilterExpression(rule.pattern) : null,
-      })),
-  )
-  const ignores = await Promise.all(
-    rules.ignores
-      .filter((rule) => rule.enabled)
-      .map(async (rule) => ({ rule, pattern: await compilePattern(rule) })),
-  )
-  const filters = new Map(
-    await Promise.all(
-      rules.filters.map(
-        async (filter): Promise<[string, Awaited<ReturnType<typeof compileFilterExpression>>]> => [
-          filter.id,
-          await compileFilterExpression(filter.expression),
-        ],
-      ),
-    ),
-  )
   const cache = new WeakMap<NormalizedChatMessage, MessageClassification>()
   return {
     classify(original: NormalizedChatMessage): MessageClassification {
@@ -336,4 +331,57 @@ export async function compileMessageRules(
       )
     },
   }
+}
+
+export type CompiledMessageRules = ReturnType<typeof buildMessageRulesEngine>
+
+export function compileMessageRulesSync(
+  rules: ChatRules,
+  accounts: Account[],
+  contextFor?: (message: NormalizedChatMessage) => FilterContext,
+): CompiledMessageRules {
+  if (rules.filters.length > 0) throw new Error('Filter rules require async compilation')
+  const highlights = rules.highlights
+    .filter((rule) => rule.enabled)
+    .map((rule) => {
+      if (rule.target === 'filter' || rule.regex)
+        throw new Error('Filter/regex rules require async compilation')
+      return { rule, pattern: compilePatternSync(rule), filter: null }
+    })
+  const ignores = rules.ignores
+    .filter((rule) => rule.enabled)
+    .map((rule) => ({ rule, pattern: compilePatternSync(rule) }))
+  return buildMessageRulesEngine(rules, accounts, highlights, ignores, new Map(), contextFor)
+}
+
+export async function compileMessageRules(
+  rules: ChatRules,
+  accounts: Account[],
+  contextFor?: (message: NormalizedChatMessage) => FilterContext,
+): Promise<CompiledMessageRules> {
+  const highlights = await Promise.all(
+    rules.highlights
+      .filter((rule) => rule.enabled)
+      .map(async (rule) => ({
+        rule,
+        pattern: rule.target === 'filter' ? null : await compilePattern(rule),
+        filter: rule.target === 'filter' ? await compileFilterExpression(rule.pattern) : null,
+      })),
+  )
+  const ignores = await Promise.all(
+    rules.ignores
+      .filter((rule) => rule.enabled)
+      .map(async (rule) => ({ rule, pattern: await compilePattern(rule) })),
+  )
+  const filters = new Map(
+    await Promise.all(
+      rules.filters.map(
+        async (filter): Promise<[string, Awaited<ReturnType<typeof compileFilterExpression>>]> => [
+          filter.id,
+          await compileFilterExpression(filter.expression),
+        ],
+      ),
+    ),
+  )
+  return buildMessageRulesEngine(rules, accounts, highlights, ignores, filters, contextFor)
 }

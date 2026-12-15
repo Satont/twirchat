@@ -69,10 +69,24 @@ describe('inline 7TV image resolution', () => {
     expect(result.searchParams.get('v')).toBe('3')
   })
 
+  test('selects Twitch CDN emote sizes', () => {
+    expect(
+      inlineEmoteImageSource('https://static-cdn.jtvnw.net/emoticons/v2/id/default/dark/3.0', {
+        height: 28,
+        scale: 1,
+      }),
+    ).toBe('https://static-cdn.jtvnw.net/emoticons/v2/id/default/dark/1.0')
+    expect(
+      inlineEmoteImageSource('https://static-cdn.jtvnw.net/emoticons/v2/id/default/dark/1.0', {
+        height: 28,
+        scale: 2,
+      }),
+    ).toBe('https://static-cdn.jtvnw.net/emoticons/v2/id/default/dark/2.0')
+  })
+
   test('leaves unrecognized providers, paths, proxy origins and malformed values intact', () => {
     for (const url of [
       'https://cdn.frankerfacez.com/animated/123/4',
-      'https://static-cdn.jtvnw.net/emoticons/v2/id/default/dark/3.0',
       'https://cdn.7tv.app/badge/id/4x.webp',
       'https://cdn.7tv.app/emote/id/full.webp',
       'https://cdn.7tv.app/emote/id/4x.jpeg',
