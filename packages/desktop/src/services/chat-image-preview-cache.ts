@@ -27,7 +27,7 @@ interface CacheOptions {
   now?: () => number
 }
 
-const CACHE_VERSION = 'v3'
+const CACHE_VERSION = 'v4'
 
 export function createChatImagePreviewCache({
   load = fetchChatImage,
@@ -95,6 +95,7 @@ export function createChatImagePreviewCache({
                       ...(loaded.title ? { title: loaded.title } : {}),
                       ...(loaded.description ? { description: loaded.description } : {}),
                       ...(loaded.caption ? { caption: loaded.caption } : {}),
+                      ...(loaded.avatar ? { avatar: true } : {}),
                     }
                   }
                 }

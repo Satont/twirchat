@@ -55,6 +55,7 @@ export interface ChatImageFetchResult {
   title?: string
   description?: string
   caption?: CaptionToken[]
+  avatar?: boolean
 }
 
 interface LinkTarget {
@@ -325,17 +326,39 @@ async function fetchPinnedPage(
   }
 }
 
-async function fetchTelegramCaption(
+function telegramPostPhoto(html: string, postKey: string): string | undefined {
+  const marker = `data-post="${postKey}"`
+  const start = html.indexOf(marker)
+  if (start < 0) return undefined
+  const next = html.indexOf('data-post="', start + marker.length)
+  const section = html.slice(start, next > start ? next : start + 128 * 1024)
+  const match = section.match(
+    /tgme_widget_message_photo_wrap[^>]*background-image:url\('([^']+)'\)/u,
+  )
+  return match?.[1]
+}
+
+interface TelegramInstantViewData {
+  caption?: CaptionToken[]
+  photo?: string
+}
+
+async function fetchTelegramInstantViewData(
   input: string,
   network: ChatImageNetwork,
   signal: AbortSignal,
-): Promise<CaptionToken[] | undefined> {
+): Promise<TelegramInstantViewData | undefined> {
   const instant = telegramInstantView(input)
   if (!instant) return undefined
   const bytes = await fetchPinnedPage(instant.url, network, signal)
   if (!bytes) return undefined
-  const tokens = parseTelegramCaption(new TextDecoder().decode(bytes), instant.postKey)
-  return tokens.length > 0 ? tokens : undefined
+  const html = new TextDecoder().decode(bytes)
+  const caption = parseTelegramCaption(html, instant.postKey)
+  const photo = telegramPostPhoto(html, instant.postKey)
+  return {
+    ...(caption.length > 0 ? { caption } : {}),
+    ...(photo ? { photo } : {}),
+  }
 }
 
 function readLinkTarget(bytes: Uint8Array, pageUrl: URL): LinkTarget {
@@ -413,6 +436,9 @@ export function createChatImageFetcher(network: ChatImageNetwork) {
       let url = parseTarget(input)
       let redirects = 0
       let allowPage = true
+      let avatar = false
+      let avatarFallbackTried = false
+      let instantData: TelegramInstantViewData | undefined
       let title: string | undefined
       let description: string | undefined
       while (url) {
@@ -460,21 +486,53 @@ export function createChatImageFetcher(network: ChatImageNetwork) {
               bytes,
               ...(title ? { title } : {}),
               ...(description ? { description } : {}),
+              ...(avatar ? { avatar: true } : {}),
             }
             const captionSignal = AbortSignal.any([callerSignal, AbortSignal.timeout(TIMEOUT_MS)])
-            const caption = await fetchTelegramCaption(input, network, captionSignal).catch(
+            instantData ??= await fetchTelegramInstantViewData(input, network, captionSignal).catch(
               () => undefined,
             )
+            const caption = instantData?.caption
             return caption ? { ...result, caption } : result
           }
           if (!allowPage || type !== PAGE_TYPE) return undefined
 
           const bytes = await readBody(response, signal, MAX_PAGE_BYTES)
           const target = bytes ? readLinkTarget(bytes, url) : undefined
-          title = target?.title
-          description = target?.description
+          if (!avatarFallbackTried) {
+            title = target?.title
+            description = target?.description
+          } else {
+            title ??= target?.title
+            description ??= target?.description
+          }
           url = target?.image
           allowPage = false
+          if (url && !avatarFallbackTried) {
+            const post = telegramInstantView(input)
+            if (post) {
+              instantData ??= await fetchTelegramInstantViewData(input, network, signal).catch(
+                () => undefined,
+              )
+              const fullPhoto = instantData?.photo
+                ? parseTarget(instantData.photo, post.url)
+                : undefined
+              if (fullPhoto) url = fullPhoto
+            }
+          }
+          if (!url && !avatarFallbackTried) {
+            const post = telegramInstantView(input)
+            const channel = post?.postKey.split('/')[0]
+            const channelUrl = channel
+              ? parseTarget(`https://t.me/${encodeURIComponent(channel)}`)
+              : undefined
+            if (channelUrl) {
+              avatarFallbackTried = true
+              avatar = true
+              url = channelUrl
+              allowPage = true
+            }
+          }
         } finally {
           response.body?.cancel().catch(() => {})
         }

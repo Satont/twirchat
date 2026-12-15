@@ -148,11 +148,13 @@ function ChatImageThumbnail({ url, messageId }: { url: string; messageId: string
   }
 
   if (telegram) {
-    const imageBox: StyleDesc = channel
+    const openLink = () => runUiTask(api.openExternalUrl({ url }))
+    const avatar = channel || preview.avatar === true
+    const imageBox: StyleDesc = avatar
       ? {
           width: 80,
           height: 80,
-          borderRadius: 40,
+          borderRadius: 9999,
           backgroundColor: theme.fill,
           overflow: 'hidden',
           display: 'flex',
@@ -177,6 +179,8 @@ function ChatImageThumbnail({ url, messageId }: { url: string; messageId: string
       display: 'flex',
       flexDirection: 'column',
       backgroundColor: theme.bg,
+      paddingTop: 10,
+      paddingBottom: 10,
     }
     return (
       <div
@@ -191,26 +195,26 @@ function ChatImageThumbnail({ url, messageId }: { url: string; messageId: string
             event.button !== 2 &&
             (event.clickCount ?? 1) === 1
           )
-            open()
+            openLink()
         }}
         onKeyDown={(event) => {
           if (event.key !== 'enter' && event.key !== 'space') return
           event.preventDefault()
-          open()
+          openLink()
         }}
         style={cardStyle}
       >
         <div testId={`chat-telegram-avatar-${messageId}`} style={imageBox}>
           <img
             src={preview.thumbnail}
-            objectFit={channel ? 'scaleDown' : undefined}
+            objectFit={avatar ? 'scaleDown' : undefined}
             style={
-              channel
-                ? { width: '100%', height: '100%', borderRadius: 40 }
+              avatar
+                ? { width: '100%', height: '100%', borderRadius: 9999 }
                 : { width: preview.width, height: preview.height }
             }
           />
-          {channel ? null : (
+          {avatar ? null : (
             <div
               style={{
                 position: 'absolute',
@@ -263,8 +267,8 @@ function ChatImageThumbnail({ url, messageId }: { url: string; messageId: string
                   key={part.key}
                   style={{
                     fontSize: 11,
-                    color: part.href ? theme.link : theme.text2,
-                    fontWeight: part.bold ? 700 : 400,
+                    color: part.href ? theme.link : part.bold ? theme.text : theme.text2,
+                    fontWeight: part.bold ? 800 : 400,
                     // GPUIX has no italic style; action messages use opacity for it.
                     opacity: part.italic ? 0.75 : 1,
                     whiteSpace: 'normal',
