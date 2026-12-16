@@ -1,4 +1,4 @@
-import type { NormalizedChatMessage, TimestampFormat } from '@twirchat/shared/types'
+import type { NormalizedChatMessage } from '@twirchat/shared/types'
 import type { ReactNode } from 'react'
 
 import { useT } from '../hooks/use-translation'
@@ -13,8 +13,6 @@ interface TwitchRewardNoticeProps {
   fontSize: number
   authorName?: string
   time?: string
-  chatTheme?: 'modern' | 'compact'
-  timestampFormat?: TimestampFormat
   sourceLabel?: ReactNode
   children?: ReactNode
 }
@@ -26,8 +24,6 @@ export function TwitchRewardNotice({
   fontSize,
   authorName,
   time,
-  chatTheme,
-  timestampFormat,
   sourceLabel,
   children,
 }: TwitchRewardNoticeProps) {
@@ -65,8 +61,6 @@ export function TwitchRewardNotice({
       fontSize={fontSize}
       summary={summary}
       time={time}
-      chatTheme={chatTheme}
-      timestampFormat={timestampFormat}
       sourceLabel={sourceLabel}
     >
       {children}

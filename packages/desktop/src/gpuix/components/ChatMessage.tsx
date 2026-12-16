@@ -49,7 +49,7 @@ import { avatarRevisionStore, avatarUrlFor, ensureAvatar } from '../state/caches
 import { useStoreSelector } from '../state/use-store'
 import { semantic, platformColor, readableOn } from '../theme'
 import { useTheme } from '../theme-context'
-import { formatMessageTime, timestampColumnWidth, timestampSize } from '../timestamp-format'
+import { formatMessageTime, timestampSize } from '../timestamp-format'
 import { formatChatAuthorName } from '../username-display'
 import { ChatAnnouncement } from './ChatAnnouncement'
 import { ChatImagePreviews } from './ChatImagePreview'
@@ -842,8 +842,6 @@ const ChatMessageContent = memo(function ChatMessageContent(props: ChatMessagePr
           channelSlug={props.channelSlug}
           fontSize={fontSize}
           authorName={authorName}
-          chatTheme={props.chatTheme}
-          timestampFormat={props.timestampFormat}
           sourceLabel={sourceLabel}
           time={
             props.showTimestamp
@@ -865,8 +863,6 @@ const ChatMessageContent = memo(function ChatMessageContent(props: ChatMessagePr
           fontSize={fontSize}
           summary={message.text}
           detail={notice.detail}
-          chatTheme={props.chatTheme}
-          timestampFormat={props.timestampFormat}
           sourceLabel={inlineSource}
           time={
             props.showTimestamp
@@ -928,8 +924,6 @@ const ChatMessageContent = memo(function ChatMessageContent(props: ChatMessagePr
           <EventTimestamp
             time={formatMessageTime(message.timestamp, props.timestampFormat)}
             fontSize={fontSize}
-            format={props.timestampFormat}
-            compact={props.chatTheme === 'compact'}
             testId={`chat-timestamp-${message.id}`}
           />
         ) : null}
@@ -1074,8 +1068,6 @@ const ChatMessageContent = memo(function ChatMessageContent(props: ChatMessagePr
                 fontSize: tsSize,
                 color: theme.text2,
                 whiteSpace: 'nowrap',
-                width: timestampColumnWidth(fontSize, props.timestampFormat ?? 'HH:MM:SS'),
-                textAlign: 'right',
                 flexShrink: 0,
                 marginRight: 6,
               }}
