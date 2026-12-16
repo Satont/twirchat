@@ -1,16 +1,32 @@
 import { useGpuixRequired, useWindowSize, type PublicInstance } from '@gpuix/react'
-import type { TwitchReward } from '@twirchat/shared/twitch-activities'
+import type {
+  TwitchEmoteModification,
+  TwitchReward,
+  TwitchUnlockableEmote,
+} from '@twirchat/shared/twitch-activities'
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
 
 import { useBackend } from '../backend-context'
 import { runUiTask } from '../hooks/run-ui-task'
 import { useT } from '../hooks/use-translation'
+import { channelRoomStore, roomKey } from '../state/channel-state'
 import { useTextInputFocusTracking } from '../state/focus'
 import { useOverlayClose } from '../state/overlays'
 import { runTwitchActivity, twitchActivitiesStore } from '../state/twitch-activities'
 import { useStoreSelector } from '../state/use-store'
 import { withAlpha } from '../theme'
 import { useTheme } from '../theme-context'
+import {
+  eligibleEmotesForReward,
+  isChatMessageReward,
+  isEmotePickerReward,
+  isRewardVisibleToViewer,
+  modifierLabel,
+  rewardDisplayPrompt,
+  rewardDisplayTitle,
+  rewardUnavailableReason,
+  twitchEmoteImageUrl,
+} from './twitch-activities/rewards-helpers'
 import { ActionButton, FormError, FormField } from './ui/Form'
 import { Icon } from './ui/Icon'
 import { RemoteImage } from './ui/RemoteImage'
@@ -28,14 +44,21 @@ type Redemption =
   | { kind: 'idle' }
   | { kind: 'pending' }
   | { kind: 'error'; message: string }
-  | { kind: 'success'; reward: string }
+  | { kind: 'success'; reward: string; unlockedEmote?: string }
+
+interface EmoteSelection {
+  id: string
+  token: string
+}
 
 interface RewardsPopupProps {
   channelSlug: string
   balance: number
   rewards: TwitchReward[]
+  unlockableEmotes: readonly TwitchUnlockableEmote[]
+  subscribersOnly?: boolean
   redemption: Redemption
-  onRedeem: (reward: TwitchReward, input: string) => Promise<void>
+  onRedeem: (reward: TwitchReward, input: string, emoteSelection?: EmoteSelection) => Promise<void>
   onClearFeedback: () => void
   onClose: () => void
   onOutside: () => void
@@ -45,7 +68,9 @@ const MARGIN = 8
 const MAX_WIDTH = 344
 const MAX_HEIGHT = 398
 const INPUT_LIMIT = 500
+const EMOTE_SEARCH_THRESHOLD = 12
 const EMPTY_REWARDS: TwitchReward[] = []
+const EMPTY_EMOTES: readonly TwitchUnlockableEmote[] = []
 
 export const ChannelPointsControl = memo(function ChannelPointsControl({
   accountId,
@@ -75,7 +100,22 @@ export const ChannelPointsControl = memo(function ChannelPointsControl({
     twitchActivitiesStore,
     (channels) => channels.get(key)?.snapshot?.rewards ?? EMPTY_REWARDS,
   )
-  const enabled = useMemo(() => rewards.filter((reward) => reward.isEnabled), [rewards])
+  const unlockableEmotes = useStoreSelector(
+    twitchActivitiesStore,
+    (channels) => channels.get(key)?.snapshot?.unlockableEmotes ?? EMPTY_EMOTES,
+  )
+  const viewerIsSubscriber = useStoreSelector(
+    twitchActivitiesStore,
+    (channels) => channels.get(key)?.snapshot?.viewerIsSubscriber,
+  )
+  const subscribersOnly = useStoreSelector(
+    channelRoomStore,
+    (rooms) => rooms.get(roomKey('twitch', key))?.subscribersOnly,
+  )
+  const enabled = useMemo(
+    () => rewards.filter((reward) => isRewardVisibleToViewer(reward, viewerIsSubscriber)),
+    [rewards, viewerIsSubscriber],
+  )
   const visible = balance !== undefined && enabled.length > 0
 
   useEffect(() => {
@@ -111,12 +151,16 @@ export const ChannelPointsControl = memo(function ChannelPointsControl({
     dismissedAt.current = Date.now()
     onClose()
   }
-  const redeem = async (reward: TwitchReward, input: string): Promise<void> => {
+  const redeem = async (
+    reward: TwitchReward,
+    input: string,
+    emoteSelection?: EmoteSelection,
+  ): Promise<void> => {
     if (pending.current) return
     pending.current = true
     setRedemption({ kind: 'pending' })
     try {
-      await runTwitchActivity(
+      const result = await runTwitchActivity(
         backend,
         {
           action: 'redeem_reward',
@@ -126,10 +170,17 @@ export const ChannelPointsControl = memo(function ChannelPointsControl({
           rewardPrompt: reward.prompt,
           cost: reward.cost,
           input,
+          ...(reward.automaticType ? { automaticType: reward.automaticType } : {}),
+          ...(emoteSelection ? { emoteId: emoteSelection.id } : {}),
         },
         accountId,
       )
-      if (mounted.current) setRedemption({ kind: 'success', reward: reward.title })
+      if (mounted.current)
+        setRedemption({
+          kind: 'success',
+          reward: rewardDisplayTitle(reward, t),
+          unlockedEmote: result.unlockedEmote?.token ?? emoteSelection?.token,
+        })
     } catch (error) {
       if (mounted.current)
         setRedemption({
@@ -183,6 +234,8 @@ export const ChannelPointsControl = memo(function ChannelPointsControl({
           channelSlug={channelSlug}
           balance={balance}
           rewards={enabled}
+          unlockableEmotes={unlockableEmotes}
+          subscribersOnly={subscribersOnly}
           redemption={redemption}
           onRedeem={redeem}
           onClearFeedback={() => {
@@ -200,6 +253,8 @@ function RewardsPopup({
   channelSlug,
   balance,
   rewards,
+  unlockableEmotes,
+  subscribersOnly,
   redemption,
   onRedeem,
   onClearFeedback,
@@ -213,11 +268,28 @@ function RewardsPopup({
   const popupHeight = Math.max(1, Math.min(MAX_HEIGHT, height - 60))
   const [rewardId, setRewardId] = useState<string | null>(null)
   const [input, setInput] = useState('')
+  const [selectedEmoteId, setSelectedEmoteId] = useState<string | null>(null)
+  const [selectedModId, setSelectedModId] = useState<string | null>(null)
+  const [emoteSearch, setEmoteSearch] = useState('')
   const reward =
     redemption.kind === 'success' ? undefined : rewards.find((entry) => entry.id === rewardId)
   const busy = redemption.kind === 'pending'
   const inputLength = Array.from(input.trim()).length
-  const unavailable = reward ? rewardUnavailable(reward, balance, t) : undefined
+  const availability = { balance, subscribersOnly, unlockableEmotes }
+  const unavailable = reward ? rewardUnavailableReason(reward, availability, t) : undefined
+  const rewardPrompt = reward ? rewardDisplayPrompt(reward, t) : undefined
+  const eligibleEmotes = reward ? eligibleEmotesForReward(reward, unlockableEmotes) : EMPTY_EMOTES
+  const selectedEmote = eligibleEmotes.find((entry) => entry.id === selectedEmoteId)
+  const selectedMod: TwitchEmoteModification | undefined =
+    reward?.automaticType === 'CHOSEN_MODIFIED_SUB_EMOTE_UNLOCK'
+      ? selectedEmote?.modifications.find((entry) => entry.id === selectedModId)
+      : undefined
+  const emoteSelection: EmoteSelection | undefined =
+    reward?.automaticType === 'CHOSEN_SUB_EMOTE_UNLOCK' && selectedEmote
+      ? { id: selectedEmote.id, token: selectedEmote.token }
+      : reward?.automaticType === 'CHOSEN_MODIFIED_SUB_EMOTE_UNLOCK' && selectedMod
+        ? { id: selectedMod.id, token: selectedMod.token }
+        : undefined
   const columnCount = popupWidth >= 254 ? 2 : 1
   const tileWidth = Math.max(1, Math.floor((popupWidth - 29 - (columnCount - 1) * 8) / columnCount))
 
@@ -226,6 +298,9 @@ function RewardsPopup({
   const selectReward = (id: string | null) => {
     setRewardId(id)
     setInput('')
+    setSelectedEmoteId(null)
+    setSelectedModId(null)
+    setEmoteSearch('')
     onClearFeedback()
   }
 
@@ -323,7 +398,9 @@ function RewardsPopup({
               testId="channel-points-feedback"
               style={{ fontSize: 12, color: theme.successText }}
             >
-              {t('composer.rewards.success', { reward: redemption.reward })}
+              {redemption.unlockedEmote
+                ? t('composer.rewards.unlockedEmote', { emote: redemption.unlockedEmote })
+                : t('composer.rewards.success', { reward: redemption.reward })}
             </Text>
           ) : null}
           {redemption.kind === 'error' ? (
@@ -341,17 +418,33 @@ function RewardsPopup({
               <div style={{ display: 'flex', flexDirection: 'row', alignItems: 'center', gap: 10 }}>
                 <RewardArt reward={reward} size={44} />
                 <Text style={{ fontSize: 15, fontWeight: 700, color: theme.text, minWidth: 0 }}>
-                  {reward.title}
+                  {rewardDisplayTitle(reward, t)}
                 </Text>
               </div>
-              {reward.prompt ? (
-                <Text style={{ fontSize: 12, color: theme.text2 }}>{reward.prompt}</Text>
+              {rewardPrompt ? (
+                <Text style={{ fontSize: 12, color: theme.text2 }}>{rewardPrompt}</Text>
               ) : null}
               {reward.isInputRequired ? (
                 <RewardInput
                   value={input}
                   inputTooLong={inputLength > INPUT_LIMIT}
                   onChange={setInput}
+                  onClose={onClose}
+                />
+              ) : null}
+              {isEmotePickerReward(reward) && eligibleEmotes.length > 0 ? (
+                <RewardEmotePicker
+                  emotes={eligibleEmotes}
+                  modifyMode={reward.automaticType === 'CHOSEN_MODIFIED_SUB_EMOTE_UNLOCK'}
+                  search={emoteSearch}
+                  selectedEmote={selectedEmote}
+                  selectedModId={selectedModId}
+                  onSearchChange={setEmoteSearch}
+                  onSelectEmote={(emoteId) => {
+                    setSelectedEmoteId(emoteId)
+                    setSelectedModId(null)
+                  }}
+                  onSelectMod={setSelectedModId}
                   onClose={onClose}
                 />
               ) : null}
@@ -364,21 +457,27 @@ function RewardsPopup({
                 disabled={
                   busy ||
                   !!unavailable ||
-                  (reward.isInputRequired && (!inputLength || inputLength > INPUT_LIMIT))
+                  (reward.isInputRequired && (!inputLength || inputLength > INPUT_LIMIT)) ||
+                  (isEmotePickerReward(reward) && !emoteSelection)
                 }
                 onClick={() => {
                   const message = reward.isInputRequired ? input.trim() : ''
-                  runUiTask(onRedeem(reward, message))
+                  runUiTask(onRedeem(reward, message, emoteSelection))
                 }}
                 style={{ alignItems: 'center' }}
               >
                 {busy
                   ? t('composer.rewards.redeeming')
-                  : t('composer.rewards.redeem', {
-                      cost: tPlural('activities.rewards.points', reward.cost, {
-                        count: reward.cost.toLocaleString(language),
-                      }),
-                    })}
+                  : t(
+                      isChatMessageReward(reward)
+                        ? 'composer.rewards.send'
+                        : 'composer.rewards.redeem',
+                      {
+                        cost: tPlural('activities.rewards.points', reward.cost, {
+                          count: reward.cost.toLocaleString(language),
+                        }),
+                      },
+                    )}
               </ActionButton>
             </>
           ) : (
@@ -388,7 +487,7 @@ function RewardsPopup({
                   key={entry.id}
                   reward={entry}
                   width={tileWidth}
-                  unavailable={!!rewardUnavailable(entry, balance, t)}
+                  unavailable={!!rewardUnavailableReason(entry, availability, t)}
                   onClick={() => selectReward(entry.id)}
                 />
               ))}
@@ -451,14 +550,178 @@ function RewardInput({
   )
 }
 
-function rewardUnavailable(
-  reward: TwitchReward,
-  balance: number,
-  t: ReturnType<typeof useT>['t'],
-): string | undefined {
-  if (reward.isPaused) return t('composer.rewards.paused')
-  if (reward.isInStock === false) return t('composer.rewards.outOfStock')
-  return balance < reward.cost ? t('composer.rewards.insufficient') : undefined
+interface RewardEmotePickerProps {
+  emotes: readonly TwitchUnlockableEmote[]
+  modifyMode: boolean
+  search: string
+  selectedEmote?: TwitchUnlockableEmote
+  selectedModId: string | null
+  onSearchChange: (value: string) => void
+  onSelectEmote: (emoteId: string) => void
+  onSelectMod: (modId: string) => void
+  onClose: () => void
+}
+
+function RewardEmotePicker({
+  emotes,
+  modifyMode,
+  search,
+  selectedEmote,
+  selectedModId,
+  onSearchChange,
+  onSelectEmote,
+  onSelectMod,
+  onClose,
+}: RewardEmotePickerProps) {
+  const theme = useTheme()
+  const { t } = useT()
+  const [searchFocused, setSearchFocused] = useState(false)
+  const searchFocus = useTextInputFocusTracking(setSearchFocused)
+  const query = search.trim().toLowerCase()
+  const visibleEmotes = useMemo(
+    () => (query ? emotes.filter((entry) => entry.token.toLowerCase().includes(query)) : emotes),
+    [emotes, query],
+  )
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+      <FormField label={t('composer.rewards.chooseEmote')}>
+        {emotes.length > EMOTE_SEARCH_THRESHOLD ? (
+          <input
+            testId="channel-points-emote-search"
+            value={search}
+            placeholder={t('composer.rewards.searchEmotes')}
+            {...searchFocus}
+            onChange={(event) => onSearchChange(event.value ?? '')}
+            onKeyDown={(event) => {
+              if (event.key !== 'escape') return
+              event.preventDefault()
+              event.stopPropagation()
+              onClose()
+            }}
+            theme={{ caret: theme.accent.primary }}
+            style={{
+              minWidth: 0,
+              padding: 6,
+              borderWidth: 1,
+              borderRadius: 5,
+              borderColor: searchFocused ? theme.link : theme.border,
+              backgroundColor: theme.surface,
+              color: theme.text,
+              fontSize: 12,
+            }}
+          />
+        ) : null}
+        <div
+          style={{
+            display: 'flex',
+            flexDirection: 'row',
+            flexWrap: 'wrap',
+            gap: 6,
+            maxHeight: 132,
+            overflowY: 'scroll',
+            scrollbarWidth: 4,
+            scrollbarColor: theme.scrollbar,
+            paddingTop: 2,
+            paddingBottom: 2,
+          }}
+        >
+          {visibleEmotes.map((emote) => {
+            const active = emote.id === selectedEmote?.id
+            return (
+              <div
+                key={emote.id}
+                testId={`channel-points-emote-${emote.id}`}
+                role="button"
+                tabIndex={0}
+                aria-label={emote.token}
+                aria-pressed={active}
+                onClick={() => onSelectEmote(emote.id)}
+                onKeyDown={(event) => {
+                  if (event.key !== 'enter' && event.key !== 'space') return
+                  event.preventDefault()
+                  event.stopPropagation()
+                  onSelectEmote(emote.id)
+                }}
+                style={{
+                  width: 38,
+                  height: 38,
+                  overflow: 'hidden',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  borderRadius: 6,
+                  borderWidth: 1,
+                  borderColor: active ? theme.link : theme.border,
+                  backgroundColor: active ? theme.accent.tint15 : theme.surface,
+                  cursor: 'pointer',
+                  hover: { backgroundColor: theme.fillHover },
+                  focusVisible: { outlineWidth: 1, outlineColor: theme.link },
+                }}
+              >
+                <RemoteImage
+                  url={twitchEmoteImageUrl(emote.id)}
+                  style={{ width: 28, height: 28 }}
+                  fallback={<Icon name="smile" size={16} color={theme.text2} />}
+                />
+              </div>
+            )
+          })}
+        </div>
+        {selectedEmote ? (
+          <Text style={{ fontSize: 11, color: theme.text2 }}>{selectedEmote.token}</Text>
+        ) : null}
+      </FormField>
+      {modifyMode && selectedEmote ? (
+        <FormField label={t('composer.rewards.chooseModifier')}>
+          <div style={{ display: 'flex', flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+            {selectedEmote.modifications.map((mod) => {
+              const active = mod.id === selectedModId
+              const label = modifierLabel(mod.modifierId, t)
+              return (
+                <div
+                  key={mod.id}
+                  testId={`channel-points-mod-${mod.id}`}
+                  role="button"
+                  tabIndex={0}
+                  aria-label={`${label} · ${mod.token}`}
+                  aria-pressed={active}
+                  onClick={() => onSelectMod(mod.id)}
+                  onKeyDown={(event) => {
+                    if (event.key !== 'enter' && event.key !== 'space') return
+                    event.preventDefault()
+                    event.stopPropagation()
+                    onSelectMod(mod.id)
+                  }}
+                  style={{
+                    display: 'flex',
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    gap: 5,
+                    padding: 5,
+                    borderRadius: 6,
+                    borderWidth: 1,
+                    borderColor: active ? theme.link : theme.border,
+                    backgroundColor: active ? theme.accent.tint15 : theme.surface,
+                    cursor: 'pointer',
+                    hover: { backgroundColor: theme.fillHover },
+                    focusVisible: { outlineWidth: 1, outlineColor: theme.link },
+                  }}
+                >
+                  <RemoteImage
+                    url={twitchEmoteImageUrl(mod.id)}
+                    style={{ width: 24, height: 24 }}
+                    fallback={<Icon name="smile" size={14} color={theme.text2} />}
+                  />
+                  <Text style={{ fontSize: 11, color: theme.text }}>{label}</Text>
+                </div>
+              )
+            })}
+          </div>
+        </FormField>
+      ) : null}
+    </div>
+  )
 }
 
 function RewardTile({
@@ -473,14 +736,15 @@ function RewardTile({
   onClick: () => void
 }) {
   const theme = useTheme()
-  const { language, tPlural } = useT()
+  const { language, t, tPlural } = useT()
+  const title = rewardDisplayTitle(reward, t)
   const cost = reward.cost.toLocaleString(language)
   return (
     <div
       testId={`channel-points-reward-${reward.id}`}
       role="button"
       tabIndex={0}
-      aria-label={`${reward.title} · ${tPlural('activities.rewards.points', reward.cost, { count: cost })}`}
+      aria-label={`${title} · ${tPlural('activities.rewards.points', reward.cost, { count: cost })}`}
       onClick={onClick}
       onKeyDown={(event) => {
         if (event.key !== 'enter' && event.key !== 'space') return
@@ -515,7 +779,7 @@ function RewardTile({
           whiteSpace: 'nowrap',
         }}
       >
-        {reward.title}
+        {title}
       </Text>
       <div style={{ display: 'flex', flexDirection: 'row', alignItems: 'center', gap: 4 }}>
         <Icon name="channelPoints" size={12} color={unavailable ? theme.text2 : theme.link} />

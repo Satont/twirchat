@@ -4,18 +4,23 @@ import {
   TWITCH_HELIX_BASE,
   TWITCH_VALIDATE_URL,
 } from '@twirchat/shared/constants'
-import type {
-  TwitchActivitiesSnapshot,
-  TwitchActivitySnapshotPart,
-  TwitchRewardQueueSummary,
-  TwitchActivityAction,
-  TwitchPoll,
-  TwitchPrediction,
-  TwitchReward,
-  TwitchRedemptionsPage,
-  TwitchFollowingPage,
-  TwitchWebSession,
-  TwitchEventSubscription,
+import {
+  isTwitchAutomaticRewardType,
+  type TwitchActivitiesSnapshot,
+  type TwitchActivityAction,
+  type TwitchActivityActionResult,
+  type TwitchActivitySnapshotPart,
+  type TwitchAutomaticRewardType,
+  type TwitchEmoteModification,
+  type TwitchEventSubscription,
+  type TwitchFollowingPage,
+  type TwitchPoll,
+  type TwitchPrediction,
+  type TwitchRedemptionsPage,
+  type TwitchReward,
+  type TwitchRewardQueueSummary,
+  type TwitchUnlockableEmote,
+  type TwitchWebSession,
 } from '@twirchat/shared/twitch-activities'
 import { z } from 'zod'
 
@@ -48,6 +53,45 @@ const POLL_QUERY =
   'query ChannelPollContext($login:String!){user(login:$login){viewablePoll{id title status remainingDurationMilliseconds startedAt endedAt settings{communityPointsVotes{isEnabled cost}} choices{id title totalVoters votes{total base communityPoints}}}} currentUser{id}}'
 const PREDICTION_QUERY =
   'query ChannelPointsPredictionContext($channelLogin:String!){channel(name:$channelLogin){id activePredictionEvents{id title status predictionWindowSeconds createdAt lockedAt outcomes{id title totalUsers totalPoints color}} lockedPredictionEvents{id title status predictionWindowSeconds createdAt lockedAt outcomes{id title totalUsers totalPoints color}}}}'
+const SEND_HIGHLIGHTED_MESSAGE_MUTATION =
+  'mutation SendHighlightedChatMessage($input:SendHighlightedChatMessageInput!){sendHighlightedChatMessage(input:$input){balance error{code}}}'
+const SEND_SUBS_ONLY_MESSAGE_MUTATION =
+  'mutation SendSubsOnlyMessage($input:SendChatMessageThroughSubscriberModeInput!){sendChatMessageThroughSubscriberMode(input:$input){balance error{code}}}'
+const UNLOCK_RANDOM_SUB_EMOTE_MUTATION =
+  'mutation UnlockRandomSubscriberEmote($input:UnlockRandomSubscriberEmoteInput!){unlockRandomSubscriberEmote(input:$input){balance emote{id token} error{code}}}'
+const UNLOCK_CHOSEN_SUB_EMOTE_MUTATION =
+  'mutation UnlockChosenSubscriberEmote($input:UnlockChosenSubscriberEmoteInput!){unlockChosenSubscriberEmote(input:$input){balance error{code}}}'
+const UNLOCK_MODIFIED_SUB_EMOTE_MUTATION =
+  'mutation UnlockChosenModifiedSubscriberEmote($input:UnlockChosenModifiedSubscriberEmoteInput!){unlockChosenModifiedSubscriberEmote(input:$input){balance error{code}}}'
+const UPDATE_AUTOMATIC_REWARD_MUTATION =
+  'mutation UpdateCommunityPointsAutomaticReward($input:UpdateCommunityPointsAutomaticRewardInput!){updateCommunityPointsAutomaticReward(input:$input){reward{id isEnabled cost} error{code}}}'
+const AUTOMATIC_REWARD_TITLES: Record<TwitchAutomaticRewardType, string> = {
+  SEND_HIGHLIGHTED_MESSAGE: 'Highlight My Message',
+  SINGLE_MESSAGE_BYPASS_SUB_MODE: 'Send a Message in Sub-Only Mode',
+  RANDOM_SUB_EMOTE_UNLOCK: 'Unlock a Random Sub Emote',
+  CHOSEN_SUB_EMOTE_UNLOCK: 'Choose an Emote to Unlock',
+  CHOSEN_MODIFIED_SUB_EMOTE_UNLOCK: 'Modify a Single Emote',
+}
+const AUTOMATIC_REWARD_ORDER: Record<TwitchAutomaticRewardType, number> = {
+  SEND_HIGHLIGHTED_MESSAGE: 0,
+  RANDOM_SUB_EMOTE_UNLOCK: 1,
+  SINGLE_MESSAGE_BYPASS_SUB_MODE: 2,
+  CHOSEN_SUB_EMOTE_UNLOCK: 3,
+  CHOSEN_MODIFIED_SUB_EMOTE_UNLOCK: 4,
+}
+const GQL_ERROR_MESSAGES: Readonly<Record<string, string>> = {
+  INSUFFICIENT_POINTS: 'Not enough channel points.',
+  NOT_ENOUGH_POINTS: 'Not enough channel points.',
+  REWARD_COST_MISMATCH: 'Reward cost changed. Refresh and try again.',
+  EMOTE_ALREADY_ENTITLED: 'You already have access to this emote.',
+  ALREADY_UNLOCKED: 'You have already unlocked all available emotes.',
+  NO_EMOTES_TO_UNLOCK: 'There are no more emotes to unlock.',
+  NOT_AVAILABLE: 'This reward is not available right now.',
+  SUBSCRIBER_ONLY_MODE_DISABLED: 'Chat is not in subscribers-only mode.',
+  COOLDOWN: 'This reward is on cooldown. Try again shortly.',
+  RATE_LIMITED: 'This reward is on cooldown. Try again shortly.',
+  MESSAGE_TOO_LONG: 'Message is too long.',
+}
 const sessionId = crypto.randomUUID().replaceAll('-', '')
 const deviceId = crypto.randomUUID().replaceAll('-', '')
 
@@ -123,6 +167,7 @@ function reward(value: Row): TwitchReward {
   const color = text(
     value.background_color ?? value.backgroundColor ?? value.defaultBackgroundColor,
   )
+  const cooldownExpiresAt = text(value.cooldown_expires_at ?? value.cooldownExpiresAt) || undefined
   return {
     id: text(value.id),
     title: text(value.title),
@@ -141,6 +186,62 @@ function reward(value: Row): TwitchReward {
       text(row(value.defaultImage).url) ||
       undefined,
     backgroundColor: /^#[\da-f]{6}$/iu.test(color) ? color : undefined,
+    ...(cooldownExpiresAt ? { cooldownExpiresAt } : {}),
+  }
+}
+function automaticReward(value: Row, manageable: boolean): TwitchReward | null {
+  if ((value.pricingType ?? 'POINTS') !== 'POINTS') return null
+  if (!isTwitchAutomaticRewardType(value.type)) return null
+  const automaticType = value.type
+  const id = text(value.id)
+  const cost = number(value.cost ?? value.defaultCost)
+  if (!id || !Number.isSafeInteger(cost) || cost <= 0) return null
+  const inStock = value.isInStock
+  const color = text(value.backgroundColor ?? value.defaultBackgroundColor)
+  const cooldownExpiresAt = text(value.cooldownExpiresAt) || undefined
+  return {
+    id,
+    title: AUTOMATIC_REWARD_TITLES[automaticType],
+    cost,
+    isEnabled: value.isEnabled === true,
+    isPaused: false,
+    isInStock: typeof inStock === 'boolean' ? inStock : undefined,
+    isInputRequired:
+      automaticType === 'SEND_HIGHLIGHTED_MESSAGE' ||
+      automaticType === 'SINGLE_MESSAGE_BYPASS_SUB_MODE',
+    ...(manageable ? { manageable: true } : {}),
+    imageUrl:
+      text(row(value.image).url2x) ||
+      text(row(value.image).url) ||
+      text(row(value.defaultImage).url2x) ||
+      text(row(value.defaultImage).url) ||
+      undefined,
+    backgroundColor: /^#[\da-f]{6}$/iu.test(color) ? color : undefined,
+    automaticType,
+    isHiddenForSubs: value.isHiddenForSubs === true,
+    ...(cooldownExpiresAt ? { cooldownExpiresAt } : {}),
+  }
+}
+function unlockableEmote(value: Row): TwitchUnlockableEmote | null {
+  const emote = row(value.emote)
+  const id = text(emote.id) || text(value.id)
+  const token = text(emote.token)
+  if (!id || !token) return null
+  const modifications = rows(value.modifications)
+    .map((entry): TwitchEmoteModification | null => {
+      const modEmote = row(entry.emote)
+      const modId = text(modEmote.id) || text(entry.id)
+      const modToken = text(modEmote.token)
+      const modifierId = text(row(entry.modifier).id)
+      if (!modId || !modToken || !modifierId) return null
+      return { id: modId, token: modToken, modifierId }
+    })
+    .filter((entry): entry is TwitchEmoteModification => entry !== null)
+  return {
+    id,
+    token,
+    isUnlockable: value.isUnlockable === true,
+    modifications,
   }
 }
 
@@ -233,7 +334,10 @@ export function createTwitchActivitiesService(
       body: JSON.stringify([
         {
           ...(operation.query
-            ? { query: operation.query }
+            ? {
+                ...(operation.operationName ? { operationName: operation.operationName } : {}),
+                query: operation.query,
+              }
             : {
                 operationName: operation.operationName,
                 extensions: { persistedQuery: { version: 1, sha256Hash: operation.hash } },
@@ -269,6 +373,12 @@ export function createTwitchActivitiesService(
             UnassignChannelRole: 'unassignChannelRole',
             MakePrediction: 'makePrediction',
             RedeemCustomReward: 'redeemCommunityPointsCustomReward',
+            SendHighlightedChatMessage: 'sendHighlightedChatMessage',
+            SendSubsOnlyMessage: 'sendChatMessageThroughSubscriberMode',
+            UnlockRandomSubscriberEmote: 'unlockRandomSubscriberEmote',
+            UnlockChosenSubscriberEmote: 'unlockChosenSubscriberEmote',
+            UnlockChosenModifiedSubscriberEmote: 'unlockChosenModifiedSubscriberEmote',
+            UpdateCommunityPointsAutomaticReward: 'updateCommunityPointsAutomaticReward',
             FollowButton_FollowUser: 'followUser',
             FollowButton_UnfollowUser: 'unfollowUser',
             UpdateCoPoCustomRewardStatus: 'updateCommunityPointsCustomRewardRedemptionStatus',
@@ -281,12 +391,16 @@ export function createTwitchActivitiesService(
       throw new ChatToolsError('Twitch did not confirm the requested action.')
     for (const value of Object.values(data)) {
       const operationError = row(row(value).error)
-      if (Object.keys(operationError).length)
+      if (Object.keys(operationError).length) {
+        const code = text(operationError.code)
+        if (code === 'TRANSACTION_ALREADY_COMMITTED') continue
         throw new ChatToolsError(
           text(operationError.message) ||
-            text(operationError.code) ||
+            GQL_ERROR_MESSAGES[code] ||
+            code ||
             'Twitch rejected the operation.',
         )
+      }
     }
     return data
   }
@@ -428,13 +542,42 @@ export function createTwitchActivitiesService(
               },
             )
             if (!data.community) throw new ChatToolsError('Twitch did not return channel rewards.')
-            const channel = row(row(data.community).channel)
-            snapshot.rewards = rows(row(channel.communityPointsSettings).customRewards)
-              .filter((entry) => (entry.pricingType ?? 'POINTS') === 'POINTS')
-              .map(reward)
-              .filter(
-                ({ id, title, cost }) => id && title && Number.isSafeInteger(cost) && cost > 0,
-              )
+            const community = row(data.community)
+            const channel = row(community.channel)
+            const settings = row(channel.communityPointsSettings)
+            if (settings.isEnabled === false) {
+              snapshot.rewards = []
+              snapshot.unlockableEmotes = []
+            } else {
+              const manageable = id === credentials.platformUserId
+              const automaticRewards = rows(settings.automaticRewards)
+                .map((entry) => automaticReward(entry, manageable))
+                .filter((entry): entry is TwitchReward => entry !== null)
+                .toSorted(
+                  (left, right) =>
+                    (left.automaticType ? AUTOMATIC_REWARD_ORDER[left.automaticType] : 99) -
+                    (right.automaticType ? AUTOMATIC_REWARD_ORDER[right.automaticType] : 99),
+                )
+              const customRewards = rows(settings.customRewards)
+                .filter((entry) => (entry.pricingType ?? 'POINTS') === 'POINTS')
+                .map(reward)
+                .filter(
+                  ({ id, title, cost }) => id && title && Number.isSafeInteger(cost) && cost > 0,
+                )
+              snapshot.rewards = [...automaticRewards, ...customRewards]
+              if (Array.isArray(settings.emoteVariants)) {
+                snapshot.unlockableEmotes = rows(settings.emoteVariants)
+                  .map(unlockableEmote)
+                  .filter((entry): entry is TwitchUnlockableEmote => entry !== null)
+              }
+            }
+            if (community.self && typeof community.self === 'object') {
+              const communitySelf = row(community.self)
+              if ('subscriptionBenefit' in communitySelf) {
+                snapshot.viewerIsSubscriber =
+                  Object.keys(row(communitySelf.subscriptionBenefit)).length > 0
+              }
+            }
             const balance = row(row(channel.self).communityPoints).balance
             if (typeof balance === 'number' && Number.isSafeInteger(balance) && balance >= 0)
               snapshot.pointsBalance = balance
@@ -506,7 +649,7 @@ export function createTwitchActivitiesService(
     async execute(
       credentials: TwitchActivitiesCredentials,
       action: TwitchActivityAction,
-    ): Promise<{ message?: string }> {
+    ): Promise<TwitchActivityActionResult> {
       const id = await channelId(action.channelSlug, credentials)
       const broadcaster = { broadcaster_id: id }
       const moderation = { ...broadcaster, moderator_id: credentials.platformUserId }
@@ -670,6 +813,41 @@ export function createTwitchActivitiesService(
         case 'update_reward': {
           if (!action.patch || typeof action.patch !== 'object')
             throw new ChatToolsError('A reward update is required.')
+          if (action.automaticType) {
+            if (!isTwitchAutomaticRewardType(action.automaticType))
+              throw new ChatToolsError('Invalid automatic reward type.')
+            const input: Row = {
+              channelID: id,
+              rewardType: action.automaticType,
+            }
+            if (action.patch.isEnabled !== undefined) {
+              if (typeof action.patch.isEnabled !== 'boolean')
+                throw new ChatToolsError('isEnabled must be boolean.')
+              input.isEnabled = action.patch.isEnabled
+            }
+            if (action.patch.cost !== undefined)
+              input.cost = integer(action.patch.cost, 'Reward cost', 1, Number.MAX_SAFE_INTEGER)
+            if (
+              action.patch.title !== undefined ||
+              action.patch.prompt !== undefined ||
+              action.patch.isPaused !== undefined
+            )
+              throw new ChatToolsError(
+                'Built-in Twitch rewards only support enable and cost edits.',
+              )
+            if (input.isEnabled === undefined && input.cost === undefined)
+              throw new ChatToolsError('Choose a reward field to update.')
+            await gql(
+              pointsCredentials(credentials),
+              {
+                operationName: 'UpdateCommunityPointsAutomaticReward',
+                query: UPDATE_AUTOMATIC_REWARD_MUTATION,
+                variables: { input },
+              },
+              true,
+            )
+            break
+          }
           if (
             credentials.webSession &&
             Object.keys(action.patch).length === 1 &&
@@ -773,7 +951,118 @@ export function createTwitchActivitiesService(
             { status: action.status },
           )
           break
-        case 'redeem_reward':
+        case 'redeem_reward': {
+          if (action.automaticType) {
+            if (!isTwitchAutomaticRewardType(action.automaticType))
+              throw new ChatToolsError('Invalid automatic reward type.')
+            const cost = integer(action.cost, 'Reward cost', 1, Number.MAX_SAFE_INTEGER)
+            const transactionID = crypto.randomUUID().replaceAll('-', '')
+            switch (action.automaticType) {
+              case 'SEND_HIGHLIGHTED_MESSAGE':
+                await gql(
+                  pointsCredentials(credentials),
+                  {
+                    operationName: 'SendHighlightedChatMessage',
+                    query: SEND_HIGHLIGHTED_MESSAGE_MUTATION,
+                    variables: {
+                      input: {
+                        channelID: id,
+                        cost,
+                        message: string(action.input, 'Reward message', 500),
+                        transactionID,
+                      },
+                    },
+                  },
+                  true,
+                )
+                break
+              case 'SINGLE_MESSAGE_BYPASS_SUB_MODE':
+                await gql(
+                  pointsCredentials(credentials),
+                  {
+                    operationName: 'SendSubsOnlyMessage',
+                    query: SEND_SUBS_ONLY_MESSAGE_MUTATION,
+                    variables: {
+                      input: {
+                        channelID: id,
+                        cost,
+                        message: string(action.input, 'Reward message', 500),
+                        transactionID,
+                      },
+                    },
+                  },
+                  true,
+                )
+                break
+              case 'RANDOM_SUB_EMOTE_UNLOCK': {
+                const data = await gql(
+                  pointsCredentials(credentials),
+                  {
+                    operationName: 'UnlockRandomSubscriberEmote',
+                    query: UNLOCK_RANDOM_SUB_EMOTE_MUTATION,
+                    variables: {
+                      input: {
+                        channelID: id,
+                        cost,
+                        transactionID,
+                      },
+                    },
+                  },
+                  true,
+                )
+                const emote = row(row(data.unlockRandomSubscriberEmote).emote)
+                const emoteId = text(emote.id)
+                const emoteToken = text(emote.token)
+                return {
+                  message: 'Twitch accepted the action.',
+                  ...(emoteId && emoteToken
+                    ? { unlockedEmote: { id: emoteId, token: emoteToken } }
+                    : {}),
+                }
+              }
+              case 'CHOSEN_SUB_EMOTE_UNLOCK':
+                await gql(
+                  pointsCredentials(credentials),
+                  {
+                    operationName: 'UnlockChosenSubscriberEmote',
+                    query: UNLOCK_CHOSEN_SUB_EMOTE_MUTATION,
+                    variables: {
+                      input: {
+                        channelID: id,
+                        emoteID: string(action.emoteId, 'Emote ID', 100),
+                        cost,
+                        transactionID,
+                      },
+                    },
+                  },
+                  true,
+                )
+                break
+              case 'CHOSEN_MODIFIED_SUB_EMOTE_UNLOCK':
+                await gql(
+                  pointsCredentials(credentials),
+                  {
+                    operationName: 'UnlockChosenModifiedSubscriberEmote',
+                    query: UNLOCK_MODIFIED_SUB_EMOTE_MUTATION,
+                    variables: {
+                      input: {
+                        channelID: id,
+                        emoteID: string(action.emoteId, 'Modified emote ID', 100),
+                        cost,
+                        transactionID,
+                      },
+                    },
+                  },
+                  true,
+                )
+                break
+              default: {
+                const _exhaustive: never = action.automaticType
+                throw new ChatToolsError(`Unsupported automatic reward: ${String(_exhaustive)}`)
+              }
+            }
+            break
+          }
           await gql(
             pointsCredentials(credentials),
             {
@@ -797,6 +1086,7 @@ export function createTwitchActivitiesService(
             true,
           )
           break
+        }
         // Leafyrino de8cd64 TwitchGql.cpp:4051 (TV persisted role mutations).
         case 'add_editor':
         case 'remove_editor': {

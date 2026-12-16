@@ -77,6 +77,10 @@ export const activities = {
   'activities.rewards.redeem': 'Redeem',
   'activities.rewards.resume': 'Resume reward',
   'activities.rewards.pause': 'Pause reward',
+  'activities.rewards.enable': 'Enable reward',
+  'activities.rewards.disable': 'Disable reward',
+  'activities.rewards.useComposerForEmote':
+    'Redeem from the Channel Points menu in chat to pick an emote.',
   'activities.rewards.empty': 'No rewards available.',
 
   'activities.whispers.description': 'Private messages received during this session.',

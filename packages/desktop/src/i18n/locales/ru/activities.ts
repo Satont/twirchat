@@ -79,6 +79,10 @@ export const ruActivities = {
   'activities.rewards.redeem': 'Активировать',
   'activities.rewards.resume': 'Возобновить награду',
   'activities.rewards.pause': 'Приостановить награду',
+  'activities.rewards.enable': 'Включить награду',
+  'activities.rewards.disable': 'Выключить награду',
+  'activities.rewards.useComposerForEmote':
+    'Откройте меню баллов канала в чате, чтобы выбрать смайл.',
   'activities.rewards.empty': 'Награды недоступны.',
 
   'activities.whispers.description': 'Личные сообщения, полученные за этот сеанс.',

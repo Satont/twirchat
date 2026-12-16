@@ -1103,3 +1103,407 @@ test('subscribes to channel.moderate v2 only with the full scope set and moderat
   )
   expect(missingScope.subscriptions.map(({ type }) => type)).not.toContain('channel.moderate')
 })
+
+describe('Twitch built-in automatic channel point rewards', () => {
+  test('parses automatic rewards, emote variants, and subscriber status from ChannelPointsContext', async () => {
+    const { service } = fixture(() =>
+      Response.json([
+        {
+          data: {
+            community: {
+              self: { subscriptionBenefit: { id: 'sub-1' } },
+              channel: {
+                self: { communityPoints: { balance: 2500 } },
+                communityPointsSettings: {
+                  isEnabled: true,
+                  automaticRewards: [
+                    {
+                      id: '100:CHOSEN_MODIFIED_SUB_EMOTE_UNLOCK',
+                      type: 'CHOSEN_MODIFIED_SUB_EMOTE_UNLOCK',
+                      pricingType: 'POINTS',
+                      cost: 2500,
+                      defaultCost: 900,
+                      isEnabled: true,
+                      isInStock: true,
+                      isHiddenForSubs: false,
+                      defaultBackgroundColor: '#00FA05',
+                      defaultImage: {
+                        url: 'https://static-cdn.jtvnw.net/automatic-reward-images/modify-emote-1.png',
+                        url2x:
+                          'https://static-cdn.jtvnw.net/automatic-reward-images/modify-emote-2.png',
+                      },
+                    },
+                    {
+                      id: '100:SEND_HIGHLIGHTED_MESSAGE',
+                      type: 'SEND_HIGHLIGHTED_MESSAGE',
+                      pricingType: 'POINTS',
+                      cost: null,
+                      defaultCost: 100,
+                      isEnabled: true,
+                      isInStock: true,
+                      isHiddenForSubs: false,
+                      defaultBackgroundColor: '#FF6905',
+                      defaultImage: {
+                        url2x:
+                          'https://static-cdn.jtvnw.net/automatic-reward-images/highlight-2.png',
+                      },
+                    },
+                    {
+                      id: '100:RANDOM_SUB_EMOTE_UNLOCK',
+                      type: 'RANDOM_SUB_EMOTE_UNLOCK',
+                      pricingType: 'POINTS',
+                      cost: null,
+                      defaultCost: 320,
+                      isEnabled: false,
+                      isInStock: true,
+                      isHiddenForSubs: true,
+                      defaultBackgroundColor: '#8205B4',
+                    },
+                    {
+                      id: '100:SEND_ANIMATED_MESSAGE',
+                      type: 'SEND_ANIMATED_MESSAGE',
+                      pricingType: 'BITS',
+                      cost: null,
+                      defaultCost: 0,
+                      isEnabled: true,
+                    },
+                    {
+                      id: '100:SINGLE_MESSAGE_BYPASS_SUB_MODE',
+                      type: 'SINGLE_MESSAGE_BYPASS_SUB_MODE',
+                      pricingType: 'POINTS',
+                      cost: 750,
+                      defaultCost: 350,
+                      isEnabled: true,
+                      isInStock: true,
+                      isHiddenForSubs: true,
+                      cooldownExpiresAt: '2026-12-17T01:00:00Z',
+                      defaultBackgroundColor: '#9146FF',
+                    },
+                    {
+                      id: '100:CHOSEN_SUB_EMOTE_UNLOCK',
+                      type: 'CHOSEN_SUB_EMOTE_UNLOCK',
+                      pricingType: 'POINTS',
+                      cost: null,
+                      defaultCost: 480,
+                      isEnabled: true,
+                      isInStock: true,
+                      isHiddenForSubs: true,
+                      defaultBackgroundColor: '#00C8AF',
+                    },
+                  ],
+                  customRewards: [
+                    {
+                      id: 'custom-1',
+                      title: 'Hydrate',
+                      cost: 50,
+                      isEnabled: true,
+                      isPaused: false,
+                      isInStock: true,
+                    },
+                  ],
+                  emoteVariants: [
+                    {
+                      id: '1723951',
+                      isUnlockable: true,
+                      emote: { id: '1723951', token: 'shroud1' },
+                      modifications: [
+                        {
+                          id: '1723951_BW',
+                          emote: { id: '1723951_BW', token: 'shroud1_BW' },
+                          modifier: { id: 'MOD_BW' },
+                        },
+                      ],
+                    },
+                    {
+                      id: '9999999',
+                      isUnlockable: false,
+                      emote: { id: '9999999', token: 'shroudTier2' },
+                      modifications: [],
+                    },
+                  ],
+                },
+              },
+            },
+          },
+        },
+      ]),
+    )
+
+    const own = await service.snapshot(account, 'creator', ['rewards'])
+    expect(own.errors).toEqual({})
+    expect(own.pointsBalance).toBe(2500)
+    expect(own.viewerIsSubscriber).toBe(true)
+    expect(own.rewards.map((entry) => entry.automaticType ?? entry.id)).toEqual([
+      'SEND_HIGHLIGHTED_MESSAGE',
+      'RANDOM_SUB_EMOTE_UNLOCK',
+      'SINGLE_MESSAGE_BYPASS_SUB_MODE',
+      'CHOSEN_SUB_EMOTE_UNLOCK',
+      'CHOSEN_MODIFIED_SUB_EMOTE_UNLOCK',
+      'custom-1',
+    ])
+    expect(required(own.rewards[0])).toMatchObject({
+      id: '100:SEND_HIGHLIGHTED_MESSAGE',
+      cost: 100,
+      isEnabled: true,
+      isInputRequired: true,
+      manageable: true,
+      backgroundColor: '#FF6905',
+      imageUrl: 'https://static-cdn.jtvnw.net/automatic-reward-images/highlight-2.png',
+    })
+    expect(required(own.rewards[1])).toMatchObject({
+      cost: 320,
+      isEnabled: false,
+      isHiddenForSubs: true,
+      isInputRequired: false,
+    })
+    expect(required(own.rewards[2])).toMatchObject({
+      cost: 750,
+      isInputRequired: true,
+      cooldownExpiresAt: '2026-12-17T01:00:00Z',
+    })
+    expect(own.unlockableEmotes).toEqual([
+      {
+        id: '1723951',
+        token: 'shroud1',
+        isUnlockable: true,
+        modifications: [{ id: '1723951_BW', token: 'shroud1_BW', modifierId: 'MOD_BW' }],
+      },
+      {
+        id: '9999999',
+        token: 'shroudTier2',
+        isUnlockable: false,
+        modifications: [],
+      },
+    ])
+
+    const foreign = await service.snapshot(account, 'friend', ['rewards'])
+    expect(required(foreign.rewards[0]).manageable).toBeUndefined()
+  })
+
+  test('returns empty rewards when channel points are disabled on the channel', async () => {
+    const { service } = fixture(() =>
+      Response.json([
+        {
+          data: {
+            community: {
+              channel: {
+                self: { communityPoints: { balance: 100 } },
+                communityPointsSettings: {
+                  isEnabled: false,
+                  automaticRewards: [
+                    {
+                      id: '100:SEND_HIGHLIGHTED_MESSAGE',
+                      type: 'SEND_HIGHLIGHTED_MESSAGE',
+                      pricingType: 'POINTS',
+                      defaultCost: 100,
+                      isEnabled: true,
+                    },
+                  ],
+                  customRewards: [
+                    { id: 'c1', title: 'Hydrate', cost: 100, isEnabled: true, isPaused: false },
+                  ],
+                },
+              },
+            },
+          },
+        },
+      ]),
+    )
+    const snapshot = await service.snapshot(account, 'creator', ['rewards'])
+    expect(snapshot.rewards).toEqual([])
+    expect(snapshot.unlockableEmotes).toEqual([])
+  })
+
+  test('redeems all five automatic reward types with the exact GQL mutations', async () => {
+    const redemptionCases: {
+      action: TwitchActivityAction
+      operationName: string
+      responseField: string
+      responseData: Record<string, unknown>
+      expectedInput: Record<string, unknown>
+      expectedUnlocked?: { id: string; token: string }
+    }[] = [
+      {
+        action: {
+          channelSlug: 'creator',
+          action: 'redeem_reward',
+          rewardId: '100:SEND_HIGHLIGHTED_MESSAGE',
+          rewardTitle: 'Highlight My Message',
+          cost: 100,
+          input: 'Hello chat!',
+          automaticType: 'SEND_HIGHLIGHTED_MESSAGE',
+        },
+        operationName: 'SendHighlightedChatMessage',
+        responseField: 'sendHighlightedChatMessage',
+        responseData: { balance: 900, error: null },
+        expectedInput: { channelID: '100', cost: 100, message: 'Hello chat!' },
+      },
+      {
+        action: {
+          channelSlug: 'creator',
+          action: 'redeem_reward',
+          rewardId: '100:SINGLE_MESSAGE_BYPASS_SUB_MODE',
+          rewardTitle: 'Send a Message in Sub-Only Mode',
+          cost: 350,
+          input: 'Sub-only hello!',
+          automaticType: 'SINGLE_MESSAGE_BYPASS_SUB_MODE',
+        },
+        operationName: 'SendSubsOnlyMessage',
+        responseField: 'sendChatMessageThroughSubscriberMode',
+        responseData: { balance: 650, error: null },
+        expectedInput: { channelID: '100', cost: 350, message: 'Sub-only hello!' },
+      },
+      {
+        action: {
+          channelSlug: 'creator',
+          action: 'redeem_reward',
+          rewardId: '100:RANDOM_SUB_EMOTE_UNLOCK',
+          rewardTitle: 'Unlock a Random Sub Emote',
+          cost: 320,
+          automaticType: 'RANDOM_SUB_EMOTE_UNLOCK',
+        },
+        operationName: 'UnlockRandomSubscriberEmote',
+        responseField: 'unlockRandomSubscriberEmote',
+        responseData: { balance: 680, emote: { id: '1723951', token: 'shroud1' }, error: null },
+        expectedInput: { channelID: '100', cost: 320 },
+        expectedUnlocked: { id: '1723951', token: 'shroud1' },
+      },
+      {
+        action: {
+          channelSlug: 'creator',
+          action: 'redeem_reward',
+          rewardId: '100:CHOSEN_SUB_EMOTE_UNLOCK',
+          rewardTitle: 'Choose an Emote to Unlock',
+          cost: 480,
+          automaticType: 'CHOSEN_SUB_EMOTE_UNLOCK',
+          emoteId: '1723951',
+        },
+        operationName: 'UnlockChosenSubscriberEmote',
+        responseField: 'unlockChosenSubscriberEmote',
+        responseData: { balance: 520, error: null },
+        expectedInput: { channelID: '100', emoteID: '1723951', cost: 480 },
+      },
+      {
+        action: {
+          channelSlug: 'creator',
+          action: 'redeem_reward',
+          rewardId: '100:CHOSEN_MODIFIED_SUB_EMOTE_UNLOCK',
+          rewardTitle: 'Modify a Single Emote',
+          cost: 900,
+          automaticType: 'CHOSEN_MODIFIED_SUB_EMOTE_UNLOCK',
+          emoteId: '1723951_BW',
+        },
+        operationName: 'UnlockChosenModifiedSubscriberEmote',
+        responseField: 'unlockChosenModifiedSubscriberEmote',
+        responseData: { balance: 100, error: null },
+        expectedInput: { channelID: '100', emoteID: '1723951_BW', cost: 900 },
+      },
+    ]
+
+    await Promise.all(
+      redemptionCases.map(async (item) => {
+        const { service, calls } = fixture(() =>
+          Response.json([{ data: { [item.responseField]: item.responseData } }]),
+        )
+        const result = await service.execute(account, item.action)
+        expect(calls).toHaveLength(1)
+        const call = required(calls[0])
+        expect(new Headers(call.init.headers).get('client-id')).toBe(
+          'ue6666qo983tsx6so1t0vnawi233wa',
+        )
+        const op = JSON.parse(textBody(call.init.body))[0]
+        expect(op.operationName).toBe(item.operationName)
+        expect(op.query).toContain(item.responseField)
+        expect(op.variables.input).toMatchObject(item.expectedInput)
+        expect(typeof op.variables.input.transactionID).toBe('string')
+        expect(op.variables.input.transactionID).toHaveLength(32)
+        expect(result.unlockedEmote).toEqual(item.expectedUnlocked)
+      }),
+    )
+  })
+
+  test('validates required inputs and maps GQL errors for automatic rewards', async () => {
+    const { service, calls } = fixture(() =>
+      Response.json([
+        { data: { sendHighlightedChatMessage: { error: { code: 'INSUFFICIENT_POINTS' } } } },
+      ]),
+    )
+    await expect(
+      service.execute(account, {
+        channelSlug: 'creator',
+        action: 'redeem_reward',
+        rewardId: '100:SEND_HIGHLIGHTED_MESSAGE',
+        rewardTitle: 'Highlight My Message',
+        cost: 100,
+        input: '   ',
+        automaticType: 'SEND_HIGHLIGHTED_MESSAGE',
+      }),
+    ).rejects.toThrow('Reward message')
+    await expect(
+      service.execute(account, {
+        channelSlug: 'creator',
+        action: 'redeem_reward',
+        rewardId: '100:CHOSEN_SUB_EMOTE_UNLOCK',
+        rewardTitle: 'Choose an Emote to Unlock',
+        cost: 480,
+        automaticType: 'CHOSEN_SUB_EMOTE_UNLOCK',
+      }),
+    ).rejects.toThrow('Emote ID')
+    expect(calls).toHaveLength(0)
+
+    await expect(
+      service.execute(account, {
+        channelSlug: 'creator',
+        action: 'redeem_reward',
+        rewardId: '100:SEND_HIGHLIGHTED_MESSAGE',
+        rewardTitle: 'Highlight My Message',
+        cost: 100,
+        input: 'Hello',
+        automaticType: 'SEND_HIGHLIGHTED_MESSAGE',
+      }),
+    ).rejects.toThrow('Not enough channel points.')
+  })
+
+  test('toggles automatic reward enabled state via UpdateCommunityPointsAutomaticReward', async () => {
+    const { service, calls } = fixture(() =>
+      Response.json([
+        {
+          data: {
+            updateCommunityPointsAutomaticReward: {
+              reward: { id: '100:SEND_HIGHLIGHTED_MESSAGE', isEnabled: false, cost: 250 },
+              error: null,
+            },
+          },
+        },
+      ]),
+    )
+    await service.execute(account, {
+      channelSlug: 'creator',
+      action: 'update_reward',
+      rewardId: '100:SEND_HIGHLIGHTED_MESSAGE',
+      automaticType: 'SEND_HIGHLIGHTED_MESSAGE',
+      patch: { isEnabled: false, cost: 250 },
+    })
+    expect(calls).toHaveLength(1)
+    const op = JSON.parse(textBody(required(calls[0]).init.body))[0]
+    expect(op.operationName).toBe('UpdateCommunityPointsAutomaticReward')
+    expect(op.variables).toEqual({
+      input: {
+        channelID: '100',
+        rewardType: 'SEND_HIGHLIGHTED_MESSAGE',
+        isEnabled: false,
+        cost: 250,
+      },
+    })
+
+    await expect(
+      service.execute(account, {
+        channelSlug: 'creator',
+        action: 'update_reward',
+        rewardId: '100:SEND_HIGHLIGHTED_MESSAGE',
+        automaticType: 'SEND_HIGHLIGHTED_MESSAGE',
+        patch: { isPaused: true },
+      }),
+    ).rejects.toThrow('enable and cost')
+  })
+})
