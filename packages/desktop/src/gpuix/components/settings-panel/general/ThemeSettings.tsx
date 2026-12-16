@@ -101,21 +101,11 @@ export function ThemeSettings({
             display: 'flex',
             flexDirection: 'row',
             alignItems: 'center',
-            justifyContent: 'space-between',
+            justifyContent: 'flex-end',
             flexWrap: 'wrap',
             gap: 16,
           }}
         >
-          <div
-            aria-label={t('settings.appearance.theme')}
-            style={{
-              display: 'flex',
-              color: theme.text,
-              paddingLeft: 12,
-            }}
-          >
-            {t('settings.appearance.theme')}
-          </div>
           <div
             style={{
               display: 'flex',
@@ -139,7 +129,7 @@ export function ThemeSettings({
           display: 'flex',
           flexDirection: 'row',
           flexWrap: 'wrap',
-          justifyContent: 'center',
+          justifyContent: 'flex-start',
           gap: 8,
           width: '100%',
         }}
@@ -234,7 +224,9 @@ function ThemeChoice({
         }
       }}
       style={{
-        width: 120,
+        flexGrow: 1,
+        flexBasis: 120,
+        minWidth: 0,
         maxWidth: '100%',
         display: 'flex',
         flexDirection: 'column',

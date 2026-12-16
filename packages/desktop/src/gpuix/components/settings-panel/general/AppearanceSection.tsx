@@ -266,7 +266,7 @@ export function AppearanceSection({
           }
         />
       </SettingsRow>
-      <SettingsRow label="">
+      <SettingsRow stacked label={t('settings.appearance.theme')}>
         <ThemeSettings
           value={local.theme}
           mode={local.themeMode}

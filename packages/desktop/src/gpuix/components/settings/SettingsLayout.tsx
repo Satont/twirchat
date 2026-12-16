@@ -164,6 +164,7 @@ export function SettingsRow({
   first,
   last,
   alignTop,
+  stacked,
   label,
   hint,
   children,
@@ -171,21 +172,23 @@ export function SettingsRow({
   first?: boolean
   last?: boolean
   alignTop?: boolean
+  stacked?: boolean
   label: string
   hint?: string
   children: ReactNode
 }) {
   const theme = useTheme()
   const { narrow, query } = useContext(SettingsSectionContext)
+  const column = narrow || stacked
   return (
     <div
       style={{
         display: 'flex',
-        flexDirection: narrow ? 'column' : 'row',
-        alignItems: narrow ? 'stretch' : alignTop ? 'flex-start' : 'center',
+        flexDirection: column ? 'column' : 'row',
+        alignItems: column ? 'stretch' : alignTop ? 'flex-start' : 'center',
         justifyContent: 'space-between',
         gap: 16,
-        paddingTop: first ? 0 : alignTop ? 12 : 10,
+        paddingTop: first ? 0 : alignTop || stacked ? 12 : 10,
         paddingBottom: last ? 0 : 10,
         borderBottomWidth: last ? 0 : 1,
         borderColor: theme.border,
