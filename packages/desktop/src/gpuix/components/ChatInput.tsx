@@ -1278,28 +1278,35 @@ export function ChatInput(props: ChatInputProps) {
   }, [rewardsTarget, setPicker])
 
   const autoTranslationTargets = autoTranslationKey ? autoTranslationKey.split(',') : null
+  const hasTargets = Boolean(
+    props.watchedChannel || props.pluginChannel || connectedPlatforms.length,
+  )
   return (
     <div
       style={{
         flexShrink: 0,
         borderTopWidth: 1,
-        borderColor: theme.border,
+        borderColor: editorFocused ? theme.link : theme.border,
         minWidth: 0,
-        paddingTop: 6,
-        paddingBottom: 6,
-        paddingLeft: 8,
-        paddingRight: 8,
         display: 'flex',
         flexDirection: 'column',
-        gap: 7,
-        backgroundColor: theme.surface,
       }}
     >
       <ComposerImageUpload key={composerKey} editor={textareaRef} />
       {historySearch ? (
         <div
           testId="composer-history-search"
-          style={{ display: 'flex', flexDirection: 'column', gap: 4 }}
+          style={{
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 4,
+            paddingTop: 6,
+            paddingBottom: 6,
+            paddingLeft: 10,
+            paddingRight: 10,
+            borderBottomWidth: 1,
+            borderColor: theme.divider,
+          }}
         >
           <Text style={{ fontSize: 10, color: theme.text2 }}>{t('composer.history.hint')}</Text>
           <input
@@ -1365,7 +1372,17 @@ export function ChatInput(props: ChatInputProps) {
       {autoTranslationTargets?.some(Boolean) ? (
         <div
           testId="auto-translation-status"
-          style={{ display: 'flex', flexDirection: 'column', gap: 4 }}
+          style={{
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 4,
+            paddingTop: 5,
+            paddingBottom: 5,
+            paddingLeft: 10,
+            paddingRight: 10,
+            borderBottomWidth: 1,
+            borderColor: theme.divider,
+          }}
         >
           {commandTargets.map(({ platform, channelSlug }, index) => {
             const language = autoTranslationTargets[index]
@@ -1398,11 +1415,22 @@ export function ChatInput(props: ChatInputProps) {
           })}
         </div>
       ) : composer.translateOnSend !== undefined ? (
-        <Text style={{ fontSize: 10, color: theme.text2 }}>
-          {t('composer.translateOnSend', {
-            state: composer.translateOnSend ? t('common.on') : t('common.off'),
-          })}
-        </Text>
+        <div
+          style={{
+            paddingTop: 4,
+            paddingBottom: 4,
+            paddingLeft: 10,
+            paddingRight: 10,
+            borderBottomWidth: 1,
+            borderColor: theme.divider,
+          }}
+        >
+          <Text style={{ fontSize: 10, color: theme.text2 }}>
+            {t('composer.translateOnSend', {
+              state: composer.translateOnSend ? t('common.on') : t('common.off'),
+            })}
+          </Text>
+        </div>
       ) : null}
       {commandTranslation ? (
         <div
@@ -1412,8 +1440,11 @@ export function ChatInput(props: ChatInputProps) {
             flexDirection: 'column',
             gap: 6,
             padding: 8,
-            borderRadius: 6,
+            paddingLeft: 10,
+            paddingRight: 10,
             backgroundColor: theme.fill,
+            borderBottomWidth: 1,
+            borderColor: theme.divider,
             maxHeight: 160,
             overflowY: 'scroll',
             scrollbarColor: theme.scrollbar,
@@ -1462,8 +1493,11 @@ export function ChatInput(props: ChatInputProps) {
             flexDirection: 'column',
             gap: 6,
             padding: 8,
-            borderRadius: 6,
+            paddingLeft: 10,
+            paddingRight: 10,
             backgroundColor: theme.fill,
+            borderBottomWidth: 1,
+            borderColor: theme.divider,
             maxHeight: 180,
             overflowY: 'scroll',
             scrollbarColor: theme.scrollbar,
@@ -1532,11 +1566,12 @@ export function ChatInput(props: ChatInputProps) {
             alignItems: 'center',
             gap: 8,
             backgroundColor: theme.fill,
-            borderRadius: 8,
+            borderBottomWidth: 1,
+            borderColor: theme.divider,
             paddingTop: 5,
             paddingBottom: 5,
             paddingLeft: 10,
-            paddingRight: 10,
+            paddingRight: 8,
           }}
         >
           <Icon name="reply" size={13} color={theme.link} />
@@ -1588,6 +1623,12 @@ export function ChatInput(props: ChatInputProps) {
             flexDirection: 'row',
             alignItems: 'center',
             gap: 6,
+            paddingTop: 5,
+            paddingBottom: 5,
+            paddingLeft: 10,
+            paddingRight: 10,
+            borderBottomWidth: 1,
+            borderColor: theme.divider,
             color: undefined,
           }}
         >
@@ -1635,6 +1676,12 @@ export function ChatInput(props: ChatInputProps) {
             flexDirection: 'row',
             alignItems: 'center',
             gap: 6,
+            paddingTop: 5,
+            paddingBottom: 5,
+            paddingLeft: 10,
+            paddingRight: 10,
+            borderBottomWidth: 1,
+            borderColor: theme.divider,
             color: undefined,
           }}
         >
@@ -1681,6 +1728,12 @@ export function ChatInput(props: ChatInputProps) {
             flexDirection: 'row',
             flexWrap: 'wrap',
             gap: 10,
+            paddingTop: 5,
+            paddingBottom: 5,
+            paddingLeft: 10,
+            paddingRight: 10,
+            borderBottomWidth: 1,
+            borderColor: theme.divider,
           }}
         >
           {homeConnectionStatuses.map((p) => (
@@ -1738,9 +1791,12 @@ export function ChatInput(props: ChatInputProps) {
               columnGap: 6,
               rowGap: 2,
               minWidth: 0,
-              paddingLeft: 2,
-              paddingRight: 2,
+              paddingTop: 5,
               paddingBottom: 4,
+              paddingLeft: 10,
+              paddingRight: 10,
+              borderBottomWidth: 1,
+              borderColor: theme.divider,
             }}
           >
             {autocomplete.argumentHint.signature.map((part, index) => (
@@ -1770,9 +1826,10 @@ export function ChatInput(props: ChatInputProps) {
               flexDirection: 'row',
               alignItems: 'center',
               gap: 8,
-              paddingLeft: 2,
-              paddingRight: 2,
+              paddingTop: 4,
               paddingBottom: 2,
+              paddingLeft: 10,
+              paddingRight: 10,
             }}
           >
             <Text style={{ flexGrow: 1, minWidth: 0, fontSize: 12, color: theme.dangerText }}>
@@ -1810,17 +1867,13 @@ export function ChatInput(props: ChatInputProps) {
             alignItems: 'center',
             gap: 6,
             minWidth: 0,
-            backgroundColor: theme.surface2,
-            borderWidth: 1,
-            borderColor: editorFocused ? theme.link : theme.border,
-            borderRadius: 8,
-            paddingLeft: 5,
-            paddingRight: 4,
+            paddingLeft: hasTargets ? 6 : 12,
+            paddingRight: 6,
             paddingTop: 4,
             paddingBottom: 4,
           }}
         >
-          {props.watchedChannel || props.pluginChannel || connectedPlatforms.length ? (
+          {hasTargets ? (
             <div
               testId="composer-targets"
               style={{
@@ -2094,7 +2147,15 @@ export function ChatInput(props: ChatInputProps) {
           </Tooltip>
         </div>
         {executing ? (
-          <Text style={{ fontSize: 10, color: theme.text2, marginTop: 4 }}>
+          <Text
+            style={{
+              fontSize: 10,
+              color: theme.text2,
+              paddingLeft: 10,
+              paddingRight: 10,
+              paddingBottom: 5,
+            }}
+          >
             {t('composer.runningCommand')}
           </Text>
         ) : null}
