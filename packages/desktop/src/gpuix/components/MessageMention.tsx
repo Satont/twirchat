@@ -3,10 +3,6 @@ import type { MentionAvatarStyle, NormalizedChatMessage } from '@twirchat/shared
 import { useCallback, useContext, useEffect, useMemo, useRef, useSyncExternalStore } from 'react'
 
 import { DEFAULT_COMMUNITY_BADGE_PREFERENCES } from '../../services/community-badges'
-import {
-  PAINT_GLYPH_HORIZONTAL_PADDING,
-  PAINT_GLYPH_VERTICAL_PADDING,
-} from '../../services/paint-renderer'
 import type { UserCardTarget } from '../../views/main/utils/chatCommands'
 import { resolveMentionTarget } from '../../views/main/utils/mention-user-card'
 import { useBackend } from '../backend-context'
@@ -23,6 +19,7 @@ import { mentionAppearanceKey, mentionAppearances } from '../state/mention-appea
 import { useStoreSelector } from '../state/use-store'
 import { readableOn } from '../theme'
 import { useChatFont, useTheme } from '../theme-context'
+import { PaintedTextImage } from './CosmeticAuthor'
 import { MentionAvatar, useMentionAvatar } from './MentionAvatar'
 import { ImageLoadingContext } from './ui/RemoteImage'
 
@@ -174,19 +171,12 @@ export function MessageMention({
     }
   }
 
+  const pillLineHeight = Math.max(avatarSize, Math.round(fontSize * 1.15))
   const paintedImage = image ? (
-    <img
-      src={image.path}
-      style={{
-        width: image.width,
-        height: image.height,
-        marginLeft: -PAINT_GLYPH_HORIZONTAL_PADDING,
-        marginRight: -PAINT_GLYPH_HORIZONTAL_PADDING,
-        marginTop: -PAINT_GLYPH_VERTICAL_PADDING,
-        marginBottom: -PAINT_GLYPH_VERTICAL_PADDING,
-        pointerEvents: 'none',
-        opacity,
-      }}
+    <PaintedTextImage
+      image={image}
+      opacity={opacity}
+      targetHeight={isPill ? pillLineHeight : undefined}
     />
   ) : null
 
@@ -237,7 +227,7 @@ export function MessageMention({
             <text
               style={{
                 ...textStyle,
-                lineHeight: Math.max(avatarSize, Math.round(fontSize * 1.15)),
+                lineHeight: pillLineHeight,
               }}
             >
               {name}

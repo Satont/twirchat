@@ -402,7 +402,12 @@ export function paintNameSvg(
   paint: CosmeticPaint,
   fontSize = 14,
   fontFamily = 'Inter',
-  mask?: { imageUrl: string; width: number; height: number },
+  mask?: {
+    imageUrl: string
+    width: number
+    height: number
+    bounds?: { x: number; y: number; width: number; height: number }
+  },
 ): { svg: string; width: number; height: number } {
   const clean = truncateGraphemes(sanitizeDisplayText(name).trim(), 120)
   const width =
@@ -424,7 +429,7 @@ export function paintNameSvg(
         2 * PAINT_GLYPH_HORIZONTAL_PADDING,
     )
   const height = mask?.height ?? Math.ceil(fontSize * 1.8 + 2 * PAINT_GLYPH_VERTICAL_PADDING)
-  const bounds = {
+  const bounds = mask?.bounds ?? {
     x: PAINT_GLYPH_HORIZONTAL_PADDING,
     y: PAINT_GLYPH_VERTICAL_PADDING,
     width: width - 2 * PAINT_GLYPH_HORIZONTAL_PADDING,

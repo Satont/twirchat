@@ -3,6 +3,10 @@ import type { NormalizedChatMessage } from '@twirchat/shared/types'
 import { t } from '../../i18n'
 import type { CosmeticPaint } from '../../services/cosmetic-paint'
 import type { UserCosmetics } from '../../services/cosmetics'
+import {
+  PAINT_GLYPH_HORIZONTAL_PADDING,
+  PAINT_GLYPH_VERTICAL_PADDING,
+} from '../../services/paint-renderer'
 import { usePaintImage, useUserCosmetics } from '../hooks/use-cosmetics'
 import { claimMessageRowClick, claimMessageRowContextMenu } from '../message-row-click'
 import { emotePreferencesStore } from '../state/emote-preferences'
@@ -24,6 +28,47 @@ export function useAuthorCosmetics(message: NormalizedChatMessage, visible = tru
     message.author.username,
     visible && configured && message.type !== 'system',
     preferences,
+  )
+}
+
+export interface PaintedTextImageProps {
+  image: { path: string; width: number; height: number }
+  alt?: string
+  opacity?: number
+  /**
+   * Optional tighter layout height (e.g. compact mention pill). Trims top and
+   * bottom margins symmetrically so the cap-height stays vertically centered.
+   */
+  targetHeight?: number
+}
+
+/**
+ * Renders a pre-rasterized 7TV paint image while pulling its transparent shadow
+ * padding out of layout flow so adjacent badges and punctuation sit tight.
+ */
+export function PaintedTextImage({ image, alt, opacity, targetHeight }: PaintedTextImageProps) {
+  const contentHeight = Math.max(0, image.height - 2 * PAINT_GLYPH_VERTICAL_PADDING)
+  const extraTrim =
+    targetHeight !== undefined && contentHeight > targetHeight
+      ? Math.round(contentHeight - targetHeight)
+      : 0
+  const trimTop = Math.floor(extraTrim / 2)
+  const trimBottom = extraTrim - trimTop
+  return (
+    <img
+      alt={alt}
+      src={image.path}
+      style={{
+        width: image.width,
+        height: image.height,
+        marginLeft: -PAINT_GLYPH_HORIZONTAL_PADDING,
+        marginRight: -PAINT_GLYPH_HORIZONTAL_PADDING,
+        marginTop: -(PAINT_GLYPH_VERTICAL_PADDING + trimTop),
+        marginBottom: -(PAINT_GLYPH_VERTICAL_PADDING + trimBottom),
+        pointerEvents: 'none',
+        ...(opacity !== undefined ? { opacity } : {}),
+      }}
+    />
   )
 }
 
@@ -70,10 +115,10 @@ export function CosmeticAuthorName({
           onClick()
         }
       }}
-      style={{ display: 'flex', cursor: 'pointer', flexShrink: 0 }}
+      style={{ display: 'flex', alignItems: 'center', cursor: 'pointer', flexShrink: 0 }}
     >
       {image ? (
-        <img alt={name} src={image.path} style={{ width: image.width, height: image.height }} />
+        <PaintedTextImage alt={name} image={image} />
       ) : (
         <ChatText
           style={{

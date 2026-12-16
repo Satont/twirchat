@@ -11,6 +11,7 @@ import {
   createPaintRenderer,
   PAINT_GLYPH_HORIZONTAL_PADDING,
   PAINT_GLYPH_VERTICAL_PADDING,
+  PAINT_LINE_HEIGHT_RATIO,
 } from '../src/services/paint-renderer'
 import { required } from './fixture-values'
 
@@ -190,6 +191,71 @@ test('covers the glyph box with an image anchored at its top-left corner', async
     }
     expect(opaquePixels).toBeGreaterThan(0)
     expect(bluePixels).toBe(0)
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
+test('aligns painted usernames onto a consistent cap-centered line box regardless of descenders', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'twir-paint-align-'))
+  try {
+    const renderer = createPaintRenderer({ directory: () => directory })
+    const paint: CosmeticPaint = {
+      id: 'solid',
+      name: 'Solid',
+      layers: [{ type: 'color', color: '#ffffff', opacity: 1 }],
+      shadows: [],
+    }
+    const fontSize = 16
+    const expectedHeight = Math.round(fontSize * PAINT_LINE_HEIGHT_RATIO) + 2 * top
+
+    async function measureOpaqueBounds(name: string) {
+      const output = await renderer.render(name, paint, fontSize, 'Inter', paintNameSvg)
+      const pixels = await sharp(output.path).ensureAlpha().raw().toBuffer()
+      let minX = output.width
+      let maxX = -1
+      let minY = output.height
+      let maxY = -1
+      for (let y = 0; y < output.height; y++) {
+        for (let x = 0; x < output.width; x++) {
+          if (required(pixels[(y * output.width + x) * 4 + 3]) < 128) continue
+          if (x < minX) minX = x
+          if (x > maxX) maxX = x
+          if (y < minY) minY = y
+          if (y > maxY) maxY = y
+        }
+      }
+      return { width: output.width, height: output.height, minX, maxX, minY, maxY }
+    }
+
+    const capsOnly = await measureOpaqueBounds('TheFabel')
+    const ocean = await measureOpaqueBounds('OceanOfApathy')
+    const linaryx = await measureOpaqueBounds('Linaryx')
+    const lowerOnly = await measureOpaqueBounds('aaaaa')
+    const descendersOnly = await measureOpaqueBounds('qpgy')
+    const underscores = await measureOpaqueBounds('____')
+
+    for (const sample of [capsOnly, ocean, linaryx, lowerOnly, descendersOnly, underscores]) {
+      expect(sample.height).toBe(expectedHeight)
+      expect(sample.minX).toBeGreaterThanOrEqual(left)
+      expect(sample.maxX).toBeLessThan(sample.width - left)
+    }
+
+    // Capital letters in OceanOfApathy must not shift upward relative to TheFabel
+    // even though OceanOfApathy has descenders (`p`, `y`).
+    expect(Math.abs(ocean.minY - capsOnly.minY)).toBeLessThanOrEqual(1)
+    expect(ocean.maxY).toBeGreaterThan(capsOnly.maxY)
+    expect(linaryx.maxY).toBeGreaterThan(capsOnly.maxY)
+
+    // Lowercase-only and descender-only names keep their x-height below cap top
+    // and share the same baseline as TheFabel.
+    expect(lowerOnly.minY).toBeGreaterThan(capsOnly.minY)
+    expect(Math.abs(lowerOnly.maxY - capsOnly.maxY)).toBeLessThanOrEqual(1)
+    expect(descendersOnly.minY).toBeGreaterThan(capsOnly.minY)
+    expect(Math.abs(descendersOnly.maxY - ocean.maxY)).toBeLessThanOrEqual(1)
+
+    // Underscores sit below the baseline instead of floating in the vertical middle.
+    expect(underscores.minY).toBeGreaterThan(capsOnly.maxY)
   } finally {
     await rm(directory, { recursive: true, force: true })
   }

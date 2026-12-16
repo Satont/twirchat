@@ -16,10 +16,21 @@ import { type ImageSweepLimits, sweepImageDirectoryOnce } from './image-cache-sw
 import { PACKAGED_PAINT_WORKER, paintWorker } from './paint-worker-client'
 import { fetchProviderImage } from './provider-relay'
 
+interface PaintBounds {
+  x: number
+  y: number
+  width: number
+  height: number
+}
 interface Mask {
   imageUrl: string
   width: number
   height: number
+  bounds?: PaintBounds
+}
+interface AlphaSpan {
+  minY: number
+  maxY: number
 }
 type SvgRenderer = (
   name: string,
@@ -51,6 +62,30 @@ const escapeMarkup = (text: string): string =>
 let sharpFactory: typeof import('sharp').default | null = null
 export const PAINT_GLYPH_HORIZONTAL_PADDING = 8
 export const PAINT_GLYPH_VERTICAL_PADDING = 4
+export const PAINT_LINE_HEIGHT_RATIO = 1.45
+
+function scanAlphaYRange(
+  data: Buffer,
+  width: number,
+  height: number,
+  xStart: number,
+  xEnd: number,
+): AlphaSpan | null {
+  let minY = height
+  let maxY = -1
+  const clampedStart = Math.max(0, xStart)
+  const clampedEnd = Math.min(width, xEnd)
+  for (let y = 0; y < height; y++) {
+    const rowOffset = y * width
+    for (let x = clampedStart; x < clampedEnd; x++) {
+      if ((data[(rowOffset + x) * 4 + 3] ?? 0) > 0) {
+        if (y < minY) minY = y
+        if (y > maxY) maxY = y
+      }
+    }
+  }
+  return maxY >= minY ? { minY, maxY } : null
+}
 const DISK_LIMITS: ImageSweepLimits = {
   pattern: /^[a-f0-9]{32}\.webp$/,
   maxFiles: 512,
@@ -80,6 +115,7 @@ export function createPaintRenderer(
   const fetcher = options.fetch ?? fetchProviderImage
   const images = new Map<string, Promise<ImageData>>()
   const renders = new Map<string, Promise<RenderedPaint>>()
+  const capWidths = new Map<string, number>()
   const waiting: Array<() => void> = []
   let active = 0
 
@@ -142,7 +178,7 @@ export function createPaintRenderer(
         : null
     const family = bundledFamily ?? (requestedFamily || 'Inter')
     const key = createHash('sha256')
-      .update(JSON.stringify({ version: 4, text, paint, size, family }))
+      .update(JSON.stringify({ version: 5, text, paint, size, family }))
       .digest('hex')
       .slice(0, 32)
     const pending = renders.get(key)
@@ -194,37 +230,93 @@ export function createPaintRenderer(
                 name === 'Manrope' ? 'manrope/Manrope-VariableFont_wght.ttf' : 'InterVariable.ttf',
               )
             : undefined
-        const renderGlyph = async (targetFamily: string, fontfile?: string) =>
+        const escapedText = escapeMarkup(text)
+        const renderTextRaw = async (markup: string, targetFamily: string, fontfile?: string) =>
           sharp({
             text: {
-              text: `<span foreground="white" weight="bold">${escapeMarkup(text)}</span>`,
+              text: markup,
               font: `${targetFamily} ${size}`,
               ...(fontfile ? { fontfile } : {}),
               rgba: true,
             },
             limitInputPixels: 2_000_000,
           })
-            .png()
+            .ensureAlpha()
+            .raw()
             .toBuffer({ resolveWithObject: true })
 
-        let glyph: Awaited<ReturnType<typeof renderGlyph>>
+        let resolvedFamily = family
+        let resolvedFontFile: string | undefined
+        let glyph: Awaited<ReturnType<typeof renderTextRaw>>
+        const glyphMarkup = `<span foreground="white" weight="bold">${escapedText}</span>`
         if (bundledFamily) {
           const fontFile = bundledFontFile(bundledFamily)
           if (!fontFile || !(await Bun.file(fontFile).exists()))
             throw new Error('Bundled font is missing for paint rendering.')
-          glyph = await renderGlyph(bundledFamily, fontFile)
+          resolvedFamily = bundledFamily
+          resolvedFontFile = fontFile
+          glyph = await renderTextRaw(glyphMarkup, resolvedFamily, resolvedFontFile)
         } else {
           try {
-            glyph = await renderGlyph(family)
+            glyph = await renderTextRaw(glyphMarkup, family)
           } catch {
             const fallbackFile = bundledFontFile('Inter')
             if (!fallbackFile || !(await Bun.file(fallbackFile).exists()))
               throw new Error('Bundled font is missing for paint rendering.')
-            glyph = await renderGlyph('Inter', fallbackFile)
+            resolvedFamily = 'Inter'
+            resolvedFontFile = fallbackFile
+            glyph = await renderTextRaw(glyphMarkup, resolvedFamily, resolvedFontFile)
           }
         }
+        const lineHeight = Math.round(size * PAINT_LINE_HEIGHT_RATIO)
+        const capCacheKey = `${resolvedFamily}\0${resolvedFontFile ?? ''}\0${size}`
+        let capWidth = capWidths.get(capCacheKey)
+        if (capWidth === undefined) {
+          const cap = await renderTextRaw(
+            '<span foreground="white" weight="bold">H</span>',
+            resolvedFamily,
+            resolvedFontFile,
+          )
+          capWidth = cap.info.width
+          capWidths.set(capCacheKey, capWidth)
+          while (capWidths.size > 32) deleteOldestEntry(capWidths)
+        }
+        const probe = await renderTextRaw(
+          `<span foreground="white" weight="bold">\u2066H  \u2069\u2068${escapedText}\u2069</span>`,
+          resolvedFamily,
+          resolvedFontFile,
+        )
+        const splitX = Math.min(capWidth + 1, probe.info.width)
+        const capSpan = scanAlphaYRange(probe.data, probe.info.width, probe.info.height, 0, splitX)
+        const probeTextSpan = scanAlphaYRange(
+          probe.data,
+          probe.info.width,
+          probe.info.height,
+          splitX,
+          probe.info.width,
+        )
+        const glyphSpan = scanAlphaYRange(
+          glyph.data,
+          glyph.info.width,
+          glyph.info.height,
+          0,
+          glyph.info.width,
+        )
+        // Align the painted glyphs onto the same cap-centered line box GPUI uses for
+        // regular chat text, instead of centering Pango's tight ink bounding box.
+        const pasteTop =
+          capSpan && probeTextSpan
+            ? Math.round(
+                lineHeight / 2 +
+                  (probeTextSpan.minY - (capSpan.minY + capSpan.maxY + 1) / 2) -
+                  (glyphSpan?.minY ?? 0),
+              )
+            : Math.round((lineHeight - glyph.info.height) / 2)
+        const extraVertical = Math.max(0, -pasteTop, pasteTop + glyph.info.height - lineHeight)
+        const contentHeight = lineHeight + 2 * extraVertical
+        const glyphTop = PAINT_GLYPH_VERTICAL_PADDING + pasteTop + extraVertical
         const width = glyph.info.width + 2 * PAINT_GLYPH_HORIZONTAL_PADDING
-        const height = glyph.info.height + 2 * PAINT_GLYPH_VERTICAL_PADDING
+        const height = contentHeight + 2 * PAINT_GLYPH_VERTICAL_PADDING
         if (width > 2048 || height > 128) throw new Error('Paint name dimensions are too large.')
         const mask = await sharp({
           create: { width, height, channels: 4, background: '#00000000' },
@@ -232,8 +324,9 @@ export function createPaintRenderer(
           .composite([
             {
               input: glyph.data,
+              raw: { width: glyph.info.width, height: glyph.info.height, channels: 4 },
               left: PAINT_GLYPH_HORIZONTAL_PADDING,
-              top: PAINT_GLYPH_VERTICAL_PADDING,
+              top: glyphTop,
             },
           ])
           .png()
@@ -241,6 +334,12 @@ export function createPaintRenderer(
         const glyphMask: Mask = {
           width,
           height,
+          bounds: {
+            x: PAINT_GLYPH_HORIZONTAL_PADDING,
+            y: glyphTop,
+            width: glyph.info.width,
+            height: glyph.info.height,
+          },
           imageUrl: `data:image/png;base64,${mask.toString('base64')}`,
         }
         const layerImages = await Promise.all(
