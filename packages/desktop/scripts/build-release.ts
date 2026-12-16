@@ -191,10 +191,26 @@ export async function buildRelease(args = process.argv.slice(2)): Promise<void> 
   await run([process.execPath, 'run', 'build:overlay'])
   await rm(paths.output, { recursive: true, force: true })
   await mkdir(paths.runtime, { recursive: true })
+  const signalrStaticRequiresPlugin: Bun.BunPlugin = {
+    name: 'signalr-static-requires',
+    setup(build) {
+      build.onLoad(
+        {
+          filter:
+            /@microsoft[/\\]signalr[/\\]dist[/\\](esm|cjs)[/\\](HttpConnection|FetchHttpClient)\.js$/u,
+        },
+        async ({ path }) => ({
+          contents: (await Bun.file(path).text()).replace(/\brequireFunc\(/gu, 'require('),
+          loader: 'js',
+        }),
+      )
+    },
+  }
   const compiled = await Bun.build({
     entrypoints: [join(desktop, 'src/gpuix/release.ts')],
     target: 'bun',
     minify: true,
+    plugins: [signalrStaticRequiresPlugin],
     jsx: { runtime: 'automatic', importSource: '@gpuix/react', development: false },
     define: {
       __APP_VERSION__: JSON.stringify(version),

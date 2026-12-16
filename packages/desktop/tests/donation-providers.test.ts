@@ -266,11 +266,27 @@ test('donatex negotiates SignalR with affectsOnline=false and delivers DonationC
   const donations: DonationEvent[] = []
   const frames: unknown[] = []
   let connected = false
-  let openedSocketUrl = ''
+  let negotiatePath = ''
+  let wsPath = ''
+  let wsAuth = ''
   const server = Bun.serve({
     hostname: '127.0.0.1',
     port: 0,
     fetch(request, self) {
+      const url = new URL(request.url)
+      if (url.pathname.endsWith('/negotiate')) {
+        negotiatePath = `${url.pathname}${url.search}`
+        expect(request.method).toBe('POST')
+        expect(request.headers.get('authorization')).toBe('Bearer donatex-access-token')
+        return Response.json({
+          negotiateVersion: 1,
+          connectionId: 'conn-id',
+          connectionToken: 'conn-token',
+          availableTransports: [{ transport: 'WebSockets', transferFormats: ['Text'] }],
+        })
+      }
+      wsPath = `${url.pathname}${url.search}`
+      wsAuth = request.headers.get('authorization') ?? ''
       return self.upgrade(request) ? undefined : new Response(null, { status: 400 })
     },
     websocket: {
@@ -307,33 +323,21 @@ test('donatex negotiates SignalR with affectsOnline=false and delivers DonationC
         },
       },
       {
-        async fetch(url, request) {
+        fetch: (url, request) => {
           expect(request.redirect).toBe('error')
-          expect(request.method).toBe('POST')
-          expect(url.href).toBe(
-            'https://donatex.gg/api/public-donations-hub/negotiate?affectsOnline=false&negotiateVersion=1',
-          )
-          expect(new Headers(request.headers).get('Authorization')).toBe(
-            'Bearer donatex-access-token',
-          )
-          return Response.json({
-            negotiateVersion: 1,
-            connectionId: 'conn-id',
-            connectionToken: 'conn-token',
-            availableTransports: [{ transport: 'WebSockets', transferFormats: ['Text'] }],
-          })
+          return fetch(url, request)
         },
-        socket: (url) => {
-          openedSocketUrl = url
-          return new WebSocket(`ws://${server.hostname}:${server.port}`)
-        },
+        socket: (url) => new WebSocket(url),
+        donateXHubUrl: `http://127.0.0.1:${server.port}/api/public-donations-hub?affectsOnline=false`,
       },
     )
     expect(connected).toBe(true)
     expect(controller.signal.aborted).toBe(true)
-    expect(openedSocketUrl).toBe(
-      'wss://donatex.gg/api/public-donations-hub?affectsOnline=false&id=conn-token&access_token=donatex-access-token',
+    expect(negotiatePath).toBe(
+      '/api/public-donations-hub/negotiate?affectsOnline=false&negotiateVersion=1',
     )
+    expect(wsPath).toBe('/api/public-donations-hub?affectsOnline=false&id=conn-token')
+    expect(wsAuth).toBe('Bearer donatex-access-token')
     expect(frames).toEqual([{ protocol: 'json', version: 1 }])
     expect(donations).toHaveLength(1)
     expect(donations[0] ?? null).toEqual(
