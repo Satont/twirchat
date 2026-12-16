@@ -19,6 +19,7 @@ import { EmotesSection } from './emotes/EmotesSection'
 import { AppearanceSection } from './general/AppearanceSection'
 import { UpdatesSection } from './general/UpdatesSection'
 import { IntegrationsSection } from './integrations/IntegrationsSection'
+import { MigrationSection } from './migration/MigrationSection'
 import { ModerationSection } from './moderation/ModerationSection'
 import { OverlaySection } from './overlay/OverlaySection'
 import { PluginsSection } from './plugins/PluginsSection'
@@ -44,6 +45,7 @@ export function SettingsPanelSections(props: SettingsSectionsProps) {
         editPalette={props.editPalette}
         resetPalette={props.resetPalette}
       />
+      <MigrationSection />
       <CommandsSection />
       <TwirIntegrationSection local={props.local} patch={props.patch} appFooter={props.appFooter} />
       <BotIntegrationSections local={props.local} patch={props.patch} appFooter={props.appFooter} />

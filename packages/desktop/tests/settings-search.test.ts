@@ -20,7 +20,7 @@ const ids = (query: string) => searchSettings(query).sections.map((section) => s
 
 describe('settings search index', () => {
   test('every existing section has a unique reachable category and a save contract', () => {
-    expect(SETTINGS_SECTIONS).toHaveLength(31)
+    expect(SETTINGS_SECTIONS).toHaveLength(32)
     expect(new Set(SETTINGS_SECTIONS.map((section) => section.id)).size).toBe(
       SETTINGS_SECTIONS.length,
     )
@@ -42,6 +42,9 @@ describe('settings search index', () => {
     expect(SETTINGS_SECTIONS.find((section) => section.id === 'plugins')?.saveMode).toBe('action')
     expect(SETTINGS_SECTIONS.find((section) => section.id === 'donations')?.saveMode).toBe('action')
     expect(SETTINGS_SECTIONS.find((section) => section.id === 'twitch-session')?.saveMode).toBe(
+      'action',
+    )
+    expect(SETTINGS_SECTIONS.find((section) => section.id === 'chatterino-import')?.saveMode).toBe(
       'action',
     )
   })
@@ -104,11 +107,16 @@ describe('settings search index', () => {
       ['перевод', 'translation'],
       ['обновления', 'updates'],
       ['папка', 'history'],
+      ['Chatterino', 'chatterino-import'],
+      ['Leafyrino', 'chatterino-import'],
+      ['Moltorino', 'chatterino-import'],
+      ['Technorino', 'chatterino-import'],
+      ['импорт чаттерино', 'chatterino-import'],
     ]
     for (const [query, expected] of queries) expect(ids(query)).toContain(expected)
     expect(ids('fontFamily')).toEqual(['appearance'])
-    // A single-word title stays prefix-inclusive; Streamer Mode mentions notifications too.
-    expect(ids('notifications')).toEqual(['streamer-mode', 'notifications'])
+    // A single-word title stays prefix-inclusive; Streamer Mode and Chatterino import mention notifications too.
+    expect(ids('notifications')).toEqual(['streamer-mode', 'chatterino-import', 'notifications'])
   })
   test('short prefixes stay searchable even when another section contains the whole word', () => {
     expect(ids('use')).toContain('streamer-mode')

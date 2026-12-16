@@ -16,6 +16,7 @@ export interface PreferenceState<T> {
 export interface PreferenceStore<T> {
   store: Store<PreferenceState<T>>
   load(api: PreferenceApi): Promise<void>
+  reload(api: PreferenceApi): Promise<void>
   save(api: PreferenceApi, value: T): Promise<void>
 }
 
@@ -36,35 +37,43 @@ export function createPreferenceStore<T>(
   let loading: Promise<void> | null = null
   let writes: Promise<void> = Promise.resolve()
   let revision = 0
+  const fetchFromDisk = (api: PreferenceApi): Promise<void> => {
+    const requestedAt = revision
+    store.update({ loading: true, error: null })
+    const run = async () => {
+      try {
+        const raw = await api.getUiState({ key })
+        const value =
+          raw === null ? structuredClone(initialDefaults) : await validate(JSON.parse(raw))
+        if (revision === requestedAt) store.update({ value, loaded: true, loading: false })
+        else store.update({ loaded: true, loading: false })
+      } catch (error) {
+        store.update(
+          revision === requestedAt
+            ? {
+                loaded: true,
+                loading: false,
+                error: error instanceof Error ? error.message : String(error),
+              }
+            : { loaded: true, loading: false },
+        )
+      }
+    }
+    const promise = run().finally(() => {
+      if (loading === promise) loading = null
+    })
+    loading = promise
+    return promise
+  }
   const preferences: PreferenceStore<T> = {
     store,
     async load(api) {
       if (store.get().loaded && !store.get().error) return
       if (loading) return loading
-      const requestedAt = revision
-      store.update({ loading: true, error: null })
-      loading = (async () => {
-        try {
-          const raw = await api.getUiState({ key })
-          const value =
-            raw === null ? structuredClone(initialDefaults) : await validate(JSON.parse(raw))
-          if (revision === requestedAt) store.update({ value, loaded: true, loading: false })
-          else store.update({ loaded: true, loading: false })
-        } catch (error) {
-          store.update(
-            revision === requestedAt
-              ? {
-                  loaded: true,
-                  loading: false,
-                  error: error instanceof Error ? error.message : String(error),
-                }
-              : { loaded: true, loading: false },
-          )
-        } finally {
-          loading = null
-        }
-      })()
-      return loading
+      return fetchFromDisk(api)
+    },
+    async reload(api) {
+      return fetchFromDisk(api)
     },
     async save(api, value) {
       let validated: T
