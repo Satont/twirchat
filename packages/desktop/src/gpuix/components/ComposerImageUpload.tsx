@@ -306,9 +306,13 @@ function EnabledComposerImageUpload({ editor }: { editor: RefObject<PublicInstan
         display: 'flex',
         flexDirection: 'column',
         gap: 6,
-        padding: 8,
-        borderRadius: 6,
+        paddingTop: 8,
+        paddingBottom: 8,
+        paddingLeft: 10,
+        paddingRight: 10,
         backgroundColor: theme.fill,
+        borderBottomWidth: 1,
+        borderColor: theme.divider,
         minWidth: 0,
       }}
     >

@@ -69,7 +69,7 @@ export function AutocompletePopup({
   const windowBounds = renderer.getWindowBounds()
   const anchor = anchorId === null ? null : renderer.getPaintedElementBounds(anchorId)
   const windowWidth = windowBounds?.width ?? anchorWidth
-  const width = Math.max(1, Math.min(340, anchor?.width ?? anchorWidth, windowWidth - 16))
+  const width = Math.max(1, Math.min(340, (anchor?.width ?? anchorWidth) - 16, windowWidth - 16))
   const rowHeight = mode === 'emote' ? 36 : 32
   const desiredHeight = 10 + suggestions.length * rowHeight + (suggestions.length - 1) * 2
   const above = anchor ? Math.max(0, anchor.y - 14) : 240
@@ -85,6 +85,9 @@ export function AutocompletePopup({
       side={side}
       align="start"
       gap={6}
+      offset={{ x: 8, y: 0 }}
+      fit="snap"
+      snapMargin={8}
       style={{ width, minWidth: 0 }}
     >
       <div
