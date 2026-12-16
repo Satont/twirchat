@@ -36,6 +36,7 @@ import { ChatNotice, UpdateToast } from './App'
 import { PlatformsPanel } from './platforms-panel'
 import { SearchAllChatsDialog } from './SearchAllChatsDialog'
 import { SettingsPanel } from './settings-panel'
+import { NewYearSnow } from './theme-attribute/new-year/NewYearSnow'
 import { TwitchDeviceDialog } from './TwitchDeviceDialog'
 import { ActionButton } from './ui/Form'
 import { Modal } from './ui/Modal'
@@ -174,6 +175,7 @@ export function ChatWindow({
                   onGoToPlatforms={() => goToPage('accounts')}
                 />
               )}
+              {page === 'chat' && descriptor.kind !== 'user' ? <NewYearSnow /> : null}
               {search ? <SearchAllChatsDialog onClose={() => setSearch(false)} /> : null}
               {page === 'accounts' ? (
                 <Modal width={980} onClose={() => setPage('chat')}>

@@ -15,12 +15,11 @@ const BULBS = [
 ]
 
 export function NewYearGarland() {
-  const themeId = useStoreSelector(settingsStore, (settings) => settings?.theme ?? null)
-  const active = themeId === 'new-year'
+  const active = useStoreSelector(settingsStore, (settings) => settings?.theme === 'new-year')
   const [phase, setPhase] = useState(0)
 
   useEffect(() => {
-    if (!active) return
+    if (!active) return undefined
     const timer = setInterval(() => {
       setPhase((value) => (value + 1) % 2)
     }, 900)
@@ -31,6 +30,7 @@ export function NewYearGarland() {
 
   return (
     <div
+      testId="new-year-garland"
       aria-hidden
       style={{
         display: 'flex',

@@ -149,7 +149,6 @@ import { ChatTwirNowPlaying } from './ChatTwirNowPlaying'
 import { DonationChatRow } from './DonationChatRow'
 import { PluginChatRow } from './PluginChatRow'
 import { ChatAppearanceDialog } from './settings-panel/chat/editors/ChatAppearanceDialog'
-import { NewYearGarland } from './theme-attribute/new-year/NewYearGarland'
 import { TwitchActivitiesPanel } from './TwitchActivitiesPanel'
 import { TwitchAutoModChatRow } from './TwitchAutoModChatRow'
 import { Icon, type IconName } from './ui/Icon'
@@ -2585,9 +2584,6 @@ export function ChatView({
         </div>
 
         {/* Composer */}
-        {settings && (watchedChannel || selectedPluginChannel || isHome) ? (
-          <NewYearGarland />
-        ) : null}
         {settings && (watchedChannel || selectedPluginChannel || isHome) ? (
           <ChatInput
             hotkeyContextId={`input:${paneKey}`}
