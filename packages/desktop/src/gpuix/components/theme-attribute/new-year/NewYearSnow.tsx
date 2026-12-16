@@ -12,7 +12,7 @@ const FLAKES = [
   { left: 740, top: 84, size: 17, opacity: 0.13 },
   { left: 860, top: 200, size: 13, opacity: 0.1 },
   { left: 960, top: 110, size: 10, opacity: 0.12 },
-] as const
+]
 
 export function NewYearSnow() {
   const themeId = useStoreSelector(settingsStore, (settings) => settings?.theme ?? null)
