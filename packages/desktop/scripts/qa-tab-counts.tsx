@@ -344,9 +344,11 @@ try {
     const tabX = channelTab.x + 6
     const tabY = channelTab.y + channelTab.height / 2
     current().simulateMouseMove(tabX, tabY)
-    await until(
-      () => current().getPaintedText().includes('Unread messages'),
-      'Ordinary unread tooltip describes state without a count',
+    await Bun.sleep(350)
+    assert(!nodeFor('tab-c-counts-tooltip'), 'Ordinary unread tab does not show a hover tooltip')
+    assert(
+      !current().getPaintedText().includes('Unread messages'),
+      'Ordinary unread text never paints in a hover tooltip',
     )
     current().simulateMouseMove(20, 140)
     for (const [mentions, badge] of [
@@ -370,10 +372,11 @@ try {
       await until(() => current().getPaintedText().includes(badge), 'Mention count paints')
     }
     current().simulateMouseMove(tabX, tabY)
-    await until(() => !!nodeFor('tab-c-counts-tooltip'), 'Tooltip opens over the tab')
-    await until(
-      () => current().getPaintedText().includes('124 mentions'),
-      'Tooltip shows the exact mention count',
+    await Bun.sleep(350)
+    assert(!nodeFor('tab-c-counts-tooltip'), 'Mention tab does not show a hover tooltip')
+    assert(
+      !current().getPaintedText().includes('124 mentions'),
+      'Mention count never paints in a hover tooltip',
     )
     current().simulateClick(tabX, tabY, 0)
     await until(
