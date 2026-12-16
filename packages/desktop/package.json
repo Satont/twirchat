@@ -38,6 +38,7 @@
     "@gpuix/native": "0.11.0",
     "@gpuix/react": "0.11.0",
     "@grpc/grpc-js": "1.14.6",
+    "@microsoft/signalr": "11.0.0",
     "@twirchat/shared": "workspace:*",
     "@twurple/api": "8.2.0",
     "@twurple/auth": "8.2.0",

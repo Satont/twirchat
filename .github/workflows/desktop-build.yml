@@ -21,6 +21,8 @@ on:
     secrets:
       TWIRCHAT_DONATIONALERTS_CLIENT_ID:
         required: false
+      TWIRCHAT_DONATEX_CLIENT_ID:
+        required: false
       TWIRCHAT_TWITCH_CLIENT_ID:
         required: false
       TWIRCHAT_YOUTUBE_CLIENT_ID:
@@ -294,6 +296,7 @@ jobs:
         working-directory: packages/desktop
         env:
           TWIRCHAT_DONATIONALERTS_CLIENT_ID: ${{ secrets.TWIRCHAT_DONATIONALERTS_CLIENT_ID }}
+          TWIRCHAT_DONATEX_CLIENT_ID: ${{ secrets.TWIRCHAT_DONATEX_CLIENT_ID }}
           TWIRCHAT_TWITCH_CLIENT_ID: ${{ secrets.TWIRCHAT_TWITCH_CLIENT_ID }}
           TWIRCHAT_YOUTUBE_CLIENT_ID: ${{ secrets.TWIRCHAT_YOUTUBE_CLIENT_ID }}
           TWIRCHAT_YOUTUBE_CLIENT_SECRET: ${{ secrets.TWIRCHAT_YOUTUBE_CLIENT_SECRET }}

@@ -8,7 +8,10 @@ import type {
   ShareableDonationProvider,
 } from '@twirchat/shared/donations'
 
-import { getDonationAlertsDesktopClientId } from '../src/auth/client-config'
+import {
+  getDonationAlertsDesktopClientId,
+  getDonateXDesktopClientId,
+} from '../src/auth/client-config'
 import { getDonationOAuthAvailability } from '../src/auth/donations'
 import { createDonationsApi } from '../src/gpuix/backend/donations-api'
 
@@ -16,9 +19,10 @@ test('donation requests delegate to the service and defer mutations past the cur
   const connections: DonationConnections = {
     donationalerts: { status: 'disconnected' },
     donatepay: { status: 'disconnected' },
+    donatex: { status: 'disconnected' },
     memealerts: { status: 'disconnected' },
   }
-  let sharing: DonationSharing = { donationalerts: true, donatepay: true }
+  let sharing: DonationSharing = { donationalerts: true, donatepay: true, donatex: true }
   const connect = mock((_params: ConnectDonationProvider) => {})
   const disconnect = mock((_provider: DonationProvider) => {})
   const setSharing = mock((provider: ShareableDonationProvider, enabled: boolean) => {
@@ -51,12 +55,13 @@ test('donation requests delegate to the service and defer mutations past the cur
   expect(setSharing).toHaveBeenCalledTimes(1)
   expect(setSharing).toHaveBeenCalledWith('donatepay', false)
   expect(updated).toBe(sharing)
-  expect(updated).toEqual({ donationalerts: true, donatepay: false })
+  expect(updated).toEqual({ donationalerts: true, donatepay: false, donatex: true })
 })
 
 test('donation OAuth availability remains independent of the service', async () => {
   const api = createDonationsApi(undefined)
   expect(api.donationAlertsOAuthAvailable).toBe(getDonationAlertsDesktopClientId() !== null)
+  expect(api.donateXOAuthAvailable).toBe(getDonateXDesktopClientId() !== null)
   expect(api.getDonationOAuthAvailability).toBe(getDonationOAuthAvailability)
   const unavailable = 'Donation integrations are unavailable.'
   await expect(api.getDonationConnections()).rejects.toThrow(unavailable)

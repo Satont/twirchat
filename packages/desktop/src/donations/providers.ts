@@ -1,14 +1,21 @@
 import {
+  HttpClient,
+  HttpError,
+  HttpResponse,
+  HubConnectionBuilder,
+  LogLevel,
+  type HttpRequest,
+} from '@microsoft/signalr'
+import {
   DONATION_PROVIDER_LABELS,
   type DonationEvent,
   type DonationProvider,
-  type OAuthDonationProvider,
 } from '@twirchat/shared/donations'
 import { z } from 'zod'
 
 import { runCentrifugo, type CentrifugoProtocol } from './centrifugo'
 
-const OAUTH_ENDPOINTS = {
+const CENTRIFUGO_OAUTH_ENDPOINTS = {
   donationalerts: {
     api: 'https://www.donationalerts.com/api/v1',
     socket: 'wss://centrifugo.donationalerts.com/connection/websocket',
@@ -20,12 +27,13 @@ const OAUTH_ENDPOINTS = {
     protocol: 'modern',
   },
 } satisfies Record<
-  OAuthDonationProvider,
+  'donationalerts' | 'memealerts',
   { api: string; socket: string; protocol: CentrifugoProtocol }
 >
 
 const DONATEPAY_API = 'https://donatepay.ru/api'
 const DONATEPAY_SOCKET = 'wss://centrifugo.donatepay.ru/connection/websocket'
+const DONATEX_HUB = 'https://donatex.gg/api/public-donations-hub?affectsOnline=false'
 const REQUEST_TIMEOUT_MS = 10_000
 
 const providerId = z.union([
@@ -98,6 +106,13 @@ const memeAlertsEvent = z.object({
     currencyName: z.string().trim().min(1).max(80).nullish(),
   }),
 })
+const donateXEvent = z.object({
+  id: providerId,
+  username: donor,
+  amount: amountSchema,
+  currency: currencySchema,
+  message: text,
+})
 
 function parseJsonValue(value: unknown): unknown {
   if (typeof value !== 'string') return value
@@ -161,6 +176,20 @@ export function normalizeDonation(
         timestamp: receivedAt,
       }
     }
+    case 'donatex': {
+      const result = donateXEvent.safeParse(payload)
+      if (!result.success) return null
+      const { id, username, amount, currency, message } = result.data
+      return {
+        provider,
+        id,
+        username,
+        amount,
+        currency,
+        message,
+        timestamp: receivedAt,
+      }
+    }
     default:
       throw new Error('Unsupported donation provider.', { cause: provider satisfies never })
   }
@@ -185,6 +214,65 @@ interface DonationReceiver {
 interface DonationTransport {
   fetch(url: URL, request: RequestInit): Promise<Response>
   socket(url: string): WebSocket
+  donateXHubUrl?: string
+}
+
+interface DonateXHttpClientOptions {
+  fetch: DonationTransport['fetch']
+  signal: AbortSignal
+  onUnauthorized: () => void
+}
+
+class DonateXHttpClient extends HttpClient {
+  private readonly doFetch: DonationTransport['fetch']
+  private readonly signal: AbortSignal
+  private readonly onUnauthorized: () => void
+
+  constructor({ fetch: doFetch, signal, onUnauthorized }: DonateXHttpClientOptions) {
+    super()
+    this.doFetch = doFetch
+    this.signal = signal
+    this.onUnauthorized = onUnauthorized
+  }
+
+  override async send(httpRequest: HttpRequest): Promise<HttpResponse> {
+    if (!httpRequest.url) throw new Error('Missing DonateX SignalR request URL.')
+    const requestAbort = new AbortController()
+    const signalRAbort = httpRequest.abortSignal
+    if (signalRAbort?.aborted) requestAbort.abort()
+    // @microsoft/signalr uses a minimal AbortSignal interface that only exposes onabort.
+    // oxlint-disable-next-line unicorn/prefer-add-event-listener
+    else if (signalRAbort) signalRAbort.onabort = () => requestAbort.abort()
+
+    const timeout = AbortSignal.timeout(httpRequest.timeout ?? REQUEST_TIMEOUT_MS)
+    const combined = AbortSignal.any([this.signal, requestAbort.signal, timeout])
+    try {
+      const response = await this.doFetch(new URL(httpRequest.url), {
+        method: httpRequest.method ?? 'GET',
+        headers: httpRequest.headers,
+        body: httpRequest.content === '' ? undefined : httpRequest.content,
+        redirect: 'error',
+        signal: combined,
+      })
+      if (response.status === 401 || response.status === 403) {
+        await response.body?.cancel().catch(() => {})
+        this.onUnauthorized()
+        throw new HttpError('Unauthorized', response.status)
+      }
+      if (!response.ok) {
+        await response.body?.cancel().catch(() => {})
+        throw new HttpError(`HTTP ${response.status}`, response.status)
+      }
+      const content =
+        httpRequest.responseType === 'arraybuffer'
+          ? await response.arrayBuffer()
+          : await response.text()
+      return new HttpResponse(response.status, response.statusText, content)
+    } finally {
+      // oxlint-disable-next-line unicorn/prefer-add-event-listener
+      if (signalRAbort) signalRAbort.onabort = null
+    }
+  }
 }
 
 const defaultTransport: DonationTransport = {
@@ -268,7 +356,63 @@ export async function receiveDonations(
       return
     }
 
-    const endpoint = OAUTH_ENDPOINTS[provider]
+    if (provider === 'donatex') {
+      let authRejected = false
+      let notifiedConnected = false
+      const markConnected = () => {
+        if (notifiedConnected || signal.aborted) return
+        notifiedConnected = true
+        onConnected()
+      }
+      const handleDonateXEvent = (payload: unknown) => {
+        markConnected()
+        onPublication(payload)
+      }
+      const httpClient = new DonateXHttpClient({
+        fetch: (url, options) => transport.fetch(url, options),
+        signal,
+        onUnauthorized: () => {
+          authRejected = true
+        },
+      })
+      const connection = new HubConnectionBuilder()
+        .withUrl(transport.donateXHubUrl ?? DONATEX_HUB, {
+          accessTokenFactory: () => credential,
+          httpClient,
+        })
+        .configureLogging(LogLevel.None)
+        .build()
+      const closed = Promise.withResolvers<void>()
+      const handleClose = (error?: Error) => {
+        if (signal.aborted) closed.resolve()
+        else closed.reject(error ?? new Error(`${label} SignalR connection closed.`))
+      }
+      const cancel = () => {
+        closed.resolve()
+        connection.stop().catch(() => {})
+      }
+      connection.on('DonationCreated', handleDonateXEvent)
+      connection.onclose(handleClose)
+      signal.addEventListener('abort', cancel, { once: true })
+      try {
+        try {
+          await connection.start()
+        } catch (error) {
+          if (authRejected) throw new DonationCredentialRejected(provider)
+          throw error
+        }
+        signal.throwIfAborted()
+        markConnected()
+        await closed.promise
+      } finally {
+        signal.removeEventListener('abort', cancel)
+        connection.off('DonationCreated', handleDonateXEvent)
+        await connection.stop().catch(() => {})
+      }
+      return
+    }
+
+    const endpoint = CENTRIFUGO_OAUTH_ENDPOINTS[provider]
     const headers = { Authorization: `Bearer ${credential}` }
     const profile = await request(new URL(`${endpoint.api}/user/oauth`), oauthProfile, { headers })
     const channel = `$alerts:donation_${profile.data.id}`

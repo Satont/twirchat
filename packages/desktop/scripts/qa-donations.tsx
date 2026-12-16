@@ -16,7 +16,7 @@ const { createRenderer, createRoot, startFrameLoop, TooltipProvider } = await im
 const { BackendContext } = await import('../src/gpuix/backend-context')
 const { createDesktopEvents } = await import('../src/gpuix/backend/events')
 const { ChatView } = await import('../src/gpuix/components/ChatView')
-const { SettingsPanel } = await import('../src/gpuix/components/SettingsPanel')
+const { SettingsPanel } = await import('../src/gpuix/components/settings-panel/SettingsPanel')
 const { setLanguage } = await import('../src/i18n')
 const { settingsStore, wireBackendToStores } = await import('../src/gpuix/state/app')
 const { darkTheme, lightTheme } = await import('../src/gpuix/theme')
@@ -41,11 +41,12 @@ if (!memeUnavailable) availability.resolve(null)
 let connections: DonationConnections = {
   donationalerts: { status: 'disconnected' },
   donatepay: { status: 'disconnected' },
+  donatex: { status: 'disconnected' },
   memealerts: { status: memeUnavailable ? 'disconnected' : 'connected' },
 }
 let clipboard = ''
 let pasteReceived = false
-let sharing: DonationSharing = { donationalerts: true, donatepay: true }
+let sharing: DonationSharing = { donationalerts: true, donatepay: true, donatex: true }
 const update = (provider: DonationProvider, state: DonationConnections[DonationProvider]) => {
   connections = { ...connections, [provider]: state }
   events.emit('donation_connections', connections)
@@ -54,6 +55,7 @@ const backend = {
   events,
   api: {
     donationAlertsOAuthAvailable,
+    donateXOAuthAvailable: true,
     getSettings: async () => fixtureSettings,
     getAppVersion: async () => 'Donations QA',
     getUiState: async () => null,
@@ -229,6 +231,13 @@ try {
   await click('chat-pause-button')
   await until(() => painted('TeaBreak') && painted('PixelCat'), 'all donations on resume')
   assert.ok(painted('donated 250.50 RUB') && !painted('DUPLICATE_QA'))
+  donate('donatex', 'fourth', {
+    username: 'DonateXFan',
+    amount: '300',
+    currency: 'RUB',
+    message: 'Live via DonateX SignalR!',
+  })
+  await until(() => painted('DonateXFan'), 'DonateX donation')
   await captureGuiQaDisplay(`donations-chat-${captureSuffix}`)
   await click('chat-mentions-button')
   await until(() => !painted('PixelCat'), 'mentions filter excludes donations')

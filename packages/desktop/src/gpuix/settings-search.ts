@@ -438,7 +438,7 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionMetadata[] = [
     saveMode: 'action',
     searchPrefixes: ['settings.donations.'],
     keywords:
-      'DonationAlerts donation alerts DonatePay DonatPay MemeAlerts MemoAlerts OAuth sign in API key clipboard events connect disconnect share viewers делиться зрители донаты пожертвования донаталертс донатпей мемалертс ключ подключить события',
+      'DonationAlerts donation alerts DonatePay DonatPay DonateX DonatX MemeAlerts MemoAlerts OAuth sign in API key clipboard events connect disconnect share viewers делиться зрители донаты пожертвования донаталертс донатпей донатекс мемалертс ключ подключить события',
   },
   {
     id: 'overlay',

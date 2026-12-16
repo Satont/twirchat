@@ -252,7 +252,7 @@ test('shares new connections by default and remembers an opt-out across restarts
     },
   }
   service = createDonationService(options, dependencies)
-  expect(service.getSharing()).toEqual({ donationalerts: true, donatepay: true })
+  expect(service.getSharing()).toEqual({ donationalerts: true, donatepay: true, donatex: true })
   service.connect({ provider: 'donatepay', apiKey: 'key' })
   const deliver = await receiving.promise
   deliver(donatePayEvent('shared'))
@@ -261,7 +261,7 @@ test('shares new connections by default and remembers an opt-out across restarts
   await delivered.promise
   expect(received.map((item) => item.id)).toEqual(['shared', 'private'])
   expect(shared.map((item) => item.id)).toEqual(['shared'])
-  expect(sharingUpdates).toEqual([{ donationalerts: true, donatepay: false }])
+  expect(sharingUpdates).toEqual([{ donationalerts: true, donatepay: false, donatex: true }])
 
   service.dispose()
   service = createDonationService(options, dependencies)
@@ -271,4 +271,57 @@ test('shares new connections by default and remembers an opt-out across restarts
   service.setSharing('donatepay', false)
   service.disconnect('donatepay')
   expect(service.getSharing().donatepay).toBe(true)
+})
+
+test('DonateX rotates rejected tokens, shares events, and revokes on disconnect', async () => {
+  const donated = Promise.withResolvers<DonationEvent>()
+  const shared: DonationEvent[] = []
+  const revoked = Promise.withResolvers<string>()
+  const event: DonationEvent = {
+    id: 'dx-1',
+    provider: 'donatex',
+    username: 'Viewer',
+    amount: '150',
+    currency: 'RUB',
+    message: 'GG',
+    timestamp: 1794250000000,
+  }
+  const authorizeDonateX = mock(async () => originalTokens)
+  const refreshDonateX = mock(async () => rotatedTokens)
+  const revokeDonateX = mock(async ({ refreshToken }: { refreshToken: string }) => {
+    revoked.resolve(refreshToken)
+  })
+  service = createDonationService(
+    {
+      db,
+      openBrowser: async () => {},
+      onConnections: () => {},
+      onDonation: donated.resolve,
+      onShare: (item) => shared.push(item),
+    },
+    {
+      authorizeDonateX,
+      refreshDonateX,
+      revokeDonateX,
+      receive: async ({ provider, credential, onConnected, onDonation, signal }) => {
+        expect(provider).toBe('donatex')
+        if (credential === originalTokens.accessToken)
+          throw new DonationCredentialRejected('donatex')
+        expect(credential).toBe(rotatedTokens.accessToken)
+        onConnected()
+        onDonation(event)
+        await new Promise<void>((resolve) =>
+          signal.addEventListener('abort', () => resolve(), { once: true }),
+        )
+      },
+    },
+  )
+  service.connect({ provider: 'donatex' })
+  expect(await donated.promise).toEqual(event)
+  expect(shared).toEqual([event])
+  expect(service.getConnections().donatex.status).toBe('connected')
+  expect(refreshDonateX).toHaveBeenCalledTimes(1)
+  service.disconnect('donatex')
+  expect(service.getConnections().donatex.status).toBe('disconnected')
+  expect(await revoked.promise).toBe(rotatedTokens.refreshToken)
 })

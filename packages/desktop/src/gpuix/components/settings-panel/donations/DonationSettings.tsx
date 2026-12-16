@@ -264,6 +264,7 @@ export function DonationSettings() {
   const available: Record<DonationProvider, boolean | undefined> = {
     donationalerts: backend.api.donationAlertsOAuthAvailable,
     donatepay: true,
+    donatex: backend.api.donateXOAuthAvailable,
     memealerts: oauthAvailability === null ? true : oauthAvailability?.memealerts,
   }
   const [loadError, setLoadError] = useState('')

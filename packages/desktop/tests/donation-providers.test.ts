@@ -37,6 +37,18 @@ const memeAlerts = {
     createdAt: 1_794_225_600_000,
   },
 }
+const donateX = {
+  id: 'ef3c9b44-1bd6-4f8e-8f47-4c7b6f50a0e8',
+  username: 'NeDrugLegenda1377',
+  message: 'Привет из DonateX',
+  withAIResponse: false,
+  musicLink: '',
+  currency: 'RUB',
+  amount: 500,
+  amountInRub: 500,
+  timestamp: '2026-10-12T18:42:07Z',
+  isTest: false,
+}
 
 test('normalizes provider publications without losing money precision or units', () => {
   expect(normalizeDonation('donationalerts', donationAlerts, 456)).toEqual({
@@ -80,6 +92,24 @@ test('normalizes provider publications without losing money precision or units',
     normalizeDonation('donatepay', { notification: { ...donatePay.notification, vars: '{' } }),
   ).toBeNull()
   expect(normalizeDonation('donationalerts', { ...donationAlerts, amount: 'free' })).toBeNull()
+  expect(normalizeDonation('donatex', donateX, 999)).toEqual({
+    id: 'ef3c9b44-1bd6-4f8e-8f47-4c7b6f50a0e8',
+    provider: 'donatex',
+    username: 'NeDrugLegenda1377',
+    amount: '500',
+    currency: 'RUB',
+    message: 'Привет из DonateX',
+    timestamp: 999,
+  })
+  expect(normalizeDonation('donatex', { ...donateX, username: '', message: null }, 999)).toEqual({
+    id: 'ef3c9b44-1bd6-4f8e-8f47-4c7b6f50a0e8',
+    provider: 'donatex',
+    username: 'Anonymous',
+    amount: '500',
+    currency: 'RUB',
+    message: '',
+    timestamp: 999,
+  })
 })
 
 interface ProtocolFixture {
@@ -230,6 +260,95 @@ for (const fixture of fixtures) {
   })
 }
 
+test('donatex negotiates SignalR with affectsOnline=false and delivers DonationCreated events', async () => {
+  const RS = '\u001e'
+  const controller = new AbortController()
+  const donations: DonationEvent[] = []
+  const frames: unknown[] = []
+  let connected = false
+  let negotiatePath = ''
+  let wsPath = ''
+  let wsAuth = ''
+  const server = Bun.serve({
+    hostname: '127.0.0.1',
+    port: 0,
+    fetch(request, self) {
+      const url = new URL(request.url)
+      if (url.pathname.endsWith('/negotiate')) {
+        negotiatePath = `${url.pathname}${url.search}`
+        expect(request.method).toBe('POST')
+        expect(request.headers.get('authorization')).toBe('Bearer donatex-access-token')
+        return Response.json({
+          negotiateVersion: 1,
+          connectionId: 'conn-id',
+          connectionToken: 'conn-token',
+          availableTransports: [{ transport: 'WebSockets', transferFormats: ['Text'] }],
+        })
+      }
+      wsPath = `${url.pathname}${url.search}`
+      wsAuth = request.headers.get('authorization') ?? ''
+      return self.upgrade(request) ? undefined : new Response(null, { status: 400 })
+    },
+    websocket: {
+      message(socket, data) {
+        const records = data.toString().split(RS).filter(Boolean)
+        for (const record of records) frames.push(JSON.parse(record))
+        if (frames.length === 1) {
+          socket.send(
+            [
+              JSON.stringify({}),
+              JSON.stringify({ type: 6 }),
+              JSON.stringify({ type: 1, target: 'GoalUpdated', arguments: [{ id: 'g1' }] }),
+              JSON.stringify({ type: 1, target: 'DonationRerun', arguments: [donateX] }),
+              JSON.stringify({ type: 1, target: 'DonationCreated', arguments: [donateX] }),
+            ].join(RS) + RS,
+          )
+        }
+      },
+    },
+  })
+
+  try {
+    await receiveDonations(
+      {
+        provider: 'donatex',
+        credential: 'donatex-access-token',
+        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(2500)]),
+        onConnected: () => {
+          connected = true
+        },
+        onDonation: (event) => {
+          donations.push(event)
+          controller.abort()
+        },
+      },
+      {
+        fetch: (url, request) => {
+          expect(request.redirect).toBe('error')
+          return fetch(url, request)
+        },
+        socket: (url) => new WebSocket(url),
+        donateXHubUrl: `http://127.0.0.1:${server.port}/api/public-donations-hub?affectsOnline=false`,
+      },
+    )
+    expect(connected).toBe(true)
+    expect(controller.signal.aborted).toBe(true)
+    expect(negotiatePath).toBe(
+      '/api/public-donations-hub/negotiate?affectsOnline=false&negotiateVersion=1',
+    )
+    expect(wsPath).toBe('/api/public-donations-hub?affectsOnline=false&id=conn-token')
+    expect(wsAuth).toBe('Bearer donatex-access-token')
+    expect(frames).toEqual([{ protocol: 'json', version: 1 }])
+    expect(donations).toHaveLength(1)
+    expect(donations[0] ?? null).toEqual(
+      normalizeDonation('donatex', donateX, donations[0]?.timestamp),
+    )
+  } finally {
+    controller.abort()
+    await server.stop(true)
+  }
+})
+
 test.each([
   {
     provider: 'donationalerts',
@@ -240,6 +359,11 @@ test.each([
     provider: 'donatepay',
     label: 'DonatePay',
     reply: () => Response.json({ status: 'error', message: 'Incorrect token' }),
+  },
+  {
+    provider: 'donatex',
+    label: 'DonateX',
+    reply: () => new Response('do-not-leak-this-secret', { status: 401 }),
   },
 ] satisfies { provider: DonationProvider; label: string; reply: () => Response }[])(
   '$label exposes authentication failures without copying provider responses or credentials',

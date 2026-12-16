@@ -7,12 +7,16 @@ import type {
   ShareableDonationProvider,
 } from '@twirchat/shared/donations'
 
-import { getDonationAlertsDesktopClientId } from '../../auth/client-config'
+import {
+  getDonationAlertsDesktopClientId,
+  getDonateXDesktopClientId,
+} from '../../auth/client-config'
 import { getDonationOAuthAvailability } from '../../auth/donations'
 import type { DonationService } from '../../donations/service'
 
 export interface DonationsApi {
   donationAlertsOAuthAvailable: boolean
+  donateXOAuthAvailable: boolean
   getDonationConnections(): Promise<DonationConnections>
   getDonationOAuthAvailability(this: void): Promise<DonationOAuthAvailability | null>
   connectDonationProvider(params: ConnectDonationProvider): Promise<void>
@@ -39,6 +43,7 @@ export function createDonationsApi(
 
   return {
     donationAlertsOAuthAvailable: getDonationAlertsDesktopClientId() !== null,
+    donateXOAuthAvailable: getDonateXDesktopClientId() !== null,
     getDonationConnections: async () => donations().getConnections(),
     getDonationOAuthAvailability,
     connectDonationProvider: async (params) => {

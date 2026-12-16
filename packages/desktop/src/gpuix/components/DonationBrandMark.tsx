@@ -6,6 +6,7 @@ import marks from '../assets/donation-brand-marks.json'
 export const DONATION_BRAND_ACCENTS: Record<DonationProvider, string> = {
   donationalerts: '#F59C07',
   donatepay: '#44AB4F',
+  donatex: '#B45CFF',
   memealerts: '#EA612B',
 }
 
@@ -38,6 +39,12 @@ const brandMarks = {
     svg: marks.donatePaySvg,
     plate: '#121212',
     scale: 0.81,
+  },
+  // https://donatex.gg/logo.svg
+  donatex: {
+    svg: marks.donateXSvg,
+    plate: '#0B0A10',
+    scale: 0.82,
   },
   // https://memealerts.com/android-chrome-192x192.png?v=2
   memealerts: {

@@ -16,6 +16,12 @@ import {
 import { z } from 'zod'
 
 import {
+  authorizeDonateX,
+  donateXTokensSchema,
+  refreshDonateX,
+  revokeDonateX,
+} from '../auth/donatex'
+import {
   authorizeDonationAlerts,
   type DonationAlertsAccessToken,
   DonationAlertsAuthError,
@@ -40,6 +46,7 @@ const MAX_RECONNECT_DELAY = 60_000
 type Credential =
   | { provider: 'donatepay'; apiKey: string }
   | { provider: 'donationalerts'; tokens: DonationAlertsAccessToken }
+  | { provider: 'donatex'; tokens: DonationOAuthTokens }
   | { provider: 'memealerts'; tokens: DonationOAuthTokens }
 
 interface DonationServiceOptions {
@@ -55,7 +62,10 @@ interface DonationServiceOptions {
 const defaultDependencies = {
   authorize: authorizeDonation,
   authorizeAlerts: authorizeDonationAlerts,
+  authorizeDonateX,
   refresh: refreshDonation,
+  refreshDonateX,
+  revokeDonateX,
   receive: receiveDonations,
 }
 
@@ -78,6 +88,7 @@ async function restoreCredential(
     const value: unknown = JSON.parse(raw)
     if (provider === 'donationalerts')
       return { provider, tokens: donationAlertsAccessTokenSchema.parse(value) }
+    if (provider === 'donatex') return { provider, tokens: donateXTokensSchema.parse(value) }
     return { provider, tokens: donationOAuthTokensSchema.parse(value) }
   } catch {
     throw new DonationOAuthError('Saved credentials could not be opened. Connect again.')
@@ -88,13 +99,22 @@ export function createDonationService(
   { db, openBrowser, onConnections, onDonation, onSharing, onShare }: DonationServiceOptions,
   dependencies: Partial<typeof defaultDependencies> = {},
 ) {
-  const { authorize, authorizeAlerts, refresh, receive } = {
+  const {
+    authorize,
+    authorizeAlerts,
+    authorizeDonateX: authorizeDX,
+    refresh,
+    refreshDonateX: refreshDX,
+    revokeDonateX: revokeDX,
+    receive,
+  } = {
     ...defaultDependencies,
     ...dependencies,
   }
   let connections: DonationConnections = {
     donationalerts: { status: 'disconnected' },
     donatepay: { status: 'disconnected' },
+    donatex: { status: 'disconnected' },
     memealerts: { status: 'disconnected' },
   }
   const active = new Map<DonationProvider, AbortController>()
@@ -108,6 +128,7 @@ export function createDonationService(
   let sharing: DonationSharing = {
     donationalerts: !read.get(sharingOptOutKey('donationalerts')),
     donatepay: !read.get(sharingOptOutKey('donatepay')),
+    donatex: !read.get(sharingOptOutKey('donatex')),
   }
 
   function setSharing(provider: ShareableDonationProvider, enabled: boolean) {
@@ -145,15 +166,21 @@ export function createDonationService(
         if (credential.provider === 'donationalerts' && credential.tokens.expiresAt <= Date.now())
           throw new DonationOAuthReconnectRequired(credential.provider)
         if (
-          credential.provider === 'memealerts' &&
+          (credential.provider === 'memealerts' || credential.provider === 'donatex') &&
           (refreshAfterRejection || credential.tokens.expiresAt - Date.now() < REFRESH_MARGIN)
         ) {
-          const tokens = await refresh({
-            provider: credential.provider,
-            refreshToken: credential.tokens.refreshToken,
-            signal,
-          })
-          credential = { provider: credential.provider, tokens }
+          const tokens =
+            credential.provider === 'donatex'
+              ? await refreshDX({ refreshToken: credential.tokens.refreshToken, signal })
+              : await refresh({
+                  provider: credential.provider,
+                  refreshToken: credential.tokens.refreshToken,
+                  signal,
+                })
+          credential =
+            credential.provider === 'donatex'
+              ? { provider: 'donatex', tokens }
+              : { provider: 'memealerts', tokens }
           await save(credential, signal)
           refreshAfterRejection = false
         }
@@ -186,7 +213,7 @@ export function createDonationService(
           return
         }
         if (error instanceof DonationCredentialRejected) {
-          if (provider === 'memealerts' && !retriedRejectedCredential) {
+          if ((provider === 'memealerts' || provider === 'donatex') && !retriedRejectedCredential) {
             retriedRejectedCredential = true
             refreshAfterRejection = true
             continue
@@ -265,17 +292,29 @@ export function createDonationService(
         const credential: Credential =
           provider === 'donationalerts'
             ? { provider, tokens: await authorizeAlerts({ signal, openBrowser }) }
-            : { provider, tokens: await authorize({ provider, signal, openBrowser }) }
+            : provider === 'donatex'
+              ? { provider, tokens: await authorizeDX({ signal, openBrowser }) }
+              : { provider, tokens: await authorize({ provider, signal, openBrowser }) }
         await save(credential, signal)
         return credential
       })
     },
     disconnect(provider: DonationProvider) {
+      const saved = provider === 'donatex' ? read.get(credentialKey(provider)) : null
       remove.run(credentialKey(provider))
       if (isShareableDonationProvider(provider)) setSharing(provider, true)
       active.get(provider)?.abort()
       active.delete(provider)
       publish(provider, { status: 'disconnected' })
+      if (saved) {
+        restoreCredential('donatex', saved.value)
+          .then((credential) =>
+            credential.provider === 'donatex'
+              ? revokeDX({ refreshToken: credential.tokens.refreshToken })
+              : undefined,
+          )
+          .catch(() => {})
+      }
     },
     dispose() {
       for (const controller of active.values()) controller.abort()
