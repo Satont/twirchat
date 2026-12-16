@@ -671,126 +671,104 @@ function Tab({
       ? t('app.tab.counts.unread')
       : undefined
   return (
-    <Tooltip delayDuration={250} style={{ flexShrink: 0, minWidth: 0, maxWidth: '100%' }}>
-      <TooltipTrigger asChild>
+    <div
+      testId={testId}
+      {...interaction}
+      aria-label={label}
+      aria-description={description}
+      onAuxClick={onAuxClick}
+      tabIndex={0}
+      onClick={onClick}
+      onKeyDown={(event) => {
+        interaction?.onKeyDown?.(event)
+        if (event.key === 'enter' || event.key === 'space') {
+          event.preventDefault()
+          onClick()
+        }
+      }}
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
+      style={{
+        position: 'relative',
+        display: 'flex',
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 5,
+        paddingTop: 5,
+        paddingBottom: 4,
+        paddingLeft: 9,
+        paddingRight: 9,
+        cursor: 'pointer',
+        borderTopLeftRadius: 6,
+        borderTopRightRadius: 6,
+        borderBottomWidth: 2,
+        borderColor: active ? activeColor : 'transparent',
+        backgroundColor: active ? theme.accent.tint10 : hovered ? theme.fillHover : undefined,
+        flexShrink: 0,
+        minWidth: 0,
+        maxWidth: '100%',
+      }}
+    >
+      {icon}
+      <Text
+        testId={`${testId}-label`}
+        style={{
+          fontSize: 12,
+          fontWeight: 500,
+          color: titleColor,
+          minWidth: 0,
+          whiteSpace: 'normal',
+        }}
+      >
+        {label}
+      </Text>
+      {mentionLabel ? (
         <div
-          testId={testId}
-          {...interaction}
-          aria-label={label}
-          aria-description={description}
-          onAuxClick={onAuxClick}
-          tabIndex={0}
-          onClick={onClick}
-          onKeyDown={(event) => {
-            interaction?.onKeyDown?.(event)
-            if (event.key === 'enter' || event.key === 'space') {
-              event.preventDefault()
-              onClick()
-            }
-          }}
-          onMouseEnter={() => setHovered(true)}
-          onMouseLeave={() => setHovered(false)}
+          testId={`${testId}-mentions`}
           style={{
-            position: 'relative',
+            position: 'absolute',
+            top: 0,
+            right: 2,
+            height: 10,
+            paddingLeft: 2,
+            paddingRight: 2,
+            borderRadius: 5,
             display: 'flex',
-            flexDirection: 'row',
             alignItems: 'center',
-            gap: 5,
-            paddingTop: 5,
-            paddingBottom: 4,
-            paddingLeft: 9,
-            paddingRight: 9,
-            cursor: 'pointer',
-            borderTopLeftRadius: 6,
-            borderTopRightRadius: 6,
-            borderBottomWidth: 2,
-            borderColor: active ? activeColor : 'transparent',
-            backgroundColor: active ? theme.accent.tint10 : hovered ? theme.fillHover : undefined,
-            flexShrink: 0,
-            minWidth: 0,
-            maxWidth: '100%',
+            justifyContent: 'center',
+            backgroundColor: theme.accent.tint20,
+            pointerEvents: 'none',
           }}
         >
-          {icon}
           <Text
-            testId={`${testId}-label`}
             style={{
-              fontSize: 12,
-              fontWeight: 500,
-              color: titleColor,
-              minWidth: 0,
-              whiteSpace: 'normal',
+              fontFamily: 'Arial',
+              fontSize: 8,
+              fontWeight: 600,
+              lineHeight: 10,
+              color: mentionColor ?? theme.link,
+              pointerEvents: 'none',
             }}
           >
-            {label}
+            {mentionLabel}
           </Text>
-          {mentionLabel ? (
-            <div
-              testId={`${testId}-mentions`}
-              style={{
-                position: 'absolute',
-                top: 0,
-                right: 2,
-                height: 10,
-                paddingLeft: 2,
-                paddingRight: 2,
-                borderRadius: 5,
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                backgroundColor: theme.accent.tint20,
-                pointerEvents: 'none',
-              }}
-            >
-              <Text
-                style={{
-                  fontFamily: 'Arial',
-                  fontSize: 8,
-                  fontWeight: 600,
-                  lineHeight: 10,
-                  color: mentionColor ?? theme.link,
-                  pointerEvents: 'none',
-                }}
-              >
-                {mentionLabel}
-              </Text>
-            </div>
-          ) : null}
-          {isLive ? (
-            <div
-              testId={`${testId}-live`}
-              style={{
-                position: 'absolute',
-                top: 3,
-                left: 2,
-                width: 5,
-                height: 5,
-                borderRadius: 3,
-                backgroundColor: activeColor,
-                pointerEvents: 'none',
-              }}
-            />
-          ) : null}
         </div>
-      </TooltipTrigger>
-      {description ? (
-        <TooltipContent
-          testId={`${testId}-counts-tooltip`}
-          side="bottom"
-          sideOffset={6}
-          style={{
-            backgroundColor: theme.popover,
-            borderWidth: 1,
-            borderColor: theme.dialogBorder,
-            borderRadius: 6,
-            padding: 8,
-            maxWidth: 280,
-          }}
-        >
-          {mentionLabel ? <Text style={{ fontSize: 11, color: theme.text }}>{label}</Text> : null}
-          <Text style={{ fontSize: 11, color: theme.text }}>{description}</Text>
-        </TooltipContent>
       ) : null}
-    </Tooltip>
+      {isLive ? (
+        <div
+          testId={`${testId}-live`}
+          style={{
+            position: 'absolute',
+            top: 3,
+            left: 2,
+            width: 5,
+            height: 5,
+            borderRadius: 3,
+            backgroundColor: activeColor,
+            pointerEvents: 'none',
+          }}
+        />
+      ) : null}
+    </div>
   )
 }
