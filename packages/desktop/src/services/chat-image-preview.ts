@@ -24,6 +24,7 @@ const IMAGE_METADATA = [
 const TITLE_METADATA = ['og:title', 'twitter:title']
 const DESCRIPTION_METADATA = ['og:description', 'twitter:description']
 const TELEGRAM_HOSTS = new Set(['t.me', 'www.t.me', 'telegram.me', 'www.telegram.me'])
+const TELEGRAM_POST_ID = /^\d+$/u
 const TELEGRAM_RESERVED = new Set([
   'c',
   's',
@@ -39,6 +40,41 @@ const TELEGRAM_RESERVED = new Set([
   'faq',
   'blog',
 ])
+// Dedicated image/GIF hosts whose HTML pages wrap a single image via Open Graph / Twitter metadata.
+// Direct image responses (`Content-Type: image/*`) are accepted from any public host without this list.
+const IMAGE_PAGE_HOSTS: readonly string[] = [
+  'imgur.com',
+  'imgur.io',
+  'prnt.sc',
+  'prntscr.com',
+  'gyazo.com',
+  'ibb.co',
+  'imgbb.com',
+  'postimg.cc',
+  'postimages.org',
+  'imgbox.com',
+  'imgchest.com',
+  'lensdump.com',
+  'freeimage.host',
+  'pixhost.to',
+  'paste.pics',
+  'snipboard.io',
+  'tenor.com',
+  'giphy.com',
+  'img.hishi.icu',
+  'kappa.lol',
+  'nuuls.com',
+  'yapx.ru',
+  'fastpic.org',
+  'fastpic.ru',
+  'radikal.cloud',
+  'radikal.host',
+  'wampi.ru',
+  'joxi.ru',
+  'joxi.net',
+  'flickr.com',
+  'flic.kr',
+]
 const IMAGE_ACCEPT = [...IMAGE_TYPES].join(', ')
 const PAGE_ACCEPT = `${IMAGE_ACCEPT}, ${PAGE_TYPE};q=0.9`
 const DNS_NAME =
@@ -64,6 +100,17 @@ interface LinkTarget {
   description?: string
 }
 
+function matchesHost(hostname: string, domain: string): boolean {
+  return hostname === domain || hostname.endsWith(`.${domain}`)
+}
+
+export function isImagePageUrl(input: string | URL): boolean {
+  const url = typeof input === 'string' ? URL.parse(input) : input
+  if (!url) return false
+  const hostname = url.hostname.toLowerCase().replace(/\.$/u, '')
+  return IMAGE_PAGE_HOSTS.some((domain) => matchesHost(hostname, domain))
+}
+
 function telegramPath(input: string): string[] | undefined {
   const url = URL.parse(input)
   if (!url || !TELEGRAM_HOSTS.has(url.hostname.toLowerCase())) return undefined
@@ -74,17 +121,23 @@ function telegramPath(input: string): string[] | undefined {
   return segments
 }
 
-/** Public channel, group and post links; private `t.me/c/...` pages have no public preview. */
-export function isTelegramPreviewUrl(input: string): boolean {
-  return telegramPath(input) !== undefined
+export function isTelegramHostUrl(input: string): boolean {
+  const url = URL.parse(input)
+  return url !== null && TELEGRAM_HOSTS.has(url.hostname.toLowerCase())
 }
 
-export function isTelegramChannelUrl(input: string): boolean {
-  return telegramPath(input)?.length === 1
-}
-
+/** Public Telegram post links (`t.me/<channel>/<postId>`); plain channel/user links are excluded. */
 export function isTelegramPostUrl(input: string): boolean {
-  return telegramPath(input)?.length === 2
+  const segments = telegramPath(input)
+  return segments?.length === 2 && TELEGRAM_POST_ID.test(segments[1] ?? '')
+}
+
+export function isTelegramPreviewUrl(input: string): boolean {
+  return isTelegramPostUrl(input)
+}
+
+function allowsPageMetadata(url: URL, avatarFallbackTried: boolean): boolean {
+  return avatarFallbackTried || isTelegramPostUrl(url.href) || isImagePageUrl(url)
 }
 
 function telegramInstantView(input: string): { url: URL; postKey: string } | undefined {
@@ -92,7 +145,7 @@ function telegramInstantView(input: string): { url: URL; postKey: string } | und
   if (!segments || segments.length !== 2) return undefined
   const username = segments[0]
   const postId = segments[1]
-  if (!username || !postId) return undefined
+  if (!username || !postId || !TELEGRAM_POST_ID.test(postId)) return undefined
   const url = parseTarget(
     `https://t.me/s/${encodeURIComponent(username)}/${encodeURIComponent(postId)}`,
   )
@@ -361,7 +414,7 @@ async function fetchTelegramInstantViewData(
   }
 }
 
-function readLinkTarget(bytes: Uint8Array, pageUrl: URL): LinkTarget {
+function readLinkTarget(bytes: Uint8Array, pageUrl: URL, allowSummaryCard = false): LinkTarget {
   const images = new Map<string, URL>()
   const texts = new Map<string, string>()
   let cardType: string | undefined
@@ -393,9 +446,9 @@ function readLinkTarget(bytes: Uint8Array, pageUrl: URL): LinkTarget {
     .transform(new TextDecoder().decode(bytes))
   const target: LinkTarget = {}
   // Compact link cards usually mean an avatar or site logo rather than attached media.
-  // Telegram marks even media posts as `summary`, but its og:image is exactly the
-  // avatar or post image we want to show.
-  if (cardType !== 'summary' || isTelegramPreviewUrl(pageUrl.href)) {
+  // Telegram marks even media posts as `summary`, so post pages (and their avatar fallback)
+  // still read `og:image`.
+  if (cardType !== 'summary' || allowSummaryCard) {
     for (const key of IMAGE_METADATA) {
       const image = images.get(key)
       if (image) {
@@ -438,6 +491,7 @@ export function createChatImageFetcher(network: ChatImageNetwork) {
       let allowPage = true
       let avatar = false
       let avatarFallbackTried = false
+      let telegramPostSource: string | undefined
       let instantData: TelegramInstantViewData | undefined
       let title: string | undefined
       let description: string | undefined
@@ -451,6 +505,7 @@ export function createChatImageFetcher(network: ChatImageNetwork) {
         if (!address || !addresses.every(isPublicAddress)) return undefined
         signal.throwIfAborted()
 
+        const pageAllowed = allowPage && allowsPageMetadata(url, avatarFallbackTried)
         // Dial the checked IP, but preserve the origin for HTTP routing and TLS verification.
         const pinned = new URL(url)
         pinned.hostname = isIP(address) === 6 ? `[${address}]` : address
@@ -458,7 +513,7 @@ export function createChatImageFetcher(network: ChatImageNetwork) {
           method: 'GET',
           headers: {
             Host: url.host,
-            Accept: allowPage ? PAGE_ACCEPT : IMAGE_ACCEPT,
+            Accept: pageAllowed ? PAGE_ACCEPT : IMAGE_ACCEPT,
             'Accept-Encoding': 'identity',
           },
           tls: { serverName: isIP(hostname) ? undefined : hostname, rejectUnauthorized: true },
@@ -489,16 +544,22 @@ export function createChatImageFetcher(network: ChatImageNetwork) {
               ...(avatar ? { avatar: true } : {}),
             }
             const captionSignal = AbortSignal.any([callerSignal, AbortSignal.timeout(TIMEOUT_MS)])
-            instantData ??= await fetchTelegramInstantViewData(input, network, captionSignal).catch(
-              () => undefined,
-            )
+            instantData ??= await fetchTelegramInstantViewData(
+              telegramPostSource ?? input,
+              network,
+              captionSignal,
+            ).catch(() => undefined)
             const caption = instantData?.caption
             return caption ? { ...result, caption } : result
           }
-          if (!allowPage || type !== PAGE_TYPE) return undefined
+          if (!pageAllowed || type !== PAGE_TYPE) return undefined
 
           const bytes = await readBody(response, signal, MAX_PAGE_BYTES)
-          const target = bytes ? readLinkTarget(bytes, url) : undefined
+          const isPostPage = isTelegramPostUrl(url.href)
+          if (isPostPage) telegramPostSource = url.href
+          const target = bytes
+            ? readLinkTarget(bytes, url, isPostPage || avatarFallbackTried)
+            : undefined
           if (!avatarFallbackTried) {
             title = target?.title
             description = target?.description
@@ -508,10 +569,11 @@ export function createChatImageFetcher(network: ChatImageNetwork) {
           }
           url = target?.image
           allowPage = false
+          const postSource = telegramPostSource ?? input
           if (url && !avatarFallbackTried) {
-            const post = telegramInstantView(input)
+            const post = telegramInstantView(postSource)
             if (post) {
-              instantData ??= await fetchTelegramInstantViewData(input, network, signal).catch(
+              instantData ??= await fetchTelegramInstantViewData(postSource, network, signal).catch(
                 () => undefined,
               )
               const fullPhoto = instantData?.photo
@@ -521,7 +583,7 @@ export function createChatImageFetcher(network: ChatImageNetwork) {
             }
           }
           if (!url && !avatarFallbackTried) {
-            const post = telegramInstantView(input)
+            const post = telegramInstantView(postSource)
             const channel = post?.postKey.split('/')[0]
             const channelUrl = channel
               ? parseTarget(`https://t.me/${encodeURIComponent(channel)}`)

@@ -2,7 +2,7 @@ import type { StyleDesc } from '@gpuix/react'
 import type { NormalizedChatMessage } from '@twirchat/shared/types'
 import { memo, useContext, useEffect, useMemo, useState } from 'react'
 
-import { isTelegramChannelUrl, isTelegramPreviewUrl } from '../../services/chat-image-preview'
+import { isTelegramHostUrl, isTelegramPostUrl } from '../../services/chat-image-preview'
 import type { ChatImagePreview } from '../../services/chat-image-preview-renderer'
 import type { CaptionToken } from '../../services/chat-link-caption'
 import { useBackend } from '../backend-context'
@@ -96,7 +96,8 @@ export const ChatImagePreviews = memo(function ChatImagePreviews({
     let hasTelegramLink = false
     for (const token of buildMessageTokens(message)) {
       if (token.kind !== 'link') continue
-      const telegram = isTelegramPreviewUrl(token.url)
+      const telegram = isTelegramPostUrl(token.url)
+      if (!telegram && isTelegramHostUrl(token.url)) continue
       // A Telegram card carries text, so a single message shows at most one of them.
       if (telegram && hasTelegramLink) continue
       links.add(token.url)
@@ -129,8 +130,7 @@ function ChatImageThumbnail({ url, messageId }: { url: string; messageId: string
   }, [api, preview, url, visible, windows])
 
   if (!preview || !windows) return null
-  const telegram = isTelegramPreviewUrl(url)
-  const channel = isTelegramChannelUrl(url)
+  const telegram = isTelegramPostUrl(url)
   const label = t('chat.imagePreview.open')
   const open = () => runUiTask(windows.openImage(preview.full))
   const frame: StyleDesc = {
@@ -149,7 +149,7 @@ function ChatImageThumbnail({ url, messageId }: { url: string; messageId: string
 
   if (telegram) {
     const openLink = () => runUiTask(api.openExternalUrl({ url }))
-    const avatar = channel || preview.avatar === true
+    const avatar = preview.avatar === true
     const imageBox: StyleDesc = avatar
       ? {
           width: 80,
@@ -238,7 +238,7 @@ function ChatImageThumbnail({ url, messageId }: { url: string; messageId: string
               whiteSpace: 'nowrap',
               overflow: 'hidden',
               textOverflow: 'ellipsis',
-              textAlign: channel ? 'center' : 'left',
+              textAlign: 'left',
             }}
           >
             {preview.title}
@@ -254,7 +254,7 @@ function ChatImageThumbnail({ url, messageId }: { url: string; messageId: string
               width: '100%',
               paddingLeft: 8,
               paddingRight: 8,
-              justifyContent: channel ? 'center' : 'flex-start',
+              justifyContent: 'flex-start',
             }}
           >
             {parts.length === 0 ? (
