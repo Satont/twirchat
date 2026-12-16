@@ -4,6 +4,8 @@ import type {
   TwitchFollowingPage,
   TwitchRedemption,
   TwitchRedemptionsPage,
+  TwitchReward,
+  TwitchUnlockableEmote,
 } from '@twirchat/shared/twitch-activities'
 
 import {
@@ -14,12 +16,24 @@ import {
 } from '../src/gpuix/components/twitch-activities/controllers'
 import { joinFollowedChannel } from '../src/gpuix/components/twitch-activities/join-channel'
 import {
+  eligibleEmotesForReward,
+  isRewardVisibleToViewer,
+  modifierLabel,
+  rewardDisplayTitle,
+  rewardUnavailableReason,
+} from '../src/gpuix/components/twitch-activities/rewards-helpers'
+import {
   activeTabStore,
   activeWatchedTabStore,
   tabChannelIdsStore,
   watchedChannelsStore,
 } from '../src/gpuix/state/app'
 import { chatTabsStore } from '../src/gpuix/state/chat-tabs'
+import {
+  applyTwitchActivitySnapshot,
+  twitchActivitiesStore,
+} from '../src/gpuix/state/twitch-activities'
+import { t } from '../src/i18n'
 import { literal, required } from './fixture-values'
 
 function deferred<T>() {
@@ -386,4 +400,130 @@ test('failed tab persistence surfaces errors and permits retry without duplicate
   fail = false
   await joinFollowedChannel(api, 'retry')
   expect(activeWatchedTabStore.get()).toBe('retry')
+})
+
+describe('built-in automatic reward helpers and snapshot merging', () => {
+  const emotes: TwitchUnlockableEmote[] = [
+    {
+      id: '101',
+      token: 'chanWave',
+      isUnlockable: true,
+      modifications: [{ id: '101_BW', token: 'chanWave_BW', modifierId: 'MOD_BW' }],
+    },
+    {
+      id: '102',
+      token: 'chanPlain',
+      isUnlockable: true,
+      modifications: [],
+    },
+    {
+      id: '103',
+      token: 'chanTier2',
+      isUnlockable: false,
+      modifications: [{ id: '103_BW', token: 'chanTier2_BW', modifierId: 'MOD_BW' }],
+    },
+  ]
+
+  const subOnlyReward: TwitchReward = {
+    id: '1:SINGLE_MESSAGE_BYPASS_SUB_MODE',
+    title: 'Send a Message in Sub-Only Mode',
+    cost: 350,
+    isEnabled: true,
+    isPaused: false,
+    isInputRequired: true,
+    isHiddenForSubs: true,
+    automaticType: 'SINGLE_MESSAGE_BYPASS_SUB_MODE',
+  }
+
+  const chooseEmoteReward: TwitchReward = {
+    id: '1:CHOSEN_SUB_EMOTE_UNLOCK',
+    title: 'Choose an Emote to Unlock',
+    cost: 480,
+    isEnabled: true,
+    isPaused: false,
+    isHiddenForSubs: true,
+    automaticType: 'CHOSEN_SUB_EMOTE_UNLOCK',
+  }
+
+  const modifyEmoteReward: TwitchReward = {
+    id: '1:CHOSEN_MODIFIED_SUB_EMOTE_UNLOCK',
+    title: 'Modify a Single Emote',
+    cost: 900,
+    isEnabled: true,
+    isPaused: false,
+    automaticType: 'CHOSEN_MODIFIED_SUB_EMOTE_UNLOCK',
+  }
+
+  test('gates visibility for disabled and subscriber-hidden rewards', () => {
+    expect(isRewardVisibleToViewer(subOnlyReward, false)).toBe(true)
+    expect(isRewardVisibleToViewer(subOnlyReward, undefined)).toBe(true)
+    expect(isRewardVisibleToViewer(subOnlyReward, true)).toBe(false)
+    expect(isRewardVisibleToViewer({ ...subOnlyReward, isEnabled: false }, false)).toBe(false)
+    expect(isRewardVisibleToViewer(modifyEmoteReward, true)).toBe(true)
+  })
+
+  test('computes availability reasons and eligible emotes', () => {
+    expect(rewardDisplayTitle(subOnlyReward, t)).toBe('Send a Message in Sub-Only Mode')
+    expect(modifierLabel('MOD_BW', t)).toBe('Greyscale')
+    expect(eligibleEmotesForReward(chooseEmoteReward, emotes).map((e) => e.id)).toEqual([
+      '101',
+      '102',
+    ])
+    expect(eligibleEmotesForReward(modifyEmoteReward, emotes).map((e) => e.id)).toEqual(['101'])
+
+    expect(
+      rewardUnavailableReason(
+        subOnlyReward,
+        { balance: 1000, subscribersOnly: false, unlockableEmotes: emotes },
+        t,
+      ),
+    ).toContain('subscribers-only')
+    expect(
+      rewardUnavailableReason(
+        subOnlyReward,
+        { balance: 1000, subscribersOnly: true, unlockableEmotes: emotes },
+        t,
+      ),
+    ).toBeUndefined()
+    expect(
+      rewardUnavailableReason(
+        chooseEmoteReward,
+        { balance: 1000, subscribersOnly: false, unlockableEmotes: [] },
+        t,
+      ),
+    ).toContain('No eligible emotes')
+    expect(
+      rewardUnavailableReason(
+        { ...modifyEmoteReward, cooldownExpiresAt: '2099-01-01T00:00:00Z' },
+        { balance: 1000, unlockableEmotes: emotes, now: Date.parse('2026-12-17T00:00:00Z') },
+        t,
+      ),
+    ).toContain('cooldown')
+  })
+
+  test('copies unlockableEmotes and viewerIsSubscriber when applying a rewards snapshot section', () => {
+    const before = twitchActivitiesStore.get()
+    try {
+      applyTwitchActivitySnapshot({
+        channelSlug: 'creator',
+        sections: ['rewards'],
+        snapshot: {
+          channelId: '1',
+          channelSlug: 'creator',
+          polls: [],
+          predictions: [],
+          rewards: [chooseEmoteReward],
+          unlockableEmotes: emotes,
+          viewerIsSubscriber: false,
+          pinnedMessage: null,
+          errors: {},
+        },
+      })
+      const saved = twitchActivitiesStore.get().get('creator')?.snapshot
+      expect(saved?.unlockableEmotes).toEqual(emotes)
+      expect(saved?.viewerIsSubscriber).toBe(false)
+    } finally {
+      twitchActivitiesStore.set(before)
+    }
+  })
 })

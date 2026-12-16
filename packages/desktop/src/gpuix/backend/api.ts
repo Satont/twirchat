@@ -20,6 +20,7 @@ import type {
 import type {
   TwitchActivitiesSnapshot,
   TwitchActivityAction,
+  TwitchActivityActionResult,
   TwitchRedemptionsPage,
   TwitchFollowingPage,
   TwitchWebSessionStatus,
@@ -228,7 +229,7 @@ export interface DesktopApi
   executeTwitchActivityAction(
     params: TwitchActivityAction,
     expectedAccountId?: string,
-  ): Promise<{ message?: string }>
+  ): Promise<TwitchActivityActionResult>
   getTwitchRewardRedemptions(params: {
     channelSlug: string
     rewardId?: string
@@ -967,9 +968,11 @@ export function createDesktopApi(ctx: DesktopApiContext): DesktopApi {
       const result = await twitchActivity(
         (credentials) => twitchActivities.execute(credentials, action),
         undefined,
-        action.action === 'redeem_reward',
+        action.action === 'redeem_reward' ||
+          (action.action === 'update_reward' && Boolean(action.automaticType)),
       )
-      if (action.action !== 'redeem_reward' || action.input || !account) return result
+      if (action.action !== 'redeem_reward' || action.automaticType || action.input || !account)
+        return result
       if (AccountStore.findByPlatform('twitch')?.id !== account.id) return result
 
       const channelId = normalizeMessageChannel('twitch', action.channelSlug)

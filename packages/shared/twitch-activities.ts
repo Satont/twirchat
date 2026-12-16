@@ -29,6 +29,41 @@ export interface TwitchPrediction {
   locksAt?: string
   winningOutcomeId?: string
 }
+export type TwitchAutomaticRewardType =
+  | 'SEND_HIGHLIGHTED_MESSAGE'
+  | 'SINGLE_MESSAGE_BYPASS_SUB_MODE'
+  | 'RANDOM_SUB_EMOTE_UNLOCK'
+  | 'CHOSEN_SUB_EMOTE_UNLOCK'
+  | 'CHOSEN_MODIFIED_SUB_EMOTE_UNLOCK'
+
+export const TWITCH_AUTOMATIC_REWARD_TYPES: readonly TwitchAutomaticRewardType[] = [
+  'SEND_HIGHLIGHTED_MESSAGE',
+  'RANDOM_SUB_EMOTE_UNLOCK',
+  'SINGLE_MESSAGE_BYPASS_SUB_MODE',
+  'CHOSEN_SUB_EMOTE_UNLOCK',
+  'CHOSEN_MODIFIED_SUB_EMOTE_UNLOCK',
+]
+
+export function isTwitchAutomaticRewardType(value: unknown): value is TwitchAutomaticRewardType {
+  return (
+    typeof value === 'string' &&
+    TWITCH_AUTOMATIC_REWARD_TYPES.some((candidate) => candidate === value)
+  )
+}
+
+export interface TwitchEmoteModification {
+  id: string
+  token: string
+  modifierId: string
+}
+
+export interface TwitchUnlockableEmote {
+  id: string
+  token: string
+  isUnlockable: boolean
+  modifications: TwitchEmoteModification[]
+}
+
 export interface TwitchReward {
   id: string
   title: string
@@ -41,6 +76,9 @@ export interface TwitchReward {
   manageable?: boolean
   imageUrl?: string
   backgroundColor?: string
+  automaticType?: TwitchAutomaticRewardType
+  isHiddenForSubs?: boolean
+  cooldownExpiresAt?: string
 }
 export interface TwitchPinnedMessage {
   id: string
@@ -56,6 +94,8 @@ export interface TwitchActivitiesSnapshot {
   polls: TwitchPoll[]
   predictions: TwitchPrediction[]
   rewards: TwitchReward[]
+  unlockableEmotes?: TwitchUnlockableEmote[]
+  viewerIsSubscriber?: boolean
   pinnedMessage: TwitchPinnedMessage | null
   pointsBalance?: number
   errors: Partial<
@@ -147,6 +187,7 @@ export type TwitchActivityAction = { channelSlug: string } & (
   | {
       action: 'update_reward'
       rewardId: string
+      automaticType?: TwitchAutomaticRewardType
       patch: {
         title?: string
         cost?: number
@@ -168,12 +209,18 @@ export type TwitchActivityAction = { channelSlug: string } & (
       rewardPrompt?: string
       cost: number
       input?: string
+      automaticType?: TwitchAutomaticRewardType
+      emoteId?: string
     }
   | { action: 'follow' | 'unfollow' }
   | { action: 'add_editor' | 'remove_editor'; username: string }
   | { action: 'assign_lead_moderator' | 'unassign_lead_moderator'; userId: string }
   | { action: 'send_whisper'; username: string; text: string }
 )
+export interface TwitchActivityActionResult {
+  message?: string
+  unlockedEmote?: { id: string; token: string }
+}
 export interface TwitchActivityEvent {
   type: 'poll' | 'prediction' | 'reward' | 'redemption' | 'pin' | 'follow' | 'stream'
   channelId: string

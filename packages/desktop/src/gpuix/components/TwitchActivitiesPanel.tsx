@@ -9,6 +9,7 @@ import { useBackend, useBackendEvent } from '../backend-context'
 import { runUiTask } from '../hooks/run-ui-task'
 import { useT } from '../hooks/use-translation'
 import { accountsStore } from '../state/accounts'
+import { channelRoomStore, roomKey } from '../state/channel-state'
 import {
   EMPTY_ACTIVITIES,
   loadTwitchActivities,
@@ -24,6 +25,11 @@ import { useTheme } from '../theme-context'
 import { activityCapabilityText } from './twitch-activities/controllers'
 import { Following } from './twitch-activities/Following'
 import { RewardQueue } from './twitch-activities/RewardQueue'
+import {
+  isEmotePickerReward,
+  rewardDisplayPrompt,
+  rewardDisplayTitle,
+} from './twitch-activities/rewards-helpers'
 import { ActionButton, FormError, FormField, FormInput } from './ui/Form'
 import { Modal } from './ui/Modal'
 import { RemoteImage } from './ui/RemoteImage'
@@ -582,6 +588,10 @@ function Rewards({ channel, snapshot, busy, perform }: SectionProps) {
   const theme = useTheme()
   const { t, tPlural } = useT()
   const [input, setInput] = useState('')
+  const subscribersOnly = useStoreSelector(
+    channelRoomStore,
+    (rooms) => rooms.get(roomKey('twitch', channel))?.subscribersOnly,
+  )
   return (
     <>
       <FormError>{snapshot?.errors.rewards}</FormError>
@@ -599,71 +609,103 @@ function Rewards({ channel, snapshot, busy, perform }: SectionProps) {
       >
         <FormInput multiline value={input} onChange={setInput} />
       </FormField>
-      {snapshot?.rewards.map((reward) => (
-        <div
-          key={reward.id}
-          style={{
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 7,
-            padding: 10,
-            borderBottomWidth: 1,
-            borderColor: theme.border,
-          }}
-        >
-          <Row>
-            {reward.imageUrl ? (
-              <RemoteImage url={reward.imageUrl} style={{ width: 32, height: 32 }} />
-            ) : null}
-            <Heading>
-              {`${reward.title} · ${tPlural('activities.rewards.points', reward.cost, {
-                count: reward.cost.toLocaleString(),
-              })}`}
-            </Heading>
-          </Row>
-          {reward.prompt ? <Empty>{reward.prompt}</Empty> : null}
-          <Row>
-            <ActionButton
-              disabled={
-                busy ||
-                !reward.isEnabled ||
-                reward.isPaused ||
-                reward.isInStock === false ||
-                (reward.isInputRequired && !input.trim()) ||
-                (snapshot.pointsBalance !== undefined && snapshot.pointsBalance < reward.cost)
-              }
-              onClick={() =>
-                void perform({
-                  action: 'redeem_reward',
-                  channelSlug: channel,
-                  rewardId: reward.id,
-                  rewardTitle: reward.title,
-                  rewardPrompt: reward.prompt,
-                  cost: reward.cost,
-                  input: input.trim(),
-                })
-              }
-            >
-              {t('activities.rewards.redeem')}
-            </ActionButton>
-            {reward.manageable ? (
-              <ActionButton
-                disabled={busy}
-                onClick={() =>
-                  void perform({
-                    action: 'update_reward',
-                    channelSlug: channel,
-                    rewardId: reward.id,
-                    patch: { isPaused: !reward.isPaused },
-                  })
-                }
-              >
-                {reward.isPaused ? t('activities.rewards.resume') : t('activities.rewards.pause')}
-              </ActionButton>
-            ) : null}
-          </Row>
-        </div>
-      ))}
+      {snapshot?.rewards.map((reward) => {
+        const displayTitle = rewardDisplayTitle(reward, t)
+        const displayPrompt = rewardDisplayPrompt(reward, t)
+        const emotePicker = isEmotePickerReward(reward)
+        return (
+          <div
+            key={reward.id}
+            style={{
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 7,
+              padding: 10,
+              borderBottomWidth: 1,
+              borderColor: theme.border,
+            }}
+          >
+            <Row>
+              {reward.imageUrl ? (
+                <RemoteImage url={reward.imageUrl} style={{ width: 32, height: 32 }} />
+              ) : null}
+              <Heading>
+                {`${displayTitle} · ${tPlural('activities.rewards.points', reward.cost, {
+                  count: reward.cost.toLocaleString(),
+                })}`}
+              </Heading>
+            </Row>
+            {displayPrompt ? <Empty>{displayPrompt}</Empty> : null}
+            {emotePicker ? <Empty>{t('activities.rewards.useComposerForEmote')}</Empty> : null}
+            <Row>
+              {!emotePicker ? (
+                <ActionButton
+                  disabled={
+                    busy ||
+                    !reward.isEnabled ||
+                    reward.isPaused ||
+                    reward.isInStock === false ||
+                    (reward.automaticType === 'SINGLE_MESSAGE_BYPASS_SUB_MODE' &&
+                      subscribersOnly !== true) ||
+                    (reward.isInputRequired && !input.trim()) ||
+                    (snapshot.pointsBalance !== undefined && snapshot.pointsBalance < reward.cost)
+                  }
+                  onClick={() =>
+                    void perform({
+                      action: 'redeem_reward',
+                      channelSlug: channel,
+                      rewardId: reward.id,
+                      rewardTitle: reward.title,
+                      rewardPrompt: reward.prompt,
+                      cost: reward.cost,
+                      input: input.trim(),
+                      ...(reward.automaticType ? { automaticType: reward.automaticType } : {}),
+                    })
+                  }
+                >
+                  {t('activities.rewards.redeem')}
+                </ActionButton>
+              ) : null}
+              {reward.manageable ? (
+                reward.automaticType ? (
+                  <ActionButton
+                    disabled={busy}
+                    onClick={() =>
+                      void perform({
+                        action: 'update_reward',
+                        channelSlug: channel,
+                        rewardId: reward.id,
+                        automaticType: reward.automaticType,
+                        patch: { isEnabled: !reward.isEnabled },
+                      })
+                    }
+                  >
+                    {reward.isEnabled
+                      ? t('activities.rewards.disable')
+                      : t('activities.rewards.enable')}
+                  </ActionButton>
+                ) : (
+                  <ActionButton
+                    disabled={busy}
+                    onClick={() =>
+                      void perform({
+                        action: 'update_reward',
+                        channelSlug: channel,
+                        rewardId: reward.id,
+                        patch: { isPaused: !reward.isPaused },
+                      })
+                    }
+                  >
+                    {reward.isPaused
+                      ? t('activities.rewards.resume')
+                      : t('activities.rewards.pause')}
+                  </ActionButton>
+                )
+              ) : null}
+            </Row>
+          </div>
+        )
+      })}
       {!snapshot?.rewards.length ? <Empty>{t('activities.rewards.empty')}</Empty> : null}
     </>
   )

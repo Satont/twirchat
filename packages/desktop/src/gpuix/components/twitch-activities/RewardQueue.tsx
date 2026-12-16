@@ -32,7 +32,8 @@ export function RewardQueue({
   useEffect(() => {
     setConfirm(null)
   }, [state.rewardId, state.order])
-  const rewards = state.summary?.rewards ?? snapshot?.rewards ?? []
+  const rewards =
+    state.summary?.rewards ?? snapshot?.rewards.filter((reward) => !reward.automaticType) ?? []
   const total = state.summary?.rewards.reduce((sum, reward) => sum + reward.pendingCount, 0)
   const selectedTitle =
     confirm === 'CANCELED' ? t('activities.queue.rejectRefund') : t('activities.queue.complete')

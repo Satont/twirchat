@@ -1,6 +1,7 @@
 import type {
   TwitchActivitiesSnapshot,
   TwitchActivityAction,
+  TwitchActivityActionResult,
   TwitchWhisper,
   TwitchActivityCapability,
   TwitchActivitySnapshotPart,
@@ -213,6 +214,10 @@ function copySnapshotField<K extends TwitchActivitySnapshotPart>(
   key: K,
 ): void {
   target[key] = source[key]
+  if (key === 'rewards') {
+    target.unlockableEmotes = source.unlockableEmotes
+    target.viewerIsSubscriber = source.viewerIsSubscriber
+  }
 }
 
 export function loadTwitchActivities(
@@ -279,10 +284,11 @@ export async function runTwitchActivity(
   backend: { api: Pick<DesktopApi, 'getTwitchActivities' | 'executeTwitchActivityAction'> },
   action: TwitchActivityAction,
   expectedAccountId?: string,
-): Promise<void> {
-  await backend.api.executeTwitchActivityAction(action, expectedAccountId)
+): Promise<TwitchActivityActionResult> {
+  const result = await backend.api.executeTwitchActivityAction(action, expectedAccountId)
   await pending.get(action.channelSlug.toLowerCase())
   await loadTwitchActivities(backend, action.channelSlug)
+  return result
 }
 export function wireTwitchActivities(backend: {
   events: DesktopBackend['events']

@@ -6,6 +6,7 @@ import type {
   TwitchActivitiesSnapshot,
   TwitchActivityAction,
   TwitchReward,
+  TwitchUnlockableEmote,
 } from '@twirchat/shared/twitch-activities'
 import type {
   Account,
@@ -44,6 +45,7 @@ const accountState = await import('../src/gpuix/state/accounts')
 const { createStore } = await import('../src/state/create-store')
 const { useStore } = await import('../src/gpuix/state/use-store')
 const { wireTwitchActivities } = await import('../src/gpuix/state/twitch-activities')
+const { updateRoomState } = await import('../src/gpuix/state/channel-state')
 const { DesktopWindowManager } = await import('../src/gpuix/window-manager')
 const { TwitchActivityRefreshClient } = await import('../src/services/twitch-activity-refresh')
 const { AccountStore } = await import('../src/store/account-store')
@@ -55,6 +57,7 @@ const session = z.string().min(1).parse(process.env.TWIRCHAT_QA_SESSION_DIR)
 const db = initDb()
 const deviceAuth = process.argv.includes('--device-auth')
 const rewardFeed = process.argv.includes('--reward-feed')
+const automaticRewardsMode = process.argv.includes('--automatic-rewards')
 const title = 'TwirChat'
 const channel: WatchedChannel = {
   id: 'qa-twitch-channel',
@@ -134,14 +137,97 @@ const rewards: TwitchReward[] = [
     isPaused: false,
   },
 ]
+const automaticRewardsFixture: TwitchReward[] = [
+  {
+    id: '32456:SEND_HIGHLIGHTED_MESSAGE',
+    title: 'Highlight My Message',
+    cost: 100,
+    backgroundColor: '#FF6905',
+    isEnabled: true,
+    isPaused: false,
+    isInStock: true,
+    isInputRequired: true,
+    automaticType: 'SEND_HIGHLIGHTED_MESSAGE',
+  },
+  {
+    id: '32456:RANDOM_SUB_EMOTE_UNLOCK',
+    title: 'Unlock a Random Sub Emote',
+    cost: 320,
+    backgroundColor: '#8205B4',
+    isEnabled: true,
+    isPaused: false,
+    isInStock: true,
+    isHiddenForSubs: true,
+    automaticType: 'RANDOM_SUB_EMOTE_UNLOCK',
+  },
+  {
+    id: '32456:SINGLE_MESSAGE_BYPASS_SUB_MODE',
+    title: 'Send a Message in Sub-Only Mode',
+    cost: 350,
+    backgroundColor: '#9146FF',
+    isEnabled: true,
+    isPaused: false,
+    isInStock: true,
+    isInputRequired: true,
+    isHiddenForSubs: true,
+    automaticType: 'SINGLE_MESSAGE_BYPASS_SUB_MODE',
+  },
+  {
+    id: '32456:CHOSEN_SUB_EMOTE_UNLOCK',
+    title: 'Choose an Emote to Unlock',
+    cost: 480,
+    backgroundColor: '#00C8AF',
+    isEnabled: true,
+    isPaused: false,
+    isInStock: true,
+    isHiddenForSubs: true,
+    automaticType: 'CHOSEN_SUB_EMOTE_UNLOCK',
+  },
+  {
+    id: '32456:CHOSEN_MODIFIED_SUB_EMOTE_UNLOCK',
+    title: 'Modify a Single Emote',
+    cost: 900,
+    backgroundColor: '#00FA05',
+    isEnabled: true,
+    isPaused: false,
+    isInStock: true,
+    automaticType: 'CHOSEN_MODIFIED_SUB_EMOTE_UNLOCK',
+  },
+  {
+    id: '32456:DISABLED_SAMPLE',
+    title: 'Disabled custom reward',
+    cost: 100,
+    backgroundColor: '#555555',
+    isEnabled: false,
+    isPaused: false,
+  },
+]
+const unlockableEmotesFixture: TwitchUnlockableEmote[] = [
+  {
+    id: '1723951',
+    token: 'arcadeWave',
+    isUnlockable: true,
+    modifications: [
+      { id: '1723951_BW', token: 'arcadeWave_BW', modifierId: 'MOD_BW' },
+      { id: '1723951_SG', token: 'arcadeWave_SG', modifierId: 'MOD_SG' },
+    ],
+  },
+  {
+    id: '1723954',
+    token: 'arcadeStar',
+    isUnlockable: true,
+    modifications: [{ id: '1723954_HF', token: 'arcadeStar_HF', modifierId: 'MOD_HF' }],
+  },
+]
 let snapshot: TwitchActivitiesSnapshot = {
   channelId: '32456',
   channelSlug: channel.channelSlug,
   polls: [],
   predictions: [],
   pinnedMessage: null,
-  rewards: rewardFeed ? [] : rewards,
-  pointsBalance: 1900,
+  rewards: rewardFeed ? [] : automaticRewardsMode ? automaticRewardsFixture : rewards,
+  ...(automaticRewardsMode ? { unlockableEmotes: unlockableEmotesFixture } : {}),
+  pointsBalance: automaticRewardsMode ? 2500 : 1900,
   errors: {},
 }
 interface Redemption {
@@ -291,8 +377,10 @@ const backend: DesktopBackend = {
       assert.equal(action.action, 'redeem_reward')
       redemptions.push({ action, accountId })
       if (rejectRedemption) throw new Error('This reward is temporarily unavailable.')
-      await approval.promise
+      if (!automaticRewardsMode) await approval.promise
       snapshot = { ...snapshot, pointsBalance: (snapshot.pointsBalance ?? 0) - action.cost }
+      if (action.automaticType === 'RANDOM_SUB_EMOTE_UNLOCK')
+        return { unlockedEmote: { id: '1723951', token: 'arcadeWave' } }
       return {}
     },
   },
@@ -814,10 +902,117 @@ async function checkRewards(): Promise<void> {
   console.log(JSON.stringify({ screenshots, redemptions: redemptions.length }, null, 2))
 }
 
+async function checkAutomaticRewards(): Promise<void> {
+  await until(() => Boolean(renderer && find(button)), 'points button loads')
+  const window = nativeWindow(current())
+  await window.setWindowBounds({ x: 20, y: 20, width: 580, height: 530 })
+  await focusNativeQaWindow(title)
+  await until(() => painted('SunlitMoss'), 'chat messages paint')
+
+  const highlightTile = 'channel-points-reward-32456:SEND_HIGHLIGHTED_MESSAGE'
+  const randomTile = 'channel-points-reward-32456:RANDOM_SUB_EMOTE_UNLOCK'
+  const subOnlyTile = 'channel-points-reward-32456:SINGLE_MESSAGE_BYPASS_SUB_MODE'
+  const chooseTile = 'channel-points-reward-32456:CHOSEN_SUB_EMOTE_UNLOCK'
+  const modifyTile = 'channel-points-reward-32456:CHOSEN_MODIFIED_SUB_EMOTE_UNLOCK'
+
+  click(button)
+  await until(() => Boolean(find(highlightTile)), 'automatic rewards catalog opens')
+  assert(!find('channel-points-reward-32456:DISABLED_SAMPLE'), 'Disabled rewards stay hidden.')
+  checkLayout()
+  screenshots.push(await capture('automatic-rewards-catalog'))
+
+  // 1. Sub-only bypass is blocked when chat is not in subscribers-only mode.
+  click(subOnlyTile)
+  await until(
+    () => painted('Only available in subscribers-only chat mode.'),
+    'sub-only bypass shows restriction when sub-only mode is off',
+  )
+  click(input)
+  xdotool('type', 'Blocked sub message')
+  click(redeem)
+  await Bun.sleep(80)
+  assert.equal(redemptions.length, 0, 'Sub-only bypass cannot redeem while sub-only mode is off.')
+
+  // Enable subscribers-only mode and redeem the bypass message.
+  updateRoomState({ platform: 'twitch', channelId: channel.channelSlug, subscribersOnly: true })
+  await until(
+    () => !painted('Only available in subscribers-only chat mode.'),
+    'sub-only bypass unlocks when subscribers-only mode turns on',
+  )
+  click(redeem)
+  await until(() => redemptions.length === 1, 'sub-only bypass redeems')
+  assert.equal(
+    redemptions[0]?.action.action === 'redeem_reward'
+      ? redemptions[0].action.automaticType
+      : undefined,
+    'SINGLE_MESSAGE_BYPASS_SUB_MODE',
+  )
+  await until(() => Boolean(find('channel-points-feedback')), 'sub-only feedback shows')
+
+  // 2. Highlight My Message
+  click(highlightTile)
+  await until(() => Boolean(find(input)), 'highlight input opens')
+  click(input)
+  xdotool('type', 'Look at this!')
+  await until(() => painted('Look at this!'), 'highlight text paints')
+  await Bun.sleep(100)
+  click(redeem)
+  await until(() => redemptions.length === 2, 'highlight message redeems')
+  assert.equal(
+    redemptions[1]?.action.action === 'redeem_reward'
+      ? redemptions[1].action.automaticType
+      : undefined,
+    'SEND_HIGHLIGHTED_MESSAGE',
+  )
+
+  // 3. Random Sub Emote Unlock (returns unlocked emote name in feedback)
+  click(randomTile)
+  await until(() => Boolean(find(redeem)), 'random emote confirmation opens')
+  click(redeem)
+  await until(() => redemptions.length === 3, 'random emote redeems')
+  await until(() => painted('arcadeWave'), 'unlocked emote token renders in feedback')
+
+  // 4. Modify a Single Emote (pick base emote + modifier)
+  click(modifyTile)
+  await until(() => Boolean(find('channel-points-emote-1723951')), 'emote picker opens')
+  click(redeem)
+  await Bun.sleep(80)
+  assert.equal(redemptions.length, 3, 'Cannot redeem before picking emote and modifier.')
+  click('channel-points-emote-1723951')
+  await until(() => Boolean(find('channel-points-mod-1723951_SG')), 'modifier options appear')
+  click('channel-points-mod-1723951_SG')
+  screenshots.push(await capture('automatic-rewards-modify'))
+  if (!fitsPopup(redeem)) {
+    const panel = bounds(popup)
+    move(panel.x + panel.width / 2, panel.y + panel.height * 0.75)
+    xdotool('click', '--repeat', '4', '5')
+    await until(() => fitsPopup(redeem), 'modify redeem button scrolls into view')
+  }
+  click(redeem)
+  await until(() => redemptions.length === 4, 'modified emote redeems')
+  assert.equal(
+    redemptions[3]?.action.action === 'redeem_reward' ? redemptions[3].action.emoteId : undefined,
+    '1723951_SG',
+  )
+  await until(() => painted('arcadeWave_SG'), 'modified emote token renders in feedback')
+
+  // 5. Subscriber-hidden rewards disappear when viewerIsSubscriber becomes true.
+  publish({ viewerIsSubscriber: true })
+  await until(
+    () =>
+      !find(chooseTile) && !find(randomTile) && !find(subOnlyTile) && Boolean(find(highlightTile)),
+    'subscriber-only hidden rewards hide for subscribers while highlight remains',
+  )
+  await closePicker()
+
+  console.log(JSON.stringify({ screenshots, redemptions: redemptions.length }, null, 2))
+}
+
 try {
   await manager.start()
   if (deviceAuth) await checkDeviceAuth()
   else if (rewardFeed) await checkRewardFeed()
+  else if (automaticRewardsMode) await checkAutomaticRewards()
   else await checkRewards()
 } catch (error) {
   if (renderer) {
