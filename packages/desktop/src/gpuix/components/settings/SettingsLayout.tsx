@@ -165,6 +165,7 @@ export function SettingsRow({
   last,
   alignTop,
   stacked,
+  inlineControl,
   label,
   hint,
   children,
@@ -173,13 +174,14 @@ export function SettingsRow({
   last?: boolean
   alignTop?: boolean
   stacked?: boolean
+  inlineControl?: boolean
   label: string
   hint?: string
   children: ReactNode
 }) {
   const theme = useTheme()
   const { narrow, query } = useContext(SettingsSectionContext)
-  const column = narrow || stacked
+  const column = (narrow || stacked) && !inlineControl
   return (
     <div
       style={{

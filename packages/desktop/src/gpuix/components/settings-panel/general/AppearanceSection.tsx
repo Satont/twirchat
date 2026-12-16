@@ -236,6 +236,7 @@ export function AppearanceSection({
     <SettingsSection id="appearance" icon="brush" title={t('settings.section.appearance')}>
       <SettingsRow
         first
+        inlineControl
         label={t('settings.appearance.language')}
         hint={t('settings.appearance.languageHint')}
       >
@@ -255,7 +256,7 @@ export function AppearanceSection({
           />
         </SettingsRowControl>
       </SettingsRow>
-      <SettingsRow label={t('settings.appearance.showObsRemoteButton')}>
+      <SettingsRow inlineControl label={t('settings.appearance.showObsRemoteButton')}>
         <Switch
           testId="show-obs-remote-button-switch"
           checked={local.showObsRemoteButton === true}
