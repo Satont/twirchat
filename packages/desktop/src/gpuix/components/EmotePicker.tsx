@@ -15,6 +15,7 @@ import {
   filterEmoteEntries,
   groupEmoteCatalog,
   applyLiveEmoteLocks,
+  isChannelPointsEmote,
 } from '../../views/main/utils/emote-catalog'
 import { useBackend } from '../backend-context'
 import { runUiTask } from '../hooks/run-ui-task'
@@ -587,6 +588,7 @@ export function EmotePicker({
                     >
                       {row.entries.map((emote) => {
                         const locked = emote.locked === true
+                        const unlockedWithPoints = !locked && isChannelPointsEmote(emote)
                         return (
                           <div
                             key={`${emote.source}:${emote.id}:${emote.alias}`}
@@ -677,6 +679,26 @@ export function EmotePicker({
                                     }}
                                   >
                                     <Icon name="lock" size={8} color={theme.text2} />
+                                  </div>
+                                ) : unlockedWithPoints ? (
+                                  <div
+                                    testId={`emote-popup-unlocked-${emote.alias}`}
+                                    style={{
+                                      position: 'absolute',
+                                      right: -1,
+                                      bottom: -1,
+                                      width: 14,
+                                      height: 14,
+                                      borderRadius: 7,
+                                      display: 'flex',
+                                      alignItems: 'center',
+                                      justifyContent: 'center',
+                                      backgroundColor: theme.surface2,
+                                      borderWidth: 1,
+                                      borderColor: theme.link,
+                                    }}
+                                  >
+                                    <Icon name="channelPoints" size={8} color={theme.link} />
                                   </div>
                                 ) : null}
                               </div>

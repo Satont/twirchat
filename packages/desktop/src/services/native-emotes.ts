@@ -7,6 +7,7 @@ import { z } from 'zod'
 import { createTwitchUserHelix } from '../auth/twitch-user-token'
 import { backendFetch } from '../runtime-config'
 import { emoteCatalogEntrySchema } from './persisted-schemas'
+import { applyUnlockedTwitchEmotes, getUnlockedTwitchEmotes } from './twitch-unlocked-emotes'
 
 const localCatalog = createTwitchEmoteCatalog()
 
@@ -14,12 +15,15 @@ export async function getNativeTwitchEmotes(
   channelSlug: string,
   userAccessToken?: string,
   force = false,
+  userId?: string,
 ): Promise<EmoteCatalogEntry[]> {
+  let resolvedUserId = userId
   if (userAccessToken) {
     const auth = await createTwitchUserHelix(userAccessToken).catch(() => undefined)
+    if (auth?.userId) resolvedUserId = auth.userId
     if (auth?.scopes.includes('user:read:emotes')) {
       try {
-        return await localCatalog({
+        const emotes = await localCatalog({
           channelSlug,
           force,
           source: {
@@ -29,6 +33,10 @@ export async function getNativeTwitchEmotes(
             fetch: (path) => auth.fetch(path),
           },
         })
+        return applyUnlockedTwitchEmotes(
+          emotes,
+          getUnlockedTwitchEmotes(resolvedUserId, channelSlug),
+        )
       } catch (error) {
         if (!(error instanceof EmoteCatalogError) || (error.status !== 401 && error.status !== 403))
           throw error
@@ -42,7 +50,8 @@ export async function getNativeTwitchEmotes(
     signal: AbortSignal.timeout(15000),
   })
   if (!response.ok) throw new Error(`Twitch emote catalog: HTTP ${response.status}.`)
-  return z.array(emoteCatalogEntrySchema).parse(await response.json())
+  const emotes = z.array(emoteCatalogEntrySchema).parse(await response.json())
+  return applyUnlockedTwitchEmotes(emotes, getUnlockedTwitchEmotes(resolvedUserId, channelSlug))
 }
 
 export async function resolveTwitchChannel(

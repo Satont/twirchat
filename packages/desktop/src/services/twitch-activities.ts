@@ -1020,7 +1020,9 @@ export function createTwitchActivitiesService(
                     : {}),
                 }
               }
-              case 'CHOSEN_SUB_EMOTE_UNLOCK':
+              case 'CHOSEN_SUB_EMOTE_UNLOCK': {
+                const emoteId = string(action.emoteId, 'Emote ID', 100)
+                const emoteToken = action.emoteToken?.trim()
                 await gql(
                   pointsCredentials(credentials),
                   {
@@ -1029,7 +1031,7 @@ export function createTwitchActivitiesService(
                     variables: {
                       input: {
                         channelID: id,
-                        emoteID: string(action.emoteId, 'Emote ID', 100),
+                        emoteID: emoteId,
                         cost,
                         transactionID,
                       },
@@ -1037,8 +1039,14 @@ export function createTwitchActivitiesService(
                   },
                   true,
                 )
-                break
-              case 'CHOSEN_MODIFIED_SUB_EMOTE_UNLOCK':
+                return {
+                  message: 'Twitch accepted the action.',
+                  ...(emoteToken ? { unlockedEmote: { id: emoteId, token: emoteToken } } : {}),
+                }
+              }
+              case 'CHOSEN_MODIFIED_SUB_EMOTE_UNLOCK': {
+                const emoteId = string(action.emoteId, 'Modified emote ID', 100)
+                const emoteToken = action.emoteToken?.trim()
                 await gql(
                   pointsCredentials(credentials),
                   {
@@ -1047,7 +1055,7 @@ export function createTwitchActivitiesService(
                     variables: {
                       input: {
                         channelID: id,
-                        emoteID: string(action.emoteId, 'Modified emote ID', 100),
+                        emoteID: emoteId,
                         cost,
                         transactionID,
                       },
@@ -1055,7 +1063,11 @@ export function createTwitchActivitiesService(
                   },
                   true,
                 )
-                break
+                return {
+                  message: 'Twitch accepted the action.',
+                  ...(emoteToken ? { unlockedEmote: { id: emoteId, token: emoteToken } } : {}),
+                }
+              }
               default: {
                 const _exhaustive: never = action.automaticType
                 throw new ChatToolsError(`Unsupported automatic reward: ${String(_exhaustive)}`)

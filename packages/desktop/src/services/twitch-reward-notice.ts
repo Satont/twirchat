@@ -2,6 +2,8 @@ import type { TwitchActivityEvent, TwitchReward } from '@twirchat/shared/twitch-
 import type { NormalizedChatMessage } from '@twirchat/shared/types'
 import { z } from 'zod'
 
+import { twitchUnlockedEmoteImageUrl, type UnlockedTwitchEmote } from './twitch-unlocked-emotes'
+
 const twitchLogin = z
   .string()
   .regex(/^[a-z\d_]{1,25}$/iu)
@@ -27,6 +29,7 @@ interface RewardNotice {
   actor: Pick<NormalizedChatMessage['author'], 'id' | 'username' | 'displayName'>
   timestamp: Date
   reward: Pick<TwitchReward, 'id' | 'title' | 'cost'>
+  unlockedEmote?: UnlockedTwitchEmote
 }
 
 export function buildTwitchRewardNotice({
@@ -35,14 +38,32 @@ export function buildTwitchRewardNotice({
   actor,
   timestamp,
   reward,
+  unlockedEmote,
 }: RewardNotice): NormalizedChatMessage {
+  const token = unlockedEmote?.token.trim()
+  const emoteId = unlockedEmote?.id.trim()
   return {
     id: `twitch:reward-redemption:${id}`,
     platform: 'twitch',
     channelId,
     author: { ...actor, badges: [] },
-    text: '',
-    emotes: [],
+    text: token || '',
+    emotes:
+      emoteId && token
+        ? [
+            {
+              id: emoteId,
+              name: token,
+              imageUrl: twitchUnlockedEmoteImageUrl(emoteId),
+              source: 'channel',
+              provider: 'twitch',
+              animated: false,
+              zeroWidth: false,
+              aspectRatio: 1,
+              positions: [{ start: 0, end: token.length - 1 }],
+            },
+          ]
+        : [],
     timestamp,
     type: 'system',
     metadata: { rewardId: reward.id, rewardTitle: reward.title, rewardCost: reward.cost },

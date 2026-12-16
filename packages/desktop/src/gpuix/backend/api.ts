@@ -17,13 +17,15 @@ import type {
   UserCardMetadataRequest,
   UserCardMetadataResponse,
 } from '@twirchat/shared/protocol'
-import type {
-  TwitchActivitiesSnapshot,
-  TwitchActivityAction,
-  TwitchActivityActionResult,
-  TwitchRedemptionsPage,
-  TwitchFollowingPage,
-  TwitchWebSessionStatus,
+import {
+  isTwitchEmoteUnlockRewardType,
+  type TwitchActivitiesSnapshot,
+  type TwitchActivityAction,
+  type TwitchActivityActionResult,
+  type TwitchEmoteUnlockRewardType,
+  type TwitchRedemptionsPage,
+  type TwitchFollowingPage,
+  type TwitchWebSessionStatus,
 } from '@twirchat/shared/twitch-activities'
 /** UI request boundary; stores, credentials and platform adapters stay backend-owned. */
 import type {
@@ -63,7 +65,7 @@ import { validateTwitchUserToken } from '../../auth/twitch-user-token'
 import type { BackendConnection } from '../../backend-connection'
 import type { ChatAggregator } from '../../chat/aggregator'
 import type { DonationService } from '../../donations/service'
-import { t } from '../../i18n'
+import { t, type MessageKey } from '../../i18n'
 import { KickAdapter } from '../../platforms/kick/adapter'
 import { forgetTwitchSendLimiter } from '../../platforms/twitch/send-limiter'
 import type { PluginTransportInfo } from '../../plugins/api'
@@ -139,6 +141,7 @@ import { TwitchChattersError } from '../../services/twitch-chatters'
 import type { TwitchEventSubAccounts } from '../../services/twitch-eventsub-accounts'
 import { currentTwitchPointsSession } from '../../services/twitch-points-session'
 import { buildTwitchRewardNotice } from '../../services/twitch-reward-notice'
+import { recordUnlockedTwitchEmote } from '../../services/twitch-unlocked-emotes'
 import {
   getTwitchUserBadges,
   type TwitchUserBadgesRequest,
@@ -426,6 +429,12 @@ export interface DesktopApiContext {
   currentStatuses: Map<string, PlatformStatusInfo>
   events: DesktopEvents
   openBrowser: (url: string) => void
+}
+
+const EMOTE_UNLOCK_TITLE_KEYS: Record<TwitchEmoteUnlockRewardType, MessageKey> = {
+  RANDOM_SUB_EMOTE_UNLOCK: 'composer.rewards.auto.RANDOM_SUB_EMOTE_UNLOCK',
+  CHOSEN_SUB_EMOTE_UNLOCK: 'composer.rewards.auto.CHOSEN_SUB_EMOTE_UNLOCK',
+  CHOSEN_MODIFIED_SUB_EMOTE_UNLOCK: 'composer.rewards.auto.CHOSEN_MODIFIED_SUB_EMOTE_UNLOCK',
 }
 
 let webSessionRevision = 0
@@ -971,11 +980,46 @@ export function createDesktopApi(ctx: DesktopApiContext): DesktopApi {
         action.action === 'redeem_reward' ||
           (action.action === 'update_reward' && Boolean(action.automaticType)),
       )
-      if (action.action !== 'redeem_reward' || action.automaticType || action.input || !account)
-        return result
+      if (action.action !== 'redeem_reward' || !account) return result
       if (AccountStore.findByPlatform('twitch')?.id !== account.id) return result
 
       const channelId = normalizeMessageChannel('twitch', action.channelSlug)
+      if (isTwitchEmoteUnlockRewardType(action.automaticType)) {
+        const unlockedEmote =
+          result.unlockedEmote ??
+          (action.emoteId?.trim() && action.emoteToken?.trim()
+            ? { id: action.emoteId.trim(), token: action.emoteToken.trim() }
+            : undefined)
+        if (unlockedEmote)
+          recordUnlockedTwitchEmote({
+            userId: account.platformUserId,
+            channelSlug: channelId,
+            emote: unlockedEmote,
+          })
+        ctx.providerRuntime?.unlockTwitchEmote(channelId, unlockedEmote)
+        const noticeTitle = unlockedEmote
+          ? t('composer.rewards.unlockedEmote', { emote: unlockedEmote.token })
+          : t(EMOTE_UNLOCK_TITLE_KEYS[action.automaticType])
+        const message = buildTwitchRewardNotice({
+          id: `local:${crypto.randomUUID()}`,
+          channelId,
+          actor: {
+            id: account.platformUserId,
+            username: account.username,
+            displayName: account.displayName,
+          },
+          timestamp: new Date(),
+          reward: { id: action.rewardId, title: noticeTitle, cost: action.cost },
+          unlockedEmote,
+        })
+        if (channelId === account.username.toLowerCase())
+          ctx.events.emit('twitch_chat_notice', { message })
+        const watchedChannelId = watchedChannelManager.findActiveChannelId('twitch', channelId)
+        if (watchedChannelId) ctx.events.emit('twitch_chat_notice', { message, watchedChannelId })
+        return result
+      }
+
+      if (action.automaticType || action.input) return result
       if (channelId === account.username.toLowerCase()) return result
       const watchedChannelId = watchedChannelManager.findActiveChannelId('twitch', channelId)
       if (!watchedChannelId) return result

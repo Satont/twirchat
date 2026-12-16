@@ -25,6 +25,7 @@ export const composer = {
   'composer.rewards.redeeming': 'Redeeming…',
   'composer.rewards.success': 'Reward redeemed · {reward}',
   'composer.rewards.unlockedEmote': 'Unlocked emote · {emote}',
+  'composer.rewards.unlockedEmoteHint': 'Available in the emote picker for 24 hours',
   'composer.rewards.chooseEmote': 'Choose an emote',
   'composer.rewards.chooseModifier': 'Choose a modification',
   'composer.rewards.searchEmotes': 'Filter emotes…',
@@ -134,6 +135,7 @@ export const composer = {
   'composer.emotes.notFound': 'No emotes found',
   'composer.emotes.emptyTab': 'No emotes in this tab yet',
   'composer.emotes.locked': 'Subscribe to this channel to use this emote',
+  'composer.emotes.unlockedWithPoints': 'Unlocked with Channel Points',
 
   'composer.image.preparing': 'Preparing image…',
   'composer.image.confirm.one': 'Upload this image?',

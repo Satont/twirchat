@@ -34,6 +34,7 @@ const { createDesktopApi, planTwitchActivitySnapshot, createTwitchActivitySnapsh
   await import('../src/gpuix/backend/api')
 const { createDesktopEvents } = await import('../src/gpuix/backend/events')
 const { ChatView } = await import('../src/gpuix/components/ChatView')
+const { ChatNotice } = await import('../src/gpuix/components/App')
 const { TwitchDeviceDialog } = await import('../src/gpuix/components/TwitchDeviceDialog')
 const { TwitchSessionSettings } =
   await import('../src/gpuix/components/settings-panel/twitch-session/TwitchSessionSettings')
@@ -48,6 +49,8 @@ const { wireTwitchActivities } = await import('../src/gpuix/state/twitch-activit
 const { updateRoomState } = await import('../src/gpuix/state/channel-state')
 const { DesktopWindowManager } = await import('../src/gpuix/window-manager')
 const { TwitchActivityRefreshClient } = await import('../src/services/twitch-activity-refresh')
+const { buildTwitchRewardNotice } = await import('../src/services/twitch-reward-notice')
+const { applyUnlockedTwitchEmotes } = await import('../src/services/twitch-unlocked-emotes')
 const { AccountStore } = await import('../src/store/account-store')
 const { initDb } = await import('../src/store/db')
 const { WatchedChannelManager } = await import('../src/watched-channels/manager')
@@ -219,6 +222,39 @@ const unlockableEmotesFixture: TwitchUnlockableEmote[] = [
     modifications: [{ id: '1723954_HF', token: 'arcadeStar_HF', modifierId: 'MOD_HF' }],
   },
 ]
+let channelEmotesCatalog: import('@twirchat/shared/protocol').EmoteCatalogEntry[] =
+  automaticRewardsMode
+    ? [
+        {
+          id: '1723951',
+          alias: 'arcadeWave',
+          name: 'arcadeWave',
+          imageUrl: 'https://static-cdn.jtvnw.net/emoticons/v2/1723951/default/dark/3.0',
+          provider: 'twitch',
+          source: 'channel',
+          animated: false,
+          zeroWidth: false,
+          aspectRatio: 1,
+          tier: 1,
+          locked: true,
+          twitchEmoteType: 'subscriptions',
+        },
+        {
+          id: '1723954',
+          alias: 'arcadeStar',
+          name: 'arcadeStar',
+          imageUrl: 'https://static-cdn.jtvnw.net/emoticons/v2/1723954/default/dark/3.0',
+          provider: 'twitch',
+          source: 'channel',
+          animated: false,
+          zeroWidth: false,
+          aspectRatio: 1,
+          tier: 1,
+          locked: true,
+          twitchEmoteType: 'subscriptions',
+        },
+      ]
+    : []
 let snapshot: TwitchActivitiesSnapshot = {
   channelId: '32456',
   channelSlug: channel.channelSlug,
@@ -358,7 +394,7 @@ const backend: DesktopBackend = {
       return { platform, channelId: snapshot.channelId }
     },
     async getChannelEmotes() {
-      return []
+      return channelEmotesCatalog
     },
     getTwitchActivities: deviceAuth
       ? (params) => api.getTwitchActivities(params)
@@ -379,8 +415,43 @@ const backend: DesktopBackend = {
       if (rejectRedemption) throw new Error('This reward is temporarily unavailable.')
       if (!automaticRewardsMode) await approval.promise
       snapshot = { ...snapshot, pointsBalance: (snapshot.pointsBalance ?? 0) - action.cost }
-      if (action.automaticType === 'RANDOM_SUB_EMOTE_UNLOCK')
-        return { unlockedEmote: { id: '1723951', token: 'arcadeWave' } }
+      const unlockedEmote =
+        action.automaticType === 'RANDOM_SUB_EMOTE_UNLOCK'
+          ? { id: '1723951', token: 'arcadeWave' }
+          : (action.automaticType === 'CHOSEN_SUB_EMOTE_UNLOCK' ||
+                action.automaticType === 'CHOSEN_MODIFIED_SUB_EMOTE_UNLOCK') &&
+              action.emoteId &&
+              action.emoteToken
+            ? { id: action.emoteId, token: action.emoteToken }
+            : undefined
+      if (unlockedEmote) {
+        channelEmotesCatalog = applyUnlockedTwitchEmotes(channelEmotesCatalog, [unlockedEmote])
+        events.emit('channel_emote_catalog', {
+          platform: 'twitch',
+          channelId: channel.channelSlug,
+          emotes: channelEmotesCatalog,
+        })
+        events.emit('twitch_chat_notice', {
+          watchedChannelId: channel.id,
+          message: buildTwitchRewardNotice({
+            id: `qa-unlock-${redemptions.length}`,
+            channelId: channel.channelSlug,
+            actor: {
+              id: primary.platformUserId,
+              username: primary.username,
+              displayName: primary.displayName,
+            },
+            timestamp: new Date(),
+            reward: {
+              id: action.rewardId,
+              title: `Unlocked emote · ${unlockedEmote.token}`,
+              cost: action.cost,
+            },
+            unlockedEmote,
+          }),
+        })
+        return { unlockedEmote }
+      }
       return {}
     },
   },
@@ -492,6 +563,7 @@ function Content() {
     'div',
     {
       style: {
+        position: 'relative',
         display: 'flex',
         flexDirection: 'column',
         width: '100%',
@@ -499,6 +571,7 @@ function Content() {
       },
     },
     React.createElement(ChatView, { watchedChannel: selected, paneId: 'qa-points' }),
+    automaticRewardsMode ? React.createElement(ChatNotice) : null,
     deviceAuth ? React.createElement(TwitchSessionSettings) : null,
     deviceAuth ? React.createElement(TwitchDeviceDialog) : null,
   )
@@ -965,14 +1038,27 @@ async function checkAutomaticRewards(): Promise<void> {
     'SEND_HIGHLIGHTED_MESSAGE',
   )
 
-  // 3. Random Sub Emote Unlock (returns unlocked emote name in feedback)
+  // 3. Random Sub Emote Unlock (returns unlocked emote name in feedback, toast, and chat notice)
   click(randomTile)
   await until(() => Boolean(find(redeem)), 'random emote confirmation opens')
   click(redeem)
   await until(() => redemptions.length === 3, 'random emote redeems')
-  await until(() => painted('arcadeWave'), 'unlocked emote token renders in feedback')
+  await until(
+    () =>
+      painted('arcadeWave') &&
+      Boolean(find('chat-notice-text')) &&
+      Boolean(find('twitch-reward-unlocked-emote-arcadeWave')),
+    'unlocked emote renders in popup feedback, toast notice, and chat feed notice',
+  )
+  screenshots.push(await capture('automatic-rewards-unlocked-feedback'))
 
   // 4. Modify a Single Emote (pick base emote + modifier)
+  if (!fitsPopup(modifyTile)) {
+    const panel = bounds(popup)
+    move(panel.x + panel.width / 2, panel.y + panel.height * 0.75)
+    xdotool('click', '--repeat', '4', '5')
+    await until(() => fitsPopup(modifyTile), 'modify tile scrolls into view')
+  }
   click(modifyTile)
   await until(() => Boolean(find('channel-points-emote-1723951')), 'emote picker opens')
   click(redeem)
@@ -994,9 +1080,29 @@ async function checkAutomaticRewards(): Promise<void> {
     redemptions[3]?.action.action === 'redeem_reward' ? redemptions[3].action.emoteId : undefined,
     '1723951_SG',
   )
-  await until(() => painted('arcadeWave_SG'), 'modified emote token renders in feedback')
+  await until(
+    () => painted('arcadeWave_SG') && Boolean(find('twitch-reward-unlocked-emote-arcadeWave_SG')),
+    'modified emote token renders in feedback and chat notice',
+  )
 
-  // 5. Subscriber-hidden rewards disappear when viewerIsSubscriber becomes true.
+  // 5. Emote picker reflects newly unlocked emotes with Channel Points indicators and allows insertion.
+  await closePicker()
+  click('emote-button')
+  await until(
+    () =>
+      Boolean(find('emote-popup-unlocked-arcadeWave')) &&
+      Boolean(find('emote-popup-unlocked-arcadeWave_SG')) &&
+      Boolean(find('emote-popup-locked-arcadeStar')),
+    'emote picker shows unlocked emotes with channel points indicator while locked emote stays locked',
+  )
+  assert(painted('CHANNEL POINTS'), 'Channel Points subgroup renders in the emote picker.')
+  screenshots.push(await capture('automatic-rewards-emote-picker-unlocked'))
+  click('emote-popup-item-arcadeWave')
+  await until(() => !find('emote-popup'), 'clicking unlocked emote inserts it and closes picker')
+
+  // 6. Subscriber-hidden rewards disappear when viewerIsSubscriber becomes true.
+  click(button)
+  await until(() => Boolean(find(highlightTile)), 'automatic rewards catalog reopens')
   publish({ viewerIsSubscriber: true })
   await until(
     () =>

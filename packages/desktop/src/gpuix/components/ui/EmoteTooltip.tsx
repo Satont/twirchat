@@ -8,6 +8,7 @@ import type { Emote } from '@twirchat/shared/types'
 import { useEffect, type ReactNode } from 'react'
 
 import { emoteProvider } from '../../../services/provider-emotes'
+import { isChannelPointsEmote } from '../../../views/main/utils/emote-catalog'
 import { sanitizeDisplayText } from '../../../views/shared/utils/display-text'
 import { useBackend } from '../../backend-context'
 import { runUiTask } from '../../hooks/run-ui-task'
@@ -140,6 +141,14 @@ function EmoteTooltipBody({
           ) : null}
         </div>
         {chatModifiers ? <EmoteModifierDetails modifiers={chatModifiers} theme={theme} /> : null}
+        {!entry.locked && isChannelPointsEmote(entry) ? (
+          <div style={{ display: 'flex', flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+            <Icon name="channelPoints" size={12} color={theme.link} />
+            <text style={{ fontSize: 11, color: theme.link, fontFamily: font }}>
+              {t('composer.emotes.unlockedWithPoints')}
+            </text>
+          </div>
+        ) : null}
         <div
           onClick={() => {
             if (/^https?:\/\//i.test(url)) runUiTask(backend.api.openExternalUrl({ url }))

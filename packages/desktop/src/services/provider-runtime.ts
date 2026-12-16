@@ -26,6 +26,7 @@ import {
   mergeProviderEmotes,
   type EmotePreferences,
 } from './provider-emotes'
+import { applyUnlockedTwitchEmotes, type UnlockedTwitchEmote } from './twitch-unlocked-emotes'
 
 export interface ProviderActiveChannel {
   platform: Platform
@@ -446,6 +447,30 @@ export class ProviderRuntime {
         'provider-runtime background operation failed',
       )
   }
+  unlockTwitchEmote(channelSlug: string, emote?: UnlockedTwitchEmote): void {
+    if (this.stopped) return
+    const existing = this.aliases.get(key('twitch', channelSlug))
+    if (existing && emote) {
+      const updated = applyUnlockedTwitchEmotes(existing.catalog, [emote])
+      if (updated !== existing.catalog) {
+        existing.catalog = updated
+        this.compile(existing)
+      }
+    }
+    runInBackground(
+      this.refreshNativeEmotes('twitch', channelSlug),
+      'provider-runtime background operation failed',
+    )
+  }
+  async refreshNativeEmotes(platform: Platform, channel: string): Promise<void> {
+    if (this.stopped) return
+    const lifecycle = this.lifecycle
+    const entry = this.entry(platform, channel)
+    await entry.pending
+    if (this.stopped || lifecycle !== this.lifecycle) return
+    entry.expires = 0
+    await this.warm(platform, channel, undefined, true, true)
+  }
   refreshAccounts(): void {
     if (this.stopped) {
       this.accountsDirty = true
@@ -661,7 +686,7 @@ export function createDesktopProviderRuntime(
       if (platform !== 'twitch') return []
       const account = AccountStore.findByPlatform(platform)
       const token = account ? await twitchAccessTokenIfAvailable(account.id) : undefined
-      return getNativeTwitchEmotes(channel, token, force)
+      return getNativeTwitchEmotes(channel, token, force, account?.platformUserId)
     },
     sevenTv: (platform, channel) =>
       sevenTVService.hasEmoteSet(platform, channel)
