@@ -1,26 +1,52 @@
+import { useEffect, useState } from 'react'
+
 import { settingsStore } from '../../../state/app'
 import { useStoreSelector } from '../../../state/use-store'
-import { Text } from '../../ui/Text'
+import {
+  SNOW_FRAME_INTERVAL_MS,
+  SNOWFLAKE_POOL,
+  computeSnowflakeFrame,
+  snowflakeCountForArea,
+} from './snowflakes'
 
-const FLAKES = [
-  { left: 40, top: 24, size: 14, opacity: 0.16 },
-  { left: 140, top: 120, size: 10, opacity: 0.1 },
-  { left: 260, top: 64, size: 18, opacity: 0.13 },
-  { left: 380, top: 180, size: 12, opacity: 0.1 },
-  { left: 500, top: 36, size: 16, opacity: 0.14 },
-  { left: 620, top: 150, size: 11, opacity: 0.1 },
-  { left: 740, top: 84, size: 17, opacity: 0.13 },
-  { left: 860, top: 200, size: 13, opacity: 0.1 },
-  { left: 960, top: 110, size: 10, opacity: 0.12 },
-]
+interface SnowBounds {
+  readonly width: number
+  readonly height: number
+}
+
+const EMPTY_BOUNDS: SnowBounds = { width: 0, height: 0 }
 
 export function NewYearSnow() {
-  const themeId = useStoreSelector(settingsStore, (settings) => settings?.theme ?? null)
-  if (themeId !== 'new-year') return null
+  const active = useStoreSelector(settingsStore, (settings) => settings?.theme === 'new-year')
+  const [bounds, setBounds] = useState<SnowBounds>(EMPTY_BOUNDS)
+  const [elapsedSeconds, setElapsedSeconds] = useState(0)
+  const hasBounds = bounds.width > 0 && bounds.height > 0
+
+  useEffect(() => {
+    if (!active || !hasBounds) return undefined
+    const startedAt = performance.now()
+    const timer = setInterval(() => {
+      setElapsedSeconds((performance.now() - startedAt) / 1000)
+    }, SNOW_FRAME_INTERVAL_MS)
+    return () => clearInterval(timer)
+  }, [active, hasBounds])
+
+  if (!active) return null
+
+  const flakeCount = snowflakeCountForArea(bounds.width, bounds.height)
 
   return (
     <div
+      testId="new-year-snow"
       aria-hidden
+      onLayout={(event) => {
+        if (event.width === undefined || event.height === undefined) return
+        const width = Math.round(event.width)
+        const height = Math.round(event.height)
+        setBounds((current) =>
+          current.width === width && current.height === height ? current : { width, height },
+        )
+      }}
       style={{
         position: 'absolute',
         left: 0,
@@ -28,23 +54,31 @@ export function NewYearSnow() {
         right: 0,
         bottom: 0,
         pointerEvents: 'none',
+        userSelect: 'none',
         overflow: 'hidden',
       }}
     >
-      {FLAKES.map((flake, index) => (
-        <div
-          key={index}
-          style={{
-            position: 'absolute',
-            left: flake.left,
-            top: flake.top,
-            opacity: flake.opacity,
-            pointerEvents: 'none',
-          }}
-        >
-          <Text style={{ fontSize: flake.size, color: '#ffffff' }}>{'❄'}</Text>
-        </div>
-      ))}
+      {flakeCount > 0
+        ? SNOWFLAKE_POOL.slice(0, flakeCount).map((flake) => {
+            const frame = computeSnowflakeFrame(flake, elapsedSeconds, bounds.width, bounds.height)
+            return (
+              <div
+                key={frame.id}
+                style={{
+                  position: 'absolute',
+                  left: frame.left,
+                  top: frame.top,
+                  width: frame.size,
+                  height: frame.size,
+                  borderRadius: 999,
+                  backgroundColor: '#eef6ff',
+                  opacity: frame.opacity,
+                  pointerEvents: 'none',
+                }}
+              />
+            )
+          })
+        : null}
     </div>
   )
 }
