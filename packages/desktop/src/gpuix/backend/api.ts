@@ -182,6 +182,7 @@ import {
 import { createChannelActionsApi, type ChannelActionsApi } from './channel-actions-api'
 import { getChatHistory as readChatHistory } from './chat-history'
 import { createChatHistoryApi, type ChatHistoryApi } from './chat-history-api'
+import { createChatterinoImportApi, type ChatterinoImportApi } from './chatterino-import-api'
 import { createDonationsApi, type DonationsApi } from './donations-api'
 import type { DesktopEvents } from './events'
 import { imageUploaderApi, type ImageUploaderApi } from './image-uploader'
@@ -211,6 +212,7 @@ export interface DesktopApi
   extends
     ChannelActionsApi,
     ChatHistoryApi,
+    ChatterinoImportApi,
     DonationsApi,
     ImageUploaderApi,
     LayoutApi,
@@ -1131,6 +1133,12 @@ export function createDesktopApi(ctx: DesktopApiContext): DesktopApi {
     ...imageUploaderApi,
     ...translationApi,
     ...createChatHistoryApi(ctx.twitchHistory),
+    ...createChatterinoImportApi({
+      watchedChannelManager,
+      streamerMode: ctx.streamerMode,
+      channelActions: ctx.channelActions,
+      providerRuntime: ctx.providerRuntime,
+    }),
 
     getSettings: async () => SettingsStore.get(),
 

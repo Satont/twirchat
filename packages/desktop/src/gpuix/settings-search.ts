@@ -24,6 +24,13 @@ export const SETTINGS_CATEGORIES = defineSettingsCategories([
     aliases: 'appearance general общие внешний вид настройки',
   },
   {
+    id: 'import',
+    label: 'Import',
+    description: 'Chatterino, Leafyrino & forks',
+    aliases:
+      'import migrate migration chatterino chatterino2 chatterino7 leafyrino moltorino technorino dankerino sloperino jilchat homies forserino featrino bluzyrino bajtv импорт миграция перенос чаттерино лифирино молторино технорино данкерино',
+  },
+  {
     id: 'chat',
     label: 'Chat',
     description: 'Notifications, rules and history',
@@ -108,6 +115,7 @@ export type SettingsSaveMode = 'section' | 'action'
 
 const CATEGORY_LABEL_KEYS: Record<SettingsCategoryId, MessageKey> = {
   general: 'settings.category.general',
+  import: 'settings.category.import',
   chat: 'settings.category.chat',
   emotes: 'settings.category.emotes',
   privacy: 'settings.category.privacy',
@@ -125,6 +133,7 @@ const CATEGORY_LABEL_KEYS: Record<SettingsCategoryId, MessageKey> = {
 
 const CATEGORY_DESCRIPTION_KEYS: Record<SettingsCategoryId, MessageKey> = {
   general: 'settings.category.general.desc',
+  import: 'settings.category.import.desc',
   chat: 'settings.category.chat.desc',
   emotes: 'settings.category.emotes.desc',
   privacy: 'settings.category.privacy.desc',
@@ -158,6 +167,7 @@ export interface SettingsSectionMetadata {
 }
 export type SettingsSectionId =
   | 'appearance'
+  | 'chatterino-import'
   | 'updates'
   | 'notifications'
   | 'timestamps'
@@ -269,6 +279,15 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionMetadata[] = [
     saveMode: 'section',
     searchPrefixes: ['settings.appearance.', 'themeSettings.'],
     keywords: `${THEME_PRESETS.map((preset) => preset.label).join(' ')} theme custom palette color mode variant hex accent font fontFamily appFontSize chatFontFamily app font size ui font size chat font system font installed Inter Manrope system appearance typography language locale English Russian язык локаль английский русский шрифт размер шрифта приложения шрифт приложения шрифт чата системный шрифт тема темная светлая палитра цвет акцент`,
+  },
+  {
+    id: 'chatterino-import',
+    category: 'import',
+    title: 'Import from Chatterino & Forks',
+    saveMode: 'action',
+    searchPrefixes: ['migrationSettings.'],
+    keywords:
+      'chatterino chatterino2 chatterino7 leafyrino moltorino technorino dankerino sloperino jilchat homies forserino featrino bluzyrino bajtv import migrate migration export bundle json clipboard settings.json commands.json window-layout.json moderation buttons highlights ignores filters commands hotkeys tabs splits чаттерино лифирино молторино технорино данкерино слоперино импорт экспорт буфер миграция перенос настроек',
   },
   {
     id: 'updates',
