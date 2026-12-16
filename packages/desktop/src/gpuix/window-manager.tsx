@@ -35,6 +35,11 @@ import { notificationPreferences } from './state/highlight-notifications'
 import { handleGlobalKeyDown } from './state/hotkeys'
 import { cloneLayoutForWindow, saveLayoutNow, cleanupWindowLayoutFocus } from './state/layout'
 import { layoutStore } from './state/layout-state'
+import {
+  registerWindowSelectionClearer,
+  removeWindowSelectionState,
+  updateWindowSelection,
+} from './state/selection'
 import { createSystemTray } from './state/system-tray'
 import { updateWindowActivity, clearWindowActivity } from './state/window-activity'
 import { WindowScaleProvider } from './state/window-scale'
@@ -50,6 +55,7 @@ interface MountedWindow {
   wasActive?: boolean
   stopChatRegistration?: () => void
   stopHotkeyPlan?: () => void
+  stopSelectionClearer?: () => void
   stopVisibility?: () => void
 }
 export type WindowContentFactory = (descriptor: DesktopWindowDescriptor) => ReactNode
@@ -74,6 +80,7 @@ const currentUiRuntime: WindowUiRuntime = {
         handleGlobalKeyDown(event, id)
       },
       onKeyUp: (event) => updateWindowActivity(id, renderer.isWindowActive(), event.modifiers),
+      onSelectionChange: (event) => updateWindowSelection(id, event.value ?? null),
       onUncaughtError: (error) => {
         console.error(`[windows] React render failed in ${id}:`, error)
         showNotice('error', t('notices.window.error', { error: String(error) }))
@@ -340,6 +347,9 @@ export class DesktopWindowManager {
       initializeManagedRenderer(renderer, options)
       registerBundledFonts(renderer)
       window = { descriptor, renderer, root: this.uiRuntime.createRoot(renderer, descriptor.id) }
+      window.stopSelectionClearer = registerWindowSelectionClearer(descriptor.id, () =>
+        native.clearSelection?.(),
+      )
       window.stopVisibility = registerWindowVisibility(descriptor.id, () =>
         native.getWindowVisibility(),
       )
@@ -364,10 +374,12 @@ export class DesktopWindowManager {
           }
           this.mounted.delete(descriptor.id)
           window!.stopChatRegistration?.()
+          window!.stopSelectionClearer?.()
           window!.stopVisibility?.()
           clearWindowActivePane(descriptor.id)
           cleanupWindowLayoutFocus(descriptor.id)
           clearWindowActivity(descriptor.id)
+          removeWindowSelectionState(descriptor.id)
           if (!this.quitting && 'tabId' in descriptor) {
             const cleanup = this.session
               .persist()

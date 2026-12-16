@@ -1,3 +1,4 @@
+import { useGpuix } from '@gpuix/react'
 import type { EmoteCatalogEntry } from '@twirchat/shared/protocol'
 /**
  * Renders a chat message's text as tokens (words / mentions / links / emotes).
@@ -64,6 +65,7 @@ export const MessageTokens = memo(function MessageTokens({
   const theme = useTheme()
   const font = useChatFont()
   const backend = useBackend()
+  const { renderer } = useGpuix()
   const doubleClickLinks = useStoreSelector(chatPauseStore, (state) => state.value.doubleClickLinks)
 
   const catalog = useStoreSelector(
@@ -111,6 +113,18 @@ export const MessageTokens = memo(function MessageTokens({
       const wide = token.modifiers?.includes('wide') ? 4 : 1
       const width =
         Math.min(Math.round(emoteSize * EMOTE_MAX_RATIO), Math.round(emoteSize * ratio)) * wide
+      const baseName = (token.alias ? sanitizeDisplayText(token.alias) : token.emote.name).trim()
+      const copyNames = token.overlays?.length
+        ? [baseName, ...token.overlays.map((overlay) => overlay.name.trim())].join(' ')
+        : baseName
+      const nextToken = visibleTokens[index + 1]
+      const nextStartsWithSpace =
+        nextToken !== undefined && nextToken.kind !== 'emote' && /^\s/.test(nextToken.text)
+      const trailingSpace =
+        nextToken !== undefined && !nextStartsWithSpace && !token.modifiers?.includes('zero-space')
+          ? ' '
+          : ''
+      const emoteCopyText = `${copyNames}${trailingSpace}`
       const fallback = (
         <text
           style={{
@@ -121,7 +135,7 @@ export const MessageTokens = memo(function MessageTokens({
             opacity: textOpacity,
           }}
         >
-          {token.alias ? sanitizeDisplayText(token.alias) : token.emote.name}
+          {emoteCopyText}
         </text>
       )
       return (
@@ -153,6 +167,7 @@ export const MessageTokens = memo(function MessageTokens({
               opacity={textOpacity}
               fallback={fallback}
               provider={token.emote.provider}
+              alt={emoteCopyText}
             />
             {token.overlays?.map((overlay, overlayIndex) => {
               const overlayWidth = Math.min(
@@ -191,7 +206,10 @@ export const MessageTokens = memo(function MessageTokens({
           key={index}
           tabIndex={0}
           onClick={(event) => {
-            if (!claimMessageRowClick(event)) return
+            if (
+              !claimMessageRowClick(event, { hasSelection: Boolean(renderer?.getSelectedText?.()) })
+            )
+              return
             if (
               event.button === 2 ||
               event.isRightClick ||

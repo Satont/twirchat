@@ -25,6 +25,7 @@ export function EmoteArtwork({
   opacity = 1,
   fallback,
   provider,
+  alt,
 }: {
   url: string
   width: number
@@ -33,6 +34,7 @@ export function EmoteArtwork({
   opacity?: number
   fallback?: ReactNode
   provider?: Emote['provider']
+  alt?: string
 }) {
   const visible = useContext(ImageLoadingContext)
   const direct = provider === 'ffz'
@@ -81,17 +83,19 @@ export function EmoteArtwork({
   const style = { width, height, opacity, flexShrink: 0 }
   const image =
     modified?.key === key ? (
-      <img src={modified.path} objectFit="fill" style={style} />
+      <img src={modified.path} objectFit="fill" alt={alt} style={style} />
     ) : directUrl ? (
       <img
         src={directUrl}
         objectFit={modifiers.includes('wide') ? 'fill' : 'contain'}
+        alt={alt}
         style={style}
       />
     ) : (
       <RemoteImage
         url={source}
         objectFit={modifiers.includes('wide') ? 'fill' : 'contain'}
+        alt={alt}
         style={style}
         fallback={fallback}
       />

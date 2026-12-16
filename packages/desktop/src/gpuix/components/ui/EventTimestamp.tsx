@@ -21,10 +21,10 @@ export function EventTimestamp({
         fontSize: timestampSize(fontSize),
         whiteSpace: 'nowrap',
         flexShrink: 0,
-        marginRight: 6,
+        marginRight: 3,
       }}
     >
-      {time}
+      {`${time} `}
     </ChatText>
   )
 }

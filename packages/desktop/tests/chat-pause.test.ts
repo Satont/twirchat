@@ -9,6 +9,7 @@ import {
   matchesPauseModifier,
   normalizePauseModifier,
   PAUSE_MODIFIER_KEYS,
+  SELECTION_ARM_PAUSE_MS,
   validateChatPausePreferences,
   type ChatPauseReason,
 } from '../src/services/chat-pause'
@@ -116,6 +117,23 @@ describe('independent chat pause deadlines', () => {
     expect(changes).toEqual([true])
     controller.remove('keyboardModifier')
     expect(changes).toEqual([true, false])
+  })
+  test('selection arm expires if no drag starts, or upgrades to indefinite while selected', () => {
+    const { controller, advance, changes } = fixture()
+    controller.add('selection', SELECTION_ARM_PAUSE_MS)
+    expect(controller.isPaused()).toBe(true)
+    advance(SELECTION_ARM_PAUSE_MS)
+    expect(controller.isPaused()).toBe(false)
+
+    controller.add('selection', SELECTION_ARM_PAUSE_MS)
+    advance(50)
+    controller.add('selection')
+    advance(10_000)
+    expect(reasons(controller)).toEqual(['selection'])
+    expect(controller.isPaused()).toBe(true)
+    controller.remove('selection')
+    expect(controller.isPaused()).toBe(false)
+    expect(changes).toEqual([true, false, true, false])
   })
   test('deactivation releases keyboard and double-click but retains hover, manual and search', () => {
     const { controller, advance, changes, timers } = fixture()

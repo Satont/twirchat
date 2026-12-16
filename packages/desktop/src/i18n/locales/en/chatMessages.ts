@@ -10,6 +10,7 @@ export const chatMessages = {
   'chatMessages.actions.reply': 'Reply',
   'chatMessages.actions.moreActions': 'More actions',
   'chatMessages.actions.openUserCard': 'Open user card',
+  'chatMessages.actions.copySelection': 'Copy selection',
   'chatMessages.actions.copyMessage': 'Copy message',
   'chatMessages.actions.copyFullMessage': 'Copy full message',
   'chatMessages.actions.copyMessageJson': 'Copy message JSON',

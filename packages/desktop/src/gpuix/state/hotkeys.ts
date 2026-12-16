@@ -17,6 +17,7 @@ import {
 import { activeTabStore, activeWatchedTabStore, settingsStore, tabChannelIdsStore } from './app'
 import { isTextInputFocused } from './focus'
 import { closeTopOverlay, hasOpenOverlay } from './overlays'
+import { clearActiveWindowSelection } from './selection'
 import { setMainTab } from './settings-session'
 export {
   registerHotkeyContext,
@@ -155,16 +156,19 @@ function cycleTab(direction: 1 | -1): void {
 export function handleGlobalKeyDown(event: KeyEvent, scope = 'main'): void {
   if (dispatchCustomHotkey(event, scope)) return
   if (event.defaultPrevented) return
-  const uiActions = windowActions.get(scope)
-  if (!uiActions) return
 
-  // ESC closes the topmost overlay. Inputs inside overlays handle their own
-  // ESC (element callbacks fire first), so only handle it here when no text
-  // editor is focused — otherwise both would fire.
+  // ESC closes the topmost overlay, or clears active chat text selection.
+  // Inputs inside overlays handle their own ESC (element callbacks fire first),
+  // so only handle it here when no text editor is focused — otherwise both would fire.
   if (event.key === 'escape') {
-    if (!isTextInputFocused(scope)) closeTopOverlay(scope)
+    if (!isTextInputFocused(scope) && !closeTopOverlay(scope)) {
+      if (clearActiveWindowSelection(scope)) event.preventDefault()
+    }
     return
   }
+
+  const uiActions = windowActions.get(scope)
+  if (!uiActions) return
 
   const modifiers = event.modifiers
   const inputFocused = isTextInputFocused(scope)

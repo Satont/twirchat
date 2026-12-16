@@ -402,6 +402,43 @@ try {
   await native.setWindowBounds({ width: 620, height: 520 })
   await until(() => bounds('chat-messages').height < 480, 'small chat viewport')
   await assertHistoryScroll(520)
+
+  // Selecting chat text pauses incoming messages and Escape resumes.
+  incoming('SELECTION_PAUSE_TARGET')
+  await until(() => painted('SELECTION_PAUSE_TARGET'), 'selection target painted')
+  const selectionNode = nodes().find((node) => node.text === 'SELECTION_PAUSE_TARGET')
+  assert.ok(selectionNode)
+  const selectionBox = renderer.getElementBounds(selectionNode.id)
+  assert.ok(selectionBox)
+  renderer.simulateMouseDown(selectionBox.x + 2, selectionBox.y + selectionBox.height / 2, 0)
+  for (let step = 1; step <= 6; step++) {
+    renderer.simulateMouseMove(
+      selectionBox.x + 2 + ((selectionBox.width - 2) * step) / 6,
+      selectionBox.y + selectionBox.height / 2,
+      0,
+    )
+    await Bun.sleep(10)
+  }
+  renderer.simulateMouseUp(
+    selectionBox.x + selectionBox.width + 2,
+    selectionBox.y + selectionBox.height / 2,
+    0,
+  )
+  await until(
+    () => (renderer.getSelectedText() ?? '').includes('SELECTION_PAUSE_TARGET'),
+    'chat text selected',
+  )
+  incoming('DURING_SELECTION_PAUSE')
+  await Bun.sleep(120)
+  assert.equal(
+    painted('DURING_SELECTION_PAUSE'),
+    false,
+    'active chat selection pauses incoming messages',
+  )
+  renderer.simulateKeystrokes('escape')
+  await until(() => renderer.getSelectedText() === null, 'escape clears chat selection')
+  await until(() => painted('DURING_SELECTION_PAUSE'), 'clearing selection resumes chat')
+
   await Bun.write(
     join(process.env.TWIRCHAT_QA_SESSION_DIR!, 'chat-behavior-result.json'),
     JSON.stringify(
