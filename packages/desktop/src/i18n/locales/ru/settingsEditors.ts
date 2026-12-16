@@ -28,6 +28,8 @@ export const ruSettingsEditors = {
   'themeSettings.preset.ember': 'Уголёк',
   'themeSettings.preset.rose': 'Роза',
   'themeSettings.preset.paper': 'Бумага',
+  'themeSettings.preset.newYear': 'Новый год',
+  'themeSettings.seasonal': 'Сезонная',
 
   // Player settings
   'playerSettings.description':

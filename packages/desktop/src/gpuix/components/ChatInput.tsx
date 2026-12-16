@@ -1253,39 +1253,7 @@ export function ChatInput(props: ChatInputProps) {
   }
 
   function placeholderText(): string {
-    if (props.pluginChannel) {
-      if (pluginWritable)
-        return t('composer.placeholder.message', { channel: props.pluginChannel.displayName })
-      const status = props.pluginChannelStatus?.status
-      if (status?.status === 'connected')
-        return `${props.pluginChannel.transportName} · ${t('plugins.readOnly')}`
-      return (
-        connectionStatusText(
-          status?.status ?? 'connecting',
-          props.pluginChannel.displayName,
-          status?.error,
-        ) || t('chat.empty.connecting')
-      )
-    }
-    if (props.watchedChannel) {
-      if (!watchedAccount) return t('composer.placeholder.login')
-      const channel = props.watchedChannel.displayName
-      return props.watchedChannel.platform === 'youtube'
-        ? t('composer.placeholder.message', { channel })
-        : t('composer.placeholder.messageAs', { channel, username: watchedAccount.username })
-    }
-    if (!hasAnything) return t('composer.placeholder.connectAccount')
-    if (isDisabled) {
-      const waitingForConnection = homeConnectionStatuses.some(
-        (target) =>
-          target.mode === 'authenticated' &&
-          (!composer.activePlatform || target.platform === composer.activePlatform),
-      )
-      return waitingForConnection
-        ? t('chat.empty.waitingConnection')
-        : t('composer.placeholder.login')
-    }
-    return t('composer.placeholder.send')
+    return t('composer.placeholder.typing')
   }
 
   const ownChannelTarget = ownChatSendTargets(props.accounts).find(
@@ -2100,17 +2068,13 @@ export function ChatInput(props: ChatInputProps) {
                   alignItems: 'center',
                   justifyContent: 'center',
                   cursor: canSend ? 'pointer' : 'default',
-                  backgroundColor: canSend ? theme.accent.primary : theme.fill,
+                  backgroundColor: 'transparent',
                   opacity: canSend ? 1 : 0.45,
-                  hover: canSend ? { backgroundColor: theme.accent.deep } : {},
+                  hover: canSend ? { backgroundColor: theme.fillHover } : {},
                   focusVisible: canSend ? { outlineWidth: 1, outlineColor: theme.link } : undefined,
                 }}
               >
-                <Icon
-                  name="send"
-                  size={15}
-                  color={canSend ? theme.accent.onPrimary : theme.text2}
-                />
+                <Icon name="send" size={15} color={canSend ? theme.accent.primary : theme.text2} />
               </div>
             </TooltipTrigger>
             <TooltipContent

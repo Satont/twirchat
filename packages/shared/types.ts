@@ -211,6 +211,7 @@ export type ThemePreset =
   | 'ember'
   | 'rose'
   | 'paper'
+  | 'new-year'
   | 'aura'
   | 'ayu'
   | 'carbonfox'
