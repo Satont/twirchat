@@ -405,8 +405,6 @@ export function ChatInput(props: ChatInputProps) {
   const hasPluginCommand = Boolean(
     pluginCommandName && backend.plugins?.hasCommand(pluginCommandName),
   )
-  const hasAnything =
-    props.watchedChannel || props.pluginChannel ? true : connectedPlatforms.length > 0
   const isDisabled = props.pluginChannel
     ? !pluginWritable
     : props.watchedChannel
