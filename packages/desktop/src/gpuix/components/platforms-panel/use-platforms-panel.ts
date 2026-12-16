@@ -74,6 +74,16 @@ export function usePlatformsPanel() {
     showNotice('success', t('app.accounts.linkCopied', { platform: platformLabel(platform) }), 3000)
   }
 
+  async function activateAccount(platform: Platform, accountId: string) {
+    try {
+      await api.setActiveAccount({ platform, accountId })
+    } catch (error) {
+      showNotice('error', error instanceof Error ? error.message : String(error))
+    } finally {
+      await reloadAccounts()
+    }
+  }
+
   return {
     accounts,
     savedAccounts,
@@ -82,5 +92,7 @@ export function usePlatformsPanel() {
     startAuth: (platform: Platform) => runUiTask(startAuth(platform)),
     logout: (platform: Platform) => runUiTask(logout(platform)),
     copyAuthLink: (platform: Platform) => runUiTask(copyAuthLink(platform)),
+    activateAccount: (platform: Platform, accountId: string) =>
+      runUiTask(activateAccount(platform, accountId)),
   }
 }

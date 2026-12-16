@@ -1,4 +1,4 @@
-import type { StyleDesc } from '@gpuix/react'
+import { Tooltip, TooltipContent, TooltipTrigger, type StyleDesc } from '@gpuix/react'
 import type { Account, Platform } from '@twirchat/shared/types'
 import { useRef, useState } from 'react'
 
@@ -65,7 +65,7 @@ function SavedPlatformIdentity({
             ? t('app.accounts.savedCount', { count: '0' })
             : activeAccount
               ? `@${activeAccount.username}`
-              : t('app.accounts.anonymous')}
+              : t('app.accounts.savedCount', { count: String(accountsCount) })}
         </Text>
       </div>
     </div>
@@ -203,6 +203,7 @@ function AccountMenu({
 function SavedAccountItem({
   account,
   isActive,
+  isAnonymousMode,
   busy,
   onActivate,
   onForget,
@@ -210,6 +211,7 @@ function SavedAccountItem({
 }: {
   account: Account
   isActive: boolean
+  isAnonymousMode: boolean
   busy: boolean
   onActivate: () => void
   onForget: () => void
@@ -227,6 +229,139 @@ function SavedAccountItem({
     }
   }
 
+  const accountBlock = (
+    <div
+      role={canActivate ? 'button' : undefined}
+      tabIndex={canActivate ? 0 : undefined}
+      onClick={canActivate ? onActivate : undefined}
+      onKeyDown={activateOnKeyDown}
+      style={{
+        display: 'flex',
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 10,
+        minWidth: 0,
+        flexGrow: 1,
+        paddingTop: 6,
+        paddingBottom: 6,
+        paddingLeft: 6,
+        paddingRight: 6,
+        borderRadius: 8,
+        cursor: canActivate ? 'pointer' : 'default',
+        hover: isAnonymousMode ? { backgroundColor: theme.fillHover } : {},
+      }}
+    >
+      <div
+        style={{
+          width: 34,
+          height: 34,
+          borderRadius: 17,
+          overflow: 'hidden',
+          flexShrink: 0,
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          backgroundColor: theme.fill,
+        }}
+      >
+        {account.avatarUrl ? (
+          <RemoteImage
+            url={account.avatarUrl}
+            thumbnailSize={32}
+            objectFit="cover"
+            style={{ width: '100%', height: '100%', borderRadius: 17 }}
+          />
+        ) : (
+          <Text style={{ fontSize: 13, fontWeight: 700, color: theme.text2 }}>
+            {initialsOf(account.displayName)}
+          </Text>
+        )}
+      </div>
+
+      <div
+        style={{
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 4,
+          minWidth: 0,
+          flexGrow: 1,
+        }}
+      >
+        <div
+          style={{
+            display: 'flex',
+            flexDirection: 'row',
+            alignItems: 'center',
+            gap: 8,
+            minWidth: 0,
+            flexWrap: 'wrap',
+          }}
+        >
+          <Text
+            style={{
+              fontSize: 13,
+              fontWeight: 600,
+              color: theme.text,
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            {account.displayName}
+          </Text>
+          <Text
+            style={{
+              fontSize: 12,
+              color: theme.text2,
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            {`@${account.username}`}
+          </Text>
+          {isActive ? (
+            <div
+              style={{
+                paddingTop: 2,
+                paddingBottom: 2,
+                paddingLeft: 8,
+                paddingRight: 8,
+                borderRadius: 999,
+                backgroundColor: 'rgba(34, 197, 94, 0.12)',
+                borderWidth: 1,
+                borderColor: 'rgba(34, 197, 94, 0.28)',
+                flexShrink: 0,
+              }}
+            >
+              <Text style={{ fontSize: 10, fontWeight: 700, color: '#22c55e' }}>
+                {t('app.accounts.active')}
+              </Text>
+            </div>
+          ) : isAnonymousMode ? (
+            <div
+              style={{
+                paddingTop: 2,
+                paddingBottom: 2,
+                paddingLeft: 8,
+                paddingRight: 8,
+                borderRadius: 999,
+                backgroundColor: theme.fill,
+                borderWidth: 1,
+                borderColor: theme.border,
+                flexShrink: 0,
+              }}
+            >
+              <Text style={{ fontSize: 10, fontWeight: 700, color: theme.text2 }}>
+                {t('app.accounts.anonymous')}
+              </Text>
+            </div>
+          ) : null}
+        </div>
+      </div>
+    </div>
+  )
+
   return (
     <div
       style={{
@@ -241,111 +376,32 @@ function SavedAccountItem({
         minWidth: 0,
       }}
     >
-      <div
-        role={canActivate ? 'button' : undefined}
-        tabIndex={canActivate ? 0 : undefined}
-        onClick={canActivate ? onActivate : undefined}
-        onKeyDown={activateOnKeyDown}
-        style={{
-          display: 'flex',
-          flexDirection: 'row',
-          alignItems: 'center',
-          gap: 10,
-          minWidth: 0,
-          flexGrow: 1,
-          cursor: canActivate ? 'pointer' : 'default',
-        }}
-      >
-        <div
-          style={{
-            width: 34,
-            height: 34,
-            borderRadius: 17,
-            overflow: 'hidden',
-            flexShrink: 0,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            backgroundColor: theme.fill,
-          }}
-        >
-          {account.avatarUrl ? (
-            <RemoteImage
-              url={account.avatarUrl}
-              thumbnailSize={32}
-              objectFit="cover"
-              style={{ width: '100%', height: '100%', borderRadius: 17 }}
-            />
-          ) : (
-            <Text style={{ fontSize: 13, fontWeight: 700, color: theme.text2 }}>
-              {initialsOf(account.displayName)}
-            </Text>
-          )}
-        </div>
-
-        <div
-          style={{
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 4,
-            minWidth: 0,
-            flexGrow: 1,
-          }}
-        >
-          <div
-            style={{
-              display: 'flex',
-              flexDirection: 'row',
-              alignItems: 'center',
-              gap: 8,
-              minWidth: 0,
-              flexWrap: 'wrap',
-            }}
-          >
-            <Text
+      <div style={{ display: 'flex', flexGrow: 1, minWidth: 0 }}>
+        {isAnonymousMode ? (
+          <Tooltip delayDuration={200}>
+            <TooltipTrigger asChild>{accountBlock}</TooltipTrigger>
+            <TooltipContent
+              side="top"
+              align="start"
               style={{
-                fontSize: 13,
-                fontWeight: 600,
-                color: theme.text,
-                overflow: 'hidden',
-                textOverflow: 'ellipsis',
-                whiteSpace: 'nowrap',
+                backgroundColor: theme.popover,
+                borderWidth: 1,
+                borderColor: theme.border,
+                borderRadius: 6,
+                paddingTop: 4,
+                paddingBottom: 4,
+                paddingLeft: 8,
+                paddingRight: 8,
               }}
             >
-              {account.displayName}
-            </Text>
-            <Text
-              style={{
-                fontSize: 12,
-                color: theme.text2,
-                overflow: 'hidden',
-                textOverflow: 'ellipsis',
-                whiteSpace: 'nowrap',
-              }}
-            >
-              {`@${account.username}`}
-            </Text>
-            {isActive ? (
-              <div
-                style={{
-                  paddingTop: 2,
-                  paddingBottom: 2,
-                  paddingLeft: 8,
-                  paddingRight: 8,
-                  borderRadius: 999,
-                  backgroundColor: 'rgba(34, 197, 94, 0.12)',
-                  borderWidth: 1,
-                  borderColor: 'rgba(34, 197, 94, 0.28)',
-                  flexShrink: 0,
-                }}
-              >
-                <Text style={{ fontSize: 10, fontWeight: 700, color: '#22c55e' }}>
-                  {t('app.accounts.active')}
-                </Text>
-              </div>
-            ) : null}
-          </div>
-        </div>
+              <Text style={{ fontSize: 11, color: theme.text }}>
+                {t('app.accounts.anonymousTooltip')}
+              </Text>
+            </TooltipContent>
+          </Tooltip>
+        ) : (
+          accountBlock
+        )}
       </div>
 
       <AccountMenu
@@ -389,6 +445,7 @@ function SavedPlatformAccounts({
             key={account.id}
             account={account}
             isActive={isActive}
+            isAnonymousMode={!activeAccount}
             busy={busy}
             onActivate={() => onActivate(account.id)}
             onForget={() => onForget(account.id)}

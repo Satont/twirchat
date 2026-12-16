@@ -84,6 +84,7 @@ export const app = {
     'Choose one active identity per platform. Switching keeps watched channels, messages and tab layouts. Anonymous mode keeps saved credentials for later.',
   'app.accounts.loading': 'Loading saved accounts…',
   'app.accounts.anonymous': 'Anonymous',
+  'app.accounts.anonymousTooltip': 'Click to make this account active',
   'app.accounts.useAnonymously': 'Use anonymously',
   'app.accounts.twitchLinkCopied': 'Twitch sign-in link copied.',
   'app.accounts.linkCopied':
@@ -91,6 +92,7 @@ export const app = {
   'app.accounts.active': 'Active',
   'app.accounts.switching': 'Switching…',
   'app.accounts.switch': 'Switch',
+  'app.accounts.useFirstAdded': 'Use first added account',
   'app.accounts.forget': 'Forget',
   'app.accounts.none': 'No saved {platform} accounts.',
   'app.accounts.savedCount': '{count} saved accounts',
