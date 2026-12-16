@@ -40,9 +40,9 @@ test('SNOWFLAKE_POOL covers the full chat area with subtle sizing and opacity', 
 
   for (const flake of SNOWFLAKE_POOL) {
     expect(flake.size).toBeGreaterThanOrEqual(2)
-    expect(flake.size).toBeLessThanOrEqual(4)
+    expect(flake.size).toBeLessThanOrEqual(5)
     expect(flake.opacity).toBeGreaterThan(0)
-    expect(flake.opacity).toBeLessThanOrEqual(0.32)
+    expect(flake.opacity).toBeLessThanOrEqual(0.55)
   }
 })
 

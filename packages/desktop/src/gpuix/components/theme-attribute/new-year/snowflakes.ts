@@ -29,10 +29,10 @@ export interface SnowflakeFrame {
 }
 
 export const SNOW_FRAME_INTERVAL_MS = 40
-export const MIN_SNOWFLAKE_COUNT = 18
-export const MAX_SNOWFLAKE_COUNT = 52
+export const MIN_SNOWFLAKE_COUNT = 36
+export const MAX_SNOWFLAKE_COUNT = 96
 
-const AREA_PER_FLAKE = 24_000
+const AREA_PER_FLAKE = 11_000
 const MAX_VERTICAL_FADE_PX = 48
 const VERTICAL_FADE_RATIO = 0.15
 
@@ -50,43 +50,36 @@ interface DepthLayer {
 }
 
 const FAR_LAYER: DepthLayer = {
-  size: 2,
-  minOpacity: 0.1,
-  maxOpacity: 0.15,
-  minSpeedY: 12,
-  maxSpeedY: 18,
+  size: 2.5,
+  minOpacity: 0.18,
+  maxOpacity: 0.28,
+  minSpeedY: 14,
+  maxSpeedY: 21,
   minSwayAmplitude: 6,
   maxSwayAmplitude: 12,
 }
 
 const MID_LAYER: DepthLayer = {
-  size: 3,
-  minOpacity: 0.16,
-  maxOpacity: 0.23,
-  minSpeedY: 18,
-  maxSpeedY: 25,
+  size: 3.5,
+  minOpacity: 0.28,
+  maxOpacity: 0.4,
+  minSpeedY: 21,
+  maxSpeedY: 30,
   minSwayAmplitude: 10,
   maxSwayAmplitude: 18,
 }
 
 const NEAR_LAYER: DepthLayer = {
-  size: 4,
-  minOpacity: 0.22,
-  maxOpacity: 0.3,
-  minSpeedY: 24,
-  maxSpeedY: 32,
+  size: 5,
+  minOpacity: 0.38,
+  maxOpacity: 0.52,
+  minSpeedY: 28,
+  maxSpeedY: 38,
   minSwayAmplitude: 14,
   maxSwayAmplitude: 24,
 }
 
-const LAYER_CYCLE: readonly DepthLayer[] = [
-  FAR_LAYER,
-  MID_LAYER,
-  FAR_LAYER,
-  MID_LAYER,
-  FAR_LAYER,
-  NEAR_LAYER,
-]
+const LAYER_CYCLE: readonly DepthLayer[] = [FAR_LAYER, MID_LAYER, FAR_LAYER, MID_LAYER, NEAR_LAYER]
 
 function fract(value: number): number {
   return value - Math.floor(value)
