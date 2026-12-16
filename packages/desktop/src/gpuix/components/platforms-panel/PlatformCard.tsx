@@ -30,13 +30,18 @@ export function PlatformCard({
   const theme = useTheme()
   const [expanded, setExpanded] = useState(true)
   const color = platformColor(platform)
-  const connectedCount = savedAccounts.length
-  const hasAccounts = Boolean(account) || connectedCount > 0
+  const savedCount = savedAccounts.length
+  const hasAccounts = Boolean(account) || savedCount > 0
   const canToggle = hasAccounts
-  const statusText =
-    connectedCount > 0 && (!account || (status?.status === 'connected' && connectedCount > 1))
-      ? t('app.platforms.status.connectedCount', { count: String(connectedCount) })
+  const statusText = account
+    ? status?.status === 'connected' && savedCount > 1
+      ? t('app.platforms.status.connectedCount', { count: String(savedCount) })
       : statusLabel(status, t)
+    : status?.status === 'error' || status?.status === 'connecting'
+      ? statusLabel(status, t)
+      : savedCount > 0
+        ? t('app.accounts.savedCount', { count: savedCount })
+        : statusLabel(status, t)
   const firstSavedAccount = savedAccounts[0]
 
   const accountRow = account ? (
