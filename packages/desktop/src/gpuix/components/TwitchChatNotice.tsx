@@ -1,8 +1,4 @@
-import type {
-  TimestampFormat,
-  TwitchMembershipNoticeKind,
-  TwitchNoticeKind,
-} from '@twirchat/shared/types'
+import type { TwitchMembershipNoticeKind, TwitchNoticeKind } from '@twirchat/shared/types'
 import type { ReactNode } from 'react'
 
 import { type MessageKey } from '../../i18n'
@@ -52,8 +48,6 @@ export function TwitchChatNotice({
   summary,
   detail,
   time,
-  chatTheme = 'modern',
-  timestampFormat,
   sourceLabel,
   children,
 }: {
@@ -63,8 +57,6 @@ export function TwitchChatNotice({
   summary: string
   detail?: string
   time?: string
-  chatTheme?: 'modern' | 'compact'
-  timestampFormat?: TimestampFormat
   /** Feed source chip for notices that display it inline. */
   sourceLabel?: ReactNode
   children?: ReactNode
@@ -72,15 +64,8 @@ export function TwitchChatNotice({
   const theme = useTheme()
   const { t } = useT()
   const labelSize = Math.max(10, Math.round(fontSize * 0.86))
-  const compact = chatTheme === 'compact'
   const timestamp = time ? (
-    <EventTimestamp
-      time={time}
-      fontSize={fontSize}
-      format={timestampFormat}
-      compact={compact}
-      testId={`twitch-notice-time-${id}`}
-    />
+    <EventTimestamp time={time} fontSize={fontSize} testId={`twitch-notice-time-${id}`} />
   ) : null
   if (isTwitchMembershipNoticeKind(kind)) {
     return (

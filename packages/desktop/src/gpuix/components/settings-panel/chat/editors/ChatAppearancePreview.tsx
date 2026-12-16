@@ -13,7 +13,7 @@ import { useT } from '../../../../hooks/use-translation'
 import { inlineMentionAvatarSize, resolveMentionAvatarStyle } from '../../../../mention-avatar'
 import { platformColor, readableOn } from '../../../../theme'
 import { ChatFontContext, resolveChatFont, useTheme } from '../../../../theme-context'
-import { formatMessageTime, timestampColumnWidth } from '../../../../timestamp-format'
+import { formatMessageTime } from '../../../../timestamp-format'
 import { formatChatAuthorName, PREVIEW_LOCALIZED_AUTHOR } from '../../../../username-display'
 import { PlatformIcon } from '../../../ui/Icon'
 import { ChatText } from '../../../ui/Text'
@@ -380,8 +380,6 @@ function PreviewRow({ message, settings }: { message: PreviewMessage; settings: 
               fontSize: tsSize,
               color: theme.text2,
               whiteSpace: 'nowrap',
-              width: timestampColumnWidth(fontSize, settings.timestampFormat),
-              textAlign: 'right',
               flexShrink: 0,
               marginRight: 5,
             }}

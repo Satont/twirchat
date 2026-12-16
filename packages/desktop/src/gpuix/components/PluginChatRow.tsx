@@ -6,7 +6,7 @@ import { buildMessageParts } from '../../views/shared/utils/messageParts'
 import type { PluginChannelMessage } from '../../watched-channels/plugin-channels'
 import { readableOn } from '../theme'
 import { useChatFont, useTheme } from '../theme-context'
-import { formatMessageTime, timestampColumnWidth, timestampSize } from '../timestamp-format'
+import { formatMessageTime, timestampSize } from '../timestamp-format'
 import { EmoteArtwork } from './ui/EmoteArtwork'
 
 interface PluginChatRowProps {
@@ -101,8 +101,6 @@ export const PluginChatRow = memo(function PluginChatRow({
         whiteSpace: 'nowrap',
         flexShrink: 0,
         ...(compact && {
-          width: timestampColumnWidth(fontSize, timestampFormat ?? 'HH:MM:SS'),
-          textAlign: 'right',
           marginRight: 6,
         }),
       }}
