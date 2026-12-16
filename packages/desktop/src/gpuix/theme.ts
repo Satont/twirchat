@@ -387,6 +387,20 @@ export const THEME_PRESETS: readonly ThemePresetDefinition[] = [
       accent: '#8e512b',
     },
   },
+  {
+    id: 'new-year',
+    label: 'New Year',
+    palette: {
+      background: '#141010',
+      surface: '#1e1818',
+      text: '#f6f1ee',
+      muted: '#c8b8b4',
+      accent: '#d84b4b',
+      success: '#5bb37a',
+      warning: '#e7c46a',
+      danger: '#ef6b6b',
+    },
+  },
   ...OPENCODE_THEME_PRESETS,
 ]
 

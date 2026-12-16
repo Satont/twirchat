@@ -28,6 +28,20 @@ const PRESET_LABELS: Partial<Record<string, MessageKey>> = {
   ember: 'themeSettings.preset.ember',
   rose: 'themeSettings.preset.rose',
   paper: 'themeSettings.preset.paper',
+  'new-year': 'themeSettings.preset.newYear',
+}
+
+const SEASONAL_PRESETS: Partial<Record<string, (date: Date) => boolean>> = {
+  'new-year': (date) => {
+    const month = date.getMonth()
+    return month === 11 || month === 0
+  },
+}
+
+function isPresetVisible(id: string, selectedId: string, date = new Date()): boolean {
+  if (id === selectedId) return true
+  const isSeason = SEASONAL_PRESETS[id]
+  return isSeason ? isSeason(date) : true
 }
 
 interface PaletteInput {
@@ -41,6 +55,7 @@ interface ThemeChoiceOption {
   id: AppSettings['theme']
   label: string
   palette: CustomPalette
+  badge?: string
 }
 
 interface ThemeSettingsProps {
@@ -74,12 +89,14 @@ export function ThemeSettings({
     { value: 'light', label: t('themeSettings.mode.light'), testId: 'theme-mode-light' },
   ]
   const options: readonly ThemeChoiceOption[] = [
-    ...THEME_PRESETS.map((preset) => {
+    ...THEME_PRESETS.filter((preset) => isPresetVisible(preset.id, value)).map((preset) => {
       const labelKey = PRESET_LABELS[preset.id]
+      const seasonal = Boolean(SEASONAL_PRESETS[preset.id])
       return {
         id: preset.id,
         label: labelKey ? t(labelKey) : preset.label,
         palette: mode === 'light' ? (preset.lightPalette ?? preset.palette) : preset.palette,
+        ...(seasonal ? { badge: t('themeSettings.seasonal') } : {}),
       }
     }),
     { id: 'custom', label: t('themeSettings.custom'), palette },
@@ -101,21 +118,11 @@ export function ThemeSettings({
             display: 'flex',
             flexDirection: 'row',
             alignItems: 'center',
-            justifyContent: 'space-between',
+            justifyContent: 'flex-end',
             flexWrap: 'wrap',
             gap: 16,
           }}
         >
-          <div
-            aria-label={t('settings.appearance.theme')}
-            style={{
-              display: 'flex',
-              color: theme.text,
-              paddingLeft: 12,
-            }}
-          >
-            {t('settings.appearance.theme')}
-          </div>
           <div
             style={{
               display: 'flex',
@@ -139,7 +146,7 @@ export function ThemeSettings({
           display: 'flex',
           flexDirection: 'row',
           flexWrap: 'wrap',
-          justifyContent: 'center',
+          justifyContent: 'flex-start',
           gap: 8,
           width: '100%',
         }}
@@ -211,6 +218,7 @@ function ThemeChoice({
   id,
   label,
   palette,
+  badge,
   selected,
   onSelect,
 }: ThemeChoiceOption & {
@@ -234,7 +242,9 @@ function ThemeChoice({
         }
       }}
       style={{
-        width: 120,
+        flexGrow: 1,
+        flexBasis: 120,
+        minWidth: 0,
         maxWidth: '100%',
         display: 'flex',
         flexDirection: 'column',
@@ -245,35 +255,39 @@ function ThemeChoice({
         borderRadius: 7,
         backgroundColor: selected ? theme.accent.tint12 : theme.fill,
         cursor: 'pointer',
+        position: 'relative',
+        overflow: 'hidden',
         hover: { backgroundColor: selected ? theme.accent.tint20 : theme.fillHover },
         focusVisible: { outlineWidth: 1, outlineColor: theme.link, outlineOffset: 2 },
       }}
     >
-      <div
-        style={{
-          display: 'flex',
-          flexDirection: 'row',
-          height: 13,
-          borderRadius: 3,
-          borderWidth: 1,
-          borderColor: theme.hairline,
-          overflow: 'hidden',
-        }}
-      >
-        {PALETTE_FIELDS.map(({ key }, index) => (
-          <div
-            key={key}
-            style={{
-              flexGrow: 1,
-              flexBasis: 0,
-              backgroundColor: palette[key],
-              ...(index === 0 ? { borderTopLeftRadius: 2, borderBottomLeftRadius: 2 } : {}),
-              ...(index === PALETTE_FIELDS.length - 1
-                ? { borderTopRightRadius: 2, borderBottomRightRadius: 2 }
-                : {}),
-            }}
-          />
-        ))}
+      <div style={{ position: 'relative' }}>
+        <div
+          style={{
+            display: 'flex',
+            flexDirection: 'row',
+            height: 13,
+            borderRadius: 3,
+            borderWidth: 1,
+            borderColor: theme.hairline,
+            overflow: 'hidden',
+          }}
+        >
+          {PALETTE_FIELDS.map(({ key }, index) => (
+            <div
+              key={key}
+              style={{
+                flexGrow: 1,
+                flexBasis: 0,
+                backgroundColor: palette[key],
+                ...(index === 0 ? { borderTopLeftRadius: 2, borderBottomLeftRadius: 2 } : {}),
+                ...(index === PALETTE_FIELDS.length - 1
+                  ? { borderTopRightRadius: 2, borderBottomRightRadius: 2 }
+                  : {}),
+              }}
+            />
+          ))}
+        </div>
       </div>
       <div
         style={{
@@ -284,19 +298,29 @@ function ThemeChoice({
           gap: 8,
         }}
       >
-        <Text
+        <div
           style={{
             display: 'flex',
-            justifyContent: 'center',
-            fontSize: 12,
-            fontWeight: selected ? 700 : 500,
-            color: theme.text,
-            flexShrink: 1,
+            flexDirection: 'column',
+            alignItems: 'center',
+            gap: 2,
             minWidth: 0,
           }}
         >
-          {label}
-        </Text>
+          <Text
+            style={{
+              display: 'flex',
+              justifyContent: 'center',
+              fontSize: 12,
+              fontWeight: selected ? 700 : 500,
+              color: theme.text,
+              flexShrink: 1,
+              minWidth: 0,
+            }}
+          >
+            {label}
+          </Text>
+        </div>
         {selected ? (
           <div
             style={{
@@ -307,6 +331,27 @@ function ThemeChoice({
           </div>
         ) : null}
       </div>
+      {badge ? (
+        <div
+          style={{
+            position: 'absolute',
+            top: 0,
+            right: 0,
+            width: 20,
+            height: 20,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            borderTopRightRadius: 7,
+            borderBottomLeftRadius: 8,
+            backgroundColor: 'rgba(216, 75, 75, 0.25)',
+            borderWidth: 1,
+            borderColor: 'rgba(216, 75, 75, 0.6)',
+          }}
+        >
+          <Icon name="alert" size={12} color="#f0c36a" />
+        </div>
+      ) : null}
     </div>
   )
 }

@@ -88,6 +88,7 @@ export const ruApp = {
     'Выберите один активный аккаунт для каждой платформы. При переключении сохраняются отслеживаемые каналы, сообщения и раскладки вкладок. Анонимный режим сохраняет учётные данные на будущее.',
   'app.accounts.loading': 'Загрузка сохранённых аккаунтов…',
   'app.accounts.anonymous': 'Анонимно',
+  'app.accounts.anonymousTooltip': 'Нажмите, чтобы сделать этот аккаунт активным',
   'app.accounts.useAnonymously': 'Использовать анонимно',
   'app.accounts.twitchLinkCopied': 'Ссылка для входа в Twitch скопирована.',
   'app.accounts.linkCopied':
@@ -95,6 +96,7 @@ export const ruApp = {
   'app.accounts.active': 'Активный',
   'app.accounts.switching': 'Переключение…',
   'app.accounts.switch': 'Переключить',
+  'app.accounts.useFirstAdded': 'Использовать первый добавленный аккаунт',
   'app.accounts.forget': 'Забыть',
   'app.accounts.none': 'Нет сохранённых аккаунтов {platform}.',
   'app.accounts.savedCount': 'Сохранённых аккаунтов: {count}',

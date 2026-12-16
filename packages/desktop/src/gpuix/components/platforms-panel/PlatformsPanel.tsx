@@ -10,8 +10,16 @@ import { PLATFORM_ORDER } from './utils'
 export function PlatformsPanel() {
   const { t } = useT()
   const theme = useTheme()
-  const { accounts, savedAccounts, statuses, authLoading, startAuth, logout, copyAuthLink } =
-    usePlatformsPanel()
+  const {
+    accounts,
+    savedAccounts,
+    statuses,
+    authLoading,
+    startAuth,
+    logout,
+    copyAuthLink,
+    activateAccount,
+  } = usePlatformsPanel()
 
   return (
     <div
@@ -66,6 +74,7 @@ export function PlatformsPanel() {
               onStartAuth={() => startAuth(platform)}
               onCopyAuthLink={() => copyAuthLink(platform)}
               onLogout={() => logout(platform)}
+              onActivateAccount={(accountId) => activateAccount(platform, accountId)}
             />
           )
         })}

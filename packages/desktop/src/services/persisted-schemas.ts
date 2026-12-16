@@ -226,6 +226,7 @@ const themeSchema = z.enum([
   'ember',
   'rose',
   'paper',
+  'new-year',
   'aura',
   'ayu',
   'carbonfox',

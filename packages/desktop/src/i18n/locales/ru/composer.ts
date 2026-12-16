@@ -8,6 +8,7 @@ export const ruComposer = {
   'composer.placeholder.message': 'Сообщение для {channel}…',
   'composer.placeholder.messageAs': 'Сообщение для {channel} от @{username}…',
   'composer.placeholder.send': 'Отправьте сообщение…',
+  'composer.placeholder.typing': 'Введите сообщение...',
   'composer.placeholder.login': 'Войдите, чтобы отправлять сообщения…',
   'composer.placeholder.connectAccount': 'Подключите аккаунт…',
   'composer.send': 'Отправить сообщение',

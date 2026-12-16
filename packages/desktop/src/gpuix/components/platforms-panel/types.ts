@@ -9,6 +9,7 @@ export interface PlatformCardProps {
   onStartAuth: () => void
   onCopyAuthLink: () => void
   onLogout: () => void
+  onActivateAccount: (accountId: string) => void
 }
 
 export type AuthLoadingState = Partial<Record<Platform, boolean>>

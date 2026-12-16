@@ -78,6 +78,8 @@ import { SavedAccounts } from './saved-accounts'
 import { SearchAllChatsDialog } from './SearchAllChatsDialog'
 import { SettingsPanel } from './settings-panel'
 import { TabSelectorModal, type TabItem } from './TabSelectorModal'
+import { NewYearGarland } from './theme-attribute/new-year/NewYearGarland'
+import { NewYearSnow } from './theme-attribute/new-year/NewYearSnow'
 import { TwitchActivitiesPanel } from './TwitchActivitiesPanel'
 import { TwitchDeviceDialog } from './TwitchDeviceDialog'
 import { ActionButton } from './ui/Form'
@@ -627,6 +629,7 @@ export function App() {
                       : undefined
                   }
                 />
+                <NewYearGarland />
               </div>
 
               <div
@@ -635,6 +638,7 @@ export function App() {
                   minHeight: 0,
                   display: 'flex',
                   flexDirection: 'column',
+                  position: 'relative',
                 }}
               >
                 {activeTab === 'chat' ? (
@@ -646,6 +650,7 @@ export function App() {
                 {activeTab === 'platforms' ? <PlatformsPanel /> : null}
                 {activeTab === 'settings' ? <SettingsPanel /> : null}
                 {hasOpenedObsRemote ? <ObsRemoteController active={obsRemoteActive} /> : null}
+                {activeTab === 'chat' ? <NewYearSnow /> : null}
               </div>
 
               {showAddModal ? (

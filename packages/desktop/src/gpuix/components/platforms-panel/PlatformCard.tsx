@@ -24,18 +24,25 @@ export function PlatformCard({
   onStartAuth,
   onCopyAuthLink,
   onLogout,
+  onActivateAccount,
 }: PlatformCardProps) {
   const { t } = useT()
   const theme = useTheme()
   const [expanded, setExpanded] = useState(true)
   const color = platformColor(platform)
-  const connectedCount = savedAccounts.length
-  const hasAccounts = Boolean(account) || connectedCount > 0
+  const savedCount = savedAccounts.length
+  const hasAccounts = Boolean(account) || savedCount > 0
   const canToggle = hasAccounts
-  const statusText =
-    status?.status === 'connected' && connectedCount > 1
-      ? t('app.platforms.status.connectedCount', { count: String(connectedCount) })
+  const statusText = account
+    ? status?.status === 'connected' && savedCount > 1
+      ? t('app.platforms.status.connectedCount', { count: String(savedCount) })
       : statusLabel(status, t)
+    : status?.status === 'error' || status?.status === 'connecting'
+      ? statusLabel(status, t)
+      : savedCount > 0
+        ? t('app.accounts.savedCount', { count: savedCount })
+        : statusLabel(status, t)
+  const firstSavedAccount = savedAccounts[0]
 
   const accountRow = account ? (
     <div style={{ display: 'flex', flexDirection: 'row', alignItems: 'center', gap: 10 }}>
@@ -105,7 +112,22 @@ export function PlatformCard({
       <DisconnectButton onClick={onLogout} />
     </div>
   ) : (
-    <Text style={{ fontSize: 13, color: theme.text2 }}>{t('app.accounts.anonymous')}</Text>
+    <div
+      style={{
+        display: 'flex',
+        flexDirection: 'column',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 8,
+        paddingTop: 8,
+        paddingBottom: 8,
+      }}
+    >
+      <Icon name="users" size={24} color={theme.text2} />
+      <Text style={{ fontSize: 13, color: theme.text2, textAlign: 'center' }}>
+        {t('app.accounts.anonymous')}
+      </Text>
+    </div>
   )
 
   const addAccountBody = (
@@ -168,6 +190,7 @@ export function PlatformCard({
           paddingBottom: 16,
           paddingLeft: 16,
           paddingRight: 16,
+          flexGrow: !account && firstSavedAccount ? 1 : 0,
         }}
       >
         {accountRow}
@@ -175,6 +198,44 @@ export function PlatformCard({
           <Skeleton variant="card" height={100} />
         ) : null}
       </div>
+
+      {!account && firstSavedAccount ? (
+        <div
+          style={{
+            display: 'flex',
+            flexDirection: 'row',
+            paddingLeft: 16,
+            paddingRight: 16,
+            paddingBottom: 16,
+          }}
+        >
+          <div
+            testId={`platform-activate-first-${platform}`}
+            onClick={() => onActivateAccount(firstSavedAccount.id)}
+            style={{
+              display: 'flex',
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'center',
+              flexGrow: 1,
+              paddingTop: 9,
+              paddingBottom: 9,
+              paddingLeft: 14,
+              paddingRight: 14,
+              borderRadius: 8,
+              borderWidth: 1,
+              borderColor: theme.border,
+              backgroundColor: theme.fill,
+              cursor: 'pointer',
+              hover: { backgroundColor: theme.fillHover },
+            }}
+          >
+            <Text style={{ fontSize: 13, fontWeight: 600, color: theme.text }}>
+              {t('app.accounts.useFirstAdded')}
+            </Text>
+          </div>
+        </div>
+      ) : null}
 
       {account && (platform === 'twitch' || platform === 'kick') ? (
         <>

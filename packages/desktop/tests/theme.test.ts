@@ -36,7 +36,7 @@ test('all presets and color modes persist, resolve and keep every token readable
   expect(resolveTheme({ theme: 'dark' })).toBe(darkTheme)
   expect(resolveTheme({ theme: 'light' })).toBe(lightTheme)
   expect(resolveTheme({ theme: 'custom' })).toBe(darkTheme)
-  expect(THEME_PRESETS).toHaveLength(41)
+  expect(THEME_PRESETS).toHaveLength(42)
   expect(OPENCODE_THEME_PRESETS).toHaveLength(33)
   expect(resolvePresetPalette('custom', 'dark')).toBeUndefined()
   expect(new Set(THEME_PRESETS.map(({ id }) => id)).size).toBe(THEME_PRESETS.length)

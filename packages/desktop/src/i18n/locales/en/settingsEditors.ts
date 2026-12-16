@@ -23,6 +23,8 @@ export const settingsEditors = {
   'themeSettings.preset.ember': 'Ember',
   'themeSettings.preset.rose': 'Rose',
   'themeSettings.preset.paper': 'Paper',
+  'themeSettings.preset.newYear': 'New Year',
+  'themeSettings.seasonal': 'Seasonal',
 
   // Player settings
   'playerSettings.description':
