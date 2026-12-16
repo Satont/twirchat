@@ -73,9 +73,7 @@ backend.api.getChatImagePreview = createChatImagePreviewCache({
   load: async (url) => {
     previewRequests.push(url)
     if (url === 'https://example.com/tall') return { bytes: tallBytes }
-    if (url === 'https://t.me/durov')
-      return { bytes, title: 'Pavel Durov', description: 'Founder of Telegram.' }
-    if (url === 'https://t.me/durov/568')
+    if (url === 'https://t.me/durov/568' || url === 'https://t.me/durov/569')
       return {
         bytes,
         title: 'Pavel Durov',
@@ -145,10 +143,10 @@ function nodes(): AutomationNode[] {
   return flatten(nodeSchema.parse(JSON.parse(current().getAutomationTree())))
 }
 const find = (testId: string) => nodes().find((node) => node.testId === testId)
-const painted = (text: string) =>
-  current()
-    .getPaintedText()
-    .some((run) => run.includes(text))
+const painted = (text: string) => {
+  const runs = current().getPaintedText()
+  return runs.some((run) => run.includes(text)) || runs.join('').includes(text)
+}
 
 async function until(check: () => unknown, label: string): Promise<void> {
   const end = performance.now() + 5000
@@ -290,42 +288,39 @@ try {
   assert.equal(nodes().filter(({ testId }) => testId === 'chat-image-thumbnail-modern').length, 1)
   await captureGuiQaDisplay('chat-image-preview-modern')
 
+  click('chat-image-thumbnail-modern')
+  await verifyViewer('chat-image-preview-window')
+
   incoming('telegram-channel', 'https://t.me/durov')
   incoming('telegram-post', 'https://t.me/durov/568')
-  incoming('telegram-multi', 'https://t.me/durov/568 https://t.me/durov')
+  incoming('telegram-multi', 'https://t.me/durov/568 https://t.me/durov/569')
   await until(
     () =>
-      painted('Founder of Telegram.') &&
       painted('Post caption from Telegram.') &&
       painted('Second paragraph of the post.') &&
       find('chat-image-thumbnail-telegram-multi'),
-    'telegram previews paint title and caption with line breaks',
+    'telegram post previews paint title and caption with line breaks',
+  )
+  assert(!find('chat-image-thumbnail-telegram-channel'), 'plain telegram link has no preview card')
+  assert(
+    !previewRequests.includes('https://t.me/durov'),
+    'plain telegram link does not request a preview',
   )
   assert.equal(
     nodes().filter(({ testId }) => testId === 'chat-image-thumbnail-telegram-multi').length,
     1,
     'one telegram card per message',
   )
-  const channelCard = bounds('chat-image-thumbnail-telegram-channel')
-  assert(channelCard.height > 100, 'telegram card reserves room for title and caption')
+  const postCard = bounds('chat-image-thumbnail-telegram-post')
+  assert(postCard.height > 100, 'telegram card reserves room for title and caption')
   assert.equal(
     bounds('chat-telegram-avatar-telegram-post').height,
     100,
     'telegram post image uses the reduced height',
   )
-  assert(channelCard.width > 244, 'telegram card uses the full pane width for its text')
-  assert(channelCard.width <= bounds('chat-messages').width, 'telegram card stays inside the pane')
-  const avatar = bounds('chat-telegram-avatar-telegram-channel')
-  assert.equal(avatar.width, 80, 'channel avatar uses a square slot')
-  assert.equal(avatar.height, 80, 'channel avatar stays fully visible')
-  assert(
-    Math.abs(avatar.x + avatar.width / 2 - (channelCard.x + channelCard.width / 2)) <= 1,
-    'channel avatar is centered in the card',
-  )
+  assert(postCard.width > 244, 'telegram card uses the full pane width for its text')
+  assert(postCard.width <= bounds('chat-messages').width, 'telegram card stays inside the pane')
   await captureGuiQaDisplay('chat-telegram-preview')
-
-  click('chat-image-thumbnail-modern')
-  await verifyViewer('chat-image-preview-window')
 
   enablePreviews('compact')
   await nativeWindow(current()).setWindowBounds({ width: 320, height: 300 })

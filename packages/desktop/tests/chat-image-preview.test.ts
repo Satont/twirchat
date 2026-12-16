@@ -3,7 +3,9 @@ import { expect, test } from 'bun:test'
 
 import {
   createChatImageFetcher,
-  isTelegramChannelUrl,
+  isImagePageUrl,
+  isTelegramHostUrl,
+  isTelegramPostUrl,
   isTelegramPreviewUrl,
 } from '../src/services/chat-image-preview'
 
@@ -222,46 +224,71 @@ test('follows a cross-origin Open Graph thumbnail through the pinned image fetch
   })
 })
 
-test('ignores the compact summary image for other sites without downloading it', async () => {
+test('ignores HTML pages from non-image websites like DonatePay without reading the body', async () => {
+  for (const url of [
+    'https://donatepay.ru/don/streamer',
+    'https://new.donatepay.ru/@streamer',
+    'https://x.com/WallisDev/status/2122209087303700938',
+    'https://example.com/article',
+  ]) {
+    const html = trackedBody({ 'Content-Type': 'text/html; charset=utf-8' })
+    const { fetchImage, requests } = fixture({ respond: () => html.response })
+    expect(await fetchImage(url, new AbortController().signal)).toBeUndefined()
+    expect(requests).toHaveLength(1)
+    expect(html.state()).toEqual({ canceled: true, reads: 0 })
+  }
+})
+
+test('ignores compact summary cards on allowed image hosts without downloading them', async () => {
   const { fetchImage, requests } = fixture({
     respond: (index) =>
       index === 0
         ? pageResponse(`
-            <meta property="og:image" content="https://pbs.twimg.com/profile_images/avatar.jpg">
+            <meta property="og:image" content="https://i.imgur.com/avatar.jpg">
             <meta name="twitter:card" content="summary">
           `)
         : imageResponse(),
   })
   expect(
-    await fetchImage(
-      'https://x.com/WallisDev/status/2122209087303700938',
-      new AbortController().signal,
-    ),
+    await fetchImage('https://imgur.com/user/someone', new AbortController().signal),
   ).toBeUndefined()
   expect(requests).toHaveLength(1)
 })
 
-test('reads a Telegram avatar and description from a summary card', async () => {
-  const { fetchImage, requests } = fixture({
-    respond: (index) =>
-      index === 0
-        ? pageResponse(`
-            <meta property="og:title" content="Pavel Durov">
-            <meta property="og:image" content="https://cdn4.telesco.pe/file/avatar.jpg">
-            <meta property="og:description" content="Founder&#39;s notes.\t\tSee &amp; subscribe.">
-            <meta name="twitter:card" content="summary">
-          `)
-        : imageResponse(),
-  })
-  expect(await fetchImage('https://t.me/durov', new AbortController().signal)).toEqual({
-    bytes: PNG,
-    title: 'Pavel Durov',
-    description: "Founder's notes. See & subscribe.",
-  })
-  expect(requests).toHaveLength(2)
+test('ignores plain Telegram channel/user links without reading HTML', async () => {
+  const html = trackedBody({ 'Content-Type': 'text/html; charset=utf-8' })
+  const { fetchImage, requests } = fixture({ respond: () => html.response })
+  expect(await fetchImage('https://t.me/durov', new AbortController().signal)).toBeUndefined()
+  expect(requests).toHaveLength(1)
+  expect(html.state()).toEqual({ canceled: true, reads: 0 })
 })
 
-test('preserves line breaks in Telegram captions', async () => {
+test('falls back to channel avatar for text-only Telegram posts', async () => {
+  const { fetchImage, requests } = fixture({
+    respond: (index) =>
+      [
+        pageResponse(`
+          <meta property="og:title" content="Pavel Durov">
+          <meta property="og:description" content="Text-only post.">
+          <meta name="twitter:card" content="summary">
+        `),
+        pageResponse(`
+          <meta property="og:title" content="Pavel Durov">
+          <meta property="og:image" content="https://cdn4.telesco.pe/file/avatar.jpg">
+          <meta name="twitter:card" content="summary">
+        `),
+      ][index] ?? imageResponse(),
+  })
+  expect(await fetchImage('https://t.me/durov/568', new AbortController().signal)).toEqual({
+    bytes: PNG,
+    title: 'Pavel Durov',
+    description: 'Text-only post.',
+    avatar: true,
+  })
+  expect(requests).toHaveLength(4)
+})
+
+test('preserves line breaks in Telegram post captions', async () => {
   const { fetchImage } = fixture({
     respond: (index) =>
       index === 0
@@ -277,40 +304,64 @@ test('preserves line breaks in Telegram captions', async () => {
   })
 })
 
-test('classifies only public Telegram channels, groups and posts', () => {
+test('classifies only public Telegram post links and known image hosts', () => {
   for (const url of [
-    'https://t.me/durov',
     'https://t.me/durov/568',
-    'http://www.telegram.me/some_group',
+    'https://t.me/durov/568?single',
+    'http://www.telegram.me/some_group/42',
   ]) {
+    expect(isTelegramPostUrl(url)).toBe(true)
     expect(isTelegramPreviewUrl(url)).toBe(true)
+    expect(isTelegramHostUrl(url)).toBe(true)
   }
   for (const url of [
+    'https://t.me/durov',
+    'http://www.telegram.me/some_group',
+    'https://t.me/+inviteHash',
+    'https://t.me/durov/notanumber',
     'https://t.me/c/1234567890/1',
     'https://t.me/s/durov',
     'https://t.me/joinchat/abc',
     'https://t.me/durov/1/2',
-    'https://example.com/durov',
-    'not a url',
   ]) {
+    expect(isTelegramPostUrl(url)).toBe(false)
     expect(isTelegramPreviewUrl(url)).toBe(false)
+    expect(isTelegramHostUrl(url)).toBe(true)
   }
-  expect(isTelegramChannelUrl('https://t.me/durov')).toBe(true)
-  expect(isTelegramChannelUrl('http://telegram.me/some_group')).toBe(true)
-  expect(isTelegramChannelUrl('https://t.me/durov/568')).toBe(false)
-  expect(isTelegramChannelUrl('https://example.com/durov')).toBe(false)
+  for (const url of ['https://example.com/durov', 'not a url']) {
+    expect(isTelegramPostUrl(url)).toBe(false)
+    expect(isTelegramHostUrl(url)).toBe(false)
+  }
+  for (const url of [
+    'https://imgur.com/a/abc',
+    'https://m.imgur.com/abc',
+    'https://prnt.sc/abc123',
+    'https://gyazo.com/abc123',
+    'https://ibb.co/abc123',
+    'https://img.hishi.icu/post/1',
+  ]) {
+    expect(isImagePageUrl(url)).toBe(true)
+  }
+  for (const url of [
+    'https://donatepay.ru/don/streamer',
+    'https://notimgur.com/abc',
+    'https://t.me/durov',
+    'https://example.com/page',
+  ]) {
+    expect(isImagePageUrl(url)).toBe(false)
+  }
 })
 
-test('keeps large image cards reached through short links', async () => {
+test('keeps image host cards reached through short links', async () => {
   const { fetchImage, queries } = fixture({
     respond: (index) =>
       [
         new Response(null, {
           status: 301,
-          headers: { Location: 'https://twitter.com/user/status/123' },
+          headers: { Location: 'https://imgur.com/abc123' },
         }),
         pageResponse(`
-          <meta property="og:image" content="https://pbs.twimg.com/media/attached.png">
+          <meta property="og:image" content="https://i.imgur.com/abc123.png">
           <meta name="twitter:card" content="summary_large_image">
         `),
       ][index] ?? imageResponse(),
@@ -318,7 +369,7 @@ test('keeps large image cards reached through short links', async () => {
   expect(await fetchImage('https://t.co/short', new AbortController().signal)).toEqual({
     bytes: PNG,
   })
-  expect(queries).toEqual(['t.co', 'twitter.com', 'pbs.twimg.com'])
+  expect(queries).toEqual(['t.co', 'imgur.com', 'i.imgur.com'])
 })
 
 test('resolves Twitter metadata against the final page URL without following a second HTML page', async () => {
@@ -331,7 +382,7 @@ test('resolves Twitter metadata against the final page URL without following a s
         html.response,
       ][index] ?? imageResponse(),
   })
-  expect(await fetchImage(IMAGE_URL, new AbortController().signal)).toBeUndefined()
+  expect(await fetchImage('https://imgur.com/image', new AbortController().signal)).toBeUndefined()
   expect(requests.map((request) => request.url)).toEqual([
     `https://${PUBLIC_V4}/image`,
     `https://${PUBLIC_V4}/posts/show`,
@@ -345,8 +396,10 @@ test('applies the same DNS and redirect budget to metadata images', async () => 
     addresses: async (hostname) => (hostname === 'cdn.example.com' ? [] : [PUBLIC_V4]),
     respond: () => pageResponse('<meta property=og:image content=https://cdn.example.com/a>'),
   })
-  expect(await denied.fetchImage(IMAGE_URL, new AbortController().signal)).toBeUndefined()
-  expect(denied.queries).toEqual(['images.example.com', 'cdn.example.com'])
+  expect(
+    await denied.fetchImage('https://imgur.com/image', new AbortController().signal),
+  ).toBeUndefined()
+  expect(denied.queries).toEqual(['imgur.com', 'cdn.example.com'])
   expect(denied.requests).toHaveLength(1)
 
   const redirected = fixture({
@@ -355,7 +408,9 @@ test('applies the same DNS and redirect budget to metadata images', async () => 
         ? pageResponse('<meta property=og:image content=/thumbnail>')
         : new Response(null, { status: 302, headers: { Location: `/step-${index}` } }),
   })
-  expect(await redirected.fetchImage(IMAGE_URL, new AbortController().signal)).toBeUndefined()
+  expect(
+    await redirected.fetchImage('https://imgur.com/image', new AbortController().signal),
+  ).toBeUndefined()
   expect(redirected.requests).toHaveLength(5)
 })
 
@@ -375,7 +430,7 @@ test('rejects oversized streaming HTML without fetching its metadata image', asy
   const { fetchImage, requests } = fixture({
     respond: () => new Response(stream, { headers: { 'Content-Type': 'text/html' } }),
   })
-  expect(await fetchImage(IMAGE_URL, new AbortController().signal)).toBeUndefined()
+  expect(await fetchImage('https://imgur.com/image', new AbortController().signal)).toBeUndefined()
   expect(requests).toHaveLength(1)
   expect(canceled).toBe(true)
 })
