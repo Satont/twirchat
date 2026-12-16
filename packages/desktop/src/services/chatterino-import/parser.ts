@@ -1371,7 +1371,7 @@ function parseStreamlink(settingsJson: unknown): {
 
 function mapTranslationProvider(raw: string | undefined): TranslationProvider | undefined {
   if (!raw) return undefined
-  const key = raw.trim().toLowerCase()
+  const key = raw.trim().toLowerCase().replaceAll('_', '-')
   if (key === 'google' || key === 'google-free') return 'google-free'
   if (key === 'microsoft' || key === 'bing' || key === 'microsoft-free') return 'microsoft-free'
   if (key === 'deepl') return 'deepl'
@@ -1757,6 +1757,9 @@ function parseChannelsAndTabs(windowLayoutJson: unknown): {
 export interface ParseChatterinoProfileInput {
   sourcePath: string
   settingsDir: string
+  sourceKind?: 'directory' | 'bundle' | 'json'
+  bundleFormat?: string
+  hintClientKind?: ChatterinoClientKind
   files: ChatterinoSourceFiles
   settingsJson?: unknown
   commandsJson?: unknown
@@ -1768,7 +1771,12 @@ export interface ParseChatterinoProfileInput {
 export function parseChatterinoProfile(
   input: ParseChatterinoProfileInput,
 ): ParsedChatterinoProfile {
-  const client = detectChatterinoClientKind(input.settingsJson, input.sourcePath)
+  const detectedClient = detectChatterinoClientKind(input.settingsJson, input.sourcePath)
+  const client =
+    (detectedClient.kind === 'unknown' || detectedClient.kind === 'chatterino') &&
+    input.hintClientKind
+      ? { kind: input.hintClientKind, label: CLIENT_LABELS[input.hintClientKind] }
+      : detectedClient
   const topWarnings = [...(input.fileWarnings ?? [])]
 
   const appearance = parseAppearance(input.settingsJson, input.customThemeJson)
@@ -1830,6 +1838,8 @@ export function parseChatterinoProfile(
     preview: {
       sourcePath: input.sourcePath,
       settingsDir: input.settingsDir,
+      sourceKind: input.sourceKind ?? 'directory',
+      ...(input.bundleFormat ? { bundleFormat: input.bundleFormat } : {}),
       clientKind: client.kind,
       clientLabel: client.label,
       files: input.files,

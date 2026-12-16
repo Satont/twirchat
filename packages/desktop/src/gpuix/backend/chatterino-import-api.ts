@@ -23,6 +23,7 @@ import {
   detectChatterinoClientKind,
   discoverChatterinoDirectories,
   loadChatterinoFiles,
+  parseChatterinoJsonText,
   parseChatterinoProfile,
   resolveChatterinoPaths,
   type ChatterinoBackendImportResult,
@@ -30,9 +31,11 @@ import {
   type ChatterinoImportMode,
   type ChatterinoImportPreview,
   type ChatterinoImportRequest,
+  type ChatterinoImportSource,
   type DetectedChatterinoSource,
   type ImportedChannelRef,
   type ImportedSplitNode,
+  type ParsedChatterinoProfile,
   type ResolvedImportedTab,
 } from '../../services/chatterino-import'
 import { validateEmotePreferences } from '../../services/emote-preferences'
@@ -55,8 +58,24 @@ import { getImageUploaderSettings, saveImageUploaderSettings } from './image-upl
 import { translationApi } from './translation'
 import { userPreferencesApi } from './user-preferences'
 
+const importSourceSchema = z.discriminatedUnion('kind', [
+  z.object({
+    kind: z.literal('path'),
+    path: z.string().trim().min(1).max(4096),
+  }),
+  z.object({
+    kind: z.literal('json'),
+    json: z
+      .string()
+      .trim()
+      .min(1)
+      .max(32 * 1024 * 1024),
+    label: z.string().trim().max(120).optional(),
+  }),
+])
+
 const importRequestSchema = z.object({
-  path: z.string().trim().min(1).max(4096),
+  source: importSourceSchema,
   categories: z.array(z.enum(CHATTERINO_IMPORT_CATEGORIES)).min(1),
   mode: z.enum(['merge', 'replace']),
 })
@@ -246,6 +265,49 @@ async function ensureWatchedChannel(
   return added
 }
 
+async function loadProfileFromSource(
+  source: ChatterinoImportSource,
+): Promise<ParsedChatterinoProfile> {
+  if (source.kind === 'json') {
+    const unpacked = parseChatterinoJsonText(source.json)
+    const label = source.label?.trim() || 'Pasted JSON'
+    return parseChatterinoProfile({
+      sourcePath: label,
+      settingsDir: '',
+      sourceKind: unpacked.bundleFormat ? 'bundle' : 'json',
+      ...(unpacked.bundleFormat ? { bundleFormat: unpacked.bundleFormat } : {}),
+      ...(unpacked.hintClientKind ? { hintClientKind: unpacked.hintClientKind } : {}),
+      files: unpacked.files,
+      settingsJson: unpacked.settingsJson,
+      commandsJson: unpacked.commandsJson,
+      windowLayoutJson: unpacked.windowLayoutJson,
+      customThemeJson: unpacked.customThemeJson,
+      fileWarnings: unpacked.warnings,
+    })
+  }
+
+  const paths = await resolveChatterinoPaths(source.path)
+  if (!paths) {
+    throw new Error(
+      'No Chatterino-compatible settings folder or export JSON file was found at that path.',
+    )
+  }
+  const loaded = await loadChatterinoFiles(paths)
+  return parseChatterinoProfile({
+    sourcePath: loaded.paths.sourcePath,
+    settingsDir: loaded.paths.settingsDir,
+    sourceKind: loaded.sourceKind,
+    ...(loaded.bundleFormat ? { bundleFormat: loaded.bundleFormat } : {}),
+    ...(loaded.hintClientKind ? { hintClientKind: loaded.hintClientKind } : {}),
+    files: loaded.paths.files,
+    settingsJson: loaded.settingsJson,
+    commandsJson: loaded.commandsJson,
+    windowLayoutJson: loaded.windowLayoutJson,
+    customThemeJson: loaded.customThemeJson,
+    fileWarnings: loaded.warnings,
+  })
+}
+
 export function createChatterinoImportApi(dependencies: ChatterinoImportDependencies) {
   return {
     async detectChatterinoSources(): Promise<DetectedChatterinoSource[]> {
@@ -267,25 +329,11 @@ export function createChatterinoImportApi(dependencies: ChatterinoImportDependen
       )
     },
 
-    async previewChatterinoImport(params: { path: string }): Promise<ChatterinoImportPreview> {
-      const rawPath = z.object({ path: z.string().trim().min(1).max(4096) }).parse(params).path
-      const paths = await resolveChatterinoPaths(rawPath)
-      if (!paths) {
-        throw new Error(
-          'No Chatterino-compatible settings files (settings.json, commands.json, or window-layout.json) were found at that path.',
-        )
-      }
-      const loaded = await loadChatterinoFiles(paths)
-      const parsed = parseChatterinoProfile({
-        sourcePath: paths.sourcePath,
-        settingsDir: paths.settingsDir,
-        files: paths.files,
-        settingsJson: loaded.settingsJson,
-        commandsJson: loaded.commandsJson,
-        windowLayoutJson: loaded.windowLayoutJson,
-        customThemeJson: loaded.customThemeJson,
-        fileWarnings: loaded.warnings,
-      })
+    async previewChatterinoImport(params: {
+      source: ChatterinoImportSource
+    }): Promise<ChatterinoImportPreview> {
+      const { source } = z.object({ source: importSourceSchema }).parse(params)
+      const parsed = await loadProfileFromSource(source)
       return parsed.preview
     },
 
@@ -293,21 +341,7 @@ export function createChatterinoImportApi(dependencies: ChatterinoImportDependen
       params: ChatterinoImportRequest,
     ): Promise<ChatterinoBackendImportResult> {
       const request = importRequestSchema.parse(params)
-      const paths = await resolveChatterinoPaths(request.path)
-      if (!paths) {
-        throw new Error('Could not find Chatterino-compatible settings at that path.')
-      }
-      const loaded = await loadChatterinoFiles(paths)
-      const parsed = parseChatterinoProfile({
-        sourcePath: paths.sourcePath,
-        settingsDir: paths.settingsDir,
-        files: paths.files,
-        settingsJson: loaded.settingsJson,
-        commandsJson: loaded.commandsJson,
-        windowLayoutJson: loaded.windowLayoutJson,
-        customThemeJson: loaded.customThemeJson,
-        fileWarnings: loaded.warnings,
-      })
+      const parsed = await loadProfileFromSource(request.source)
 
       const selected = new Set<ChatterinoImportCategory>(request.categories)
       const importedCategories: ChatterinoImportCategory[] = []

@@ -6,6 +6,7 @@ import type {
   ChatterinoImportMode,
   ChatterinoImportPreview,
   ChatterinoImportResult,
+  ChatterinoImportSource,
   ChatterinoSourceFiles,
   DetectedChatterinoSource,
 } from '../../../../services/chatterino-import'
@@ -19,6 +20,8 @@ import { SettingsFooter } from '../../settings/SettingsLayout'
 import { ActionButton, FormError, FormField, FormInput } from '../../ui/Form'
 import { Icon } from '../../ui/Icon'
 import { Text } from '../../ui/Text'
+
+type SourceTab = 'folder' | 'json'
 
 const CATEGORY_LABEL_KEYS: Record<ChatterinoImportCategory, MessageKey> = {
   appearance: 'migrationSettings.category.appearance',
@@ -62,10 +65,12 @@ export function ChatterinoMigrationSettings() {
   const theme = useTheme()
   const { t } = useT()
 
+  const [sourceTab, setSourceTab] = useState<SourceTab>('folder')
   const [sources, setSources] = useState<DetectedChatterinoSource[]>([])
   const [scanning, setScanning] = useState(false)
   const [pathInput, setPathInput] = useState('')
-  const [activePath, setActivePath] = useState('')
+  const [jsonInput, setJsonInput] = useState('')
+  const [activeSource, setActiveSource] = useState<ChatterinoImportSource | null>(null)
   const [inspecting, setInspecting] = useState(false)
   const [preview, setPreview] = useState<ChatterinoImportPreview | null>(null)
   const [selected, setSelected] = useState<ReadonlySet<ChatterinoImportCategory>>(new Set())
@@ -76,17 +81,28 @@ export function ChatterinoMigrationSettings() {
   const mountedRef = useRef(true)
   const inspectSeqRef = useRef(0)
 
-  const inspectPath = useCallback(
-    async (rawPath: string) => {
-      const target = rawPath.trim()
-      if (!target) return
+  const inspectSource = useCallback(
+    async (source: ChatterinoImportSource) => {
+      const normalized: ChatterinoImportSource | null =
+        source.kind === 'path'
+          ? source.path.trim()
+            ? { kind: 'path', path: source.path.trim() }
+            : null
+          : source.json.trim()
+            ? {
+                kind: 'json',
+                json: source.json.trim(),
+                ...(source.label ? { label: source.label } : {}),
+              }
+            : null
+      if (!normalized) return
       const seq = ++inspectSeqRef.current
       setInspecting(true)
       setError('')
       setResult(null)
-      setActivePath(target)
+      setActiveSource(normalized)
       try {
-        const nextPreview = await api.previewChatterinoImport({ path: target })
+        const nextPreview = await api.previewChatterinoImport({ source: normalized })
         if (!mountedRef.current || seq !== inspectSeqRef.current) return
         setPreview(nextPreview)
         setSelected(
@@ -105,6 +121,23 @@ export function ChatterinoMigrationSettings() {
     },
     [api, t],
   )
+
+  const pasteJsonFromClipboard = useCallback(async () => {
+    setError('')
+    try {
+      const text = (await api.readClipboard()).trim()
+      if (!mountedRef.current) return
+      if (!text) {
+        setError(t('migrationSettings.clipboardEmpty'))
+        return
+      }
+      setJsonInput(text)
+      await inspectSource({ kind: 'json', json: text, label: 'Clipboard JSON' })
+    } catch (cause) {
+      if (!mountedRef.current) return
+      setError(t('migrationSettings.errorClipboard', { error: formatError(cause) }))
+    }
+  }, [api, inspectSource, t])
 
   const rescanSources = useCallback(async () => {
     setScanning(true)
@@ -131,7 +164,7 @@ export function ChatterinoMigrationSettings() {
         setSources(detected)
         if (detected[0]) {
           setPathInput(detected[0].path)
-          await inspectPath(detected[0].path)
+          await inspectSource({ kind: 'path', path: detected[0].path })
         }
       } catch (cause) {
         if (!active || !mountedRef.current) return
@@ -142,7 +175,7 @@ export function ChatterinoMigrationSettings() {
       active = false
       mountedRef.current = false
     }
-  }, [api, inspectPath, t])
+  }, [api, inspectSource, t])
 
   const availableCategories = useMemo(
     () => preview?.categories.filter((cat) => cat.available) ?? [],
@@ -171,13 +204,13 @@ export function ChatterinoMigrationSettings() {
   }
 
   const performImport = async () => {
-    if (!preview || selected.size === 0 || importing) return
+    if (!preview || !activeSource || selected.size === 0 || importing) return
     setImporting(true)
     setError('')
     setResult(null)
     try {
       const importResult = await runChatterinoImport(api, {
-        path: preview.sourcePath,
+        source: activeSource,
         categories: [...selected],
         mode,
       })
@@ -200,186 +233,254 @@ export function ChatterinoMigrationSettings() {
     >
       <Text style={{ fontSize: 12, color: theme.text2 }}>{t('migrationSettings.intro')}</Text>
 
-      {/* Detected installations */}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 8, minWidth: 0 }}>
-        <div
-          style={{
-            display: 'flex',
-            flexDirection: 'row',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: 8,
-          }}
+      {/* Source mode switcher */}
+      <div style={{ display: 'flex', flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
+        <ActionButton
+          testId="chatterino-source-mode-folder"
+          primary={sourceTab === 'folder'}
+          disabled={busy}
+          onClick={() => setSourceTab('folder')}
         >
-          <Text style={{ fontSize: 12, fontWeight: 600, color: theme.text }}>
-            {t('migrationSettings.detectedTitle')}
-          </Text>
-          <ActionButton
-            testId="chatterino-rescan-button"
-            icon="refresh"
-            disabled={busy}
-            onClick={() => {
-              void rescanSources().catch(() => {})
-            }}
-          >
-            {scanning ? t('migrationSettings.scanning') : t('migrationSettings.rescan')}
-          </ActionButton>
-        </div>
+          {t('migrationSettings.sourceModeFolder')}
+        </ActionButton>
+        <ActionButton
+          testId="chatterino-source-mode-json"
+          icon="code"
+          primary={sourceTab === 'json'}
+          disabled={busy}
+          onClick={() => setSourceTab('json')}
+        >
+          {t('migrationSettings.sourceModeJson')}
+        </ActionButton>
+      </div>
 
-        {sources.length === 0 ? (
-          <div
-            style={{
-              padding: 12,
-              borderRadius: 8,
-              borderWidth: 1,
-              borderColor: theme.border,
-              backgroundColor: theme.surface2,
-            }}
-          >
-            <Text style={{ fontSize: 12, color: theme.text2 }}>
-              {scanning ? t('migrationSettings.scanning') : t('migrationSettings.noDetected')}
-            </Text>
-          </div>
-        ) : (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-            {sources.map((source) => {
-              const isSelected =
-                activePath === source.path || preview?.settingsDir === source.settingsDir
-              const fileNames = fileNamesFor(source.files)
-              return (
-                <div
-                  key={source.id}
-                  testId={`chatterino-source-${source.clientKind}`}
-                  tabIndex={0}
-                  onClick={() => {
-                    if (busy) return
-                    setPathInput(source.path)
-                    void inspectPath(source.path).catch(() => {})
-                  }}
-                  onKeyDown={(event) => {
-                    if (!busy && (event.key === 'enter' || event.key === 'space')) {
-                      event.preventDefault()
-                      setPathInput(source.path)
-                      void inspectPath(source.path).catch(() => {})
-                    }
-                  }}
-                  style={{
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: 6,
-                    padding: 12,
-                    borderRadius: 9,
-                    borderWidth: 1,
-                    borderColor: isSelected ? theme.accent.primary : theme.border,
-                    backgroundColor: isSelected ? theme.accent.tint12 : theme.surface2,
-                    cursor: busy ? 'default' : 'pointer',
-                    hover: busy
-                      ? {}
-                      : { backgroundColor: isSelected ? theme.accent.tint12 : theme.fillHover },
-                  }}
-                >
-                  <div
-                    style={{
-                      display: 'flex',
-                      flexDirection: 'row',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      gap: 8,
-                      flexWrap: 'wrap',
-                    }}
-                  >
+      {sourceTab === 'folder' ? (
+        <>
+          {/* Detected installations */}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8, minWidth: 0 }}>
+            <div
+              style={{
+                display: 'flex',
+                flexDirection: 'row',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 8,
+              }}
+            >
+              <Text style={{ fontSize: 12, fontWeight: 600, color: theme.text }}>
+                {t('migrationSettings.detectedTitle')}
+              </Text>
+              <ActionButton
+                testId="chatterino-rescan-button"
+                icon="refresh"
+                disabled={busy}
+                onClick={() => {
+                  void rescanSources().catch(() => {})
+                }}
+              >
+                {scanning ? t('migrationSettings.scanning') : t('migrationSettings.rescan')}
+              </ActionButton>
+            </div>
+
+            {sources.length === 0 ? (
+              <div
+                style={{
+                  padding: 12,
+                  borderRadius: 8,
+                  borderWidth: 1,
+                  borderColor: theme.border,
+                  backgroundColor: theme.surface2,
+                }}
+              >
+                <Text style={{ fontSize: 12, color: theme.text2 }}>
+                  {scanning ? t('migrationSettings.scanning') : t('migrationSettings.noDetected')}
+                </Text>
+              </div>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                {sources.map((source) => {
+                  const isSelected =
+                    (activeSource?.kind === 'path' && activeSource.path === source.path) ||
+                    (preview?.sourceKind === 'directory' &&
+                      preview.settingsDir === source.settingsDir)
+                  const fileNames = fileNamesFor(source.files)
+                  return (
                     <div
+                      key={source.id}
+                      testId={`chatterino-source-${source.clientKind}`}
+                      tabIndex={0}
+                      onClick={() => {
+                        if (busy) return
+                        setPathInput(source.path)
+                        void inspectSource({ kind: 'path', path: source.path }).catch(() => {})
+                      }}
+                      onKeyDown={(event) => {
+                        if (!busy && (event.key === 'enter' || event.key === 'space')) {
+                          event.preventDefault()
+                          setPathInput(source.path)
+                          void inspectSource({ kind: 'path', path: source.path }).catch(() => {})
+                        }
+                      }}
                       style={{
                         display: 'flex',
-                        flexDirection: 'row',
-                        alignItems: 'center',
-                        gap: 8,
+                        flexDirection: 'column',
+                        gap: 6,
+                        padding: 12,
+                        borderRadius: 9,
+                        borderWidth: 1,
+                        borderColor: isSelected ? theme.accent.primary : theme.border,
+                        backgroundColor: isSelected ? theme.accent.tint12 : theme.surface2,
+                        cursor: busy ? 'default' : 'pointer',
+                        hover: busy
+                          ? {}
+                          : { backgroundColor: isSelected ? theme.accent.tint12 : theme.fillHover },
                       }}
                     >
                       <div
                         style={{
-                          paddingTop: 2,
-                          paddingBottom: 2,
-                          paddingLeft: 8,
-                          paddingRight: 8,
-                          borderRadius: 999,
-                          backgroundColor: theme.accent.tint25,
+                          display: 'flex',
+                          flexDirection: 'row',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: 8,
+                          flexWrap: 'wrap',
                         }}
                       >
-                        <Text
-                          style={{ fontSize: 11, fontWeight: 700, color: theme.accent.primary }}
-                        >
-                          {source.clientLabel}
-                        </Text>
-                      </div>
-                      {fileNames.map((fileName) => (
                         <div
-                          key={fileName}
                           style={{
-                            paddingTop: 2,
-                            paddingBottom: 2,
-                            paddingLeft: 6,
-                            paddingRight: 6,
-                            borderRadius: 4,
-                            backgroundColor: theme.fill,
-                            borderWidth: 1,
-                            borderColor: theme.border,
+                            display: 'flex',
+                            flexDirection: 'row',
+                            alignItems: 'center',
+                            gap: 8,
                           }}
                         >
-                          <Text style={{ fontSize: 10, color: theme.text2 }}>{fileName}</Text>
+                          <div
+                            style={{
+                              paddingTop: 2,
+                              paddingBottom: 2,
+                              paddingLeft: 8,
+                              paddingRight: 8,
+                              borderRadius: 999,
+                              backgroundColor: theme.accent.tint25,
+                            }}
+                          >
+                            <Text
+                              style={{ fontSize: 11, fontWeight: 700, color: theme.accent.primary }}
+                            >
+                              {source.clientLabel}
+                            </Text>
+                          </div>
+                          {fileNames.map((fileName) => (
+                            <div
+                              key={fileName}
+                              style={{
+                                paddingTop: 2,
+                                paddingBottom: 2,
+                                paddingLeft: 6,
+                                paddingRight: 6,
+                                borderRadius: 4,
+                                backgroundColor: theme.fill,
+                                borderWidth: 1,
+                                borderColor: theme.border,
+                              }}
+                            >
+                              <Text style={{ fontSize: 10, color: theme.text2 }}>{fileName}</Text>
+                            </div>
+                          ))}
                         </div>
-                      ))}
+                        {isSelected ? (
+                          <Icon name="check" size={14} color={theme.accent.primary} />
+                        ) : null}
+                      </div>
+                      <Text
+                        style={{
+                          fontSize: 11,
+                          color: theme.text2,
+                          whiteSpace: 'nowrap',
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                        }}
+                      >
+                        {sanitizeDisplayText(source.path)}
+                      </Text>
                     </div>
-                    {isSelected ? (
-                      <Icon name="check" size={14} color={theme.accent.primary} />
-                    ) : null}
-                  </div>
-                  <Text
-                    style={{
-                      fontSize: 11,
-                      color: theme.text2,
-                      whiteSpace: 'nowrap',
-                      overflow: 'hidden',
-                      textOverflow: 'ellipsis',
-                    }}
-                  >
-                    {sanitizeDisplayText(source.path)}
-                  </Text>
-                </div>
-              )
-            })}
+                  )
+                })}
+              </div>
+            )}
           </div>
-        )}
-      </div>
 
-      {/* Custom path input */}
-      <FormField
-        label={t('migrationSettings.customPathLabel')}
-        hint={t('migrationSettings.customPathHint')}
-      >
-        <div style={{ display: 'flex', flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-          <div style={{ flexGrow: 1, minWidth: 0 }}>
-            <FormInput
-              testId="chatterino-custom-path-input"
-              value={pathInput}
-              onChange={setPathInput}
-              onSubmit={() => {
-                if (!busy && pathInput.trim()) void inspectPath(pathInput).catch(() => {})
-              }}
-              placeholder={PATH_PLACEHOLDER}
-            />
-          </div>
-          <ActionButton
-            testId="chatterino-inspect-button"
-            disabled={busy || !pathInput.trim()}
-            onClick={() => {
-              void inspectPath(pathInput).catch(() => {})
-            }}
+          {/* Custom path (folder or exported .json file) */}
+          <FormField
+            label={t('migrationSettings.customPathLabel')}
+            hint={t('migrationSettings.customPathHint')}
           >
-            {inspecting ? t('migrationSettings.inspecting') : t('migrationSettings.inspect')}
-          </ActionButton>
-        </div>
-      </FormField>
+            <div style={{ display: 'flex', flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              <div style={{ flexGrow: 1, minWidth: 0 }}>
+                <FormInput
+                  testId="chatterino-custom-path-input"
+                  value={pathInput}
+                  onChange={setPathInput}
+                  onSubmit={() => {
+                    if (!busy && pathInput.trim()) {
+                      void inspectSource({ kind: 'path', path: pathInput }).catch(() => {})
+                    }
+                  }}
+                  placeholder={PATH_PLACEHOLDER}
+                />
+              </div>
+              <ActionButton
+                testId="chatterino-inspect-button"
+                disabled={busy || !pathInput.trim()}
+                onClick={() => {
+                  void inspectSource({ kind: 'path', path: pathInput }).catch(() => {})
+                }}
+              >
+                {inspecting ? t('migrationSettings.inspecting') : t('migrationSettings.inspect')}
+              </ActionButton>
+            </div>
+          </FormField>
+        </>
+      ) : (
+        <FormField
+          label={t('migrationSettings.jsonInputLabel')}
+          hint={t('migrationSettings.jsonInputHint')}
+        >
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8, minWidth: 0 }}>
+            <FormInput
+              testId="chatterino-json-input"
+              multiline
+              value={jsonInput}
+              onChange={setJsonInput}
+              placeholder={t('migrationSettings.jsonPlaceholder')}
+            />
+            <div style={{ display: 'flex', flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
+              <ActionButton
+                testId="chatterino-paste-clipboard-button"
+                icon="copy"
+                disabled={busy}
+                onClick={() => {
+                  void pasteJsonFromClipboard().catch(() => {})
+                }}
+              >
+                {t('migrationSettings.pasteClipboard')}
+              </ActionButton>
+              <ActionButton
+                testId="chatterino-inspect-json-button"
+                primary
+                disabled={busy || !jsonInput.trim()}
+                onClick={() => {
+                  void inspectSource({ kind: 'json', json: jsonInput, label: 'Pasted JSON' }).catch(
+                    () => {},
+                  )
+                }}
+              >
+                {inspecting ? t('migrationSettings.inspecting') : t('migrationSettings.inspect')}
+              </ActionButton>
+            </div>
+          </div>
+        </FormField>
+      )}
 
       <FormError>{error}</FormError>
 
@@ -413,6 +514,24 @@ export function ChatterinoMigrationSettings() {
               {t('migrationSettings.detectedClient', { client: preview.clientLabel })}
             </Text>
             <div style={{ display: 'flex', flexDirection: 'row', gap: 6, flexWrap: 'wrap' }}>
+              {preview.bundleFormat ? (
+                <div
+                  style={{
+                    paddingTop: 2,
+                    paddingBottom: 2,
+                    paddingLeft: 8,
+                    paddingRight: 8,
+                    borderRadius: 999,
+                    backgroundColor: theme.accent.tint25,
+                  }}
+                >
+                  <Text style={{ fontSize: 10, fontWeight: 600, color: theme.accent.primary }}>
+                    {t('migrationSettings.bundleFormatBadge', {
+                      format: sanitizeDisplayText(preview.bundleFormat),
+                    })}
+                  </Text>
+                </div>
+              ) : null}
               {fileNamesFor(preview.files).map((fileName) => (
                 <div
                   key={fileName}

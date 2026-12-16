@@ -101,6 +101,8 @@ export interface ChatterinoImportPreviewCategory {
 export interface ChatterinoImportPreview {
   sourcePath: string
   settingsDir: string
+  sourceKind: 'directory' | 'bundle' | 'json'
+  bundleFormat?: string
   clientKind: ChatterinoClientKind
   clientLabel: string
   files: ChatterinoSourceFiles
@@ -108,8 +110,12 @@ export interface ChatterinoImportPreview {
   warnings: string[]
 }
 
+export type ChatterinoImportSource =
+  | { kind: 'path'; path: string }
+  | { kind: 'json'; json: string; label?: string }
+
 export interface ChatterinoImportRequest {
-  path: string
+  source: ChatterinoImportSource
   categories: ChatterinoImportCategory[]
   mode: ChatterinoImportMode
 }

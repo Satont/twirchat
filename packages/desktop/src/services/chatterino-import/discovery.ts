@@ -1,15 +1,17 @@
 import { open, readdir, realpath, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
+import { basename, dirname, extname, isAbsolute, join, resolve } from 'node:path'
 
-import type { ChatterinoSourceFiles } from './types'
+import { isChatterinoTransferBundle, unpackChatterinoJsonValue } from './bundle'
+import type { ChatterinoClientKind, ChatterinoSourceFiles } from './types'
 
-const MAX_CONFIG_FILE_BYTES = 16 * 1024 * 1024
+const MAX_CONFIG_FILE_BYTES = 32 * 1024 * 1024
 
 export interface ResolvedChatterinoPaths {
   sourcePath: string
   settingsDir: string
   rootDir: string
+  exportFile?: string
   files: ChatterinoSourceFiles
   settingsFile: string | null
   commandsFile: string | null
@@ -19,6 +21,9 @@ export interface ResolvedChatterinoPaths {
 
 export interface LoadedChatterinoFiles {
   paths: ResolvedChatterinoPaths
+  sourceKind: 'directory' | 'bundle'
+  bundleFormat?: string
+  hintClientKind?: ChatterinoClientKind
   settingsJson: unknown
   commandsJson: unknown
   windowLayoutJson: unknown
@@ -111,16 +116,30 @@ export async function resolveChatterinoPaths(
   if (fileStat) {
     const fileName = basename(normalized).toLowerCase()
     if (
-      fileName !== 'settings.json' &&
-      fileName !== 'commands.json' &&
-      fileName !== 'window-layout.json'
+      fileName === 'settings.json' ||
+      fileName === 'commands.json' ||
+      fileName === 'window-layout.json'
     ) {
-      return null
+      const settingsDir = dirname(normalized)
+      const rootDir =
+        basename(settingsDir).toLowerCase() === 'settings' ? dirname(settingsDir) : settingsDir
+      return inspectSettingsDirectory(rootDir, settingsDir, rootDir)
     }
-    const settingsDir = dirname(normalized)
-    const rootDir =
-      basename(settingsDir).toLowerCase() === 'settings' ? dirname(settingsDir) : settingsDir
-    return inspectSettingsDirectory(rootDir, settingsDir, rootDir)
+    if (extname(fileName) === '.json') {
+      const parentDir = dirname(normalized)
+      return {
+        sourcePath: normalized,
+        settingsDir: parentDir,
+        rootDir: parentDir,
+        exportFile: normalized,
+        files: { settings: true, commands: false, windowLayout: false },
+        settingsFile: null,
+        commandsFile: null,
+        windowLayoutFile: null,
+        modifiedAt: fileStat.mtimeMs,
+      }
+    }
+    return null
   }
 
   if (!(await isDirectory(normalized))) {
@@ -236,7 +255,7 @@ async function readBoundedJsonFile(
     const info = await handle.stat()
     if (!info.isFile()) return undefined
     if (info.size > MAX_CONFIG_FILE_BYTES) {
-      warnings.push(`Skipped ${label} because it exceeds 16 MiB.`)
+      warnings.push(`Skipped ${label} because it exceeds 32 MiB.`)
       return undefined
     }
     const text = await handle.readFile('utf8')
@@ -300,6 +319,28 @@ export async function loadChatterinoFiles(
   paths: ResolvedChatterinoPaths,
 ): Promise<LoadedChatterinoFiles> {
   const warnings: string[] = []
+  if (paths.exportFile) {
+    const raw = await readBoundedJsonFile(paths.exportFile, basename(paths.exportFile), warnings)
+    const unpacked = unpackChatterinoJsonValue(raw)
+    if (!unpacked) {
+      throw new Error('The selected JSON file is not a valid Chatterino/fork export or config.')
+    }
+    return {
+      paths: {
+        ...paths,
+        files: unpacked.files,
+      },
+      sourceKind: 'bundle',
+      ...(unpacked.bundleFormat ? { bundleFormat: unpacked.bundleFormat } : {}),
+      ...(unpacked.hintClientKind ? { hintClientKind: unpacked.hintClientKind } : {}),
+      settingsJson: unpacked.settingsJson,
+      commandsJson: unpacked.commandsJson,
+      windowLayoutJson: unpacked.windowLayoutJson,
+      customThemeJson: unpacked.customThemeJson,
+      warnings: [...warnings, ...unpacked.warnings],
+    }
+  }
+
   const [settingsJson, commandsJson, windowLayoutJson] = await Promise.all([
     paths.settingsFile
       ? readBoundedJsonFile(paths.settingsFile, 'settings.json', warnings)
@@ -312,10 +353,32 @@ export async function loadChatterinoFiles(
       : Promise.resolve(undefined),
   ])
 
+  // If the user saved a Leafyrino/Moltorino export bundle as `settings.json`, unpack it automatically.
+  if (isChatterinoTransferBundle(settingsJson)) {
+    const unpacked = unpackChatterinoJsonValue(settingsJson)
+    if (unpacked) {
+      return {
+        paths: {
+          ...paths,
+          files: unpacked.files,
+        },
+        sourceKind: 'bundle',
+        ...(unpacked.bundleFormat ? { bundleFormat: unpacked.bundleFormat } : {}),
+        ...(unpacked.hintClientKind ? { hintClientKind: unpacked.hintClientKind } : {}),
+        settingsJson: unpacked.settingsJson,
+        commandsJson: unpacked.commandsJson ?? commandsJson,
+        windowLayoutJson: unpacked.windowLayoutJson ?? windowLayoutJson,
+        customThemeJson: unpacked.customThemeJson,
+        warnings: [...warnings, ...unpacked.warnings],
+      }
+    }
+  }
+
   const customThemeJson = await readCustomThemeJson(paths.rootDir, settingsJson, warnings)
 
   return {
     paths,
+    sourceKind: 'directory',
     settingsJson,
     commandsJson,
     windowLayoutJson,

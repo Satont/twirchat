@@ -15,6 +15,7 @@ import {
   loadChatterinoFiles,
   mapChatterinoThemeName,
   parseChatterinoDurationSeconds,
+  parseChatterinoJsonText,
   parseChatterinoModeration,
   parseChatterinoProfile,
   parseChatterinoThemeJson,
@@ -867,14 +868,15 @@ describe('Backend Chatterino import API end-to-end', () => {
         },
       })
 
-      const preview = await api.previewChatterinoImport({ path: root })
+      const preview = await api.previewChatterinoImport({ source: { kind: 'path', path: root } })
       expect(preview.clientKind).toBe('leafyrino')
+      expect(preview.sourceKind).toBe('directory')
       expect(preview.categories.find((cat) => cat.id === 'moderation')?.available).toBe(true)
       expect(preview.categories.find((cat) => cat.id === 'channels')?.itemCount).toBe(2)
 
       // Merge mode keeps default moderation buttons and appends the new 15m timeout & Bot ban.
       const mergedResult = await api.applyChatterinoImport({
-        path: root,
+        source: { kind: 'path', path: root },
         categories: ['appearance', 'moderation', 'emotes', 'similarity', 'pause', 'channels'],
         mode: 'merge',
       })
@@ -921,12 +923,221 @@ describe('Backend Chatterino import API end-to-end', () => {
 
       // Replace mode replaces inline moderation buttons with just the 2 imported ones.
       await api.applyChatterinoImport({
-        path: root,
+        source: { kind: 'path', path: root },
         categories: ['moderation'],
         mode: 'replace',
       })
       const replacedSettings = SettingsStore.get()
       expect(replacedSettings.moderationButtons).toHaveLength(2)
+    } finally {
+      db.close()
+    }
+  })
+
+  test('unpacks and imports modern leafyrino-settings, moltorino-settings, legacy export bundles, and standalone JSON files', async () => {
+    // 1. Modern leafyrino-settings bundle with flat slash paths, wrapped files, embedded theme & prototype guard
+    const modernLeafyrinoBundle = {
+      format: 'leafyrino-settings',
+      version: 1,
+      createdAt: '2026-01-01T00:00:00Z',
+      categories: ['appearance', 'moderation', 'commands', 'layout'],
+      settings: {
+        appearance: {
+          '/appearance/theme/name': 'CustomSolar',
+          '/appearance/messages/showTimestamps': true,
+          '/appearance/messages/timestampFormat': 'HH:mm:ss',
+          '/__proto__/polluted': true,
+        },
+        moderation: {
+          '/moderation/actions': [{ pattern: '/timeout {user.name} 5m Slow down', icon: '' }],
+        },
+      },
+      files: {
+        commands: {
+          category: 'commands',
+          target: 'commands.json',
+          data: {
+            commands: [{ name: '/hug', func: 'hugs {1}', showInMsgContextMenu: true }],
+          },
+        },
+        windowLayout: {
+          category: 'layout',
+          target: 'window-layout.json',
+          data: {
+            windows: [
+              {
+                type: 'main',
+                tabs: [
+                  {
+                    title: 'Exported Tab',
+                    selected: true,
+                    splits2: {
+                      type: 'split',
+                      flexh: 1,
+                      flexv: 1,
+                      data: { type: 'twitch', name: 'forsen' },
+                    },
+                  },
+                ],
+              },
+            ],
+          },
+        },
+      },
+      themes: {
+        'CustomSolar.json': {
+          metadata: { iconTheme: 'light' },
+          colors: {
+            accent: '#d97706',
+            splits: { background: '#121318', header: { background: '#1e2028' } },
+            messages: { textColors: { regular: '#f4f4f5', system: '#9ca3af' } },
+          },
+        },
+      },
+    }
+
+    const unpackedLeafyrino = parseChatterinoJsonText(JSON.stringify(modernLeafyrinoBundle))
+    expect(unpackedLeafyrino.bundleFormat).toBe('leafyrino-settings')
+    expect(unpackedLeafyrino.hintClientKind).toBe('leafyrino')
+    expect(unpackedLeafyrino.files).toEqual({ settings: true, commands: true, windowLayout: true })
+    expect(unpackedLeafyrino.customThemeJson).toBeDefined()
+    expect('polluted' in Object.prototype).toBe(false)
+
+    // 2. Modern moltorino-settings bundle
+    const moltorinoBundle = {
+      format: 'moltorino-settings',
+      version: 1,
+      settings: {
+        translation: {
+          '/moltorino/client/translationProvider': 'google_free',
+          '/moltorino/client/messageTranslationTargetLanguage': 'en',
+        },
+      },
+    }
+    const unpackedMoltorino = parseChatterinoJsonText(JSON.stringify(moltorinoBundle))
+    expect(unpackedMoltorino.bundleFormat).toBe('moltorino-settings')
+    expect(unpackedMoltorino.hintClientKind).toBe('moltorino')
+    const parsedMoltorino = parseChatterinoProfile({
+      sourcePath: 'Clipboard JSON',
+      settingsDir: '',
+      sourceKind: 'bundle',
+      bundleFormat: unpackedMoltorino.bundleFormat,
+      hintClientKind: unpackedMoltorino.hintClientKind,
+      files: unpackedMoltorino.files,
+      settingsJson: unpackedMoltorino.settingsJson,
+    })
+    expect(parsedMoltorino.clientKind).toBe('moltorino')
+    expect(parsedMoltorino.translation?.provider).toBe('google-free')
+
+    // 3. Legacy leafyrino-settings-export bundle
+    const legacyBundle = {
+      format: 'leafyrino-settings-export',
+      files: {
+        'settings.json': {
+          appearance: { theme: { name: 'Black' } },
+        },
+        'commands.json': {
+          commands: [{ name: '/gg', func: 'Good game!', showInMsgContextMenu: false }],
+        },
+      },
+    }
+    const unpackedLegacy = parseChatterinoJsonText(JSON.stringify(legacyBundle))
+    expect(unpackedLegacy.bundleFormat).toBe('leafyrino-settings-export')
+    expect(unpackedLegacy.files).toEqual({ settings: true, commands: true, windowLayout: false })
+
+    // 4. Standalone commands.json, window-layout.json, and custom theme JSON
+    expect(
+      parseChatterinoJsonText(JSON.stringify({ commands: [{ name: '/hi', func: 'hello' }] })).files,
+    ).toEqual({ settings: false, commands: true, windowLayout: false })
+    expect(parseChatterinoJsonText(JSON.stringify({ windows: [] })).files).toEqual({
+      settings: false,
+      commands: false,
+      windowLayout: true,
+    })
+    expect(
+      parseChatterinoJsonText(
+        JSON.stringify({
+          colors: {
+            accent: '#00ffaa',
+            splits: { background: '#101010' },
+            messages: { textColors: { regular: '#ffffff' } },
+          },
+        }),
+      ).customThemeJson,
+    ).toBeDefined()
+    expect(() => parseChatterinoJsonText('{not valid json')).toThrow('Invalid JSON syntax.')
+    expect(() => parseChatterinoJsonText('[1, 2, 3]')).toThrow()
+
+    // 5. Loading an arbitrary exported .json file from disk (and one saved as `settings.json`)
+    const exportFilePath = join(tempDir, 'my-leafyrino-backup.json')
+    writeFileSync(exportFilePath, JSON.stringify(modernLeafyrinoBundle))
+    const resolved = await resolveChatterinoPaths(exportFilePath)
+    expect(resolved?.exportFile).toBe(exportFilePath)
+    expect(resolved).not.toBeNull()
+    if (!resolved) return
+    const loadedFromFile = await loadChatterinoFiles(resolved)
+    expect(loadedFromFile.sourceKind).toBe('bundle')
+    expect(loadedFromFile.bundleFormat).toBe('leafyrino-settings')
+    expect(loadedFromFile.customThemeJson).toBeDefined()
+
+    const namedSettingsExportDir = join(tempDir, 'downloads')
+    mkdirSync(namedSettingsExportDir, { recursive: true })
+    const namedSettingsExport = join(namedSettingsExportDir, 'settings.json')
+    writeFileSync(namedSettingsExport, JSON.stringify(modernLeafyrinoBundle))
+    const resolvedNamed = await resolveChatterinoPaths(namedSettingsExport)
+    expect(resolvedNamed).not.toBeNull()
+    if (!resolvedNamed) return
+    const loadedNamed = await loadChatterinoFiles(resolvedNamed)
+    expect(loadedNamed.sourceKind).toBe('bundle')
+    expect(loadedNamed.bundleFormat).toBe('leafyrino-settings')
+
+    // 6. End-to-end API preview + apply with `{ kind: 'json' }` directly into SQLite
+    const db = initDb(join(tempDir, 'twirchat-bundle.sqlite'))
+    try {
+      const addedChannels: WatchedChannel[] = []
+      const api = createChatterinoImportApi({
+        watchedChannelManager: {
+          getAll: () => addedChannels,
+          addChannel: async (platform: Platform, slug: string) => {
+            const channel = WatchedChannelStore.upsert(platform, slug, slug)
+            addedChannels.push(channel)
+            return channel
+          },
+        },
+      })
+
+      const source = {
+        kind: 'json',
+        json: JSON.stringify(modernLeafyrinoBundle),
+        label: 'Clipboard JSON',
+      } satisfies Parameters<typeof api.previewChatterinoImport>[0]['source']
+
+      const preview = await api.previewChatterinoImport({ source })
+      expect(preview.sourceKind).toBe('bundle')
+      expect(preview.bundleFormat).toBe('leafyrino-settings')
+      expect(preview.clientKind).toBe('leafyrino')
+      expect(preview.categories.find((cat) => cat.id === 'appearance')?.available).toBe(true)
+      expect(preview.categories.find((cat) => cat.id === 'commands')?.itemCount).toBe(1)
+      expect(preview.categories.find((cat) => cat.id === 'channels')?.itemCount).toBe(1)
+
+      const applied = await api.applyChatterinoImport({
+        source,
+        categories: ['appearance', 'moderation', 'commands', 'channels'],
+        mode: 'replace',
+      })
+      expect(applied.clientKind).toBe('leafyrino')
+      expect(applied.presentation.commands).toHaveLength(1)
+      expect(applied.presentation.tabs).toHaveLength(1)
+
+      const savedSettings = SettingsStore.get()
+      expect(savedSettings.theme).toBe('custom')
+      expect(savedSettings.customPalette?.accent).toBe('#d97706')
+      expect(savedSettings.moderationButtons).toHaveLength(1)
+      expect(savedSettings.moderationButtons?.[0]).toMatchObject({
+        action: 'timeout',
+        durationSeconds: 300,
+        reason: 'Slow down',
+      })
     } finally {
       db.close()
     }

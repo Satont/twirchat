@@ -287,7 +287,7 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionMetadata[] = [
     saveMode: 'action',
     searchPrefixes: ['migrationSettings.'],
     keywords:
-      'chatterino chatterino2 chatterino7 leafyrino moltorino technorino dankerino sloperino jilchat homies forserino featrino bluzyrino bajtv import migrate migration settings.json commands.json window-layout.json moderation buttons highlights ignores filters commands hotkeys tabs splits чаттерино лифирино молторино технорино данкерино слоперино импорт миграция перенос настроек',
+      'chatterino chatterino2 chatterino7 leafyrino moltorino technorino dankerino sloperino jilchat homies forserino featrino bluzyrino bajtv import migrate migration export bundle json clipboard settings.json commands.json window-layout.json moderation buttons highlights ignores filters commands hotkeys tabs splits чаттерино лифирино молторино технорино данкерино слоперино импорт экспорт буфер миграция перенос настроек',
   },
   {
     id: 'updates',
