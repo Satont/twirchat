@@ -1,5 +1,6 @@
 import { t } from '../i18n'
 declare const embeddedDonationAlertsDesktopClientId: string | undefined
+declare const embeddedDonateXDesktopClientId: string | undefined
 declare const embeddedTwitchDesktopClientId: string | undefined
 declare const embeddedYouTubeDesktopClientId: string | undefined
 declare const embeddedYouTubeDesktopClientSecret: string | undefined
@@ -12,6 +13,15 @@ export function getDonationAlertsDesktopClientId(): string | null {
       ? embeddedDonationAlertsDesktopClientId.trim()
       : '')
   return /^[1-9][0-9]*$/u.test(clientId) ? clientId : null
+}
+
+export function getDonateXDesktopClientId(): string | null {
+  const clientId =
+    process.env.TWIRCHAT_DONATEX_CLIENT_ID?.trim() ||
+    (typeof embeddedDonateXDesktopClientId === 'string'
+      ? embeddedDonateXDesktopClientId.trim()
+      : '')
+  return /^[\x21-\x7e]{1,256}$/u.test(clientId) ? clientId : null
 }
 
 export function getTwitchDesktopClientId(): string {

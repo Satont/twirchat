@@ -2,13 +2,13 @@ import {
   DONATION_PROVIDER_LABELS,
   type DonationEvent,
   type DonationProvider,
-  type OAuthDonationProvider,
 } from '@twirchat/shared/donations'
 import { z } from 'zod'
 
 import { runCentrifugo, type CentrifugoProtocol } from './centrifugo'
+import { buildSignalRWebSocketUrl, runSignalR, signalRNegotiateSchema } from './signalr'
 
-const OAUTH_ENDPOINTS = {
+const CENTRIFUGO_OAUTH_ENDPOINTS = {
   donationalerts: {
     api: 'https://www.donationalerts.com/api/v1',
     socket: 'wss://centrifugo.donationalerts.com/connection/websocket',
@@ -20,12 +20,14 @@ const OAUTH_ENDPOINTS = {
     protocol: 'modern',
   },
 } satisfies Record<
-  OAuthDonationProvider,
+  'donationalerts' | 'memealerts',
   { api: string; socket: string; protocol: CentrifugoProtocol }
 >
 
 const DONATEPAY_API = 'https://donatepay.ru/api'
 const DONATEPAY_SOCKET = 'wss://centrifugo.donatepay.ru/connection/websocket'
+const DONATEX_HUB = 'https://donatex.gg/api/public-donations-hub'
+const DONATEX_HUB_QUERY = 'affectsOnline=false'
 const REQUEST_TIMEOUT_MS = 10_000
 
 const providerId = z.union([
@@ -98,6 +100,13 @@ const memeAlertsEvent = z.object({
     currencyName: z.string().trim().min(1).max(80).nullish(),
   }),
 })
+const donateXEvent = z.object({
+  id: providerId,
+  username: donor,
+  amount: amountSchema,
+  currency: currencySchema,
+  message: text,
+})
 
 function parseJsonValue(value: unknown): unknown {
   if (typeof value !== 'string') return value
@@ -157,6 +166,20 @@ export function normalizeDonation(
         username,
         amount,
         currency: currencyName ?? (type === 'currency' ? 'RUB' : 'coins'),
+        message,
+        timestamp: receivedAt,
+      }
+    }
+    case 'donatex': {
+      const result = donateXEvent.safeParse(payload)
+      if (!result.success) return null
+      const { id, username, amount, currency, message } = result.data
+      return {
+        provider,
+        id,
+        username,
+        amount,
+        currency,
         message,
         timestamp: receivedAt,
       }
@@ -268,7 +291,32 @@ export async function receiveDonations(
       return
     }
 
-    const endpoint = OAUTH_ENDPOINTS[provider]
+    if (provider === 'donatex') {
+      const negotiateUrl = new URL(
+        `${DONATEX_HUB}/negotiate?${DONATEX_HUB_QUERY}&negotiateVersion=1`,
+      )
+      const negotiate = await request(negotiateUrl, signalRNegotiateSchema, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${credential}` },
+      })
+      signal.throwIfAborted()
+      const wsUrl = buildSignalRWebSocketUrl(
+        new URL(`${DONATEX_HUB}?${DONATEX_HUB_QUERY}`),
+        credential,
+        negotiate,
+      )
+      await runSignalR({
+        socket: socket(wsUrl),
+        signal,
+        onConnected,
+        onInvocation(target, args) {
+          if (target.toLowerCase() === 'donationcreated') onPublication(args[0])
+        },
+      })
+      return
+    }
+
+    const endpoint = CENTRIFUGO_OAUTH_ENDPOINTS[provider]
     const headers = { Authorization: `Bearer ${credential}` }
     const profile = await request(new URL(`${endpoint.api}/user/oauth`), oauthProfile, { headers })
     const channel = `$alerts:donation_${profile.data.id}`

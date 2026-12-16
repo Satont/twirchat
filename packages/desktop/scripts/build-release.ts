@@ -202,6 +202,7 @@ export async function buildRelease(args = process.argv.slice(2)): Promise<void> 
       embeddedDonationAlertsDesktopClientId: JSON.stringify(
         process.env.TWIRCHAT_DONATIONALERTS_CLIENT_ID ?? '',
       ),
+      embeddedDonateXDesktopClientId: JSON.stringify(process.env.TWIRCHAT_DONATEX_CLIENT_ID ?? ''),
       embeddedTwitchDesktopClientId: JSON.stringify(process.env.TWIRCHAT_TWITCH_CLIENT_ID ?? ''),
       embeddedYouTubeDesktopClientId: JSON.stringify(process.env.TWIRCHAT_YOUTUBE_CLIENT_ID ?? ''),
       embeddedYouTubeDesktopClientSecret: JSON.stringify(
