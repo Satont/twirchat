@@ -13,6 +13,7 @@ export const ruChatMessages = {
   'chatMessages.actions.reply': 'Ответить',
   'chatMessages.actions.moreActions': 'Ещё действия',
   'chatMessages.actions.openUserCard': 'Открыть карточку пользователя',
+  'chatMessages.actions.copySelection': 'Скопировать выделенное',
   'chatMessages.actions.copyMessage': 'Скопировать сообщение',
   'chatMessages.actions.copyFullMessage': 'Скопировать сообщение целиком',
   'chatMessages.actions.copyMessageJson': 'Скопировать сообщение в JSON',

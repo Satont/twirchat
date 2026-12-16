@@ -17,9 +17,17 @@ interface ClickIdentity {
   readonly clickCount: number | undefined
 }
 
+interface PointerOrigin {
+  readonly x: number
+  readonly y: number
+}
+
+const SELECTION_DRAG_THRESHOLD_PX = 4
+
 let claimed: ClickIdentity | null = null
 let claimedContextMenu: Pick<ClickIdentity, 'x' | 'y'> | null = null
 let armedDrag: (() => void) | null = null
+let primaryPressOrigin: PointerOrigin | null = null
 
 /** Arms a row drag until the returned disarm runs; a stray release cancels it. */
 export function armMessageRowDrag(cancel: () => void): () => void {
@@ -29,17 +37,59 @@ export function armMessageRowDrag(cancel: () => void): () => void {
   }
 }
 
+/** Records where a primary press started in chat so drag releases do not trigger links or cards. */
+export function recordMessageRowMouseDown(event: EventPayload): void {
+  if ((event.button ?? 0) !== 0 || event.isRightClick) return
+  if (event.x === undefined || event.y === undefined) {
+    primaryPressOrigin = null
+    return
+  }
+  primaryPressOrigin = { x: event.x, y: event.y }
+}
+
+export function clearMessageRowMouseDown(): void {
+  primaryPressOrigin = null
+}
+
+/**
+ * True when a primary release ended a text-selection drag rather than a click.
+ * Double-clicks (`clickCount >= 2`) are not suppressed so double-click-to-open-links still works.
+ */
+export function isMessageRowSelectionDrag(event: EventPayload, hasSelection: boolean): boolean {
+  if ((event.clickCount ?? 1) !== 1) return false
+  if (hasSelection) return true
+  if (!primaryPressOrigin || event.x === undefined || event.y === undefined) return false
+  return (
+    Math.hypot(event.x - primaryPressOrigin.x, event.y - primaryPressOrigin.y) >
+    SELECTION_DRAG_THRESHOLD_PX
+  )
+}
+
 /**
  * Claims a release for an interactive child. False when the release belongs to
- * an armed row drag: the drag is cancelled and the child must not act.
+ * an armed row drag or a text-selection drag: the child must not activate.
  */
-export function claimMessageRowClick(event: EventPayload): boolean {
+export function claimMessageRowClick(
+  event: EventPayload,
+  options?: { hasSelection?: boolean },
+): boolean {
   claimed = { x: event.x, y: event.y, clickCount: event.clickCount }
   const cancelDrag = armedDrag
-  if (!cancelDrag) return true
-  armedDrag = null
-  cancelDrag()
-  return false
+  if (cancelDrag) {
+    armedDrag = null
+    cancelDrag()
+    primaryPressOrigin = null
+    return false
+  }
+  if (
+    options?.hasSelection !== undefined &&
+    isMessageRowSelectionDrag(event, options.hasSelection)
+  ) {
+    primaryPressOrigin = null
+    return false
+  }
+  primaryPressOrigin = null
+  return true
 }
 
 /** True for an unclaimed primary double-click; consumes the matching claim either way. */

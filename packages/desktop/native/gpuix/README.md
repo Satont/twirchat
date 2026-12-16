@@ -5,6 +5,19 @@ pins GPUIX and its GPUI submodule to full Git revisions and verifies the `cosmic
 source archive and each local patch by SHA-256. Build caches live outside the repository.
 No upstream commits, publishing, or downloaded native binaries are part of this build.
 
+Native version `0.11.0-twirchat.29` fixes `pointerEvents: "none"` overlays blocking
+text selection underneath and upgrades chat selection to match Chatterino behavior.
+Subtrees with `pointerEvents: "none"` no longer register selection-start regions, so
+decorative overlays (such as the seasonal snowfall layer) cannot block dragging over
+chat text. Explicit `userSelect: "text"` regions accept drag starts within 18 px of a
+row's vertical text band (covering row padding, line gaps, and tall emotes). Inline
+`<img>` elements carrying a non-empty `alt` inside selectable subtrees (emotes and 7TV
+painted names) join the selection registry as atomic tokens, paint a translucent
+selection wash over their trimmed bounds, and copy as their alt text. Triple-clicking
+selects the entire horizontal copy group, double- and triple-click drags preserve their
+initial word or line anchor while extending in either direction, and Shift+Click extends
+an existing selection from its anchor.
+
 Native version `0.11.0-twirchat.28` anchors virtual-list child splices on the
 reader's current scroll row rather than only on runs starting at index 0. In
 combined feeds or timelines with older rows ahead of an evicted message (such

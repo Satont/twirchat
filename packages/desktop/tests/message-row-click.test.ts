@@ -6,8 +6,10 @@ import {
   armMessageRowDrag,
   claimMessageRowClick,
   claimMessageRowContextMenu,
+  clearMessageRowMouseDown,
   isMessageRowContextMenu,
   isMessageRowDoubleClick,
+  recordMessageRowMouseDown,
 } from '../src/gpuix/message-row-click'
 
 function click(overrides: Partial<EventPayload> = {}): EventPayload {
@@ -87,4 +89,51 @@ test('an author name claims its secondary press so the row menu stays closed', (
 test('a stale secondary-press claim at another point leaves the next row menu available', () => {
   claimMessageRowContextMenu(rightPress({ x: 300, y: 90 }))
   expect(isMessageRowContextMenu(rightPress())).toBe(true)
+})
+
+test('a single-click release with active text selection does not activate links or names', () => {
+  expect(claimMessageRowClick(click({ clickCount: 1 }), { hasSelection: true })).toBe(false)
+  expect(claimMessageRowClick(click({ clickCount: 1 }), { hasSelection: false })).toBe(true)
+})
+
+test('a primary pointer drag past the threshold does not activate links or names on release', () => {
+  recordMessageRowMouseDown({
+    elementId: 1,
+    eventType: 'mouseDown',
+    x: 40,
+    y: 12,
+    button: 0,
+    clickCount: 1,
+  })
+  expect(
+    claimMessageRowClick(click({ x: 80, y: 12, clickCount: 1 }), { hasSelection: false }),
+  ).toBe(false)
+  // A subsequent ordinary click without drag activates normally.
+  recordMessageRowMouseDown({
+    elementId: 1,
+    eventType: 'mouseDown',
+    x: 80,
+    y: 12,
+    button: 0,
+    clickCount: 1,
+  })
+  expect(
+    claimMessageRowClick(click({ x: 82, y: 12, clickCount: 1 }), { hasSelection: false }),
+  ).toBe(true)
+  clearMessageRowMouseDown()
+})
+
+test('double-clicking a link still activates even when native word selection exists', () => {
+  recordMessageRowMouseDown({
+    elementId: 1,
+    eventType: 'mouseDown',
+    x: 40,
+    y: 12,
+    button: 0,
+    clickCount: 2,
+  })
+  expect(claimMessageRowClick(click({ x: 40, y: 12, clickCount: 2 }), { hasSelection: true })).toBe(
+    true,
+  )
+  clearMessageRowMouseDown()
 })

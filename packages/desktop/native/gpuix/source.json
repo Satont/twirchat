@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "version": "0.11.0-twirchat.28",
+  "version": "0.11.0-twirchat.29",
   "repository": "https://github.com/remorses/gpuix.git",
   "revision": "2e31b47ff6432ceebe70e7fc7b0f51a76d7d30cf",
   "gpuiRevision": "f77e5cfe9dad04288566f00c66ecf3c58d6f84b3",
@@ -235,6 +235,11 @@
       "path": "patches/gpuix-virtual-list-anchor-splice.patch",
       "root": "gpuix",
       "sha256": "3658c23573601e9e78e782f0ddbbd9154e36cb6b0bc1657cfe04764f81afef1b"
+    },
+    {
+      "path": "patches/gpuix-chat-selection.patch",
+      "root": "gpuix",
+      "sha256": "0d05156459eaebcde5079c877576af0d5ceb4e506b3230c0647b84481785d605"
     }
   ],
   "cosmicText": {

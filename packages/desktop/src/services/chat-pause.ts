@@ -1,6 +1,13 @@
 import { z } from 'zod'
-export type ChatPauseReason = 'mouse' | 'keyboardModifier' | 'doubleClick' | 'manual' | 'search'
+export type ChatPauseReason =
+  | 'mouse'
+  | 'keyboardModifier'
+  | 'doubleClick'
+  | 'selection'
+  | 'manual'
+  | 'search'
 export const DOUBLE_CLICK_PAUSE_MS = 200
+export const SELECTION_ARM_PAUSE_MS = 400
 export type PauseModifierKey = 'ctrl' | 'alt' | 'shift' | 'cmd'
 export const PAUSE_MODIFIER_KEYS: PauseModifierKey[] = ['ctrl', 'alt', 'shift', 'cmd']
 export interface ChatPausePreferences {

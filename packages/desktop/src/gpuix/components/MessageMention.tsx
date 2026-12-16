@@ -1,4 +1,4 @@
-import type { EventPayload, KeyEvent } from '@gpuix/react'
+import { useGpuix, type EventPayload, type KeyEvent } from '@gpuix/react'
 import type { MentionAvatarStyle, NormalizedChatMessage } from '@twirchat/shared/types'
 import { useCallback, useContext, useEffect, useMemo, useRef, useSyncExternalStore } from 'react'
 
@@ -66,6 +66,7 @@ export function MessageMention({
   mentionAvatarStyle = 'off',
 }: MessageMentionProps) {
   const backend = useBackend()
+  const { renderer } = useGpuix()
   const theme = useTheme()
   const font = useChatFont()
   const windows = useDesktopWindows()
@@ -158,7 +159,8 @@ export function MessageMention({
 
   const handleClick = (event: EventPayload) => {
     if (!interactive) return
-    if (!claimMessageRowClick(event)) return
+    if (!claimMessageRowClick(event, { hasSelection: Boolean(renderer?.getSelectedText?.()) }))
+      return
     if ((event.button ?? 0) !== 0 || event.isRightClick) return
     runUiTask(openCard())
   }
@@ -174,6 +176,7 @@ export function MessageMention({
   const pillLineHeight = Math.max(avatarSize, Math.round(fontSize * 1.15))
   const paintedImage = image ? (
     <PaintedTextImage
+      alt={name}
       image={image}
       opacity={opacity}
       targetHeight={isPill ? pillLineHeight : undefined}

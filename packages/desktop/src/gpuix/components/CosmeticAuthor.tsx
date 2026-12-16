@@ -1,3 +1,4 @@
+import { useGpuix } from '@gpuix/react'
 import type { NormalizedChatMessage } from '@twirchat/shared/types'
 
 import { t } from '../../i18n'
@@ -91,6 +92,7 @@ export function CosmeticAuthorName({
   testId?: string
 }) {
   const font = useChatFont()
+  const { renderer } = useGpuix()
   const enabled = useStoreSelector(emotePreferencesStore, (state) => state.value.paints)
   const image = usePaintImage(name, enabled ? paint : undefined, fontSize, font)
   return (
@@ -106,7 +108,8 @@ export function CosmeticAuthorName({
       }}
       onClick={(event) => {
         if ((event.button ?? 0) !== 0 || event.isRightClick) return
-        if (!claimMessageRowClick(event)) return
+        if (!claimMessageRowClick(event, { hasSelection: Boolean(renderer?.getSelectedText?.()) }))
+          return
         onClick()
       }}
       onKeyDown={(event) => {

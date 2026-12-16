@@ -54,7 +54,6 @@ export function NewYearSnow() {
         right: 0,
         bottom: 0,
         pointerEvents: 'none',
-        userSelect: 'none',
         overflow: 'hidden',
       }}
     >

@@ -8,7 +8,7 @@
  * because parent `hover` styles do not reach children.
  */
 
-import { Tooltip, TooltipContent, TooltipTrigger, type EventPayload } from '@gpuix/react'
+import { Tooltip, TooltipContent, TooltipTrigger, useGpuix, type EventPayload } from '@gpuix/react'
 import type { ModerationButtonConfig } from '@twirchat/shared/moderation-buttons'
 import type {
   Account,
@@ -145,7 +145,7 @@ export function Avatar({
   return (
     <div
       testId={`chat-avatar-${message.id}`}
-      style={{ position: 'relative', width: size, height: size, flexShrink: 0 }}
+      style={{ position: 'relative', width: size, height: size, flexShrink: 0, userSelect: 'none' }}
     >
       <div
         style={{
@@ -292,6 +292,7 @@ function ReplyPreview({
   onOpenThread?: ChatMessageProps['onOpenThread']
 }) {
   const theme = useTheme()
+  const { renderer } = useGpuix()
   useLanguage()
   const reply = message.reply
   if (!reply) return null
@@ -306,7 +307,12 @@ function ReplyPreview({
       onClick={
         open
           ? (event) => {
-              if (!claimMessageRowClick(event)) return
+              if (
+                !claimMessageRowClick(event, {
+                  hasSelection: Boolean(renderer?.getSelectedText?.()),
+                })
+              )
+                return
               open(message)
             }
           : undefined
@@ -444,6 +450,7 @@ function HoverActions({
   onSearch,
   menuRequest,
   menuPosition,
+  menuSelectedText,
   onMenuButtonClick,
   moreTitle,
   onMenuOpenChange,
@@ -458,6 +465,7 @@ function HoverActions({
   onSearch?: (query: string) => void
   menuRequest: number
   menuPosition?: { x: number; y: number } | null
+  menuSelectedText?: string
   onMenuButtonClick: () => void
   moreTitle?: string
   onMenuOpenChange?: (open: boolean) => void
@@ -514,6 +522,7 @@ function HoverActions({
         onSearch={onSearch}
         request={menuRequest}
         position={menuPosition}
+        selectedText={menuSelectedText}
         onMenuButtonClick={onMenuButtonClick}
         title={moreTitle}
         onHoverChange={setContainerHovered}
@@ -643,13 +652,18 @@ const ChatMessageContent = memo(function ChatMessageContent(props: ChatMessagePr
   const { message } = props
   const theme = useTheme()
   const backend = useBackend()
+  const { renderer } = useGpuix()
   const [hovered, setHovered] = useState(false)
   const [copySuccess, setCopySuccess] = useState(false)
   const [ignoredRevealed, setIgnoredRevealed] = useState(false)
   const [menuRequest, setMenuRequest] = useState(0)
   const [menuPosition, setMenuPosition] = useState<{ x: number; y: number } | null>(null)
+  const [menuSelectedText, setMenuSelectedText] = useState('')
   const [actionsMenuOpen, setActionsMenuOpen] = useState(false)
-  const clearMenuPosition = useCallback(() => setMenuPosition(null), [])
+  const clearMenuPosition = useCallback(() => {
+    setMenuPosition(null)
+    setMenuSelectedText(renderer?.getSelectedText?.() ?? '')
+  }, [renderer])
   const isTombstone = props.moderationOutcome?.isTombstone === true
   const mentionAvatarStyle = resolveMentionAvatarStyle(
     props.mentionAvatarStyle,
@@ -1017,6 +1031,7 @@ const ChatMessageContent = memo(function ChatMessageContent(props: ChatMessagePr
       <div
         onMouseDown={(event) => {
           if (event.button === 2 && isMessageRowContextMenu(event)) {
+            setMenuSelectedText(renderer?.getSelectedText?.() ?? '')
             setMenuRequest((value) => value + 1)
             setMenuPosition({ x: event.x ?? 0, y: event.y ?? 0 })
           }
@@ -1069,10 +1084,10 @@ const ChatMessageContent = memo(function ChatMessageContent(props: ChatMessagePr
                 color: theme.text2,
                 whiteSpace: 'nowrap',
                 flexShrink: 0,
-                marginRight: 6,
+                marginRight: 3,
               }}
             >
-              {formatMessageTime(message.timestamp, props.timestampFormat)}
+              {`${formatMessageTime(message.timestamp, props.timestampFormat)} `}
             </ChatText>
           ) : null}
           {sourceLabel}
@@ -1122,6 +1137,7 @@ const ChatMessageContent = memo(function ChatMessageContent(props: ChatMessagePr
                 fontSize: Math.round(fontSize * 0.7),
                 textTransform: 'uppercase',
                 letterSpacing: '0.4px',
+                userSelect: 'none',
               }}
             >
               <FirstMessageLabel />
@@ -1148,7 +1164,13 @@ const ChatMessageContent = memo(function ChatMessageContent(props: ChatMessagePr
             mentionAvatarStyle={inlineMentionAvatarStyle}
           />
           {props.moderationOutcome ? (
-            <ChatText style={{ fontSize: Math.round(fontSize * 0.82), color: theme.text2 }}>
+            <ChatText
+              style={{
+                fontSize: Math.round(fontSize * 0.82),
+                color: theme.text2,
+                userSelect: 'none',
+              }}
+            >
               {props.moderationOutcome.label}
             </ChatText>
           ) : null}
@@ -1160,6 +1182,7 @@ const ChatMessageContent = memo(function ChatMessageContent(props: ChatMessagePr
               onSearch={props.onSearch}
               menuRequest={menuRequest}
               menuPosition={menuPosition}
+              menuSelectedText={menuSelectedText}
               onMenuButtonClick={clearMenuPosition}
               rowHovered={hovered}
               onReply={() => props.onReply?.(message)}
@@ -1196,6 +1219,7 @@ const ChatMessageContent = memo(function ChatMessageContent(props: ChatMessagePr
     <div
       onMouseDown={(event) => {
         if (event.button === 2 && isMessageRowContextMenu(event)) {
+          setMenuSelectedText(renderer?.getSelectedText?.() ?? '')
           setMenuRequest((value) => value + 1)
           setMenuPosition({ x: event.x ?? 0, y: event.y ?? 0 })
         }
@@ -1302,6 +1326,7 @@ const ChatMessageContent = memo(function ChatMessageContent(props: ChatMessagePr
                 fontSize: Math.round(fontSize * 0.7),
                 textTransform: 'uppercase',
                 letterSpacing: '0.4px',
+                userSelect: 'none',
               }}
             >
               <FirstMessageLabel />
@@ -1315,7 +1340,7 @@ const ChatMessageContent = memo(function ChatMessageContent(props: ChatMessagePr
                 marginLeft: 2,
               }}
             >
-              {formatMessageTime(message.timestamp, props.timestampFormat)}
+              {` ${formatMessageTime(message.timestamp, props.timestampFormat)}`}
             </ChatText>
           ) : null}
           {!isTombstone && (hovered || actionsMenuOpen) ? (
@@ -1326,6 +1351,7 @@ const ChatMessageContent = memo(function ChatMessageContent(props: ChatMessagePr
               onSearch={props.onSearch}
               menuRequest={menuRequest}
               menuPosition={menuPosition}
+              menuSelectedText={menuSelectedText}
               onMenuButtonClick={clearMenuPosition}
               rowHovered={hovered}
               onReply={() => props.onReply?.(message)}
@@ -1354,7 +1380,12 @@ const ChatMessageContent = memo(function ChatMessageContent(props: ChatMessagePr
 
         {props.moderationOutcome ? (
           <ChatText
-            style={{ fontSize: Math.round(fontSize * 0.82), color: theme.text2, marginLeft: 4 }}
+            style={{
+              fontSize: Math.round(fontSize * 0.82),
+              color: theme.text2,
+              marginLeft: 4,
+              userSelect: 'none',
+            }}
           >
             {props.moderationOutcome.label}
           </ChatText>

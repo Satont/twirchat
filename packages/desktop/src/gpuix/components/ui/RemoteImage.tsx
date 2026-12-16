@@ -25,12 +25,14 @@ export function RemoteImage({
   objectFit = 'contain',
   fallback,
   thumbnailSize,
+  alt,
 }: {
   url: string | undefined
   style?: Record<string, unknown>
   objectFit?: 'fill' | 'contain' | 'cover' | 'scaleDown' | 'none'
   fallback?: ReactNode
   thumbnailSize?: number
+  alt?: string
 }) {
   const visible = useContext(ImageLoadingContext)
   const subscribe = useCallback(
@@ -54,5 +56,5 @@ export function RemoteImage({
     return <div style={style} />
   }
 
-  return <img src={preparedPath} objectFit={objectFit} style={style} />
+  return <img src={preparedPath} objectFit={objectFit} alt={alt} style={style} />
 }

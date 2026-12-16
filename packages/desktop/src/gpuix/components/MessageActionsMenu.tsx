@@ -38,6 +38,7 @@ export function MessageActionsMenu({
   position,
   onMenuButtonClick,
   title,
+  selectedText,
   onHoverChange,
   onOpenChange,
 }: {
@@ -51,6 +52,7 @@ export function MessageActionsMenu({
   position?: { x: number; y: number } | null
   onMenuButtonClick: () => void
   title?: string
+  selectedText?: string
   onHoverChange?: (hovered: boolean) => void
   onOpenChange?: (open: boolean) => void
 }) {
@@ -332,6 +334,9 @@ export function MessageActionsMenu({
               },
             }}
           >
+            {selectedText
+              ? item(t('chatMessages.actions.copySelection'), () => copy(selectedText), 'copy')
+              : null}
             {onReply ? item(t('chatMessages.actions.reply'), onReply, 'reply') : null}
             {onOpenUserCard
               ? item(t('chatMessages.actions.openUserCard'), onOpenUserCard, 'users')

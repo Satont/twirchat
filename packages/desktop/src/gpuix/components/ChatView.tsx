@@ -23,6 +23,7 @@ import {
   matchesPauseModifier,
   hoverPauseDurationMs,
   DOUBLE_CLICK_PAUSE_MS,
+  SELECTION_ARM_PAUSE_MS,
 } from '../../services/chat-pause'
 import { formatChatTranscript } from '../../services/chat-transcript'
 import { isTwitchMembershipNoticeKind } from '../../services/twitch-system-message'
@@ -54,6 +55,11 @@ import { useT } from '../hooks/use-translation'
 import { parseHotkeyChoice } from '../hotkey-bindings'
 import { resolveMentionAvatarStyle } from '../mention-avatar'
 import { isMessageHiddenForStreamer } from '../message-privacy'
+import {
+  clearMessageRowMouseDown,
+  isMessageRowSelectionDrag,
+  recordMessageRowMouseDown,
+} from '../message-row-click'
 import { compileMessageRules } from '../message-rules'
 import type { ChatModerationAction } from '../moderation-buttons'
 import { nativeWindow } from '../native-window'
@@ -119,6 +125,11 @@ import { allPanels, layoutStore } from '../state/layout-state'
 import { messageSimilarityStore, messageSimilarityReaderStore } from '../state/message-similarity'
 import { useOverlayClose } from '../state/overlays'
 import { resolvePaneAccount } from '../state/pane-accounts'
+import {
+  claimWindowSelectionOwner,
+  updateWindowSelection,
+  windowSelectionStore,
+} from '../state/selection'
 import { streamerModeStore } from '../state/streamer-mode'
 import {
   EMPTY_ACTIVITIES,
@@ -534,6 +545,8 @@ export function ChatView({
   const pendingJump = useRef<{ requestId: string; messageKey: string } | null>(null)
   const searchRef = useRef<import('@gpuix/react').PublicInstance | null>(null)
   const resumeScrollRequested = useRef(false)
+  const wasAtBottomOnPause = useRef(true)
+  const atBottomRef = useRef(true)
   const pendingPageScroll = useRef<{ index: number; offset: number } | null>(null)
   const activityTotal = messageTotal + pluginFeed.total + donations.total + autoMod.total
   const pauseSnapshot: PausedChat = {
@@ -548,10 +561,15 @@ export function ChatView({
   pauseInput.current = pauseSnapshot
   const onPauseChanged = useRef<(value: boolean) => void>(() => {})
   onPauseChanged.current = (value) => {
-    if (value) setPaused((current) => current ?? pauseInput.current)
-    else {
+    if (value) {
+      setPaused((current) => {
+        if (current) return current
+        wasAtBottomOnPause.current = atBottomRef.current
+        return pauseInput.current
+      })
+    } else {
       setRevealedMessageKey(null)
-      resumeScrollRequested.current = true
+      if (wasAtBottomOnPause.current) resumeScrollRequested.current = true
       setPaused(null)
     }
   }
@@ -559,6 +577,14 @@ export function ChatView({
     () => createPauseController({ onChange: (value) => onPauseChanged.current(value) }),
     [],
   )
+  const ownsActiveSelection = useStoreSelector(windowSelectionStore, (entries) => {
+    const entry = entries.get(scope)
+    return Boolean(entry?.text && entry.ownerPaneKey === paneKey)
+  })
+  useEffect(() => {
+    if (ownsActiveSelection) pauseController.add('selection')
+    else pauseController.remove('selection')
+  }, [ownsActiveSelection, pauseController])
   const pauseForDoubleClick = useCallback(
     () => pauseController.add('doubleClick', DOUBLE_CLICK_PAUSE_MS),
     [pauseController],
@@ -775,8 +801,14 @@ export function ChatView({
     (settings?.platformFilter !== undefined && settings.platformFilter !== 'all')
 
   function changePause(value: boolean) {
-    if (value) pauseController.add('manual')
-    else pauseController.clear()
+    if (value) {
+      pauseController.add('manual')
+    } else {
+      wasAtBottomOnPause.current = true
+      renderer.clearSelection?.()
+      updateWindowSelection(scope, null)
+      pauseController.clear()
+    }
   }
   const openSearch = useCallback(
     (query?: string) => {
@@ -843,18 +875,33 @@ export function ChatView({
 
   const listRef = useRef<import('@gpuix/react').PublicInstance | null>(null)
   const [atBottom, setAtBottom] = useState(true)
+  atBottomRef.current = atBottom
   const [visibleRange, setVisibleRange] = useState<{ start: number; end: number } | null>(null)
   // Following a flood, rows above the viewport would mount and scroll away unseen.
   const tailRows = Math.max(
     MIN_TAIL_ROWS,
     (visibleRange ? visibleRange.end - visibleRange.start : 0) + TAIL_OVERSCAN_ROWS,
   )
+  // Keep the mounted tail window intact during transient selection/hover pauses at the tail
+  // so clicking or dragging a message does not mount the full 200-row history mid-gesture.
+  const pauseReasons = paused ? pauseController.reasons() : null
+  const selectionOnlyPause =
+    paused !== null &&
+    pauseReasons !== null &&
+    pauseReasons.size === 1 &&
+    pauseReasons.has('selection')
+  const expandHistoryForPause =
+    paused !== null &&
+    (pauseReasons === null || pauseReasons.has('manual') || pauseReasons.has('search'))
   const renderedTimeline = useMemo(
     () =>
-      atBottom && !paused && !revealedMessageKey && displayedTimeline.length > tailRows
+      atBottom &&
+      !expandHistoryForPause &&
+      !revealedMessageKey &&
+      displayedTimeline.length > tailRows
         ? displayedTimeline.slice(-tailRows)
         : displayedTimeline,
-    [atBottom, paused, revealedMessageKey, displayedTimeline, tailRows],
+    [atBottom, expandHistoryForPause, revealedMessageKey, displayedTimeline, tailRows],
   )
   // While only the tail window is mounted, keep the logical item count fixed so
   // the native scroll extent and scrollbar thumb do not change when the window
@@ -2312,206 +2359,232 @@ export function ChatView({
             overflow: 'hidden',
           }}
         >
-          {displayedTimeline.length > 0 ? (
-            <virtual-list
-              ref={listRef}
-              alignment="bottom"
-              followTail={!paused}
-              {...windowProps}
-              onVisibleRange={(event) => {
-                const end = event.endIndex ?? 0
-                const start = event.startIndex ?? 0
-                setVisibleRange((current) =>
-                  current?.start === start && current.end === end ? current : { start, end },
-                )
-                const atTail = end >= displayedTimeline.length
-                if (rangeSettleTimer.current !== null) clearTimeout(rangeSettleTimer.current)
-                rangeSettleTimer.current = null
-                if (atTail) {
-                  setAtBottom(true)
-                } else {
-                  // The list scrolls natively before the Ctrl+wheel listener can
-                  // undo it. Leaving the tail for that instant would expand the
-                  // whole history and rebuild every retained row.
-                  rangeSettleTimer.current = setTimeout(() => {
-                    rangeSettleTimer.current = null
-                    if (performance.now() - fontWheelAt.current < FONT_WHEEL_SETTLE_MS) return
-                    setAtBottom(false)
-                  }, 0)
-                }
-              }}
-              style={{
-                flexGrow: 1,
-                minHeight: 0,
-                scrollbarColor: theme.scrollbar,
-                scrollbarWidth: 5,
-              }}
-            >
-              {renderedTimeline.map((message, index) => {
-                if ('hold' in message)
-                  return (
-                    <TwitchAutoModChatRow
-                      key={message.key}
-                      row={message}
-                      hideBlockedTerms={
-                        streamerMode.effectiveEnabled && streamerMode.settings.hideBlockedTermText
-                      }
-                      fontSize={settings?.fontSize}
-                      showTimestamp={settings?.showTimestamp}
-                      timestampFormat={settings?.timestampFormat}
-                      chatTheme={settings?.chatTheme}
-                    />
+          {/* Separate from onMouseMove so GPUIX does not enable pointer capture on the list. */}
+          <div
+            onMouseDown={(event) => {
+              if (event.button !== 0 || event.isRightClick) return
+              recordMessageRowMouseDown(event)
+              claimWindowSelectionOwner(scope, paneKey)
+              pauseController.add('selection', SELECTION_ARM_PAUSE_MS)
+            }}
+            onMouseUp={(event) => {
+              if (event.button !== 0 || event.isRightClick) return
+              clearMessageRowMouseDown()
+              if (!renderer.getSelectedText?.()) pauseController.remove('selection')
+            }}
+            style={{
+              flexGrow: 1,
+              minHeight: 0,
+              display: 'flex',
+              flexDirection: 'column',
+              overflow: 'hidden',
+              userSelect: 'text',
+            }}
+          >
+            {displayedTimeline.length > 0 ? (
+              <virtual-list
+                ref={listRef}
+                alignment="bottom"
+                followTail={!paused}
+                {...windowProps}
+                onVisibleRange={(event) => {
+                  const end = event.endIndex ?? 0
+                  const start = event.startIndex ?? 0
+                  setVisibleRange((current) =>
+                    current?.start === start && current.end === end ? current : { start, end },
                   )
-                if ('donation' in message)
+                  const atTail = end >= displayedTimeline.length
+                  if (rangeSettleTimer.current !== null) clearTimeout(rangeSettleTimer.current)
+                  rangeSettleTimer.current = null
+                  if (atTail) {
+                    setAtBottom(true)
+                  } else {
+                    // The list scrolls natively before the Ctrl+wheel listener can
+                    // undo it. Leaving the tail for that instant would expand the
+                    // whole history and rebuild every retained row.
+                    rangeSettleTimer.current = setTimeout(() => {
+                      rangeSettleTimer.current = null
+                      if (performance.now() - fontWheelAt.current < FONT_WHEEL_SETTLE_MS) return
+                      setAtBottom(false)
+                    }, 0)
+                  }
+                }}
+                style={{
+                  flexGrow: 1,
+                  minHeight: 0,
+                  scrollbarColor: theme.scrollbar,
+                  scrollbarWidth: 5,
+                }}
+              >
+                {renderedTimeline.map((message, index) => {
+                  if ('hold' in message)
+                    return (
+                      <TwitchAutoModChatRow
+                        key={message.key}
+                        row={message}
+                        hideBlockedTerms={
+                          streamerMode.effectiveEnabled && streamerMode.settings.hideBlockedTermText
+                        }
+                        fontSize={settings?.fontSize}
+                        showTimestamp={settings?.showTimestamp}
+                        timestampFormat={settings?.timestampFormat}
+                        chatTheme={settings?.chatTheme}
+                      />
+                    )
+                  if ('donation' in message)
+                    return (
+                      <DonationChatRow
+                        key={message.key}
+                        donation={message.donation}
+                        fontSize={settings?.fontSize}
+                        showTimestamp={settings?.showTimestamp}
+                        timestampFormat={settings?.timestampFormat}
+                        chatTheme={settings?.chatTheme}
+                      />
+                    )
+                  if ('message' in message) {
+                    return (
+                      <PluginChatRow
+                        key={message.key}
+                        message={message.message}
+                        source={
+                          feedChannels || pluginFeed.channels.length > 1
+                            ? `${message.channel.transportName} · ${message.channel.displayName}`
+                            : message.channel.transportName
+                        }
+                        fontSize={settings?.fontSize}
+                        showTimestamp={settings?.showTimestamp}
+                        timestampFormat={settings?.timestampFormat}
+                        chatTheme={settings?.chatTheme}
+                        showMessageBorders={settings?.showMessageBorders}
+                      />
+                    )
+                  }
+                  const key = chatMessageKey(message)
+                  const logicalIndex = windowStart + index
+                  const source = feedChannels ? getFeedSource(message) : undefined
+                  const revealed = revealedMessageKey === key
+                  const outcome = moderationView.outcomeFor(message)
+                  const classification = ruleEngine.classify(message)
                   return (
-                    <DonationChatRow
-                      key={message.key}
-                      donation={message.donation}
-                      fontSize={settings?.fontSize}
-                      showTimestamp={settings?.showTimestamp}
-                      timestampFormat={settings?.timestampFormat}
-                      chatTheme={settings?.chatTheme}
-                    />
-                  )
-                if ('message' in message) {
-                  return (
-                    <PluginChatRow
-                      key={message.key}
-                      message={message.message}
-                      source={
-                        feedChannels || pluginFeed.channels.length > 1
-                          ? `${message.channel.transportName} · ${message.channel.displayName}`
-                          : message.channel.transportName
+                    <ChatMessageRow
+                      key={key}
+                      gray={similarityReader.get(message)?.gray ?? false}
+                      revealedColor={revealed ? theme.accent.primary : undefined}
+                      onPauseDoubleClick={
+                        pausePreferences.doubleClickLinks && !classification.hidden
+                          ? pauseForDoubleClick
+                          : undefined
                       }
-                      fontSize={settings?.fontSize}
+                      visible={
+                        visibleRange
+                          ? logicalIndex >= visibleRange.start - 4 &&
+                            logicalIndex < visibleRange.end + 4
+                          : index >= renderedTimeline.length - 32
+                      }
+                      message={revealed ? message : classification.message}
+                      hiddenLabel={
+                        classification.hidden && !revealed ? t('chat.message.hidden') : undefined
+                      }
+                      channelSlug={
+                        feedChannels ? source?.channelSlug : getChannelSlugForMessage(message)
+                      }
+                      feedSource={source}
+                      sourceAccountId={source && feedAccounts?.get(source.id)?.id}
+                      alias={aliasMap.get(`${message.platform}:${message.author.id}`)}
+                      showPlatformColorStripe={
+                        singleChannel ? false : settings?.showPlatformColorStripe
+                      }
+                      showPlatformIcon={
+                        !singleChannel && !feedChannels && settings?.showPlatformIcon
+                      }
                       showTimestamp={settings?.showTimestamp}
-                      timestampFormat={settings?.timestampFormat}
-                      chatTheme={settings?.chatTheme}
                       showMessageBorders={settings?.showMessageBorders}
+                      timestampFormat={settings?.timestampFormat}
+                      usernameDisplayMode={settings?.usernameDisplayMode}
+                      showAvatar={settings?.showAvatars}
+                      showBadges={settings?.showBadges}
+                      mentionAvatarStyle={resolveMentionAvatarStyle(
+                        settings?.mentionAvatarStyle,
+                        settings?.showMentionAvatar,
+                      )}
+                      showImagePreviews={
+                        settings?.showChatImagePreviews === true &&
+                        !(streamerMode.effectiveEnabled && streamerMode.settings.hideLinkThumbnails)
+                      }
+                      fontSize={settings?.fontSize}
+                      chatTheme={settings?.chatTheme}
+                      accounts={ownAccounts}
+                      selfPingEnabled={settings?.selfPing?.enabled}
+                      selfPingColor={
+                        classification.color
+                          ? classification.color.length === 7
+                            ? withAlpha(classification.color, 0.16)
+                            : classification.color
+                          : settings?.selfPing?.color
+                      }
+                      highlighted={
+                        classification.highlighted &&
+                        (classification.rules.length > 0 ||
+                          message.metadata?.highlighted === true ||
+                          settings?.selfPing?.enabled === true)
+                      }
+                      moderationOutcome={outcome}
+                      onOpenUserCard={setUserCardTarget}
+                      onReply={replyFromRow}
+                      onMentionAuthor={mentionAuthor}
+                      replyOnDoubleClick={settings?.replyOnDoubleClick}
+                      onOpenThread={showThread}
+                      onSearch={openSearch}
+                      canModerate={
+                        showModerationRail && (!feedChannels || source?.id === watchedChannel?.id)
+                      }
+                      moderationButtons={
+                        !feedChannels || source?.id === watchedChannel?.id
+                          ? activeModerationButtons
+                          : undefined
+                      }
+                      moderationPending={moderationPendingIds.has(
+                        feedChannels ? chatMessageIdentity(message) : message.id,
+                      )}
+                      onModerate={handleModeration}
                     />
                   )
-                }
-                const key = chatMessageKey(message)
-                const logicalIndex = windowStart + index
-                const source = feedChannels ? getFeedSource(message) : undefined
-                const revealed = revealedMessageKey === key
-                const outcome = moderationView.outcomeFor(message)
-                const classification = ruleEngine.classify(message)
-                return (
-                  <ChatMessageRow
-                    key={key}
-                    gray={similarityReader.get(message)?.gray ?? false}
-                    revealedColor={revealed ? theme.accent.primary : undefined}
-                    onPauseDoubleClick={
-                      pausePreferences.doubleClickLinks && !classification.hidden
-                        ? pauseForDoubleClick
-                        : undefined
-                    }
-                    visible={
-                      visibleRange
-                        ? logicalIndex >= visibleRange.start - 4 &&
-                          logicalIndex < visibleRange.end + 4
-                        : index >= renderedTimeline.length - 32
-                    }
-                    message={revealed ? message : classification.message}
-                    hiddenLabel={
-                      classification.hidden && !revealed ? t('chat.message.hidden') : undefined
-                    }
-                    channelSlug={
-                      feedChannels ? source?.channelSlug : getChannelSlugForMessage(message)
-                    }
-                    feedSource={source}
-                    sourceAccountId={source && feedAccounts?.get(source.id)?.id}
-                    alias={aliasMap.get(`${message.platform}:${message.author.id}`)}
-                    showPlatformColorStripe={
-                      singleChannel ? false : settings?.showPlatformColorStripe
-                    }
-                    showPlatformIcon={!singleChannel && !feedChannels && settings?.showPlatformIcon}
-                    showTimestamp={settings?.showTimestamp}
-                    showMessageBorders={settings?.showMessageBorders}
-                    timestampFormat={settings?.timestampFormat}
-                    usernameDisplayMode={settings?.usernameDisplayMode}
-                    showAvatar={settings?.showAvatars}
-                    showBadges={settings?.showBadges}
-                    mentionAvatarStyle={resolveMentionAvatarStyle(
-                      settings?.mentionAvatarStyle,
-                      settings?.showMentionAvatar,
-                    )}
-                    showImagePreviews={
-                      settings?.showChatImagePreviews === true &&
-                      !(streamerMode.effectiveEnabled && streamerMode.settings.hideLinkThumbnails)
-                    }
-                    fontSize={settings?.fontSize}
-                    chatTheme={settings?.chatTheme}
-                    accounts={ownAccounts}
-                    selfPingEnabled={settings?.selfPing?.enabled}
-                    selfPingColor={
-                      classification.color
-                        ? classification.color.length === 7
-                          ? withAlpha(classification.color, 0.16)
-                          : classification.color
-                        : settings?.selfPing?.color
-                    }
-                    highlighted={
-                      classification.highlighted &&
-                      (classification.rules.length > 0 ||
-                        message.metadata?.highlighted === true ||
-                        settings?.selfPing?.enabled === true)
-                    }
-                    moderationOutcome={outcome}
-                    onOpenUserCard={setUserCardTarget}
-                    onReply={replyFromRow}
-                    onMentionAuthor={mentionAuthor}
-                    replyOnDoubleClick={settings?.replyOnDoubleClick}
-                    onOpenThread={showThread}
-                    onSearch={openSearch}
-                    canModerate={
-                      showModerationRail && (!feedChannels || source?.id === watchedChannel?.id)
-                    }
-                    moderationButtons={
-                      !feedChannels || source?.id === watchedChannel?.id
-                        ? activeModerationButtons
-                        : undefined
-                    }
-                    moderationPending={moderationPendingIds.has(
-                      feedChannels ? chatMessageIdentity(message) : message.id,
-                    )}
-                    onModerate={handleModeration}
-                  />
-                )
-              })}
-            </virtual-list>
-          ) : filtered || clearedKeys.size > 0 || paused ? (
-            <div
-              style={{
-                flexGrow: 1,
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                padding: 24,
-              }}
-            >
-              <Text style={{ fontSize: 13, color: theme.text2 }}>
-                {filtered
-                  ? t('chat.empty.noMatch')
-                  : paused
-                    ? t('chat.empty.paused')
-                    : t('chat.empty.cleared')}
-              </Text>
-            </div>
-          ) : (
-            <EmptyState
-              isFeed={Boolean(feedChannels)}
-              watchedChannel={watchedChannel}
-              watchedChannelStatus={watchedChannelStatus}
-              accounts={accounts}
-              hasAnyConnection={hasAnyConnection}
-              onGoToPlatforms={onGoToPlatforms}
-            />
-          )}
+                })}
+              </virtual-list>
+            ) : filtered || clearedKeys.size > 0 || paused ? (
+              <div
+                style={{
+                  flexGrow: 1,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  padding: 24,
+                }}
+              >
+                <Text style={{ fontSize: 13, color: theme.text2 }}>
+                  {filtered
+                    ? t('chat.empty.noMatch')
+                    : paused
+                      ? t('chat.empty.paused')
+                      : t('chat.empty.cleared')}
+                </Text>
+              </div>
+            ) : (
+              <EmptyState
+                isFeed={Boolean(feedChannels)}
+                watchedChannel={watchedChannel}
+                watchedChannelStatus={watchedChannelStatus}
+                accounts={accounts}
+                hasAnyConnection={hasAnyConnection}
+                onGoToPlatforms={onGoToPlatforms}
+              />
+            )}
+          </div>
 
           {/* Scroll-to-latest pill */}
-          {paused || (!atBottom && displayedTimeline.length > 0) ? (
+          {(paused && (!selectionOnlyPause || pendingCount > 0)) ||
+          (!atBottom && displayedTimeline.length > 0) ? (
             <div
               style={{
                 position: 'absolute',
@@ -2526,9 +2599,15 @@ export function ChatView({
             >
               <div
                 testId="scroll-to-latest"
-                onClick={() => (paused ? changePause(false) : scrollToLatest())}
+                onClick={(event) => {
+                  if (isMessageRowSelectionDrag(event, Boolean(renderer.getSelectedText?.())))
+                    return
+                  if (paused) changePause(false)
+                  else scrollToLatest()
+                }}
                 style={{
                   pointerEvents: 'auto',
+                  userSelect: 'none',
                   display: 'flex',
                   flexDirection: 'row',
                   alignItems: 'center',

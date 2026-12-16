@@ -21,7 +21,13 @@ export function EmoteProviderIcon({
       alt={provider}
       src={`data:image/png;base64,${LOGOS[provider]}`}
       objectFit="contain"
-      style={{ width: size, height: size, flexShrink: 0, borderRadius: Math.round(size / 4) }}
+      style={{
+        width: size,
+        height: size,
+        flexShrink: 0,
+        borderRadius: Math.round(size / 4),
+        userSelect: 'none',
+      }}
     />
   )
 }
