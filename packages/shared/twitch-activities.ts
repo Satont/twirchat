@@ -51,6 +51,21 @@ export function isTwitchAutomaticRewardType(value: unknown): value is TwitchAuto
   )
 }
 
+export type TwitchEmoteUnlockRewardType =
+  | 'RANDOM_SUB_EMOTE_UNLOCK'
+  | 'CHOSEN_SUB_EMOTE_UNLOCK'
+  | 'CHOSEN_MODIFIED_SUB_EMOTE_UNLOCK'
+
+export function isTwitchEmoteUnlockRewardType(
+  value: TwitchAutomaticRewardType | undefined,
+): value is TwitchEmoteUnlockRewardType {
+  return (
+    value === 'RANDOM_SUB_EMOTE_UNLOCK' ||
+    value === 'CHOSEN_SUB_EMOTE_UNLOCK' ||
+    value === 'CHOSEN_MODIFIED_SUB_EMOTE_UNLOCK'
+  )
+}
+
 export interface TwitchEmoteModification {
   id: string
   token: string
@@ -211,6 +226,7 @@ export type TwitchActivityAction = { channelSlug: string } & (
       input?: string
       automaticType?: TwitchAutomaticRewardType
       emoteId?: string
+      emoteToken?: string
     }
   | { action: 'follow' | 'unfollow' }
   | { action: 'add_editor' | 'remove_editor'; username: string }

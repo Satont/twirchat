@@ -1377,11 +1377,13 @@ describe('Twitch built-in automatic channel point rewards', () => {
           cost: 480,
           automaticType: 'CHOSEN_SUB_EMOTE_UNLOCK',
           emoteId: '1723951',
+          emoteToken: 'shroud1',
         },
         operationName: 'UnlockChosenSubscriberEmote',
         responseField: 'unlockChosenSubscriberEmote',
         responseData: { balance: 520, error: null },
         expectedInput: { channelID: '100', emoteID: '1723951', cost: 480 },
+        expectedUnlocked: { id: '1723951', token: 'shroud1' },
       },
       {
         action: {
@@ -1392,11 +1394,13 @@ describe('Twitch built-in automatic channel point rewards', () => {
           cost: 900,
           automaticType: 'CHOSEN_MODIFIED_SUB_EMOTE_UNLOCK',
           emoteId: '1723951_BW',
+          emoteToken: 'shroud1_BW',
         },
         operationName: 'UnlockChosenModifiedSubscriberEmote',
         responseField: 'unlockChosenModifiedSubscriberEmote',
         responseData: { balance: 100, error: null },
         expectedInput: { channelID: '100', emoteID: '1723951_BW', cost: 900 },
+        expectedUnlocked: { id: '1723951_BW', token: 'shroud1_BW' },
       },
     ]
 

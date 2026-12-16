@@ -75,8 +75,7 @@ export function parseTwitchEmoteCatalog(
     let group = source
     if (source === 'collectibles') {
       if (['globals', 'smilies'].includes(emoteType)) group = 'global'
-      else if (channelId && emote.owner_id === channelId && normalizedType !== 'channel_points')
-        group = 'channel'
+      else if (channelId && emote.owner_id === channelId) group = 'channel'
     }
     const ownerName = ownerId ? ownerNames?.get(ownerId) : undefined
     const ownerAvatarUrl = ownerId ? ownerAvatars?.get(ownerId) : undefined
@@ -235,9 +234,15 @@ export function createTwitchEmoteCatalog() {
       const local = localBody
         ? parseTwitchEmoteCatalog(localBody, 'channel', channelId, availableEmoteIds)
         : []
+      const localById = new Map(local.map((emote) => [emote.id, emote]))
+      const mergedUser = namedUser.map((emote) => {
+        if (emote.source !== 'channel' || emote.tier !== undefined) return emote
+        const match = localById.get(emote.id)
+        return match?.tier ? { ...emote, tier: match.tier } : emote
+      })
       const globals = parseTwitchEmoteCatalog(globalBody, 'global')
       const aliases = new Map<string, EmoteCatalogEntry>()
-      for (const emote of [...namedUser, ...local, ...globals])
+      for (const emote of [...mergedUser, ...local, ...globals])
         if (!aliases.has(emote.alias)) aliases.set(emote.alias, emote)
       const emotes = [...aliases.values()]
       catalogs.set(cacheKey, { emotes, expires: Date.now() + 300_000 })

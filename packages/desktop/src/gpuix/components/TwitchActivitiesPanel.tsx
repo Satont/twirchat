@@ -9,6 +9,7 @@ import { useBackend, useBackendEvent } from '../backend-context'
 import { runUiTask } from '../hooks/run-ui-task'
 import { useT } from '../hooks/use-translation'
 import { accountsStore } from '../state/accounts'
+import { showNotice } from '../state/app'
 import { channelRoomStore, roomKey } from '../state/channel-state'
 import {
   EMPTY_ACTIVITIES,
@@ -121,8 +122,13 @@ export function TwitchActivitiesPanel({
     setError('')
     setFeedback('')
     try {
-      await runTwitchActivity(backend, action)
-      if (generation === actionGeneration.value) setFeedback(t('activities.feedback.completed'))
+      const result = await runTwitchActivity(backend, action)
+      const unlockedMessage = result.unlockedEmote
+        ? t('composer.rewards.unlockedEmote', { emote: result.unlockedEmote.token })
+        : undefined
+      if (unlockedMessage) showNotice('success', unlockedMessage, 5000)
+      if (generation === actionGeneration.value)
+        setFeedback(unlockedMessage ?? t('activities.feedback.completed'))
       return true
     } catch (cause) {
       if (generation === actionGeneration.value)

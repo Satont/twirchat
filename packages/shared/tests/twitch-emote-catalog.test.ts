@@ -137,4 +137,83 @@ describe('Twitch emote access', () => {
     expect(emotes[0]?.alias).toBe('SubOne')
     expect(emotes[0]?.locked).toBeUndefined()
   })
+
+  test('keeps current-channel channel_points unlocks and modified emotes unlocked in the channel tab', async () => {
+    const catalog = createTwitchEmoteCatalog()
+    const emotes = await catalog({
+      channelSlug: 'creator',
+      source: {
+        kind: 'user',
+        cacheKey: 'token',
+        userId: '7',
+        fetch: async (path) => {
+          if (path.startsWith('users?login='))
+            return json({ data: [{ id: '42', login: 'creator' }] })
+          if (path.startsWith('users?id='))
+            return json({
+              data: [
+                {
+                  id: '99',
+                  login: 'other',
+                  display_name: 'OtherChannel',
+                  profile_image_url: 'https://cdn.test/other.png',
+                },
+              ],
+            })
+          if (path.startsWith('chat/emotes/user'))
+            return json(
+              body([
+                emote('sub-1', 'SubOne', { emote_type: 'channel_points', owner_id: '42' }),
+                emote('sub-1_BW', 'SubOne_BW', { emote_type: 'channel_points', owner_id: '42' }),
+                emote('other-1', 'OtherEmote', { emote_type: 'channel_points', owner_id: '99' }),
+              ]),
+            )
+          if (path.startsWith('chat/emotes/global')) return json(body([]))
+          if (path.startsWith('chat/emotes?'))
+            return json(
+              body([
+                emote('sub-1', 'SubOne', {
+                  emote_type: 'subscriptions',
+                  tier: '1000',
+                  owner_id: '42',
+                }),
+                emote('sub-2', 'SubTwo', {
+                  emote_type: 'subscriptions',
+                  tier: '1000',
+                  owner_id: '42',
+                }),
+              ]),
+            )
+          throw new Error(`Unexpected Twitch request: ${path}`)
+        },
+      },
+    })
+
+    const byAlias = new Map(emotes.map((entry) => [entry.alias, entry]))
+    expect(byAlias.get('SubOne')).toMatchObject({
+      source: 'channel',
+      tier: 1,
+      twitchEmoteType: 'channel_points',
+    })
+    expect(byAlias.get('SubOne')?.locked).toBeUndefined()
+    expect(byAlias.get('SubOne')?.ownerId).toBeUndefined()
+
+    expect(byAlias.get('SubOne_BW')).toMatchObject({
+      source: 'channel',
+      twitchEmoteType: 'channel_points',
+    })
+    expect(byAlias.get('SubOne_BW')?.locked).toBeUndefined()
+
+    expect(byAlias.get('SubTwo')).toMatchObject({
+      source: 'channel',
+      tier: 1,
+      locked: true,
+    })
+
+    expect(byAlias.get('OtherEmote')).toMatchObject({
+      source: 'collectibles',
+      ownerId: '99',
+      ownerName: 'OtherChannel',
+    })
+  })
 })

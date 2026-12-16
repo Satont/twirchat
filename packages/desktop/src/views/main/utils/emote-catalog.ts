@@ -57,6 +57,11 @@ export function filterEmoteEntries(
   return entries.filter((entry) => entry.alias.toLowerCase().includes(needle))
 }
 
+export function isChannelPointsEmote(emote: Pick<EmoteCatalogEntry, 'twitchEmoteType'>): boolean {
+  const type = emote.twitchEmoteType?.toLowerCase()
+  return type === 'channel_points' || type === 'rewards' || type === 'unlocked'
+}
+
 function accessKey(
   emote: Pick<EmoteCatalogEntry, 'id' | 'source' | 'provider' | 'imageUrl'>,
 ): string {
@@ -72,8 +77,14 @@ export function applyLiveEmoteLocks(
   catalog: readonly EmoteCatalogEntry[],
 ): EmoteCatalogEntry[] {
   const locked = new Set(catalog.filter((entry) => entry.locked).map((entry) => accessKey(entry)))
-  if (!locked.size) return entries
-  return entries.map((entry) => (locked.has(accessKey(entry)) ? { ...entry, locked: true } : entry))
+  return entries.map((entry) => {
+    const isLocked = locked.has(accessKey(entry))
+    if (isLocked) return entry.locked ? entry : { ...entry, locked: true }
+    if (!entry.locked) return entry
+    const unlocked: EmoteCatalogEntry = { ...entry }
+    delete unlocked.locked
+    return unlocked
+  })
 }
 
 export function groupEmoteCatalog(entries: EmoteCatalogEntry[]): EmoteGroup[] {
@@ -101,11 +112,20 @@ export function groupEmoteCatalog(entries: EmoteCatalogEntry[]): EmoteGroup[] {
   ).map((source) => {
     const groupEntries = groups[source]
     if (source === 'channel' && groupEntries.length > 0) {
-      const tier1 = groupEntries.filter((e) => e.tier === 1)
-      const tier2 = groupEntries.filter((e) => e.tier === 2)
-      const tier3 = groupEntries.filter((e) => e.tier === 3)
-      const noTier = groupEntries.filter((e) => !e.tier)
+      const channelPoints = groupEntries.filter((e) => !e.locked && isChannelPointsEmote(e))
+      const rest = channelPoints.length
+        ? groupEntries.filter((e) => e.locked || !isChannelPointsEmote(e))
+        : groupEntries
+      const tier1 = rest.filter((e) => e.tier === 1)
+      const tier2 = rest.filter((e) => e.tier === 2)
+      const tier3 = rest.filter((e) => e.tier === 3)
+      const noTier = rest.filter((e) => !e.tier)
       const subGroups: EmoteSubGroup[] = []
+      if (channelPoints.length)
+        subGroups.push({
+          label: t('composer.emotes.channel.channelPoints'),
+          entries: channelPoints,
+        })
       if (noTier.length)
         subGroups.push({ label: t('composer.emotes.channel.noTier'), entries: noTier })
       if (tier1.length)

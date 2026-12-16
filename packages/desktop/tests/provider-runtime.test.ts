@@ -784,3 +784,41 @@ test('forced reload rejects native failures and cannot publish stale account per
   })
   await expect(broken.runtime.reload('twitch', 'viewer')).rejects.toThrow('permissions expired')
 })
+
+test('unlockTwitchEmote immediately unlocks a channel emote and triggers a forced native refresh', async () => {
+  const nativeForces: Array<boolean | undefined> = []
+  let unlocked = false
+  const lockedSub: EmoteCatalogEntry = {
+    ...emote('SubWave', 'twitch'),
+    id: '101',
+    locked: true,
+    tier: 1,
+    twitchEmoteType: 'subscriptions',
+  }
+  const f = fixture({
+    native: async (_platform, _channel, force) => {
+      nativeForces.push(force)
+      return unlocked
+        ? [{ ...lockedSub, locked: undefined, twitchEmoteType: 'channel_points' }]
+        : [lockedSub]
+    },
+    catalog: async (_platform, _channel, options) => options.nativeEmotes ?? [],
+  })
+  await f.runtime.warm('twitch', 'viewer')
+  expect(f.published.at(-1)?.catalog.find((entry) => entry.id === '101')?.locked).toBe(true)
+
+  const beforePublishCount = f.published.length
+  unlocked = true
+  f.runtime.unlockTwitchEmote('viewer', { id: '101', token: 'SubWave' })
+
+  // Synchronous immediate unlock before background refresh resolves.
+  expect(f.published.length).toBeGreaterThan(beforePublishCount)
+  const immediate = f.published.at(-1)?.catalog.find((entry) => entry.id === '101')
+  expect(immediate?.locked).toBeUndefined()
+  expect(immediate?.twitchEmoteType).toBe('channel_points')
+
+  await until(() => nativeForces.includes(true))
+  const refreshed = f.published.at(-1)?.catalog.find((entry) => entry.id === '101')
+  expect(refreshed?.locked).toBeUndefined()
+  expect(refreshed?.twitchEmoteType).toBe('channel_points')
+})

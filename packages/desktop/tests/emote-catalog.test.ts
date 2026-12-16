@@ -66,12 +66,36 @@ test('filters tab entries by exact alias substring without changing the tab orde
   expect(filterEmoteEntries([emote('ffz', 'FrankerWave')], 'fwa')).toEqual([])
 })
 
-test('reflects live channel locks on favorite copies', () => {
+test('reflects live channel locks and unlocks on favorite copies', () => {
   const favorite = { ...emote('channel', 'SubWave'), alias: 'SavedName' }
-  const unlocked = { ...emote('channel', 'FreeWave') }
+  const staleLocked = { ...emote('channel', 'FreeWave'), locked: true }
   const catalog = [{ ...emote('channel', 'SubWave'), locked: true }, emote('channel', 'FreeWave')]
-  expect(applyLiveEmoteLocks([favorite, unlocked], catalog)).toEqual([
+  expect(applyLiveEmoteLocks([favorite, staleLocked], catalog)).toEqual([
     { ...favorite, locked: true },
-    unlocked,
+    emote('channel', 'FreeWave'),
+  ])
+})
+
+test('groups unlocked channel-points emotes into the Channel Points subgroup at the top of the Channel tab', () => {
+  const unlockedPoints: EmoteCatalogEntry = {
+    ...emote('channel', 'UnlockedWave'),
+    tier: 1,
+    twitchEmoteType: 'channel_points',
+  }
+  const modifiedPoints: EmoteCatalogEntry = {
+    ...emote('channel', 'UnlockedWave_BW'),
+    twitchEmoteType: 'channel_points',
+  }
+  const lockedSub: EmoteCatalogEntry = {
+    ...emote('channel', 'LockedWave'),
+    tier: 1,
+    locked: true,
+    twitchEmoteType: 'subscriptions',
+  }
+  const groups = groupEmoteCatalog([unlockedPoints, modifiedPoints, lockedSub])
+  const channelGroup = groups.find((group) => group.source === 'channel')
+  expect(channelGroup?.subGroups?.map((sg) => [sg.label, sg.entries.map((e) => e.alias)])).toEqual([
+    ['Channel Points', ['UnlockedWave', 'UnlockedWave_BW']],
+    ['Tier 1', ['LockedWave']],
   ])
 })

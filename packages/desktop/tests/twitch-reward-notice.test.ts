@@ -2,7 +2,10 @@ import { expect, test } from 'bun:test'
 
 import type { TwitchActivityEvent } from '@twirchat/shared/twitch-activities'
 
-import { parseTwitchRewardNotice } from '../src/services/twitch-reward-notice'
+import {
+  buildTwitchRewardNotice,
+  parseTwitchRewardNotice,
+} from '../src/services/twitch-reward-notice'
 
 const redemption: TwitchActivityEvent = {
   type: 'redemption',
@@ -48,4 +51,29 @@ test('ignores status updates and invalid redemption payloads', () => {
   const invalidTimestamp = { ...redemption, data: { ...redemption.data, redeemed_at: 'yesterday' } }
   expect(parseTwitchRewardNotice(update)).toBeUndefined()
   expect(parseTwitchRewardNotice(invalidTimestamp)).toBeUndefined()
+})
+
+test('includes unlocked emote preview metadata on emote unlock reward notices', () => {
+  const notice = buildTwitchRewardNotice({
+    id: 'local-1',
+    channelId: 'creator',
+    actor: { id: '9000', username: 'viewer', displayName: 'Viewer' },
+    timestamp: new Date('2026-12-17T00:00:00Z'),
+    reward: { id: '100:RANDOM_SUB_EMOTE_UNLOCK', title: 'Unlocked emote · chanWave', cost: 320 },
+    unlockedEmote: { id: '1723951', token: 'chanWave' },
+  })
+  expect(notice.text).toBe('chanWave')
+  expect(notice.emotes).toEqual([
+    {
+      id: '1723951',
+      name: 'chanWave',
+      imageUrl: 'https://static-cdn.jtvnw.net/emoticons/v2/1723951/default/dark/3.0',
+      source: 'channel',
+      provider: 'twitch',
+      animated: false,
+      zeroWidth: false,
+      aspectRatio: 1,
+      positions: [{ start: 0, end: 7 }],
+    },
+  ])
 })

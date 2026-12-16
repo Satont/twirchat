@@ -9,6 +9,7 @@ import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import { useBackend } from '../backend-context'
 import { runUiTask } from '../hooks/run-ui-task'
 import { useT } from '../hooks/use-translation'
+import { showNotice } from '../state/app'
 import { channelRoomStore, roomKey } from '../state/channel-state'
 import { useTextInputFocusTracking } from '../state/focus'
 import { useOverlayClose } from '../state/overlays'
@@ -44,7 +45,7 @@ type Redemption =
   | { kind: 'idle' }
   | { kind: 'pending' }
   | { kind: 'error'; message: string }
-  | { kind: 'success'; reward: string; unlockedEmote?: string }
+  | { kind: 'success'; reward: string; unlockedEmote?: EmoteSelection }
 
 interface EmoteSelection {
   id: string
@@ -171,15 +172,26 @@ export const ChannelPointsControl = memo(function ChannelPointsControl({
           cost: reward.cost,
           input,
           ...(reward.automaticType ? { automaticType: reward.automaticType } : {}),
-          ...(emoteSelection ? { emoteId: emoteSelection.id } : {}),
+          ...(emoteSelection
+            ? { emoteId: emoteSelection.id, emoteToken: emoteSelection.token }
+            : {}),
         },
         accountId,
+      )
+      const rewardTitle = rewardDisplayTitle(reward, t)
+      const unlockedEmote = result.unlockedEmote ?? emoteSelection
+      showNotice(
+        'success',
+        unlockedEmote
+          ? t('composer.rewards.unlockedEmote', { emote: unlockedEmote.token })
+          : t('composer.rewards.success', { reward: rewardTitle }),
+        unlockedEmote ? 5000 : 4000,
       )
       if (mounted.current)
         setRedemption({
           kind: 'success',
-          reward: rewardDisplayTitle(reward, t),
-          unlockedEmote: result.unlockedEmote?.token ?? emoteSelection?.token,
+          reward: rewardTitle,
+          unlockedEmote,
         })
     } catch (error) {
       if (mounted.current)
@@ -394,14 +406,53 @@ function RewardsPopup({
           }}
         >
           {redemption.kind === 'success' ? (
-            <Text
+            <div
               testId="channel-points-feedback"
-              style={{ fontSize: 12, color: theme.successText }}
+              style={{
+                display: 'flex',
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 8,
+                padding: 8,
+                borderRadius: 7,
+                borderWidth: 1,
+                borderColor: withAlpha(theme.successText, 0.35),
+                backgroundColor: withAlpha(theme.successText, 0.12),
+                flexShrink: 0,
+              }}
             >
-              {redemption.unlockedEmote
-                ? t('composer.rewards.unlockedEmote', { emote: redemption.unlockedEmote })
-                : t('composer.rewards.success', { reward: redemption.reward })}
-            </Text>
+              {redemption.unlockedEmote ? (
+                <RemoteImage
+                  url={twitchEmoteImageUrl(redemption.unlockedEmote.id)}
+                  objectFit="contain"
+                  style={{ width: 28, height: 28, flexShrink: 0 }}
+                  fallback={<Icon name="smile" size={18} color={theme.successText} />}
+                />
+              ) : (
+                <Icon name="check" size={16} color={theme.successText} />
+              )}
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>
+                <Text
+                  style={{
+                    fontSize: 12,
+                    fontWeight: 600,
+                    color: theme.successText,
+                    whiteSpace: 'normal',
+                  }}
+                >
+                  {redemption.unlockedEmote
+                    ? t('composer.rewards.unlockedEmote', {
+                        emote: redemption.unlockedEmote.token,
+                      })
+                    : t('composer.rewards.success', { reward: redemption.reward })}
+                </Text>
+                {redemption.unlockedEmote ? (
+                  <Text style={{ fontSize: 11, color: theme.text2, whiteSpace: 'normal' }}>
+                    {t('composer.rewards.unlockedEmoteHint')}
+                  </Text>
+                ) : null}
+              </div>
+            </div>
           ) : null}
           {redemption.kind === 'error' ? (
             <div testId="channel-points-error">

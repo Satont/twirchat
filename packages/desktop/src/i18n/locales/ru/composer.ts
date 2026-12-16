@@ -27,6 +27,7 @@ export const ruComposer = {
   'composer.rewards.redeeming': 'Активация…',
   'composer.rewards.success': 'Награда активирована · {reward}',
   'composer.rewards.unlockedEmote': 'Открыт смайл · {emote}',
+  'composer.rewards.unlockedEmoteHint': 'Доступен в пикере смайлов на 24 часа',
   'composer.rewards.chooseEmote': 'Выберите смайл',
   'composer.rewards.chooseModifier': 'Выберите модификацию',
   'composer.rewards.searchEmotes': 'Фильтр смайлов…',
@@ -139,6 +140,7 @@ export const ruComposer = {
   'composer.emotes.notFound': 'Эмоуты не найдены',
   'composer.emotes.emptyTab': 'На этой вкладке пока нет эмоутов',
   'composer.emotes.locked': 'Подпишитесь на канал, чтобы использовать этот эмоут',
+  'composer.emotes.unlockedWithPoints': 'Открыт за баллы канала',
 
   'composer.image.preparing': 'Подготовка изображения…',
   'composer.image.confirm.one': 'Загрузить {count} изображение?',
