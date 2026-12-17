@@ -8,9 +8,9 @@ import { useT } from '../hooks/use-translation'
 import type { IconName } from '../icons'
 import { withAlpha } from '../theme'
 import { useTheme } from '../theme-context'
-import { EventTimestamp } from './ui/EventTimestamp'
-import { Icon } from './ui/Icon'
-import { ChatText } from './ui/Text'
+import { Icon } from './ui/Icons/Icon'
+import { EventTimestamp } from './ui/Texts/EventTimestamp'
+import { ChatText } from './ui/Texts/Text'
 
 const palette = {
   subscription: { dark: '#c4a9ff', light: '#6635a8' },

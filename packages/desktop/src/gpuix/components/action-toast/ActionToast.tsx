@@ -1,7 +1,7 @@
 import { AnimatePresence, createPortal } from '@gpuix/react'
 import { Fragment } from 'react'
 
-import { Toast } from '../ui/Toast'
+import { Toast } from '../ui/Toasts/Toast'
 import { toastWidth } from './toast-placement'
 import type { ActionToastProps } from './types'
 

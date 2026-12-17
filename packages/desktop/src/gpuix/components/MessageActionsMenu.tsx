@@ -25,8 +25,8 @@ import { useOverlayClose } from '../state/overlays'
 import { requestMessageTranslation } from '../state/translation'
 import { useStoreSelector } from '../state/use-store'
 import { useTheme } from '../theme-context'
-import { Icon } from './ui/Icon'
-import { Text } from './ui/Text'
+import { Icon } from './ui/Icons/Icon'
+import { Text } from './ui/Texts/Text'
 
 export function MessageActionsMenu({
   message,

@@ -1,6 +1,6 @@
 import { chatMessageKey } from '@gpuix/chat-tools'
 import { ChatMessage } from '@gpuix/components/ChatMessage'
-import { Text } from '@gpuix/components/ui/Text'
+import { Text } from '@gpuix/components/ui/Texts/Text'
 import { platformColor, type Theme } from '@gpuix/theme'
 import { useTheme } from '@gpuix/theme-context'
 import type { NormalizedChatMessage } from '@twirchat/shared/types'

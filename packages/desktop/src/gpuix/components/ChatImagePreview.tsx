@@ -14,9 +14,9 @@ import { settingsStore } from '../state/app'
 import { useDesktopWindows } from '../state/desktop-windows'
 import { useStore } from '../state/use-store'
 import { resolveTheme, ThemeContext, useTheme } from '../theme-context'
-import { ActionButton } from './ui/Form'
-import { ImageLoadingContext } from './ui/RemoteImage'
-import { Text } from './ui/Text'
+import { ActionButton } from './ui/Forms/Form'
+import { ImageLoadingContext } from './ui/Images/RemoteImage'
+import { Text } from './ui/Texts/Text'
 
 const MAX_LINKS_PER_MESSAGE = 2
 // Every preview renders into the same slot so rows keep a stable height no

@@ -3,8 +3,8 @@ import { useState, type ReactNode } from 'react'
 
 import { useT } from '../hooks/use-translation'
 import { useTheme } from '../theme-context'
-import { Icon } from './ui/Icon'
-import { Text } from './ui/Text'
+import { Icon } from './ui/Icons/Icon'
+import { Text } from './ui/Texts/Text'
 
 /** Live stream facts for a channel pane, Chatterino style. */
 export interface ChatPaneStreamInfo {

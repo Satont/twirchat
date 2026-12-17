@@ -1,4 +1,4 @@
-import { RemoteImage } from '@gpuix/components/ui/RemoteImage'
+import { RemoteImage } from '@gpuix/components/ui/Images/RemoteImage'
 import { withAlpha } from '@gpuix/theme'
 import { useTheme } from '@gpuix/theme-context'
 import type { Badge } from '@twirchat/shared/types'

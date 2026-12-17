@@ -31,10 +31,10 @@ import {
   rewardDisplayPrompt,
   rewardDisplayTitle,
 } from './twitch-activities/rewards-helpers'
-import { ActionButton, FormError, FormField, FormInput } from './ui/Form'
-import { Modal } from './ui/Modal'
-import { RemoteImage } from './ui/RemoteImage'
-import { Text } from './ui/Text'
+import { ActionButton, FormError, FormField, FormInput } from './ui/Forms/Form'
+import { RemoteImage } from './ui/Images/RemoteImage'
+import { Modal } from './ui/Modals/Modal'
+import { Text } from './ui/Texts/Text'
 
 type ActivityTab = 'polls' | 'predictions' | 'pins' | 'rewards' | 'queue' | 'following' | 'whispers'
 const TABS: { id: ActivityTab; labelKey: MessageKey }[] = [

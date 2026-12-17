@@ -22,6 +22,7 @@ import {
 } from '../services/window-session'
 import { BackendContext } from './backend-context'
 import type { DesktopBackend } from './backend/contract'
+import { spawnChildWindow } from './child-window'
 import { registerBundledFonts } from './fonts'
 import { initializeManagedRenderer } from './managed-renderer'
 import { nativeWindow, type NativeWindowOptions, type NativeWindowControls } from './native-window'
@@ -446,18 +447,8 @@ export class DesktopWindowManager {
   }
 
   async openImage(src: string): Promise<string> {
-    for (const window of this.mounted.values()) {
-      if (window.descriptor.kind === 'image' && window.descriptor.src === src) {
-        window.renderer.activateWindow()
-        return window.descriptor.id
-      }
-    }
-    return this.open({
-      id: `window:${crypto.randomUUID()}`,
-      kind: 'image',
-      title: t('chat.imagePreview.title'),
-      src,
-    })
+    spawnChildWindow({ kind: 'image', src })
+    return `child:image:${src}`
   }
 
   async close(id: string): Promise<void> {

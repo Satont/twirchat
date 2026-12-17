@@ -12,9 +12,9 @@ import { useTheme } from '../theme-context'
 import { AddChannelForm } from './AddChannelForm'
 import { FeedSourcesModal } from './FeedSourcesModal'
 import { Icon } from './ui'
-import { ActionButton } from './ui/Form'
-import { Modal } from './ui/Modal'
-import { Text } from './ui/Text'
+import { ActionButton } from './ui/Forms/Form'
+import { Modal } from './ui/Modals/Modal'
+import { Text } from './ui/Texts/Text'
 
 export function AddChannelModal({
   onConfirm,

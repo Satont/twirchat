@@ -10,8 +10,8 @@ import { runUiTask } from '../../../hooks/run-ui-task'
 import { useT } from '../../../hooks/use-translation'
 import { useTheme } from '../../../theme-context'
 import { SettingsFooter } from '../../settings/SettingsLayout'
-import { ActionButton, FormField, FormInput } from '../../ui/Form'
-import { Text } from '../../ui/Text'
+import { ActionButton, FormField, FormInput } from '../../ui/Forms/Form'
+import { Text } from '../../ui/Texts/Text'
 
 export function PlayerSettings() {
   const { api } = useBackend()

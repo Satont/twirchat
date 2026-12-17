@@ -18,10 +18,10 @@ import { useTextInputFocusTracking } from '../state/focus'
 import { useStore } from '../state/use-store'
 import { useTheme } from '../theme-context'
 import { AddChannelForm } from './AddChannelForm'
-import { ActionButton, FormError } from './ui/Form'
-import { Icon, PlatformIcon } from './ui/Icon'
-import { Modal } from './ui/Modal'
-import { Text } from './ui/Text'
+import { ActionButton, FormError } from './ui/Forms/Form'
+import { Icon, PlatformIcon } from './ui/Icons/Icon'
+import { Modal } from './ui/Modals/Modal'
+import { Text } from './ui/Texts/Text'
 
 interface NewSource {
   platform: WatchedPlatform

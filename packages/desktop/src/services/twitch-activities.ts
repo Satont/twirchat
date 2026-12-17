@@ -578,6 +578,17 @@ export function createTwitchActivitiesService(
                   Object.keys(row(communitySelf.subscriptionBenefit)).length > 0
               }
             }
+            const pointsName = typeof settings.name === 'string' ? settings.name.trim() : ''
+            if (pointsName) snapshot.pointsName = pointsName
+            const pointsImage = row(settings.image)
+            const defaultPointsImage = row(settings.defaultImage)
+            const pointsImageUrl = [
+              pointsImage.url,
+              pointsImage.url_4x,
+              defaultPointsImage.url,
+              defaultPointsImage.url_4x,
+            ].find((value): value is string => typeof value === 'string' && value.length > 0)
+            if (pointsImageUrl) snapshot.pointsImageUrl = pointsImageUrl
             const balance = row(row(channel.self).communityPoints).balance
             if (typeof balance === 'number' && Number.isSafeInteger(balance) && balance >= 0)
               snapshot.pointsBalance = balance

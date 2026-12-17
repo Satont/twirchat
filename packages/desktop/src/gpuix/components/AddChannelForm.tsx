@@ -21,8 +21,8 @@ import { PLATFORM_INFO, PLATFORM_ORDER, PlatformId } from '../platforms'
 import { useTextInputFocusTracking } from '../state/focus'
 import { platformColor, withAlpha } from '../theme'
 import { useTheme } from '../theme-context'
-import { Icon } from './ui/Icon'
-import { Text } from './ui/Text'
+import { Icon } from './ui/Icons/Icon'
+import { Text } from './ui/Texts/Text'
 
 const noPluginTransports: readonly PluginTransportInfo[] = []
 

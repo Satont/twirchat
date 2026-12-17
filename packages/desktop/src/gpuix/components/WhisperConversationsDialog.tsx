@@ -8,10 +8,10 @@ import { avatarRevisionStore, avatarUrlForUser, ensureAvatarForUser } from '../s
 import { whisperContactsStore, whispersStore } from '../state/twitch-activities'
 import { useStore, useStoreSelector } from '../state/use-store'
 import { useTheme } from '../theme-context'
-import { FormInput } from './ui/Form'
-import { Modal } from './ui/Modal'
-import { RemoteImage } from './ui/RemoteImage'
-import { Text } from './ui/Text'
+import { FormInput } from './ui/Forms/Form'
+import { RemoteImage } from './ui/Images/RemoteImage'
+import { Modal } from './ui/Modals/Modal'
+import { Text } from './ui/Texts/Text'
 import { ProfileAvatarFallback } from './user-card-dialog/user-profile/ProfileAvatarFallback'
 
 interface WhisperConversationsDialogProps {

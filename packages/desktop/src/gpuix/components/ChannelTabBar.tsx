@@ -41,10 +41,10 @@ import { formatTabMentions } from '../tab-counts'
 import { platformColor } from '../theme'
 import { useTheme } from '../theme-context'
 import { AccountAvatar } from './ChatAccountControl'
-import { ActionButton, FormError, FormField, FormInput } from './ui/Form'
-import { Icon, type IconName } from './ui/Icon'
-import { Modal } from './ui/Modal'
-import { Text } from './ui/Text'
+import { ActionButton, FormError, FormField, FormInput } from './ui/Forms/Form'
+import { Icon, type IconName } from './ui/Icons/Icon'
+import { Modal } from './ui/Modals/Modal'
+import { Text } from './ui/Texts/Text'
 
 export interface WatchedLiveStatus {
   isLive: boolean

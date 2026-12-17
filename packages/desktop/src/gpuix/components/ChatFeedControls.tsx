@@ -13,8 +13,8 @@ import type { PluginChannelFeedStatus } from '../state/home-plugin-channels'
 import { useOverlayClose } from '../state/overlays'
 import { useStoreSelector } from '../state/use-store'
 import { useTheme } from '../theme-context'
-import { Icon, PlatformIcon } from './ui/Icon'
-import { Text } from './ui/Text'
+import { Icon, PlatformIcon } from './ui/Icons/Icon'
+import { Text } from './ui/Texts/Text'
 
 function SourceIcon({
   channel,

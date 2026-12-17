@@ -1,4 +1,4 @@
-import { ActionButton } from '@gpuix/components/ui/Form'
+import { ActionButton } from '@gpuix/components/ui/Forms/Form'
 import { useT } from '@gpuix/hooks/use-translation'
 import { useTheme } from '@gpuix/theme-context'
 

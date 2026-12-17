@@ -14,8 +14,8 @@ import { useTextInputFocusTracking } from '../../../state/focus'
 import { useStore } from '../../../state/use-store'
 import { useTheme } from '../../../theme-context'
 import { SettingsFooter } from '../../settings/SettingsLayout'
-import { Switch } from '../../ui/Switch'
-import { Text } from '../../ui/Text'
+import { Switch } from '../../ui/Forms/Switch'
+import { Text } from '../../ui/Texts/Text'
 
 /** Settings section body. Commands have their own explicit, persisted save. */
 export function CustomCommandsSettings() {

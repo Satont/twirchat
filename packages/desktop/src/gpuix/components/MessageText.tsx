@@ -25,8 +25,8 @@ import { emotePreferencesStore } from '../state/emote-preferences'
 import { useStoreSelector } from '../state/use-store'
 import { useChatFont, useTheme } from '../theme-context'
 import { MessageMention } from './MessageMention'
-import { EmoteArtwork } from './ui/EmoteArtwork'
-import { EmoteTooltip } from './ui/EmoteTooltip'
+import { EmoteArtwork } from './ui/Emotes/EmoteArtwork'
+import { EmoteTooltip } from './ui/Emotes/EmoteTooltip'
 
 const EMPTY_CATALOG: EmoteCatalogEntry[] = []
 const NO_MODIFIERS: readonly EmoteModifier[] = []

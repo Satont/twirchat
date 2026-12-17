@@ -14,8 +14,8 @@ import { decideTwitchAutoModMessage, type TwitchAutoModRow } from '../state/twit
 import { semantic, withAlpha } from '../theme'
 import { useChatFont, useTheme } from '../theme-context'
 import { formatMessageTime, timestampSize } from '../timestamp-format'
-import { Icon } from './ui/Icon'
-import { ChatText } from './ui/Text'
+import { Icon } from './ui/Icons/Icon'
+import { ChatText } from './ui/Texts/Text'
 
 interface TwitchAutoModChatRowProps {
   row: TwitchAutoModRow

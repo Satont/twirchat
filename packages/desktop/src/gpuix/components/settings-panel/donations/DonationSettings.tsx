@@ -16,9 +16,9 @@ import { useT } from '../../../hooks/use-translation'
 import { useTheme } from '../../../theme-context'
 import { DonationBrandMark } from '../../DonationBrandMark'
 import { SettingsFooter } from '../../settings/SettingsLayout'
-import { ActionButton } from '../../ui/Form'
-import { Switch } from '../../ui/Switch'
-import { Text } from '../../ui/Text'
+import { ActionButton } from '../../ui/Forms/Form'
+import { Switch } from '../../ui/Forms/Switch'
+import { Text } from '../../ui/Texts/Text'
 
 const statusLabels = {
   disconnected: 'Disconnected',

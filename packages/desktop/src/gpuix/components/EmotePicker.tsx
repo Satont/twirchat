@@ -34,12 +34,12 @@ import { useTextInputFocusTracking } from '../state/focus'
 import { useOverlayClose } from '../state/overlays'
 import { useStore } from '../state/use-store'
 import { useTheme } from '../theme-context'
-import { EmoteProviderIcon, type EmoteProviderIconSource } from './ui/EmoteProviderIcon'
-import { EmoteTooltip } from './ui/EmoteTooltip'
-import { ActionButton } from './ui/Form'
-import { Icon } from './ui/Icon'
-import { RemoteImage } from './ui/RemoteImage'
-import { Text } from './ui/Text'
+import { EmoteProviderIcon, type EmoteProviderIconSource } from './ui/Emotes/EmoteProviderIcon'
+import { EmoteTooltip } from './ui/Emotes/EmoteTooltip'
+import { ActionButton } from './ui/Forms/Form'
+import { Icon } from './ui/Icons/Icon'
+import { RemoteImage } from './ui/Images/RemoteImage'
+import { Text } from './ui/Texts/Text'
 
 type PickerTabId = string
 type PickerGroup = {

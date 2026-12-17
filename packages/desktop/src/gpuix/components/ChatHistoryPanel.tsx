@@ -37,8 +37,8 @@ import {
   HistoryInput as Input,
 } from './ChatHistoryFields'
 import { ChatMessage } from './ChatMessage'
-import { Modal } from './ui/Modal'
-import { Text } from './ui/Text'
+import { Modal } from './ui/Modals/Modal'
+import { Text } from './ui/Texts/Text'
 
 function historyDate(value: string, endOfDay: boolean): number {
   const trimmed = value.trim()

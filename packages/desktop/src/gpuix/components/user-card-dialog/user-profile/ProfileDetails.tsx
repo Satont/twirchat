@@ -1,6 +1,6 @@
 import { useActionToast } from '@gpuix/components/action-toast'
-import { Icon } from '@gpuix/components/ui/Icon'
-import { Text } from '@gpuix/components/ui/Text'
+import { Icon } from '@gpuix/components/ui/Icons/Icon'
+import { Text } from '@gpuix/components/ui/Texts/Text'
 import { runUiTask } from '@gpuix/hooks/run-ui-task'
 import { useT } from '@gpuix/hooks/use-translation'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@gpuix/react'

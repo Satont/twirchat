@@ -13,9 +13,9 @@ import { claimMessageRowClick, claimMessageRowContextMenu } from '../message-row
 import { emotePreferencesStore } from '../state/emote-preferences'
 import { useStoreSelector } from '../state/use-store'
 import { useChatFont } from '../theme-context'
-import { BadgeTooltip } from './ui/BadgeTooltip'
-import { RemoteImage } from './ui/RemoteImage'
-import { ChatText } from './ui/Text'
+import { BadgeTooltip } from './ui/Badges/BadgeTooltip'
+import { RemoteImage } from './ui/Images/RemoteImage'
+import { ChatText } from './ui/Texts/Text'
 
 export function useAuthorCosmetics(message: NormalizedChatMessage, visible = true) {
   const preferences = useStoreSelector(emotePreferencesStore, (state) => state.value)

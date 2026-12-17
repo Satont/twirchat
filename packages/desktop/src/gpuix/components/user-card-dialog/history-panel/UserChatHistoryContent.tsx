@@ -1,6 +1,6 @@
 import { chatMessageKey } from '@gpuix/chat-tools'
 import { useActionToast, type ActionClickEvent } from '@gpuix/components/action-toast'
-import { Text } from '@gpuix/components/ui/Text'
+import { Text } from '@gpuix/components/ui/Texts/Text'
 import { runUiTask } from '@gpuix/hooks/run-ui-task'
 import { useT } from '@gpuix/hooks/use-translation'
 import { resolveMentionAvatarStyle } from '@gpuix/mention-avatar'

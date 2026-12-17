@@ -20,8 +20,8 @@ import { useStoreSelector } from '../state/use-store'
 import { useWindowPresentation } from '../state/window-presentation'
 import { useTheme } from '../theme-context'
 import { PluginChatRow } from './PluginChatRow'
-import { ActionButton, FormError } from './ui/Form'
-import { Text } from './ui/Text'
+import { ActionButton, FormError } from './ui/Forms/Form'
+import { Text } from './ui/Texts/Text'
 
 const statusLabels: Record<PluginChannelSnapshot['status']['status'], MessageKey> = {
   connecting: 'plugins.status.connecting',

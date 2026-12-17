@@ -5,8 +5,8 @@ import { useRef, useState } from 'react'
 import { useT } from '../../hooks/use-translation'
 import { useOverlayClose } from '../../state/overlays'
 import { useTheme } from '../../theme-context'
-import { Icon } from '../ui/Icon'
-import { Text } from '../ui/Text'
+import { Icon } from '../ui/Icons/Icon'
+import { Text } from '../ui/Texts/Text'
 
 interface AddAccountButtonProps {
   platform: Platform

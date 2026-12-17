@@ -15,8 +15,8 @@ import { platformColor, readableOn } from '../../../../theme'
 import { ChatFontContext, resolveChatFont, useTheme } from '../../../../theme-context'
 import { formatMessageTime } from '../../../../timestamp-format'
 import { formatChatAuthorName, PREVIEW_LOCALIZED_AUTHOR } from '../../../../username-display'
-import { PlatformIcon } from '../../../ui/Icon'
-import { ChatText } from '../../../ui/Text'
+import { PlatformIcon } from '../../../ui/Icons/Icon'
+import { ChatText } from '../../../ui/Texts/Text'
 
 interface PreviewBadge {
   text: string

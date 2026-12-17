@@ -7,8 +7,8 @@ import { useT } from '../../../hooks/use-translation'
 import { useWindowScope } from '../../../state/window-scope'
 import { useTheme } from '../../../theme-context'
 import { SettingsFooter } from '../../settings/SettingsLayout'
-import { ActionButton } from '../../ui/Form'
-import { Text } from '../../ui/Text'
+import { ActionButton } from '../../ui/Forms/Form'
+import { Text } from '../../ui/Texts/Text'
 
 interface SessionStatuses {
   points: TwitchWebSessionStatus

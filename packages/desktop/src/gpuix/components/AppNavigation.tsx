@@ -9,9 +9,9 @@ import { setMainTab } from '../state/settings-session'
 import { streamerModeStore } from '../state/streamer-mode'
 import { useStore, useStoreSelector } from '../state/use-store'
 import { useTheme } from '../theme-context'
-import { Icon, type IconName } from './ui/Icon'
-import { describeStreamerMode, StreamerModeDot } from './ui/StreamerModeIndicator'
-import { Text } from './ui/Text'
+import { Icon, type IconName } from './ui/Icons/Icon'
+import { describeStreamerMode, StreamerModeDot } from './ui/Indicators/StreamerModeIndicator'
+import { Text } from './ui/Texts/Text'
 
 interface NavItem {
   id: MainTab

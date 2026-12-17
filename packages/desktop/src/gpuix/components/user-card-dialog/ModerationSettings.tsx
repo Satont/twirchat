@@ -1,7 +1,7 @@
 import { useBackend } from '@gpuix/backend-context'
 import { SettingsFooter } from '@gpuix/components/settings/SettingsLayout'
-import { FormField, FormInput } from '@gpuix/components/ui/Form'
-import { Text } from '@gpuix/components/ui/Text'
+import { FormField, FormInput } from '@gpuix/components/ui/Forms/Form'
+import { Text } from '@gpuix/components/ui/Texts/Text'
 import { useT } from '@gpuix/hooks/use-translation'
 import { useTheme } from '@gpuix/theme-context'
 import {

@@ -6,8 +6,8 @@ import { runUiTask } from '../../hooks/run-ui-task'
 import { useT } from '../../hooks/use-translation'
 import { useStore } from '../../state/use-store'
 import { useTheme } from '../../theme-context'
-import { ActionButton, FormError } from '../ui/Form'
-import { Text } from '../ui/Text'
+import { ActionButton, FormError } from '../ui/Forms/Form'
+import { Text } from '../ui/Texts/Text'
 import { createRewardQueueController, MAX_QUEUE_ITEMS } from './controllers'
 
 export function RewardQueue({

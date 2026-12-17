@@ -8,7 +8,7 @@ import { readableOn } from '../theme'
 import { useChatFont, useTheme } from '../theme-context'
 import { formatMessageTime, timestampSize } from '../timestamp-format'
 import { DONATION_BRAND_ACCENTS, DonationBrandMark } from './DonationBrandMark'
-import { ChatText } from './ui/Text'
+import { ChatText } from './ui/Texts/Text'
 
 interface DonationChatRowProps {
   donation: DonationEvent

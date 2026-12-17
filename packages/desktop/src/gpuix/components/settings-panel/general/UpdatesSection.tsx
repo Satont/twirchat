@@ -3,9 +3,9 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@gpuix/react'
 import { useT } from '../../../hooks/use-translation'
 import { useTheme } from '../../../theme-context'
 import { SettingsRow, SettingsSection } from '../../settings/SettingsLayout'
-import { Icon } from '../../ui/Icon'
-import { Switch } from '../../ui/Switch'
-import { Text } from '../../ui/Text'
+import { Switch } from '../../ui/Forms/Switch'
+import { Icon } from '../../ui/Icons/Icon'
+import { Text } from '../../ui/Texts/Text'
 import type { UpdatesSectionProps } from './types'
 
 export function UpdatesSection({

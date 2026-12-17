@@ -4,7 +4,7 @@ import { useFont, useTheme } from '@gpuix/theme-context'
 import { formatMessageTime } from '@gpuix/timestamp-format'
 import { useContext } from 'react'
 
-import { HighlightText } from '../../../ui/HighlightText'
+import { HighlightText } from '../../../ui/Texts/HighlightText'
 import { SAMPLE_TIME, TIMESTAMP_FORMAT_OPTIONS, TOGGLE } from './consts'
 import type {
   ChatTimestampFormatSettingsProps,

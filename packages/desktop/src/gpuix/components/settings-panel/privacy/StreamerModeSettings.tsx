@@ -18,9 +18,9 @@ import {
 import { useStore } from '../../../state/use-store'
 import { useTheme } from '../../../theme-context'
 import { SettingsFooter } from '../../settings/SettingsLayout'
-import { ActionButton } from '../../ui/Form'
-import { Switch } from '../../ui/Switch'
-import { Text } from '../../ui/Text'
+import { ActionButton } from '../../ui/Forms/Form'
+import { Switch } from '../../ui/Forms/Switch'
+import { Text } from '../../ui/Texts/Text'
 const privacy: [keyof Settings, MessageKey][] = [
   ['hideUsercardAvatars', 'streamerModeSettings.privacy.hideUsercardAvatars'],
   ['hideLinkThumbnails', 'streamerModeSettings.privacy.hideLinkThumbnails'],

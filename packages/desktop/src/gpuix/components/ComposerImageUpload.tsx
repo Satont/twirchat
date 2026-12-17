@@ -19,8 +19,8 @@ import {
 } from '../state/image-uploader'
 import { useStoreSelector } from '../state/use-store'
 import { useTheme } from '../theme-context'
-import { ActionButton } from './ui/Form'
-import { Text } from './ui/Text'
+import { ActionButton } from './ui/Forms/Form'
+import { Text } from './ui/Texts/Text'
 
 type ImageSource = { kind: 'image'; image: ClipboardUploadImage } | { kind: 'file'; path: string }
 

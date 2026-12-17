@@ -2,7 +2,7 @@ import { useGpuixRequired, type PublicInstance } from '@gpuix/react'
 import { useRef } from 'react'
 
 import { usePopupHotkeys, scrollPopupPage } from '../../hooks/use-popup-hotkeys'
-import { Modal } from '../ui/Modal'
+import { Modal } from '../ui/Modals/Modal'
 import { ChangelogActions } from './ChangelogActions'
 import { ChangelogContent } from './ChangelogContent'
 import { ChangelogHeader } from './ChangelogHeader'

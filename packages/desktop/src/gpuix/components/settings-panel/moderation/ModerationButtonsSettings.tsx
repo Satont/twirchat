@@ -22,10 +22,10 @@ import { useTextInputFocusTracking } from '../../../state/focus'
 import { readableOn, withAlpha } from '../../../theme'
 import { useTheme } from '../../../theme-context'
 import { MessageModerationButtons } from '../../MessageModerationButtons'
-import { ActionButton } from '../../ui/Form'
-import { Icon } from '../../ui/Icon'
-import { Switch } from '../../ui/Switch'
-import { Text } from '../../ui/Text'
+import { ActionButton } from '../../ui/Forms/Form'
+import { Switch } from '../../ui/Forms/Switch'
+import { Icon } from '../../ui/Icons/Icon'
+import { Text } from '../../ui/Texts/Text'
 
 const ACTION_LABEL_KEYS: Record<ModerationButtonAction, MessageKey> = {
   ban: 'settings.moderation.action.ban',
