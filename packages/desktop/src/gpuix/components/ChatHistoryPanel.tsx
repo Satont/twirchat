@@ -26,7 +26,9 @@ import { useT } from '../hooks/use-translation'
 import { resolveMentionAvatarStyle } from '../mention-avatar'
 import { PlatformId, platformLabel } from '../platforms'
 import { settingsStore } from '../state/app'
+import { closeOpenMessageMenu } from '../state/message-menu'
 import { useStoreSelector } from '../state/use-store'
+import { useWindowScope } from '../state/window-scope'
 import { useTheme } from '../theme-context'
 import {
   HistoryButton as Button,
@@ -56,6 +58,7 @@ export function ChatHistoryPanel({
   onClose: () => void
 }) {
   const backend = useBackend()
+  const scope = useWindowScope()
   const theme = useTheme()
   const { t, tPlural, language } = useT()
   const usernameDisplayMode = useStoreSelector(settingsStore, (s) => s?.usernameDisplayMode)
@@ -318,6 +321,9 @@ export function ChatHistoryPanel({
           </Text>
         ) : null}
         <div
+          onScroll={(event) => {
+            if ((event.deltaY ?? 0) !== 0 || (event.deltaX ?? 0) !== 0) closeOpenMessageMenu(scope)
+          }}
           style={{
             height: 240,
             minHeight: 100,
