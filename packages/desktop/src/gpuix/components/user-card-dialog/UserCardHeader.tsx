@@ -111,15 +111,14 @@ export function UserCardHeader({
 
   return (
     <div
+      testId="user-card-header"
       style={{
         position: 'relative',
         overflow: 'hidden',
         flexShrink: 0,
         display: 'flex',
-        flexDirection: 'row',
-        flexWrap: 'wrap',
-        justifyContent: 'center',
-        gap: 16,
+        flexDirection: 'column',
+        gap: 14,
         padding: 20,
         marginLeft: 16,
         marginRight: 16,
@@ -193,9 +192,8 @@ export function UserCardHeader({
           flexDirection: 'row',
           alignItems: 'center',
           gap: 14,
+          width: '100%',
           minWidth: 0,
-          flexGrow: 1,
-          flexBasis: 320,
         }}
       >
         <div
@@ -243,105 +241,97 @@ export function UserCardHeader({
           )}
         </div>
 
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 8, minWidth: 0 }}>
+        <div
+          style={{
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 8,
+            flexGrow: 1,
+            flexShrink: 1,
+            minWidth: 0,
+          }}
+        >
           <div
             style={{
               display: 'flex',
               flexDirection: 'column',
-              alignItems: 'start',
+              alignItems: 'flex-start',
+              width: '100%',
               minWidth: 0,
             }}
           >
             <div
+              testId="user-card-header-badges"
               style={{
                 display: 'flex',
                 flexDirection: 'row',
                 flexWrap: 'wrap',
-                gap: 4,
                 alignItems: 'center',
+                gap: 4,
+                maxWidth: '100%',
                 minWidth: 0,
+                backgroundColor: 'rgba(0, 0, 0, 0.55)',
+                borderRadius: 12,
+                borderWidth: 1,
+                borderColor: 'rgba(255, 255, 255, 0.38)',
+                paddingTop: 2,
+                paddingBottom: 2,
+                paddingLeft: 10,
+                paddingRight: 10,
+                marginBottom: 4,
               }}
             >
-              <div
+              <Text
                 style={{
-                  backgroundColor: 'rgba(0, 0, 0, 0.55)',
-                  borderRadius: 12,
-                  borderWidth: 1,
-                  borderColor: 'rgba(255, 255, 255, 0.38)',
-                  paddingLeft: 10,
-                  paddingRight: 10,
+                  fontSize: 20,
+                  fontWeight: 800,
+                  color: headerText,
                   minWidth: 0,
                   flexShrink: 1,
-                  marginBottom: 4,
                 }}
               >
-                <Text
+                {formatDisplayUsername(target.displayName)}
+              </Text>
+              {userBadges.map((badge, index) => (
+                <div
+                  key={`${badge.type}:${badge.id}:${index}`}
+                  testId={`user-card-header-badge-${index}`}
                   style={{
-                    fontSize: 20,
-                    fontWeight: 800,
-                    color: headerText,
-                    minWidth: 0,
+                    width: 20,
+                    height: 20,
+                    borderRadius: 5,
+                    overflow: 'hidden',
+                    flexShrink: 0,
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
                   }}
                 >
-                  <div
-                    style={{
-                      display: 'flex',
-                      flexDirection: 'row',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      gap: 4,
-                    }}
-                  >
-                    {formatDisplayUsername(target.displayName)}
+                  {badge.imageUrl ? (
+                    <RemoteImage
+                      url={badge.imageUrl}
+                      objectFit="cover"
+                      style={{ width: 18, height: 18 }}
+                    />
+                  ) : (
                     <div
                       style={{
+                        width: 18,
+                        height: 18,
                         display: 'flex',
-                        flexDirection: 'row',
                         alignItems: 'center',
                         justifyContent: 'center',
-                        marginTop: 2,
+                        fontSize: 10,
+                        fontWeight: 700,
+                        backgroundColor: withAlpha('#000000', 0.2),
+                        color: headerText,
                       }}
                     >
-                      {userBadges.map((badge, index) => (
-                        <div
-                          key={`${badge.type}:${badge.id}:${index}`}
-                          style={{
-                            width: 20,
-                            height: 20,
-                            borderRadius: 5,
-                            overflow: 'hidden',
-                            flexShrink: 0,
-                          }}
-                        >
-                          {badge.imageUrl ? (
-                            <RemoteImage
-                              url={badge.imageUrl}
-                              objectFit="cover"
-                              style={{ width: 18, height: 18 }}
-                            />
-                          ) : (
-                            <div
-                              style={{
-                                width: 18,
-                                height: 18,
-                                display: 'flex',
-                                alignItems: 'center',
-                                justifyContent: 'center',
-                                fontSize: 10,
-                                fontWeight: 700,
-                                backgroundColor: withAlpha('#000000', 0.2),
-                                color: headerText,
-                              }}
-                            >
-                              {badge.text[0]?.toUpperCase() ?? '?'}
-                            </div>
-                          )}
-                        </div>
-                      ))}
+                      {badge.text[0]?.toUpperCase() ?? '?'}
                     </div>
-                  </div>
-                </Text>
-              </div>
+                  )}
+                </div>
+              ))}
             </div>
             <div
               style={{
@@ -396,43 +386,39 @@ export function UserCardHeader({
               <HeaderPillUI>{t('userCard.alias.pill', { alias: effectiveAlias })}</HeaderPillUI>
             ) : null}
           </div>
-          <div
+        </div>
+      </div>
+      {channelUrl ? (
+        <div
+          testId="user-card-header-actions"
+          style={{
+            display: 'flex',
+            flexDirection: 'row',
+            flexWrap: 'wrap',
+            alignItems: 'center',
+            gap: 8,
+            width: '100%',
+          }}
+        >
+          <GhostButton
+            disabled={openingPublicChannel}
+            onClick={openPublicChannel}
+            icon="externalLink"
+            justify="start"
             style={{
-              display: 'flex',
-              justifyContent: 'start',
-              flexDirection: 'row',
-              flexWrap: 'wrap',
-              marginTop: 10,
-              gap: 4,
-              alignItems: 'center',
+              backgroundColor: headerButtonBg,
+              borderColor: headerBorder,
+              borderRadius: 10,
+              paddingLeft: 14,
+              paddingRight: 14,
+              color: showBanner ? '#ffffff' : undefined,
+              hover: { backgroundColor: headerButtonHover },
             }}
-          ></div>
+          >
+            {openingPublicChannel ? t('userCard.opening') : t('userCard.openChannel')}
+          </GhostButton>
         </div>
-      </div>
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-        <div style={{ display: 'flex', flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-          {channelUrl ? (
-            <GhostButton
-              disabled={openingPublicChannel}
-              onClick={openPublicChannel}
-              icon="externalLink"
-              justify="start"
-              style={{
-                width: '100%',
-                backgroundColor: headerButtonBg,
-                borderColor: headerBorder,
-                borderRadius: 10,
-                paddingLeft: 14,
-                paddingRight: 14,
-                color: showBanner ? '#ffffff' : undefined,
-                hover: { backgroundColor: headerButtonHover },
-              }}
-            >
-              {openingPublicChannel ? t('userCard.opening') : t('userCard.openChannel')}
-            </GhostButton>
-          ) : null}
-        </div>
-      </div>
+      ) : null}
     </div>
   )
 }

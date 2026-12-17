@@ -28,7 +28,14 @@ export const TwitchBadgeCollection = memo(function TwitchBadgeCollection({
       return (
         <div
           testId="twitch-badge-collection-grid"
-          style={{ display: 'flex', flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}
+          style={{
+            display: 'flex',
+            flexDirection: 'row',
+            flexWrap: 'wrap',
+            gap: 8,
+            width: '100%',
+            minWidth: 0,
+          }}
         >
           {state.badges.map((badge) => (
             <Badge key={badge.id} badge={badge} size={24} showTooltip />
