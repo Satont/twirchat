@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "version": "0.11.0-twirchat.29",
+  "version": "0.11.0-twirchat.30",
   "repository": "https://github.com/remorses/gpuix.git",
   "revision": "2e31b47ff6432ceebe70e7fc7b0f51a76d7d30cf",
   "gpuiRevision": "f77e5cfe9dad04288566f00c66ecf3c58d6f84b3",
@@ -240,6 +240,11 @@
       "path": "patches/gpuix-chat-selection.patch",
       "root": "gpuix",
       "sha256": "0d05156459eaebcde5079c877576af0d5ceb4e506b3230c0647b84481785d605"
+    },
+    {
+      "path": "patches/gpuix-bidi-selection.patch",
+      "root": "gpuix",
+      "sha256": "0785d7ab1cf2ab76690311a8ec7a595000033360738d74babfca2366c81c86f8"
     }
   ],
   "cosmicText": {

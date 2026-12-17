@@ -224,82 +224,58 @@ export function MessageActionsMenu({
       <Text style={{ fontSize: 12, color: theme.text, whiteSpace: 'nowrap' }}>{label}</Text>
     </div>
   )
+  const triggerButton = (
+    <div
+      testId="msg-more"
+      onMouseEnter={() => {
+        setHovered(true)
+        onHoverChange?.(true)
+      }}
+      onMouseLeave={() => {
+        setHovered(false)
+        onHoverChange?.(false)
+      }}
+      onClick={(event) => {
+        if (!claimMessageRowClick(event)) return
+        if (Date.now() - dismissedAtRef.current < 250) return
+        onToggle()
+      }}
+      style={{
+        padding: 3,
+        borderRadius: 4,
+        cursor: 'pointer',
+        backgroundColor: visible || hovered || open ? theme.fill : 'transparent',
+      }}
+    >
+      <Icon
+        name="moreVertical"
+        size={13}
+        color={visible || hovered || open ? theme.text2 : 'transparent'}
+      />
+    </div>
+  )
   const cursorPosition = position ?? undefined
   return (
     <div style={{ position: 'relative', display: 'flex' }}>
       {title ? (
-        <Tooltip delayDuration={250}>
-          <TooltipTrigger asChild>
-            <div
-              testId="msg-more"
-              onMouseEnter={() => {
-                setHovered(true)
-                onHoverChange?.(true)
-              }}
-              onMouseLeave={() => {
-                setHovered(false)
-                onHoverChange?.(false)
-              }}
-              onClick={(event) => {
-                if (!claimMessageRowClick(event)) return
-                if (Date.now() - dismissedAtRef.current < 250) return
-                onToggle()
-              }}
-              style={{
-                padding: 3,
-                borderRadius: 4,
-                cursor: 'pointer',
-                backgroundColor: visible || hovered || open ? theme.fill : 'transparent',
-              }}
-            >
-              <Icon
-                name="moreVertical"
-                size={13}
-                color={visible || hovered || open ? theme.text2 : 'transparent'}
-              />
-            </div>
-          </TooltipTrigger>
+        <Tooltip delayDuration={250} disableHoverableContent>
+          <TooltipTrigger asChild>{triggerButton}</TooltipTrigger>
           <TooltipContent
             side="top"
+            sideOffset={4}
             style={{
               backgroundColor: theme.popover,
               color: theme.text,
               padding: 7,
               borderRadius: 5,
+              pointerEvents: 'none',
             }}
           >
             <Text style={{ fontSize: 12, color: theme.text }}>{title}</Text>
           </TooltipContent>
         </Tooltip>
       ) : (
-        <div
-          testId="msg-more"
-          onMouseEnter={() => {
-            setHovered(true)
-            onHoverChange?.(true)
-          }}
-          onMouseLeave={() => {
-            setHovered(false)
-            onHoverChange?.(false)
-          }}
-          onClick={(event) => {
-            if (!claimMessageRowClick(event)) return
-            if (Date.now() - dismissedAtRef.current < 250) return
-            onToggle()
-          }}
-          style={{
-            padding: 3,
-            borderRadius: 4,
-            cursor: 'pointer',
-            backgroundColor: visible || hovered || open ? theme.fill : 'transparent',
-          }}
-        >
-          <Icon
-            name="moreVertical"
-            size={13}
-            color={visible || hovered || open ? theme.text2 : 'transparent'}
-          />
-        </div>
+        triggerButton
       )}
       {open ? (
         <anchored

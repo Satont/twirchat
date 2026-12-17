@@ -20,7 +20,7 @@ import type {
   UsernameDisplayMode,
   WatchedChannel,
 } from '@twirchat/shared/types'
-import { memo, useCallback, useEffect, useMemo, useState, type ReactElement } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
 
 import { t, tPlural } from '../../i18n'
 import { deleteOldestEntry } from '../../services/bounded-cache'
@@ -37,6 +37,7 @@ import { createMentionMatcher } from '../chat-tools'
 import { useLanguage } from '../hooks/use-translation'
 import { icons } from '../icons'
 import { resolveMentionAvatarStyle } from '../mention-avatar'
+import { createMessageHoverTracker, type MessageHoverSource } from '../message-hover'
 import {
   claimMessageRowClick,
   isMessageRowContextMenu,
@@ -425,11 +426,18 @@ function ActionButton({
     </div>
   )
   return title ? (
-    <Tooltip delayDuration={250}>
+    <Tooltip delayDuration={250} disableHoverableContent>
       <TooltipTrigger asChild>{button}</TooltipTrigger>
       <TooltipContent
         side="top"
-        style={{ backgroundColor: theme.popover, color: theme.text, padding: 7, borderRadius: 5 }}
+        sideOffset={4}
+        style={{
+          backgroundColor: theme.popover,
+          color: theme.text,
+          padding: 7,
+          borderRadius: 5,
+          pointerEvents: 'none',
+        }}
       >
         <Text style={{ fontSize: 12, color: theme.text }}>{title}</Text>
       </TooltipContent>
@@ -447,6 +455,7 @@ const CLOSED_MENU_STATE: MessageMenuState = { open: false }
 
 function HoverActions({
   rowHovered,
+  onSourceHoverChange,
   onReply,
   onCopy,
   copySuccess,
@@ -462,6 +471,7 @@ function HoverActions({
   moreTitle,
 }: {
   rowHovered: boolean
+  onSourceHoverChange: (source: MessageHoverSource, hovered: boolean) => void
   onReply: () => void
   onCopy: () => void
   copySuccess: boolean
@@ -477,15 +487,12 @@ function HoverActions({
   moreTitle?: string
 }) {
   const theme = useTheme()
-  const [replyHover, setReplyHover] = useState(false)
-  const [copyHover, setCopyHover] = useState(false)
-  const [containerHovered, setContainerHovered] = useState(false)
-  const visible = rowHovered || containerHovered || replyHover || copyHover
+  const visible = rowHovered || menuOpen
 
   return (
     <div
-      onMouseEnter={() => setContainerHovered(true)}
-      onMouseLeave={() => setContainerHovered(false)}
+      onMouseEnter={() => onSourceHoverChange('actions', true)}
+      onMouseLeave={() => onSourceHoverChange('actions', false)}
       style={{
         position: 'absolute',
         right: 8,
@@ -500,7 +507,7 @@ function HoverActions({
     >
       <ActionButton
         visible={visible}
-        onHoverChange={setReplyHover}
+        onHoverChange={(active) => onSourceHoverChange('reply', active)}
         onClick={onReply}
         testId="msg-reply"
         icon={icons.reply}
@@ -510,7 +517,7 @@ function HoverActions({
 
       <ActionButton
         visible={visible}
-        onHoverChange={setCopyHover}
+        onHoverChange={(active) => onSourceHoverChange('copy', active)}
         onClick={onCopy}
         testId="msg-copy"
         title={t('chatMessages.actions.copyMessage')}
@@ -532,7 +539,7 @@ function HoverActions({
         position={menuPosition}
         selectedText={menuSelectedText}
         title={moreTitle}
-        onHoverChange={setContainerHovered}
+        onHoverChange={(active) => onSourceHoverChange('more', active)}
       />
     </div>
   )
@@ -660,16 +667,36 @@ const ChatMessageContent = memo(function ChatMessageContent(props: ChatMessagePr
   const backend = useBackend()
   const { renderer } = useGpuix()
   const [hovered, setHovered] = useState(false)
+  const hoverTracker = useMemo(() => createMessageHoverTracker(setHovered), [])
+  useEffect(() => () => hoverTracker.dispose(), [hoverTracker])
+  const pendingMenuSelectionRef = useRef('')
+  const setHoverSource = useCallback(
+    (source: MessageHoverSource, active: boolean) => {
+      if (source === 'more') {
+        pendingMenuSelectionRef.current = active ? (renderer?.getSelectedText?.() ?? '') : ''
+      }
+      hoverTracker.setSource(source, active)
+    },
+    [hoverTracker, renderer],
+  )
   const [copySuccess, setCopySuccess] = useState(false)
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  useEffect(
+    () => () => {
+      if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current)
+    },
+    [],
+  )
   const [ignoredRevealed, setIgnoredRevealed] = useState(false)
   const [menuState, setMenuState] = useState<MessageMenuState>(CLOSED_MENU_STATE)
   const closeMenu = useCallback(() => setMenuState(CLOSED_MENU_STATE), [])
   const toggleMenuFromButton = useCallback(() => {
-    setMenuState((current) =>
-      current.open
-        ? CLOSED_MENU_STATE
-        : { open: true, position: null, selectedText: renderer?.getSelectedText?.() ?? '' },
-    )
+    setMenuState((current) => {
+      if (current.open) return CLOSED_MENU_STATE
+      const selectedText = renderer?.getSelectedText?.() || pendingMenuSelectionRef.current
+      pendingMenuSelectionRef.current = ''
+      return { open: true, position: null, selectedText }
+    })
   }, [renderer])
   const openMenuAtCursor = useCallback(
     (event: EventPayload) => {
@@ -685,8 +712,11 @@ const ChatMessageContent = memo(function ChatMessageContent(props: ChatMessagePr
   )
   const isTombstone = props.moderationOutcome?.isTombstone === true
   useEffect(() => {
-    if ((props.visible === false || isTombstone) && menuState.open) setMenuState(CLOSED_MENU_STATE)
-  }, [props.visible, isTombstone, menuState.open])
+    if (props.visible === false || isTombstone) {
+      hoverTracker.reset()
+      if (menuState.open) setMenuState(CLOSED_MENU_STATE)
+    }
+  }, [props.visible, isTombstone, menuState.open, hoverTracker])
   const mentionAvatarStyle = resolveMentionAvatarStyle(
     props.mentionAvatarStyle,
     props.showMentionAvatar,
@@ -793,7 +823,11 @@ const ChatMessageContent = memo(function ChatMessageContent(props: ChatMessagePr
       .copyText({ text: message.text })
       .then(() => {
         setCopySuccess(true)
-        setTimeout(() => setCopySuccess(false), 1500)
+        if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current)
+        copyTimerRef.current = setTimeout(() => {
+          copyTimerRef.current = null
+          setCopySuccess(false)
+        }, 1500)
       })
       .catch(() => undefined)
   }
@@ -1053,8 +1087,8 @@ const ChatMessageContent = memo(function ChatMessageContent(props: ChatMessagePr
       <div
         onMouseDown={openMenuAtCursor}
         onClick={replyOnRowDoubleClick}
-        onMouseEnter={() => setHovered(true)}
-        onMouseLeave={() => setHovered(false)}
+        onMouseEnter={() => setHoverSource('row', true)}
+        onMouseLeave={() => setHoverSource('row', false)}
         style={{
           display: 'flex',
           flexDirection: 'column',
@@ -1202,6 +1236,7 @@ const ChatMessageContent = memo(function ChatMessageContent(props: ChatMessagePr
               onMenuClose={closeMenu}
               onMenuToggle={toggleMenuFromButton}
               rowHovered={hovered}
+              onSourceHoverChange={setHoverSource}
               onReply={() => props.onReply?.(message)}
               onCopy={copyMessage}
               copySuccess={copySuccess}
@@ -1235,8 +1270,8 @@ const ChatMessageContent = memo(function ChatMessageContent(props: ChatMessagePr
     <div
       onMouseDown={openMenuAtCursor}
       onClick={replyOnRowDoubleClick}
-      onMouseEnter={() => setHovered(true)}
-      onMouseLeave={() => setHovered(false)}
+      onMouseEnter={() => setHoverSource('row', true)}
+      onMouseLeave={() => setHoverSource('row', false)}
       style={{
         display: 'flex',
         flexDirection: 'column',
@@ -1365,6 +1400,7 @@ const ChatMessageContent = memo(function ChatMessageContent(props: ChatMessagePr
               onMenuClose={closeMenu}
               onMenuToggle={toggleMenuFromButton}
               rowHovered={hovered}
+              onSourceHoverChange={setHoverSource}
               onReply={() => props.onReply?.(message)}
               onCopy={copyMessage}
               copySuccess={copySuccess}
