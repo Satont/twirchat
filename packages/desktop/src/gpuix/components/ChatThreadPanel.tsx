@@ -10,7 +10,9 @@ import { resolveMentionAvatarStyle } from '../mention-avatar'
 import { isMessageHiddenForStreamer } from '../message-privacy'
 import type { compileMessageRules } from '../message-rules'
 import type { ModerationView } from '../state/app'
+import { handleMessageListScroll } from '../state/message-menu'
 import { useOverlayClose } from '../state/overlays'
+import { useWindowScope } from '../state/window-scope'
 import { useTheme } from '../theme-context'
 import { ChatMessage } from './ChatMessage'
 import { ActionButton } from './ui/Form'
@@ -49,6 +51,7 @@ export function ChatThreadPanel({
   onOpenUserCard,
 }: ChatThreadPanelProps) {
   const theme = useTheme()
+  const scope = useWindowScope()
   const { t } = useT()
   useOverlayClose(true, onClose)
 
@@ -215,22 +218,29 @@ export function ChatThreadPanel({
           <Icon name="close" size={14} color={theme.text2} />
         </div>
       </div>
-      <virtual-list
-        testId="chat-thread-messages"
-        estimatedItemHeight={48}
-        style={{ flexGrow: 1, minHeight: 0, scrollbarColor: theme.scrollbar, scrollbarWidth: 5 }}
+      <div
+        onScroll={(event) => {
+          handleMessageListScroll(event, scope)
+        }}
+        style={{ flexGrow: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}
       >
-        <div key={thread.root.id} testId="chat-thread-root">
-          {root ? (
-            renderMessage(root, rootPreview)
-          ) : (
-            <Text style={{ padding: 12, fontSize: 12, color: theme.text2 }}>
-              {t('chat.thread.originalUnavailable')}
-            </Text>
-          )}
-        </div>
-        {replyRows}
-      </virtual-list>
+        <virtual-list
+          testId="chat-thread-messages"
+          estimatedItemHeight={48}
+          style={{ flexGrow: 1, minHeight: 0, scrollbarColor: theme.scrollbar, scrollbarWidth: 5 }}
+        >
+          <div key={thread.root.id} testId="chat-thread-root">
+            {root ? (
+              renderMessage(root, rootPreview)
+            ) : (
+              <Text style={{ padding: 12, fontSize: 12, color: theme.text2 }}>
+                {t('chat.thread.originalUnavailable')}
+              </Text>
+            )}
+          </div>
+          {replyRows}
+        </virtual-list>
+      </div>
       {onReply && replyTarget ? (
         <div
           style={{

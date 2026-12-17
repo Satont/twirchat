@@ -122,6 +122,7 @@ import {
 import { invokeHotkeyUiAction } from '../state/hotkeys'
 import { focusLayoutPanel } from '../state/layout'
 import { allPanels, layoutStore } from '../state/layout-state'
+import { closeOpenMessageMenu, handleMessageListScroll } from '../state/message-menu'
 import { messageSimilarityStore, messageSimilarityReaderStore } from '../state/message-similarity'
 import { useOverlayClose } from '../state/overlays'
 import { resolvePaneAccount } from '../state/pane-accounts'
@@ -989,6 +990,7 @@ export function ChatView({
   }, [paused, renderedTimeline, renderer])
 
   const scrollToLatest = () => {
+    closeOpenMessageMenu(scope)
     if (listRef.current) {
       renderer.scrollToItem?.(listRef.current.id, Math.max(0, displayedTimeline.length - 1))
       setAtBottom(true)
@@ -1000,6 +1002,7 @@ export function ChatView({
   // wrapper listener runs, so a gesture that started at the tail pins it back
   // and a history reader is put back on the row that was on top.
   const handleMessagesScroll = (event: EventPayload) => {
+    if (handleMessageListScroll(event, scope)) return
     const deltaY = event.deltaY ?? 0
     if (deltaY === 0 || (!event.modifiers?.ctrl && !event.modifiers?.cmd)) return
     const now = performance.now()
@@ -1497,6 +1500,7 @@ export function ChatView({
         scrollToLatest()
       },
       scrollToTop: () => {
+        closeOpenMessageMenu(scope)
         changePause(true)
         if (listRef.current) renderer.scrollToItem?.(listRef.current.id, 0)
       },
@@ -1531,6 +1535,7 @@ export function ChatView({
         await commandRunner.current(text!)
       },
       scrollPage: ([direction]) => {
+        closeOpenMessageMenu(scope)
         if (!listRef.current) return
         const id = listRef.current.id
         const anchor = renderer.getListScrollTop?.(id)

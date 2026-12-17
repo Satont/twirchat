@@ -13,13 +13,14 @@ import {
 import { runUiTask } from '../hooks/run-ui-task'
 import { useT } from '../hooks/use-translation'
 import { icons } from '../icons'
-import { claimMessageRowClick } from '../message-row-click'
+import { claimMessageRowClick, claimMessageRowContextMenu } from '../message-row-click'
 import type { IgnoreRule } from '../message-rules'
 import { usePaneAccountId } from '../pane-account-context'
 import { accountsStore } from '../state/accounts'
 import { showNotice, streamStatusStore } from '../state/app'
 import { chatRulesPreferences, chatRulesStore } from '../state/chat-rules'
 import { customCommandsStore } from '../state/custom-commands'
+import { claimMessageMenuScroll, useActiveMessageMenu } from '../state/message-menu'
 import { useOverlayClose } from '../state/overlays'
 import { requestMessageTranslation } from '../state/translation'
 import { useStoreSelector } from '../state/use-store'
@@ -31,47 +32,42 @@ export function MessageActionsMenu({
   message,
   channelSlug,
   visible,
+  open,
+  onClose,
+  onToggle,
   onReply,
   onOpenUserCard,
   onSearch,
-  request = 0,
   position,
-  onMenuButtonClick,
   title,
   selectedText,
   onHoverChange,
-  onOpenChange,
 }: {
   message: NormalizedChatMessage
   channelSlug?: string
   visible: boolean
+  open: boolean
+  onClose: () => void
+  onToggle: () => void
   onReply?: () => void
   onOpenUserCard?: () => void
   onSearch?: (query: string) => void
-  request?: number
   position?: { x: number; y: number } | null
-  onMenuButtonClick: () => void
   title?: string
   selectedText?: string
   onHoverChange?: (hovered: boolean) => void
-  onOpenChange?: (open: boolean) => void
 }) {
   const backend = useBackend()
   const paneAccountId = usePaneAccountId()
   const theme = useTheme()
   const { t } = useT()
-  const [open, setOpen] = useState(false)
   const [hovered, setHovered] = useState(false)
-  useEffect(() => {
-    onOpenChange?.(open)
-  }, [open, onOpenChange])
+  const dismissedAtRef = useRef(0)
   const commands = useStoreSelector(customCommandsStore, (state) => state.commands)
   const rules = useStoreSelector(chatRulesStore, (state) => state.value)
   const abort = useRef<AbortController | null>(null)
-  useOverlayClose(open, () => setOpen(false))
-  useEffect(() => {
-    if (request) setOpen(true)
-  }, [request])
+  useOverlayClose(open, onClose)
+  useActiveMessageMenu(open, onClose)
   useEffect(() => () => abort.current?.abort(), [])
   const channel = channelSlug ?? message.channelId
   const account = accountsStore.get().find((candidate) => candidate.platform === message.platform)
@@ -97,7 +93,7 @@ export function MessageActionsMenu({
       (rule.action ?? 'hide') === 'hide',
   )
   async function action(run: () => Promise<unknown> | void) {
-    setOpen(false)
+    onClose()
     try {
       await run()
     } catch (error) {
@@ -246,8 +242,8 @@ export function MessageActionsMenu({
               }}
               onClick={(event) => {
                 if (!claimMessageRowClick(event)) return
-                onMenuButtonClick()
-                setOpen((value) => !value)
+                if (Date.now() - dismissedAtRef.current < 250) return
+                onToggle()
               }}
               style={{
                 padding: 3,
@@ -288,8 +284,8 @@ export function MessageActionsMenu({
           }}
           onClick={(event) => {
             if (!claimMessageRowClick(event)) return
-            onMenuButtonClick()
-            setOpen((value) => !value)
+            if (Date.now() - dismissedAtRef.current < 250) return
+            onToggle()
           }}
           style={{
             padding: 3,
@@ -315,7 +311,16 @@ export function MessageActionsMenu({
         >
           <div
             testId="message-actions-menu"
-            onMouseDownOutside={() => setOpen(false)}
+            onMouseDown={(event) => {
+              if (event.button === 2) claimMessageRowContextMenu(event)
+            }}
+            onScroll={(event) => {
+              claimMessageMenuScroll(event)
+            }}
+            onMouseDownOutside={() => {
+              dismissedAtRef.current = Date.now()
+              onClose()
+            }}
             style={{
               display: 'flex',
               flexDirection: 'column',

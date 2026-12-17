@@ -439,6 +439,12 @@ function ActionButton({
   )
 }
 
+type MessageMenuState =
+  | { open: false }
+  | { open: true; position: { x: number; y: number } | null; selectedText: string }
+
+const CLOSED_MENU_STATE: MessageMenuState = { open: false }
+
 function HoverActions({
   rowHovered,
   onReply,
@@ -448,12 +454,12 @@ function HoverActions({
   channelSlug,
   onOpenUserCard,
   onSearch,
-  menuRequest,
+  menuOpen,
   menuPosition,
   menuSelectedText,
-  onMenuButtonClick,
+  onMenuClose,
+  onMenuToggle,
   moreTitle,
-  onMenuOpenChange,
 }: {
   rowHovered: boolean
   onReply: () => void
@@ -463,12 +469,12 @@ function HoverActions({
   channelSlug?: string
   onOpenUserCard: () => void
   onSearch?: (query: string) => void
-  menuRequest: number
+  menuOpen: boolean
   menuPosition?: { x: number; y: number } | null
   menuSelectedText?: string
-  onMenuButtonClick: () => void
+  onMenuClose: () => void
+  onMenuToggle: () => void
   moreTitle?: string
-  onMenuOpenChange?: (open: boolean) => void
 }) {
   const theme = useTheme()
   const [replyHover, setReplyHover] = useState(false)
@@ -517,16 +523,16 @@ function HoverActions({
         message={message}
         channelSlug={channelSlug}
         visible={visible}
+        open={menuOpen}
+        onClose={onMenuClose}
+        onToggle={onMenuToggle}
         onReply={onReply}
         onOpenUserCard={onOpenUserCard}
         onSearch={onSearch}
-        request={menuRequest}
         position={menuPosition}
         selectedText={menuSelectedText}
-        onMenuButtonClick={onMenuButtonClick}
         title={moreTitle}
         onHoverChange={setContainerHovered}
-        onOpenChange={onMenuOpenChange}
       />
     </div>
   )
@@ -656,15 +662,31 @@ const ChatMessageContent = memo(function ChatMessageContent(props: ChatMessagePr
   const [hovered, setHovered] = useState(false)
   const [copySuccess, setCopySuccess] = useState(false)
   const [ignoredRevealed, setIgnoredRevealed] = useState(false)
-  const [menuRequest, setMenuRequest] = useState(0)
-  const [menuPosition, setMenuPosition] = useState<{ x: number; y: number } | null>(null)
-  const [menuSelectedText, setMenuSelectedText] = useState('')
-  const [actionsMenuOpen, setActionsMenuOpen] = useState(false)
-  const clearMenuPosition = useCallback(() => {
-    setMenuPosition(null)
-    setMenuSelectedText(renderer?.getSelectedText?.() ?? '')
+  const [menuState, setMenuState] = useState<MessageMenuState>(CLOSED_MENU_STATE)
+  const closeMenu = useCallback(() => setMenuState(CLOSED_MENU_STATE), [])
+  const toggleMenuFromButton = useCallback(() => {
+    setMenuState((current) =>
+      current.open
+        ? CLOSED_MENU_STATE
+        : { open: true, position: null, selectedText: renderer?.getSelectedText?.() ?? '' },
+    )
   }, [renderer])
+  const openMenuAtCursor = useCallback(
+    (event: EventPayload) => {
+      if (event.button === 2 && isMessageRowContextMenu(event)) {
+        setMenuState({
+          open: true,
+          position: { x: event.x ?? 0, y: event.y ?? 0 },
+          selectedText: renderer?.getSelectedText?.() ?? '',
+        })
+      }
+    },
+    [renderer],
+  )
   const isTombstone = props.moderationOutcome?.isTombstone === true
+  useEffect(() => {
+    if ((props.visible === false || isTombstone) && menuState.open) setMenuState(CLOSED_MENU_STATE)
+  }, [props.visible, isTombstone, menuState.open])
   const mentionAvatarStyle = resolveMentionAvatarStyle(
     props.mentionAvatarStyle,
     props.showMentionAvatar,
@@ -1029,13 +1051,7 @@ const ChatMessageContent = memo(function ChatMessageContent(props: ChatMessagePr
     const tsSize = timestampSize(fontSize)
     const content = (
       <div
-        onMouseDown={(event) => {
-          if (event.button === 2 && isMessageRowContextMenu(event)) {
-            setMenuSelectedText(renderer?.getSelectedText?.() ?? '')
-            setMenuRequest((value) => value + 1)
-            setMenuPosition({ x: event.x ?? 0, y: event.y ?? 0 })
-          }
-        }}
+        onMouseDown={openMenuAtCursor}
         onClick={replyOnRowDoubleClick}
         onMouseEnter={() => setHovered(true)}
         onMouseLeave={() => setHovered(false)}
@@ -1174,22 +1190,22 @@ const ChatMessageContent = memo(function ChatMessageContent(props: ChatMessagePr
               {props.moderationOutcome.label}
             </ChatText>
           ) : null}
-          {!isTombstone && (hovered || actionsMenuOpen) ? (
+          {!isTombstone && (hovered || menuState.open) ? (
             <HoverActions
               message={message}
               channelSlug={props.channelSlug}
               onOpenUserCard={openUserCard}
               onSearch={props.onSearch}
-              menuRequest={menuRequest}
-              menuPosition={menuPosition}
-              menuSelectedText={menuSelectedText}
-              onMenuButtonClick={clearMenuPosition}
+              menuOpen={menuState.open}
+              menuPosition={menuState.open ? menuState.position : null}
+              menuSelectedText={menuState.open ? menuState.selectedText : ''}
+              onMenuClose={closeMenu}
+              onMenuToggle={toggleMenuFromButton}
               rowHovered={hovered}
               onReply={() => props.onReply?.(message)}
               onCopy={copyMessage}
               copySuccess={copySuccess}
               moreTitle={t('chatMessages.actions.moreActions')}
-              onMenuOpenChange={setActionsMenuOpen}
             />
           ) : null}
         </div>
@@ -1217,13 +1233,7 @@ const ChatMessageContent = memo(function ChatMessageContent(props: ChatMessagePr
   )
   const content = (
     <div
-      onMouseDown={(event) => {
-        if (event.button === 2 && isMessageRowContextMenu(event)) {
-          setMenuSelectedText(renderer?.getSelectedText?.() ?? '')
-          setMenuRequest((value) => value + 1)
-          setMenuPosition({ x: event.x ?? 0, y: event.y ?? 0 })
-        }
-      }}
+      onMouseDown={openMenuAtCursor}
       onClick={replyOnRowDoubleClick}
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
@@ -1343,22 +1353,22 @@ const ChatMessageContent = memo(function ChatMessageContent(props: ChatMessagePr
               {` ${formatMessageTime(message.timestamp, props.timestampFormat)}`}
             </ChatText>
           ) : null}
-          {!isTombstone && (hovered || actionsMenuOpen) ? (
+          {!isTombstone && (hovered || menuState.open) ? (
             <HoverActions
               message={message}
               channelSlug={props.channelSlug}
               onOpenUserCard={openUserCard}
               onSearch={props.onSearch}
-              menuRequest={menuRequest}
-              menuPosition={menuPosition}
-              menuSelectedText={menuSelectedText}
-              onMenuButtonClick={clearMenuPosition}
+              menuOpen={menuState.open}
+              menuPosition={menuState.open ? menuState.position : null}
+              menuSelectedText={menuState.open ? menuState.selectedText : ''}
+              onMenuClose={closeMenu}
+              onMenuToggle={toggleMenuFromButton}
               rowHovered={hovered}
               onReply={() => props.onReply?.(message)}
               onCopy={copyMessage}
               copySuccess={copySuccess}
               moreTitle={t('chatMessages.actions.moreActions')}
-              onMenuOpenChange={setActionsMenuOpen}
             />
           ) : null}
         </div>
