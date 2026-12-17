@@ -1,6 +1,6 @@
 import type { ActionClickEvent } from '@gpuix/components/action-toast'
-import { Icon, type IconName } from '@gpuix/components/ui/Icon'
-import { Text } from '@gpuix/components/ui/Text'
+import { Icon, type IconName } from '@gpuix/components/ui/Icons/Icon'
+import { Text } from '@gpuix/components/ui/Texts/Text'
 import { useWindowSize } from '@gpuix/react'
 import { withAlpha } from '@gpuix/theme'
 import { useTheme } from '@gpuix/theme-context'

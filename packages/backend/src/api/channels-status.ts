@@ -118,18 +118,18 @@ async function fetchTwitchChannelsStatus(
     }))
   }
 
-  const loginParams = validLogins
-    .map((login) => `user_login=${encodeURIComponent(login)}`)
-    .join('&')
   const idParams = broadcasterIds.map((id) => `broadcaster_id=${encodeURIComponent(id)}`).join('&')
+  const streamIdParams = broadcasterIds.map((id) => `user_id=${encodeURIComponent(id)}`).join('&')
 
   const [streamsRes, channelsRes] = await Promise.all([
-    fetchTwitchHelixWithAppToken(`${TWITCH_HELIX_BASE}/streams?${loginParams}&first=100`),
+    fetchTwitchHelixWithAppToken(`${TWITCH_HELIX_BASE}/streams?${streamIdParams}&first=100`),
     fetchTwitchHelixWithAppToken(`${TWITCH_HELIX_BASE}/channels?${idParams}`),
   ])
 
-  const liveMap = new Map<string, HelixStream>()
-  const offlineMap = new Map<string, HelixChannel>()
+  const liveByLogin = new Map<string, HelixStream>()
+  const liveById = new Map<string, HelixStream>()
+  const offlineByLogin = new Map<string, HelixChannel>()
+  const offlineById = new Map<string, HelixChannel>()
 
   if (streamsRes.ok) {
     const body = z
@@ -146,7 +146,8 @@ async function fetchTwitchChannelsStatus(
       })
       .parse(await streamsRes.json())
     for (const s of body.data) {
-      liveMap.set(s.user_login.toLowerCase(), s)
+      liveByLogin.set(s.user_login.toLowerCase(), s)
+      liveById.set(s.user_id, s)
     }
   } else {
     const body = await streamsRes.text()
@@ -170,7 +171,8 @@ async function fetchTwitchChannelsStatus(
       })
       .parse(await channelsRes.json())
     for (const c of body.data) {
-      offlineMap.set(c.broadcaster_login.toLowerCase(), c)
+      offlineByLogin.set(c.broadcaster_login.toLowerCase(), c)
+      offlineById.set(c.broadcaster_id, c)
     }
   } else {
     const body = await channelsRes.text()
@@ -191,7 +193,8 @@ async function fetchTwitchChannelsStatus(
       }
     }
 
-    const live = liveMap.get(login)
+    const id = channel.normalizedChannelId ?? loginToId.get(login)
+    const live = liveByLogin.get(login) ?? (id ? liveById.get(id) : undefined)
     if (live) {
       return {
         categoryName: live.game_name || undefined,
@@ -202,7 +205,7 @@ async function fetchTwitchChannelsStatus(
         viewerCount: live.viewer_count,
       }
     }
-    const offline = offlineMap.get(login)
+    const offline = offlineByLogin.get(login) ?? (id ? offlineById.get(id) : undefined)
     return {
       categoryName: offline?.game_name || undefined,
       channelLogin: login,

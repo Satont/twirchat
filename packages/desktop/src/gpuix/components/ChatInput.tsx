@@ -105,13 +105,13 @@ import { useWindowScope } from '../state/window-scope'
 import { platformColor, withAlpha, type Theme } from '../theme'
 import { useTheme } from '../theme-context'
 import { AutocompletePopup } from './AutocompletePopup'
-import { ChannelPointsControl } from './ChannelPointsControl'
+import { ChannelPointsControl } from './channel-points-control'
 import { ChatAccountControl } from './ChatAccountControl'
 import { ComposerImageUpload } from './ComposerImageUpload'
 import { EmotePicker } from './EmotePicker'
-import { ActionButton } from './ui/Form'
-import { Icon, PlatformIcon } from './ui/Icon'
-import { Text } from './ui/Text'
+import { ActionButton } from './ui/Forms/Form'
+import { Icon, PlatformIcon } from './ui/Icons/Icon'
+import { Text } from './ui/Texts/Text'
 
 /** Show the length counter this many characters before the limit. */
 const LENGTH_WARNING_MARGIN = 50
@@ -2086,6 +2086,7 @@ export function ChatInput(props: ChatInputProps) {
               key={rewardsTarget}
               accountId={primaryTwitch.id}
               channelSlug={rewardsChannel}
+              isBroadcaster={primaryTwitch.username.toLowerCase() === rewardsChannel}
               open={picker?.kind === 'rewards' && picker.target === rewardsTarget}
               onOpen={openRewards}
               onClose={closeRewards}

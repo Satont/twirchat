@@ -1,5 +1,5 @@
-import { Icon } from '@gpuix/components/ui/Icon'
-import { Text } from '@gpuix/components/ui/Text'
+import { Icon } from '@gpuix/components/ui/Icons/Icon'
+import { Text } from '@gpuix/components/ui/Texts/Text'
 import { withAlpha } from '@gpuix/theme'
 import { useTheme } from '@gpuix/theme-context'
 import { memo } from 'react'

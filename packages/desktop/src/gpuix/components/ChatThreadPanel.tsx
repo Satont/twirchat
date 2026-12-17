@@ -15,9 +15,9 @@ import { useOverlayClose } from '../state/overlays'
 import { useWindowScope } from '../state/window-scope'
 import { useTheme } from '../theme-context'
 import { ChatMessage } from './ChatMessage'
-import { ActionButton } from './ui/Form'
-import { Icon } from './ui/Icon'
-import { Text } from './ui/Text'
+import { ActionButton } from './ui/Forms/Form'
+import { Icon } from './ui/Icons/Icon'
+import { Text } from './ui/Texts/Text'
 
 interface ChatThreadPanelProps {
   selected: NormalizedChatMessage

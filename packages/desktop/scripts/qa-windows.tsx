@@ -13,7 +13,7 @@ const { useOverlayClose, hasOpenOverlay } = await import('../src/gpuix/state/ove
 const { setActivePane, getActivePane } = await import('../src/gpuix/state/active-pane')
 const { WINDOW_SESSION_KEY } = await import('../src/services/window-session')
 const { captureGuiQaDisplay } = await import('../src/services/gui-qa-screenshot')
-const { Text } = await import('../src/gpuix/components/ui/Text')
+const { Text } = await import('../src/gpuix/components/ui/Texts/Text')
 const { focusNativeQaWindow, getNativeQaWindowGeometry } = await import('./qa-x11')
 const values = new Map([
   [

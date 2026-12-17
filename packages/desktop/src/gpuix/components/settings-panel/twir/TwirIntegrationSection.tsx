@@ -1,6 +1,6 @@
 import { useT } from '../../../hooks/use-translation'
 import { SettingsRow, SettingsSection } from '../../settings/SettingsLayout'
-import { Switch } from '../../ui/Switch'
+import { Switch } from '../../ui/Forms/Switch'
 import type { TwirIntegrationSectionProps } from './types'
 
 export function TwirIntegrationSection({ local, patch, appFooter }: TwirIntegrationSectionProps) {

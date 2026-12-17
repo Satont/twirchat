@@ -11,9 +11,9 @@ import {
 import { useStore } from '../../../state/use-store'
 import { useTheme } from '../../../theme-context'
 import { SettingsFooter } from '../../settings/SettingsLayout'
-import { FormError, FormField, FormInput } from '../../ui/Form'
-import { Switch } from '../../ui/Switch'
-import { Text } from '../../ui/Text'
+import { FormError, FormField, FormInput } from '../../ui/Forms/Form'
+import { Switch } from '../../ui/Forms/Switch'
+import { Text } from '../../ui/Texts/Text'
 
 type NotificationToggle =
   | 'enabled'

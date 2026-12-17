@@ -5,7 +5,7 @@ import {
   nextColor,
   parseColor,
   serializeColor,
-} from '../src/gpuix/components/ui/ColorPicker'
+} from '../src/gpuix/components/ui/Pickers/ColorPicker'
 
 test('stored color formats round-trip through the picker', () => {
   const values = [

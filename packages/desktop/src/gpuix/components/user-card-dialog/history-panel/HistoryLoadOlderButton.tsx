@@ -1,4 +1,4 @@
-import { Text } from '@gpuix/components/ui/Text'
+import { Text } from '@gpuix/components/ui/Texts/Text'
 import { useT } from '@gpuix/hooks/use-translation'
 import { useTheme } from '@gpuix/theme-context'
 

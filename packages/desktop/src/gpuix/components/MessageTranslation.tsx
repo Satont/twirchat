@@ -10,7 +10,7 @@ import { messageTranslationsStore, requestMessageTranslation } from '../state/tr
 import { useStoreSelector } from '../state/use-store'
 import { useTheme } from '../theme-context'
 import { MessageText } from './MessageText'
-import { Text } from './ui/Text'
+import { Text } from './ui/Texts/Text'
 
 export function MessageTranslation({
   message,

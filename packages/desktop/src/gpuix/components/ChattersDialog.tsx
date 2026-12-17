@@ -14,12 +14,12 @@ import { PlatformId, platformLabel } from '../platforms'
 import { useTextInputFocusTracking } from '../state/focus'
 import { platformColor } from '../theme'
 import { useTheme } from '../theme-context'
-import { ActionButton } from './ui/Form'
-import { PlatformIcon } from './ui/Icon'
-import { Modal } from './ui/Modal'
-import { RemoteImage } from './ui/RemoteImage'
-import { Text } from './ui/Text'
-import { ToggleGroup, type ToggleGroupOption } from './ui/ToggleGroup'
+import { ActionButton } from './ui/Forms/Form'
+import { ToggleGroup, type ToggleGroupOption } from './ui/Forms/ToggleGroup'
+import { PlatformIcon } from './ui/Icons/Icon'
+import { RemoteImage } from './ui/Images/RemoteImage'
+import { Modal } from './ui/Modals/Modal'
+import { Text } from './ui/Texts/Text'
 
 type ChattersPlatform = ChattersTarget['platform']
 

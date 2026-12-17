@@ -11,9 +11,9 @@ import { useT } from '../hooks/use-translation'
 import { useTextInputFocusTracking } from '../state/focus'
 import { platformColor } from '../theme'
 import { useTheme } from '../theme-context'
-import { Icon, PlatformIcon } from './ui/Icon'
-import { Modal } from './ui/Modal'
-import { Text } from './ui/Text'
+import { Icon, PlatformIcon } from './ui/Icons/Icon'
+import { Modal } from './ui/Modals/Modal'
+import { Text } from './ui/Texts/Text'
 
 export interface TabItem {
   id: string

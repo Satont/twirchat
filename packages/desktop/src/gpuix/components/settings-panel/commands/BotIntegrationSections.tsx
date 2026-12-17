@@ -1,6 +1,6 @@
 import { useT } from '../../../hooks/use-translation'
 import { SettingsRow, SettingsSection } from '../../settings/SettingsLayout'
-import { Switch } from '../../ui/Switch'
+import { Switch } from '../../ui/Forms/Switch'
 import type { CommandsSectionsProps } from './types'
 
 export function BotIntegrationSections({ local, patch, appFooter }: CommandsSectionsProps) {

@@ -113,6 +113,8 @@ export interface TwitchActivitiesSnapshot {
   viewerIsSubscriber?: boolean
   pinnedMessage: TwitchPinnedMessage | null
   pointsBalance?: number
+  pointsName?: string
+  pointsImageUrl?: string
   errors: Partial<
     Record<'polls' | 'predictions' | 'rewards' | 'pinnedMessage' | 'pointsBalance', string>
   >

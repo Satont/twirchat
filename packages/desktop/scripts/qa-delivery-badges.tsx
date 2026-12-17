@@ -44,7 +44,7 @@ import type { NativeWindowControls } from '../src/gpuix/native-window'
 const { ChatNotice } = await import('../src/gpuix/components/App')
 const { ChatMessage, BadgeList } = await import('../src/gpuix/components/ChatMessage')
 const { ChatView } = await import('../src/gpuix/components/ChatView')
-const { Text } = await import('../src/gpuix/components/ui/Text')
+const { Text } = await import('../src/gpuix/components/ui/Texts/Text')
 const app = await import('../src/gpuix/state/app')
 const accountState = await import('../src/gpuix/state/accounts')
 const { layoutStore } = await import('../src/gpuix/state/layout-state')

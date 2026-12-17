@@ -1,4 +1,4 @@
-import { Text } from '@gpuix/components/ui/Text'
+import { Text } from '@gpuix/components/ui/Texts/Text'
 import { useTheme } from '@gpuix/theme-context'
 import { initialsOf } from '@views/shared/utils/display-text'
 

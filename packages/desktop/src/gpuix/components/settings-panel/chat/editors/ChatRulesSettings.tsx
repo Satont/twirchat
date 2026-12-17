@@ -26,9 +26,9 @@ import { useTextInputFocusTracking } from '../../../../state/focus'
 import { useStore } from '../../../../state/use-store'
 import { useTheme } from '../../../../theme-context'
 import { SettingsFooter } from '../../../settings/SettingsLayout'
-import { Icon } from '../../../ui/Icon'
-import { Switch } from '../../../ui/Switch'
-import { Text } from '../../../ui/Text'
+import { Switch } from '../../../ui/Forms/Switch'
+import { Icon } from '../../../ui/Icons/Icon'
+import { Text } from '../../../ui/Texts/Text'
 
 type Section = 'highlights' | 'ignores' | 'filters'
 

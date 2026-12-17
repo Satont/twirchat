@@ -1,4 +1,4 @@
-import { RemoteImage } from '@gpuix/components/ui/RemoteImage'
+import { RemoteImage } from '@gpuix/components/ui/Images/RemoteImage'
 import { useTheme } from '@gpuix/theme-context'
 import { memo } from 'react'
 

@@ -19,9 +19,9 @@ import { streamerModeStore } from '../state/streamer-mode'
 import { useStore } from '../state/use-store'
 import { useWindowScope } from '../state/window-scope'
 import { useTheme } from '../theme-context'
-import { ActionButton } from './ui/Form'
-import { Modal } from './ui/Modal'
-import { Text } from './ui/Text'
+import { ActionButton } from './ui/Forms/Form'
+import { Modal } from './ui/Modals/Modal'
+import { Text } from './ui/Texts/Text'
 
 export function SearchAllChatsDialog({ onClose }: { onClose: () => void }) {
   const backend = useBackend()

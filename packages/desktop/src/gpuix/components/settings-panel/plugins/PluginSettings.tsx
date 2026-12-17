@@ -7,8 +7,8 @@ import { useBackend } from '../../../backend-context'
 import { useT } from '../../../hooks/use-translation'
 import { useTheme } from '../../../theme-context'
 import { SettingsFooter } from '../../settings/SettingsLayout'
-import { ActionButton, FormError, FormField, FormInput } from '../../ui/Form'
-import { Text } from '../../ui/Text'
+import { ActionButton, FormError, FormField, FormInput } from '../../ui/Forms/Form'
+import { Text } from '../../ui/Texts/Text'
 
 const EMPTY_PLUGINS: readonly PluginInfo[] = []
 const STATUS_LABELS: Record<PluginInfo['status'], MessageKey> = {

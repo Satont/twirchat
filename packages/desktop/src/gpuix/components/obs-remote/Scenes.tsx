@@ -8,8 +8,8 @@ import type {
 import type { ObsRemoteConnection } from '../../backend/obs-remote'
 import { useT } from '../../hooks/use-translation'
 import { useTheme } from '../../theme-context'
-import { ActionButton, FormInput } from '../ui/Form'
-import { Text } from '../ui/Text'
+import { ActionButton, FormInput } from '../ui/Forms/Form'
+import { Text } from '../ui/Texts/Text'
 import { Choice, Section } from './Controls'
 import { Preview } from './Preview'
 

@@ -6,10 +6,10 @@ import { useT } from '../../../hooks/use-translation'
 import { useTextInputFocusTracking } from '../../../state/focus'
 import { THEME_PRESETS } from '../../../theme'
 import { useTheme } from '../../../theme-context'
-import { ActionButton, FormField } from '../../ui/Form'
-import { Icon } from '../../ui/Icon'
-import { Text } from '../../ui/Text'
-import { ToggleGroup, type ToggleGroupOption } from '../../ui/ToggleGroup'
+import { ActionButton, FormField } from '../../ui/Forms/Form'
+import { ToggleGroup, type ToggleGroupOption } from '../../ui/Forms/ToggleGroup'
+import { Icon } from '../../ui/Icons/Icon'
+import { Text } from '../../ui/Texts/Text'
 
 const PALETTE_FIELDS: readonly { key: keyof CustomPalette; labelKey: MessageKey }[] = [
   { key: 'background', labelKey: 'themeSettings.palette.background' },

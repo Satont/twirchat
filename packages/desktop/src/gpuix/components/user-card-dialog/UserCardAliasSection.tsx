@@ -1,5 +1,5 @@
 import { useActionToast, type ActionClickEvent } from '@gpuix/components/action-toast'
-import { Text } from '@gpuix/components/ui/Text'
+import { Text } from '@gpuix/components/ui/Texts/Text'
 import { useT } from '@gpuix/hooks/use-translation'
 import { withAlpha } from '@gpuix/theme'
 import { useTheme } from '@gpuix/theme-context'

@@ -6,9 +6,9 @@ import { runUiTask } from '../hooks/run-ui-task'
 import { useT } from '../hooks/use-translation'
 import { useWindowScope } from '../state/window-scope'
 import { useTheme } from '../theme-context'
-import { ActionButton } from './ui/Form'
-import { Modal } from './ui/Modal'
-import { Text } from './ui/Text'
+import { ActionButton } from './ui/Forms/Form'
+import { Modal } from './ui/Modals/Modal'
+import { Text } from './ui/Texts/Text'
 
 export function TwitchDeviceDialog() {
   const { api } = useBackend()

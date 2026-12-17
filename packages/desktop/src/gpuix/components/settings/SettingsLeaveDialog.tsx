@@ -9,9 +9,9 @@ import {
 } from '../../state/settings-session'
 import { useStore } from '../../state/use-store'
 import { useTheme } from '../../theme-context'
-import { ActionButton } from '../ui/Form'
-import { Modal } from '../ui/Modal'
-import { Text } from '../ui/Text'
+import { ActionButton } from '../ui/Forms/Form'
+import { Modal } from '../ui/Modals/Modal'
+import { Text } from '../ui/Texts/Text'
 
 /** Warning shown when a navigation tries to leave Settings with unsaved drafts. */
 export function SettingsLeaveDialog() {

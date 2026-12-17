@@ -1,6 +1,6 @@
 import { useBackend } from '@gpuix/backend-context'
 import { useActionToast } from '@gpuix/components/action-toast'
-import { ActionButton } from '@gpuix/components/ui/Form'
+import { ActionButton } from '@gpuix/components/ui/Forms/Form'
 import { useT } from '@gpuix/hooks/use-translation'
 import type { IconName } from '@gpuix/icons'
 import { chatRulesPreferences, chatRulesStore } from '@gpuix/state/chat-rules'

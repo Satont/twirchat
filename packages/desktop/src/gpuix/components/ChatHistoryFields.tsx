@@ -2,8 +2,8 @@ import { useState, type ReactNode } from 'react'
 
 import { useTextInputFocusTracking } from '../state/focus'
 import { useTheme } from '../theme-context'
-import { Switch } from './ui/Switch'
-import { Text } from './ui/Text'
+import { Switch } from './ui/Forms/Switch'
+import { Text } from './ui/Texts/Text'
 
 export function HistoryField({ label, children }: { label: string; children: ReactNode }) {
   const theme = useTheme()

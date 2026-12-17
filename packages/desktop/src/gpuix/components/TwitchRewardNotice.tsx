@@ -6,9 +6,9 @@ import { twitchActivitiesStore } from '../state/twitch-activities'
 import { useStoreSelector } from '../state/use-store'
 import { useTheme } from '../theme-context'
 import { TwitchChatNotice } from './TwitchChatNotice'
-import { Icon } from './ui/Icon'
-import { RemoteImage } from './ui/RemoteImage'
-import { ChatText } from './ui/Text'
+import { Icon } from './ui/Icons/Icon'
+import { RemoteImage } from './ui/Images/RemoteImage'
+import { ChatText } from './ui/Texts/Text'
 
 interface TwitchRewardNoticeProps {
   message: NormalizedChatMessage

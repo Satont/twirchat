@@ -16,7 +16,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { getBackendUrl } from '../../runtime-config'
 import type { ModerationPlatform } from '../../services/moderation/types'
 import { ActionToastProvider } from './action-toast'
-import { Modal } from './ui/Modal'
+import { Modal } from './ui/Modals/Modal'
 import type { MetadataItem, UserCardTab } from './user-card-dialog'
 import {
   UserCardHeader,

@@ -51,10 +51,10 @@ import { AddChannelForm } from './AddChannelForm'
 import { ChatView } from './ChatView'
 import { FeedSourcesModal } from './FeedSourcesModal'
 import { PluginChatPane } from './PluginChatPane'
-import { ActionButton } from './ui/Form'
-import { Icon } from './ui/Icon'
-import { StreamerModeIndicator } from './ui/StreamerModeIndicator'
-import { Text } from './ui/Text'
+import { ActionButton } from './ui/Forms/Form'
+import { Icon } from './ui/Icons/Icon'
+import { StreamerModeIndicator } from './ui/Indicators/StreamerModeIndicator'
+import { Text } from './ui/Texts/Text'
 
 interface DockPreview {
   sourceId: string

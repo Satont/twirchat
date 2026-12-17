@@ -22,12 +22,13 @@ import {
 } from '../services/window-session'
 import { BackendContext } from './backend-context'
 import type { DesktopBackend } from './backend/contract'
+import { spawnChildWindow } from './child-window'
 import { registerBundledFonts } from './fonts'
 import { initializeManagedRenderer } from './managed-renderer'
 import { nativeWindow, type NativeWindowOptions, type NativeWindowControls } from './native-window'
 import { observeNativeHotkeyPlan } from './state/action-bindings'
 import { clearWindowActivePane } from './state/active-pane'
-import { showNotice } from './state/app'
+import { settingsStore, showNotice } from './state/app'
 import { chatRulesPreferences, chatRulesStore } from './state/chat-rules'
 import { registerChatWindow, registerChatWindowManager } from './state/chat-windows'
 import { DesktopWindowsContext, type DesktopWindows } from './state/desktop-windows'
@@ -446,18 +447,17 @@ export class DesktopWindowManager {
   }
 
   async openImage(src: string): Promise<string> {
-    for (const window of this.mounted.values()) {
-      if (window.descriptor.kind === 'image' && window.descriptor.src === src) {
-        window.renderer.activateWindow()
-        return window.descriptor.id
-      }
-    }
-    return this.open({
-      id: `window:${crypto.randomUUID()}`,
+    const settings = settingsStore.get()
+    spawnChildWindow({
       kind: 'image',
-      title: t('chat.imagePreview.title'),
       src,
+      settings: {
+        language: settings?.language ?? 'en',
+        theme: settings?.theme ?? 'dark',
+        customPalette: settings?.customPalette ?? null,
+      },
     })
+    return `child:image:${src}`
   }
 
   async close(id: string): Promise<void> {

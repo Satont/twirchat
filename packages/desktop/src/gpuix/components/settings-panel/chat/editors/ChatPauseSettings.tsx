@@ -14,9 +14,9 @@ import { chatPausePreferences, chatPauseStore } from '../../../../state/chat-pau
 import { useStore } from '../../../../state/use-store'
 import { useTheme } from '../../../../theme-context'
 import { SettingsFooter } from '../../../settings/SettingsLayout'
-import { ActionButton, FormField, FormInput } from '../../../ui/Form'
-import { Switch } from '../../../ui/Switch'
-import { Text } from '../../../ui/Text'
+import { ActionButton, FormField, FormInput } from '../../../ui/Forms/Form'
+import { Switch } from '../../../ui/Forms/Switch'
+import { Text } from '../../../ui/Texts/Text'
 
 type HoverMode = 'off' | 'inside' | 'timed'
 interface Draft {

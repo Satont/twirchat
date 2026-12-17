@@ -21,7 +21,7 @@ import { readableOn } from '../theme'
 import { useChatFont, useTheme } from '../theme-context'
 import { PaintedTextImage } from './CosmeticAuthor'
 import { MentionAvatar, useMentionAvatar } from './MentionAvatar'
-import { ImageLoadingContext } from './ui/RemoteImage'
+import { ImageLoadingContext } from './ui/Images/RemoteImage'
 
 type OpenUserCard = (target: UserCardTarget) => void
 

@@ -7,7 +7,7 @@ import type { PluginChannelMessage } from '../../watched-channels/plugin-channel
 import { readableOn } from '../theme'
 import { useChatFont, useTheme } from '../theme-context'
 import { formatMessageTime, timestampSize } from '../timestamp-format'
-import { EmoteArtwork } from './ui/EmoteArtwork'
+import { EmoteArtwork } from './ui/Emotes/EmoteArtwork'
 
 interface PluginChatRowProps {
   message: PluginChannelMessage

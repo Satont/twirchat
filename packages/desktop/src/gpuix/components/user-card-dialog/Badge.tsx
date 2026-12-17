@@ -1,4 +1,4 @@
-import { RemoteImage } from '@gpuix/components/ui/RemoteImage'
+import { RemoteImage } from '@gpuix/components/ui/Images/RemoteImage'
 import { withAlpha } from '@gpuix/theme'
 import { useTheme } from '@gpuix/theme-context'
 import type { Badge as BadgeData } from '@twirchat/shared/types'
@@ -57,4 +57,4 @@ export const Badge = memo(function Badge({ badge, size = 20, showTooltip = false
   return <BadgeTooltip badge={badge}>{badgeElement}</BadgeTooltip>
 })
 
-import { BadgeTooltip } from '@gpuix/components/ui/BadgeTooltip'
+import { BadgeTooltip } from '@gpuix/components/ui/Badges/BadgeTooltip'

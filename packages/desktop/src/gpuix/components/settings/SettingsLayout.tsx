@@ -5,9 +5,9 @@ import { useT } from '../../hooks/use-translation'
 import type { SettingsSectionId } from '../../settings-search'
 import { useTheme } from '../../theme-context'
 import { Icon } from '../ui'
-import { ActionButton } from '../ui/Form'
-import { HighlightText } from '../ui/HighlightText'
-import { Text } from '../ui/Text'
+import { ActionButton } from '../ui/Forms/Form'
+import { HighlightText } from '../ui/Texts/HighlightText'
+import { Text } from '../ui/Texts/Text'
 
 export interface SettingsSectionVisibility {
   visible: ReadonlySet<SettingsSectionId>
