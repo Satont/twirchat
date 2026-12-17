@@ -72,10 +72,7 @@ describe('channels status', () => {
     )
 
     expect(requests.get('/helix/users')?.searchParams.getAll('login')).toEqual(['xqc', 'caseoh_'])
-    expect(requests.get('/helix/streams')?.searchParams.getAll('user_login')).toEqual([
-      'xqc',
-      'caseoh_',
-    ])
+    expect(requests.get('/helix/streams')?.searchParams.getAll('user_id')).toEqual(['100', '200'])
     expect(requests.get('/helix/channels')?.searchParams.getAll('broadcaster_id')).toEqual([
       '100',
       '200',
