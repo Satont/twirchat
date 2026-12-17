@@ -25,8 +25,9 @@ export const ProfileCosmeticsBody = memo(function ProfileCosmeticsBody({
     <div
       style={{
         display: 'flex',
-        flexDirection: 'row',
+        flexDirection: 'column',
         gap: 10,
+        width: '100%',
         marginTop: 16,
         paddingTop: 14,
         borderTopWidth: 1,
@@ -40,17 +41,22 @@ export const ProfileCosmeticsBody = memo(function ProfileCosmeticsBody({
           alignItems: 'center',
           justifyContent: compact ? 'center' : 'space-between',
           flexWrap: compact ? undefined : 'wrap',
+          width: '100%',
           gap: 10,
         }}
       >
         <div
+          testId="user-profile-cosmetics-row"
           style={{
             display: 'flex',
-            flexDirection: compact ? 'column' : 'row',
+            flexDirection: 'row',
             alignItems: 'center',
-            justifyContent: compact ? 'center' : undefined,
-            flexWrap: compact ? undefined : 'wrap',
-            alignSelf: compact ? 'stretch' : undefined,
+            justifyContent: compact ? 'center' : 'flex-start',
+            flexWrap: 'wrap',
+            flexGrow: compact ? undefined : 1,
+            flexShrink: compact ? undefined : 1,
+            flexBasis: compact ? undefined : 240,
+            width: compact ? '100%' : undefined,
             gap: 8,
             minWidth: 0,
           }}
@@ -59,23 +65,21 @@ export const ProfileCosmeticsBody = memo(function ProfileCosmeticsBody({
           {badgesEnabled ? (
             <BadgeInventory badges={cosmetics.badges} inventoryBadges={cosmetics.inventoryBadges} />
           ) : null}
-          <GhostButton
-            icon="externalLink"
-            justify="center"
-            style={{
-              alignSelf: compact ? 'stretch' : undefined,
-              flexGrow: compact ? 1 : undefined,
-              flexBasis: compact ? 0 : undefined,
-            }}
-            onClick={(event) =>
-              runUiTask(
-                openSevenTvProfile().then(() => showToast(t('userCard.feedback.opened'), event)),
-              )
-            }
-          >
-            {t('userCard.profile.openSevenTv')}
-          </GhostButton>
         </div>
+        <GhostButton
+          icon="externalLink"
+          justify="center"
+          style={{
+            alignSelf: compact ? 'stretch' : undefined,
+          }}
+          onClick={(event) =>
+            runUiTask(
+              openSevenTvProfile().then(() => showToast(t('userCard.feedback.opened'), event)),
+            )
+          }
+        >
+          {t('userCard.profile.openSevenTv')}
+        </GhostButton>
       </div>
     </div>
   )
