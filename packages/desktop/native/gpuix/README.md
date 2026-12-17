@@ -5,6 +5,13 @@ pins GPUIX and its GPUI submodule to full Git revisions and verifies the `cosmic
 source archive and each local patch by SHA-256. Build caches live outside the repository.
 No upstream commits, publishing, or downloaded native binaries are part of this build.
 
+Native version `0.11.0-twirchat.30` fixes selection hit testing and wash geometry for
+RTL, bidirectional, and multi-byte UTF-8 text. `range_rects` and text hit testing now
+derive visual clusters directly from GPUI's shaped `WrappedLineLayout` glyphs sorted by
+painted horizontal coordinate instead of assuming monotonically increasing `x` per byte
+offset. RTL words (such as Arabic/Hebrew) and mixed LTR/RTL lines now highlight across
+their full visual runs and resolve click/double-click/drag offsets to the clicked glyph.
+
 Native version `0.11.0-twirchat.29` fixes `pointerEvents: "none"` overlays blocking
 text selection underneath and upgrades chat selection to match Chatterino behavior.
 Subtrees with `pointerEvents: "none"` no longer register selection-start regions, so
