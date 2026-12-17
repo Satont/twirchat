@@ -10,7 +10,7 @@ import { resolveMentionAvatarStyle } from '../mention-avatar'
 import { isMessageHiddenForStreamer } from '../message-privacy'
 import type { compileMessageRules } from '../message-rules'
 import type { ModerationView } from '../state/app'
-import { closeOpenMessageMenu } from '../state/message-menu'
+import { handleMessageListScroll } from '../state/message-menu'
 import { useOverlayClose } from '../state/overlays'
 import { useWindowScope } from '../state/window-scope'
 import { useTheme } from '../theme-context'
@@ -220,7 +220,7 @@ export function ChatThreadPanel({
       </div>
       <div
         onScroll={(event) => {
-          if ((event.deltaY ?? 0) !== 0 || (event.deltaX ?? 0) !== 0) closeOpenMessageMenu(scope)
+          handleMessageListScroll(event, scope)
         }}
         style={{ flexGrow: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}
       >

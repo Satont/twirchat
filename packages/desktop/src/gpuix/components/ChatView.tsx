@@ -122,7 +122,7 @@ import {
 import { invokeHotkeyUiAction } from '../state/hotkeys'
 import { focusLayoutPanel } from '../state/layout'
 import { allPanels, layoutStore } from '../state/layout-state'
-import { closeOpenMessageMenu } from '../state/message-menu'
+import { closeOpenMessageMenu, handleMessageListScroll } from '../state/message-menu'
 import { messageSimilarityStore, messageSimilarityReaderStore } from '../state/message-similarity'
 import { useOverlayClose } from '../state/overlays'
 import { resolvePaneAccount } from '../state/pane-accounts'
@@ -1002,8 +1002,8 @@ export function ChatView({
   // wrapper listener runs, so a gesture that started at the tail pins it back
   // and a history reader is put back on the row that was on top.
   const handleMessagesScroll = (event: EventPayload) => {
+    if (handleMessageListScroll(event, scope)) return
     const deltaY = event.deltaY ?? 0
-    if (deltaY !== 0 || (event.deltaX ?? 0) !== 0) closeOpenMessageMenu(scope)
     if (deltaY === 0 || (!event.modifiers?.ctrl && !event.modifiers?.cmd)) return
     const now = performance.now()
     if (now - fontWheelAt.current < FONT_WHEEL_INTERVAL_MS) return

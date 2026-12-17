@@ -12,6 +12,7 @@ const { ChatView } = await import('../src/gpuix/components/ChatView')
 const { createDesktopEvents } = await import('../src/gpuix/backend/events')
 const accountState = await import('../src/gpuix/state/accounts')
 const app = await import('../src/gpuix/state/app')
+const { customCommandsStore } = await import('../src/gpuix/state/custom-commands')
 const { emotePreferencesStore } = await import('../src/gpuix/state/emote-preferences')
 const { layoutStore } = await import('../src/gpuix/state/layout-state')
 const { DesktopWindowManager } = await import('../src/gpuix/window-manager')
@@ -323,6 +324,50 @@ async function verifyContextMenuFlow(theme: 'modern' | 'compact', takeScreenshot
   movePointer(secondBox.x + secondBox.width / 2, secondBox.y + secondBox.height / 2)
   await Bun.sleep(120)
   assert.equal(menuCount(), 0, `${theme}: re-hovering after outside click does not reopen menu`)
+
+  // 7. Tall menu (exceeding 430px maxHeight) scrolls internally without closing.
+  const previousCommands = customCommandsStore.get().commands
+  customCommandsStore.update({
+    loaded: true,
+    commands: Array.from({ length: 15 }, (_, index) => ({
+      id: `qa-cmd-${index + 1}`,
+      name: `qa_cmd_${String(index + 1).padStart(2, '0')}`,
+      template: `/copytext qa_cmd_${index + 1}`,
+      showInMessageMenu: true,
+    })),
+  })
+  try {
+    rightClickPoint(secondBox.x + 120, secondBox.y + secondBox.height / 2)
+    await until(() => menuCount() === 1, `${theme}: tall context menu opens`)
+    const tallMenuBox = boundsByTestId('message-actions-menu')
+    const menuCenterX = tallMenuBox.x + tallMenuBox.width / 2
+    const menuCenterY = tallMenuBox.y + tallMenuBox.height / 2
+    const lastCommandInMenu = () => {
+      const node = nodes().find((candidate) => candidate.text?.includes('/qa_cmd_15'))
+      if (!node) return false
+      const box = renderer.getElementBounds(node.id)
+      if (!box || box.height <= 0) return false
+      return box.y >= tallMenuBox.y && box.y + box.height <= tallMenuBox.y + tallMenuBox.height
+    }
+    for (let attempt = 0; attempt < 12 && !lastCommandInMenu(); attempt++) {
+      renderer.simulateScrollWheel(menuCenterX, menuCenterY, 0, -240)
+      await Bun.sleep(50)
+      assert.equal(menuCount(), 1, `${theme}: scrolling inside tall menu keeps it open`)
+    }
+    assert.ok(
+      lastCommandInMenu(),
+      `${theme}: lower custom command becomes reachable via menu scroll`,
+    )
+    assert.equal(menuCount(), 1, `${theme}: tall menu remains open after scrolling to bottom item`)
+
+    // Scrolling the chat list outside the tall menu still closes it immediately.
+    const outsideScrollX =
+      tallMenuBox.x > viewport.x + 160 ? viewport.x + 80 : viewport.x + viewport.width - 80
+    renderer.simulateScrollWheel(outsideScrollX, viewport.y + 100, 0, 240)
+    await until(() => menuCount() === 0, `${theme}: scrolling chat outside tall menu closes it`)
+  } finally {
+    customCommandsStore.update({ commands: previousCommands })
+  }
 
   return screenshots
 }

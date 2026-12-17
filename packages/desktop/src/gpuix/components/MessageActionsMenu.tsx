@@ -20,7 +20,7 @@ import { accountsStore } from '../state/accounts'
 import { showNotice, streamStatusStore } from '../state/app'
 import { chatRulesPreferences, chatRulesStore } from '../state/chat-rules'
 import { customCommandsStore } from '../state/custom-commands'
-import { useActiveMessageMenu } from '../state/message-menu'
+import { claimMessageMenuScroll, useActiveMessageMenu } from '../state/message-menu'
 import { useOverlayClose } from '../state/overlays'
 import { requestMessageTranslation } from '../state/translation'
 import { useStoreSelector } from '../state/use-store'
@@ -313,6 +313,9 @@ export function MessageActionsMenu({
             testId="message-actions-menu"
             onMouseDown={(event) => {
               if (event.button === 2) claimMessageRowContextMenu(event)
+            }}
+            onScroll={(event) => {
+              claimMessageMenuScroll(event)
             }}
             onMouseDownOutside={() => {
               dismissedAtRef.current = Date.now()

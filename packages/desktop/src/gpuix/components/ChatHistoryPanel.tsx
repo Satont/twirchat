@@ -26,7 +26,7 @@ import { useT } from '../hooks/use-translation'
 import { resolveMentionAvatarStyle } from '../mention-avatar'
 import { PlatformId, platformLabel } from '../platforms'
 import { settingsStore } from '../state/app'
-import { closeOpenMessageMenu } from '../state/message-menu'
+import { handleMessageListScroll } from '../state/message-menu'
 import { useStoreSelector } from '../state/use-store'
 import { useWindowScope } from '../state/window-scope'
 import { useTheme } from '../theme-context'
@@ -322,7 +322,7 @@ export function ChatHistoryPanel({
         ) : null}
         <div
           onScroll={(event) => {
-            if ((event.deltaY ?? 0) !== 0 || (event.deltaX ?? 0) !== 0) closeOpenMessageMenu(scope)
+            handleMessageListScroll(event, scope)
           }}
           style={{
             height: 240,

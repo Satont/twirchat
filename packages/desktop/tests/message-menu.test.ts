@@ -1,7 +1,9 @@
 import { describe, expect, test } from 'bun:test'
 
 import {
+  claimMessageMenuScroll,
   closeOpenMessageMenu,
+  handleMessageListScroll,
   hasOpenMessageMenu,
   registerOpenMessageMenu,
 } from '../src/gpuix/state/message-menu'
@@ -58,5 +60,35 @@ describe('message-menu coordinator', () => {
     unregisterA()
     unregisterB()
     expect(hasOpenMessageMenu(scopeB)).toBe(false)
+  })
+
+  test('ignores scroll events claimed by the open menu and closes on outer list scroll', async () => {
+    const scope = 'test-scroll-claim'
+    let closed = 0
+    const unregister = registerOpenMessageMenu(() => {
+      closed += 1
+    }, scope)
+
+    const menuScroll = {
+      elementId: 1,
+      eventType: 'scroll',
+      x: 240,
+      y: 310,
+      deltaX: 0,
+      deltaY: -120,
+    }
+    claimMessageMenuScroll(menuScroll)
+    expect(handleMessageListScroll(menuScroll, scope)).toBe(true)
+    expect(closed).toBe(0)
+    expect(hasOpenMessageMenu(scope)).toBe(true)
+
+    // A claimed scroll that never bubbles is cleared after the microtask.
+    claimMessageMenuScroll(menuScroll)
+    await Promise.resolve()
+    expect(handleMessageListScroll(menuScroll, scope)).toBe(false)
+    expect(closed).toBe(1)
+    expect(hasOpenMessageMenu(scope)).toBe(false)
+
+    unregister()
   })
 })

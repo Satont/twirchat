@@ -4,13 +4,62 @@
  * closes the active menu without notifying unrelated rows.
  */
 
+import type { EventPayload } from '@gpuix/react'
 import { useEffect, useRef } from 'react'
 
 import { useWindowScope } from './window-scope'
 
 type CloseMessageMenu = () => void
 
+interface ScrollIdentity {
+  readonly x: number | undefined
+  readonly y: number | undefined
+  readonly deltaX: number | undefined
+  readonly deltaY: number | undefined
+}
+
 const activeMenus = new Map<string, CloseMessageMenu>()
+let claimedMenuScroll: ScrollIdentity | null = null
+
+/** Claim a scroll event originating inside an open message menu so outer lists do not close it. */
+export function claimMessageMenuScroll(event: EventPayload): void {
+  const claim: ScrollIdentity = {
+    x: event.x,
+    y: event.y,
+    deltaX: event.deltaX,
+    deltaY: event.deltaY,
+  }
+  claimedMenuScroll = claim
+  queueMicrotask(() => {
+    if (claimedMenuScroll === claim) claimedMenuScroll = null
+  })
+}
+
+/** True when the scroll event was claimed by an open message menu; consumes a matching claim. */
+export function isMessageMenuScrollClaimed(event: EventPayload): boolean {
+  const claim = claimedMenuScroll
+  if (
+    claim &&
+    claim.x === event.x &&
+    claim.y === event.y &&
+    claim.deltaX === event.deltaX &&
+    claim.deltaY === event.deltaY
+  ) {
+    claimedMenuScroll = null
+    return true
+  }
+  return false
+}
+
+/**
+ * Close the open message menu in `scope` when an outer message list scrolls.
+ * Returns true if the event was claimed by the menu itself (and therefore ignored).
+ */
+export function handleMessageListScroll(event: EventPayload, scope = 'main'): boolean {
+  if (isMessageMenuScrollClaimed(event)) return true
+  if ((event.deltaY ?? 0) !== 0 || (event.deltaX ?? 0) !== 0) closeOpenMessageMenu(scope)
+  return false
+}
 
 /** Register `close` as the sole open message menu in `scope`, closing any previous one. */
 export function registerOpenMessageMenu(close: CloseMessageMenu, scope = 'main'): () => void {
