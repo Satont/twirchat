@@ -199,14 +199,15 @@ export function AddChannelForm({
       <div
         style={{
           display: 'flex',
+          flexDirection: 'row',
+          alignItems: 'stretch',
+          gap: 8,
           backgroundColor: theme.surface2,
           borderWidth: 1,
           borderColor: inputFocused ? withAlpha(theme.accent.primary, 0.5) : theme.border,
           borderRadius: 8,
-          paddingTop: 2,
-          paddingBottom: 2,
+          overflow: 'hidden',
           paddingLeft: 12,
-          paddingRight: 12,
         }}
       >
         <input
@@ -226,7 +227,7 @@ export function AddChannelForm({
             if (event.key === 'escape') onCancel?.()
           }}
           theme={{ caret: theme.accent.primary }}
-          style={{ flexGrow: 1, minWidth: 0, fontSize: 13, color: theme.text }}
+          style={{ flexGrow: 1, minWidth: 0, fontSize: 13, color: theme.text, alignSelf: 'center' }}
         />
         <div
           testId="add-channel-confirm"
@@ -240,11 +241,15 @@ export function AddChannelForm({
             }
           }}
           style={{
-            paddingTop: 6,
-            paddingBottom: 6,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            paddingTop: 8,
+            paddingBottom: 8,
             paddingLeft: 16,
             paddingRight: 16,
-            borderRadius: 8,
+            borderTopRightRadius: 7,
+            borderBottomRightRadius: 7,
             backgroundColor: theme.accent.deep,
             cursor: canConfirm ? 'pointer' : 'default',
             opacity: canConfirm ? 1 : 0.4,

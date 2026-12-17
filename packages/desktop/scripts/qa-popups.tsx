@@ -319,7 +319,8 @@ function boundsOf(id: string) {
 function assertPlatformButtonsFit() {
   const left = boundsOf('add-platform-twitch').x
   const confirm = boundsOf('add-channel-confirm')
-  const right = confirm.x + confirm.width
+  // Confirm sits inside the 1px bordered input container, flush against its right inner edge.
+  const right = confirm.x + confirm.width + 1
   for (const platform of ['twitch', 'kick', 'youtube', 'vkplay']) {
     const button = boundsOf(`add-platform-${platform}`)
     assert.ok(
