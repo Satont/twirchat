@@ -20,7 +20,7 @@ import { platformIconNames } from '../icons'
 import { PLATFORM_INFO, PLATFORM_ORDER, PlatformId } from '../platforms'
 import { useTextInputFocusTracking } from '../state/focus'
 import { platformColor, withAlpha } from '../theme'
-import { useTheme } from '../theme-context'
+import { useTheme } from '../theme/context'
 import { Icon } from './ui/Icons/Icon'
 import { Text } from './ui/Texts/Text'
 

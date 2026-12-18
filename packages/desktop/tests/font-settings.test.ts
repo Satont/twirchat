@@ -17,7 +17,7 @@ import {
   type FontPickerLabels,
 } from '../src/gpuix/font-picker'
 import { chatFontFamily, clampAppFontSize, fontFamily, scaleUiFontSize } from '../src/gpuix/theme'
-import { resolveAppFontSize, resolveChatFont, resolveFont } from '../src/gpuix/theme-context'
+import { resolveAppFontSize, resolveChatFont, resolveFont } from '../src/gpuix/theme/context'
 import { appSettingsSchema, partialAppSettingsSchema } from '../src/services/persisted-schemas'
 
 const LABELS: FontPickerLabels = {

@@ -8,7 +8,7 @@ import { useT } from '../hooks/use-translation'
  * Add-channel modal — Modal wrapper around AddChannelForm
  * (port of AddChannelModal.vue).
  */
-import { useTheme } from '../theme-context'
+import { useTheme } from '../theme/context'
 import { AddChannelForm } from './AddChannelForm'
 import { FeedSourcesModal } from './FeedSourcesModal'
 import { Icon } from './ui'

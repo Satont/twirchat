@@ -4,7 +4,7 @@ import type { ReactNode } from 'react'
 
 import { sanitizeDisplayText } from '../../../../views/shared/utils/display-text'
 import { platformLabel } from '../../../platforms'
-import { useTheme } from '../../../theme-context'
+import { useTheme } from '../../../theme/context'
 import { Text } from '../Texts/Text'
 
 const TOOLTIP_DELAY_MS = 150

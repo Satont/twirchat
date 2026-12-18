@@ -148,7 +148,7 @@ import { windowActivityStore, updateWindowActivity } from '../state/window-activ
 import { useWindowPresentation } from '../state/window-presentation'
 import { useWindowScope } from '../state/window-scope'
 import { platformColor, withAlpha } from '../theme'
-import { useTheme } from '../theme-context'
+import { useTheme } from '../theme/context'
 import { PaneAccountChip } from './ChatAccountControl'
 import { ChatFeedTargetPicker } from './ChatFeedControls'
 import { ChatHistoryPanel } from './ChatHistoryPanel'

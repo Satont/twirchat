@@ -8,7 +8,7 @@ import {
   stayInSettings,
 } from '../../state/settings-session'
 import { useStore } from '../../state/use-store'
-import { useTheme } from '../../theme-context'
+import { useTheme } from '../../theme/context'
 import { ActionButton } from '../ui/Forms/Form'
 import { Modal } from '../ui/Modals/Modal'
 import { Text } from '../ui/Texts/Text'

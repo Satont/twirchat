@@ -29,15 +29,39 @@ function parseArtworkUrl(value: unknown): string | undefined {
   return undefined
 }
 
+function parseTrackUrl(value: unknown): string | undefined {
+  if (typeof value !== 'string' || value.length > 2_048) return undefined
+  const url = URL.parse(value)
+  if (!url || url.protocol !== 'https:' || url.username || url.password || url.port)
+    return undefined
+  return url.href
+}
+
 const trackTextSchema = z
   .string()
   .max(512)
   .transform((value) => sanitizeDisplayText(value).trim())
-const trackSchema = z.object({
-  title: trackTextSchema,
-  artist: trackTextSchema,
-  imageUrl: z.unknown().transform(parseArtworkUrl).optional(),
-})
+const trackSchema = z
+  .object({
+    title: trackTextSchema,
+    artist: trackTextSchema,
+    imageUrl: z.unknown().transform(parseArtworkUrl).optional(),
+    url: z.unknown().transform(parseTrackUrl).optional(),
+    link: z.unknown().transform(parseTrackUrl).optional(),
+    songUrl: z.unknown().transform(parseTrackUrl).optional(),
+    songLink: z.unknown().transform(parseTrackUrl).optional(),
+    trackUrl: z.unknown().transform(parseTrackUrl).optional(),
+    trackLink: z.unknown().transform(parseTrackUrl).optional(),
+    spotifyUrl: z.unknown().transform(parseTrackUrl).optional(),
+    spotifyLink: z.unknown().transform(parseTrackUrl).optional(),
+  })
+  .transform(
+    ({ url, link, songUrl, songLink, trackUrl, trackLink, spotifyUrl, spotifyLink, ...track }) => ({
+      ...track,
+      trackUrl:
+        trackUrl ?? trackLink ?? spotifyUrl ?? spotifyLink ?? url ?? link ?? songUrl ?? songLink,
+    }),
+  )
 const nowPlayingSchema = z.object({ data: trackSchema.nullable() })
 
 export type TwirNowPlaying = z.infer<typeof trackSchema>

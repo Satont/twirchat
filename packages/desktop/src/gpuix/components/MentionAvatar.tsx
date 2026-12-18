@@ -7,7 +7,7 @@ import { useBackend } from '../backend-context'
 import { avatarRevisionStore, avatarUrlForUser } from '../state/caches'
 import { mentionAppearanceKey, mentionAppearances } from '../state/mention-appearances'
 import { useStoreSelector } from '../state/use-store'
-import { useTheme } from '../theme-context'
+import { useTheme } from '../theme/context'
 import { RemoteImage } from './ui/Images/RemoteImage'
 import { Text } from './ui/Texts/Text'
 

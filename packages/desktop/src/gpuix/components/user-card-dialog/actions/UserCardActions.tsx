@@ -1,4 +1,4 @@
-import { useTheme } from '@desktop/gpuix/theme-context'
+import { useTheme } from '@desktop/gpuix/theme/context'
 import { useUserCardPermissions } from '@gpuix/hooks/user-card-dialog/use-user-card-permissions'
 import { accountsStore } from '@gpuix/state/accounts'
 import { useStoreSelector } from '@gpuix/state/use-store'

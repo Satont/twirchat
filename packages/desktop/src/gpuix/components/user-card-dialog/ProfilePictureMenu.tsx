@@ -1,4 +1,4 @@
-import { useTheme } from '@desktop/gpuix/theme-context'
+import { useTheme } from '@desktop/gpuix/theme/context'
 import { useBackend } from '@gpuix/backend-context'
 import { useActionToast, type ActionClickEvent } from '@gpuix/components/action-toast'
 import { ActionButton } from '@gpuix/components/ui/Forms/Form'

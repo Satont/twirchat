@@ -12,7 +12,7 @@ import {
   whispersStore,
 } from '../state/twitch-activities'
 import { useStore, useStoreSelector } from '../state/use-store'
-import { useTheme } from '../theme-context'
+import { useTheme } from '../theme/context'
 import { ActionButton, FormInput } from './ui/Forms/Form'
 import { Icon } from './ui/Icons/Icon'
 import { RemoteImage } from './ui/Images/RemoteImage'

@@ -7,7 +7,7 @@
 
 import { useRef } from 'react'
 
-import { useTheme } from '../../../theme-context'
+import { useTheme } from '../../../theme/context'
 
 const SEGMENT_WIDTH = 8
 

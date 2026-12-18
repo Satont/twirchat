@@ -103,7 +103,7 @@ import { lastWhisperRecipientStore, rememberWhisperRecipient } from '../state/tw
 import { useStore, useStoreSelector } from '../state/use-store'
 import { useWindowScope } from '../state/window-scope'
 import { platformColor, withAlpha, type Theme } from '../theme'
-import { useTheme } from '../theme-context'
+import { useTheme } from '../theme/context'
 import { AutocompletePopup } from './AutocompletePopup'
 import { ChannelPointsControl } from './channel-points-control'
 import { ChatAccountControl } from './ChatAccountControl'

@@ -1,4 +1,4 @@
-import { useTheme } from '@desktop/gpuix/theme-context'
+import { useTheme } from '@desktop/gpuix/theme/context'
 
 import { useT } from '../../hooks/use-translation'
 import type { ReleaseNoteKind } from '../../release-notes'

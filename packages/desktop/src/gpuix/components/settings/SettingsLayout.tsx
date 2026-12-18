@@ -3,7 +3,7 @@ import { createContext, useContext, useEffect, useId, useRef, type ReactNode } f
 
 import { useT } from '../../hooks/use-translation'
 import type { SettingsSectionId } from '../../settings-search'
-import { useTheme } from '../../theme-context'
+import { useTheme } from '../../theme/context'
 import { Icon } from '../ui'
 import { ActionButton } from '../ui/Forms/Form'
 import { HighlightText } from '../ui/Texts/HighlightText'

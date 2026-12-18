@@ -33,7 +33,7 @@ import { emotePreferencesStore, loadEmotePreferences } from '../state/emote-pref
 import { useTextInputFocusTracking } from '../state/focus'
 import { useOverlayClose } from '../state/overlays'
 import { useStore } from '../state/use-store'
-import { useTheme } from '../theme-context'
+import { useTheme } from '../theme/context'
 import { EmoteProviderIcon, type EmoteProviderIconSource } from './ui/Emotes/EmoteProviderIcon'
 import { EmoteTooltip } from './ui/Emotes/EmoteTooltip'
 import { ActionButton } from './ui/Forms/Form'

@@ -24,7 +24,7 @@ import {
 } from '../../../state/emote-preferences'
 import { useStoreSelector } from '../../../state/use-store'
 import type { Theme } from '../../../theme'
-import { useFont } from '../../../theme-context'
+import { useFont } from '../../../theme/context'
 import { Icon } from '../Icons/Icon'
 import { RemoteImage } from '../Images/RemoteImage'
 

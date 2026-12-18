@@ -18,7 +18,7 @@ import {
   loadImageUploaderSettings,
 } from '../state/image-uploader'
 import { useStoreSelector } from '../state/use-store'
-import { useTheme } from '../theme-context'
+import { useTheme } from '../theme/context'
 import { ActionButton } from './ui/Forms/Form'
 import { Text } from './ui/Texts/Text'
 

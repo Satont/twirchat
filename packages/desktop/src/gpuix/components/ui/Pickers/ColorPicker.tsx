@@ -9,7 +9,7 @@ import { useId, useRef, useState } from 'react'
 import { useDragCancellation, useDragMotion, type DragPoint } from '../../../hooks/use-drag-motion'
 import { nativeWindow, type NativePaintedElementBounds } from '../../../native-window'
 import { useTextInputFocusTracking } from '../../../state/focus'
-import { useTheme } from '../../../theme-context'
+import { useTheme } from '../../../theme/context'
 
 const SV_HEIGHT = 110
 const SLIDER_HEIGHT = 12

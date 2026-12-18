@@ -2,7 +2,7 @@ import { useActionToast, type ActionClickEvent } from '@gpuix/components/action-
 import { Text } from '@gpuix/components/ui/Texts/Text'
 import { useT } from '@gpuix/hooks/use-translation'
 import { withAlpha } from '@gpuix/theme'
-import { useTheme } from '@gpuix/theme-context'
+import { useTheme } from '@gpuix/theme/context'
 
 import type { UserCardAliasSectionProps } from './types'
 import { GhostButton, InlineButton, SectionHeader, UserCardPanel } from './UserCardUI'

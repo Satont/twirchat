@@ -2,7 +2,7 @@ import { useActionToast, type ActionClickEvent } from '@gpuix/components/action-
 import { FormField, FormInput, ActionButton } from '@gpuix/components/ui/Forms/Form'
 import { useT } from '@gpuix/hooks/use-translation'
 import type { IconName } from '@gpuix/icons'
-import { useTheme } from '@gpuix/theme-context'
+import { useTheme } from '@gpuix/theme/context'
 import { KICK_TIMEOUT } from '@twirchat/shared/moderation-timeout'
 import { useState, type ReactNode } from 'react'
 

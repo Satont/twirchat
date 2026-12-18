@@ -14,7 +14,7 @@ import {
   loadImageUploaderSettings,
 } from '../../../state/image-uploader'
 import { useStore } from '../../../state/use-store'
-import { useTheme } from '../../../theme-context'
+import { useTheme } from '../../../theme/context'
 import { SettingsFooter } from '../../settings/SettingsLayout'
 import { ActionButton, FormError, FormField, FormInput } from '../../ui/Forms/Form'
 import { Switch } from '../../ui/Forms/Switch'

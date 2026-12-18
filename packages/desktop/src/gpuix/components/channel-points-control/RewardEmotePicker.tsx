@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react'
 
 import { useT } from '../../hooks/use-translation'
 import { useTextInputFocusTracking } from '../../state/focus'
-import { useTheme } from '../../theme-context'
+import { useTheme } from '../../theme/context'
 import { modifierLabel, twitchEmoteImageUrl } from '../twitch-activities/rewards-helpers'
 import { FormField } from '../ui/Forms/Form'
 import { Icon } from '../ui/Icons/Icon'

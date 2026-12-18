@@ -1,4 +1,4 @@
-import { useTheme } from '@gpuix/theme-context'
+import { useTheme } from '@gpuix/theme/context'
 import { memo } from 'react'
 
 import { getSkeletonColors } from '../metadata-section/skeleton-colors'

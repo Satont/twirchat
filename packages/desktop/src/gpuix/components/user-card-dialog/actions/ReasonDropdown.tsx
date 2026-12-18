@@ -4,7 +4,7 @@ import { Text } from '@gpuix/components/ui/Texts/Text'
 import { useT } from '@gpuix/hooks/use-translation'
 import { useOverlayClose } from '@gpuix/state/overlays'
 import { withAlpha } from '@gpuix/theme'
-import { useTheme } from '@gpuix/theme-context'
+import { useTheme } from '@gpuix/theme/context'
 import { useState } from 'react'
 
 import { reasonMenuWidth } from './reason-menu-width'

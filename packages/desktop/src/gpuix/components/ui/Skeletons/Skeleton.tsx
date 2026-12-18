@@ -1,5 +1,5 @@
 import { withAlpha } from '../../../theme'
-import { useTheme } from '../../../theme-context'
+import { useTheme } from '../../../theme/context'
 
 export interface SkeletonProps {
   variant?: 'text' | 'card' | 'avatar' | 'button' | 'stream-status'

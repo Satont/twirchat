@@ -1,7 +1,7 @@
 import { useActionToast } from '@gpuix/components/action-toast'
 import { Text } from '@gpuix/components/ui/Texts/Text'
 import { useT } from '@gpuix/hooks/use-translation'
-import { useTheme } from '@gpuix/theme-context'
+import { useTheme } from '@gpuix/theme/context'
 import { memo, useCallback, useMemo } from 'react'
 
 import type { UserCardMetadataSectionProps } from '../types'

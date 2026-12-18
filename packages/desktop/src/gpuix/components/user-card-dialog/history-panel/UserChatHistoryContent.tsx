@@ -6,7 +6,7 @@ import { useT } from '@gpuix/hooks/use-translation'
 import { resolveMentionAvatarStyle } from '@gpuix/mention-avatar'
 import { settingsStore } from '@gpuix/state/app'
 import { useStoreSelector } from '@gpuix/state/use-store'
-import { useTheme } from '@gpuix/theme-context'
+import { useTheme } from '@gpuix/theme/context'
 import {
   HISTORY_DISPLAY_LIMIT,
   historyRowVisible,

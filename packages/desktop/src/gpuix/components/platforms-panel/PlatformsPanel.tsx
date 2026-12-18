@@ -1,5 +1,5 @@
 import { useT } from '../../hooks/use-translation'
-import { useTheme } from '../../theme-context'
+import { useTheme } from '../../theme/context'
 import { SavedAccounts } from '../saved-accounts'
 import { Icon } from '../ui/Icons/Icon'
 import { Text } from '../ui/Texts/Text'

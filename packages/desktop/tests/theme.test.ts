@@ -12,7 +12,7 @@ import {
   resolveTheme,
   THEME_PRESETS,
 } from '../src/gpuix/theme'
-import { OPENCODE_THEME_PRESETS } from '../src/gpuix/theme-presets'
+import { OPENCODE_THEME_PRESETS } from '../src/gpuix/theme/presets'
 import { partialAppSettingsSchema } from '../src/services/persisted-schemas'
 
 function luminance(color: string): number {

@@ -1,5 +1,5 @@
 import { useT } from '../../hooks/use-translation'
-import { useTheme } from '../../theme-context'
+import { useTheme } from '../../theme/context'
 import { FormError } from '../ui/Forms/Form'
 import { Icon } from '../ui/Icons/Icon'
 import { Skeleton } from '../ui/Skeletons/Skeleton'

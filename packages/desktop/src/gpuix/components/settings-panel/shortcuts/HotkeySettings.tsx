@@ -23,7 +23,7 @@ import {
 } from '../../../state/action-bindings'
 import { useStore } from '../../../state/use-store'
 import { useWindowScope } from '../../../state/window-scope'
-import { useTheme } from '../../../theme-context'
+import { useTheme } from '../../../theme/context'
 import { SettingsFooter } from '../../settings/SettingsLayout'
 import { ActionButton, FormField, FormInput } from '../../ui/Forms/Form'
 import { Switch } from '../../ui/Forms/Switch'

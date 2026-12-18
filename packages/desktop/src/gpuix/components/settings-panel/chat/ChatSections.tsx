@@ -1,5 +1,5 @@
 import { useT } from '../../../hooks/use-translation'
-import { useTheme } from '../../../theme-context'
+import { useTheme } from '../../../theme/context'
 import { formatChatAuthorName, PREVIEW_LOCALIZED_AUTHOR } from '../../../username-display'
 import { SettingsRow, SettingsRowControl, SettingsSection } from '../../settings/SettingsLayout'
 import { Switch } from '../../ui/Forms/Switch'

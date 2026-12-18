@@ -3,7 +3,7 @@ import { Icon, type IconName } from '@gpuix/components/ui/Icons/Icon'
 import { Text } from '@gpuix/components/ui/Texts/Text'
 import { useWindowSize } from '@gpuix/react'
 import { withAlpha } from '@gpuix/theme'
-import { useTheme } from '@gpuix/theme-context'
+import { useTheme } from '@gpuix/theme/context'
 import type { ReactNode } from 'react'
 
 import { accentGlow, accentGradient, userCardPanelColor, userCardWellColor } from './utils'

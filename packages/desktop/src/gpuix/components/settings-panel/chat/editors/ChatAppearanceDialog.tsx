@@ -20,7 +20,7 @@ import {
 } from '../../../../mention-avatar'
 import { settingsStore } from '../../../../state/app'
 import { CHAT_FONT_SIZE_MAX, CHAT_FONT_SIZE_MIN } from '../../../../state/chat-font-size'
-import { useTheme } from '../../../../theme-context'
+import { useTheme } from '../../../../theme/context'
 import { formatChatAuthorName, PREVIEW_LOCALIZED_AUTHOR } from '../../../../username-display'
 import { Slider } from '../../../ui/Forms/Slider'
 import { Switch } from '../../../ui/Forms/Switch'

@@ -6,7 +6,7 @@ import { runUiTask } from '../../hooks/run-ui-task'
 import { useT } from '../../hooks/use-translation'
 import { useOverlayClose } from '../../state/overlays'
 import { withAlpha } from '../../theme'
-import { useTheme } from '../../theme-context'
+import { useTheme } from '../../theme/context'
 import {
   eligibleEmotesForReward,
   isChatMessageReward,

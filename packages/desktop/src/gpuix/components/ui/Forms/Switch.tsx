@@ -5,7 +5,7 @@
 
 import { motion } from '@gpuix/react'
 
-import { useTheme } from '../../../theme-context'
+import { useTheme } from '../../../theme/context'
 
 export function Switch({
   checked,

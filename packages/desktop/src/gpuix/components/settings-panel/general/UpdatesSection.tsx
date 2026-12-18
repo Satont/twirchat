@@ -1,7 +1,7 @@
 import { Tooltip, TooltipContent, TooltipTrigger } from '@gpuix/react'
 
 import { useT } from '../../../hooks/use-translation'
-import { useTheme } from '../../../theme-context'
+import { useTheme } from '../../../theme/context'
 import { SettingsRow, SettingsSection } from '../../settings/SettingsLayout'
 import { Switch } from '../../ui/Forms/Switch'
 import { Icon } from '../../ui/Icons/Icon'

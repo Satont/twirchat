@@ -13,7 +13,7 @@ import { useEffect, useRef, type ReactNode } from 'react'
 import { pushOverlayClose } from '../../../state/overlays'
 import { useWindowScope } from '../../../state/window-scope'
 import { elevated } from '../../../theme'
-import { useTheme } from '../../../theme-context'
+import { useTheme } from '../../../theme/context'
 
 export function Modal({
   width,

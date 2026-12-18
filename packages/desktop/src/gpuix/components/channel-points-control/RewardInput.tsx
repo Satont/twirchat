@@ -2,7 +2,7 @@ import { useState } from 'react'
 
 import { useT } from '../../hooks/use-translation'
 import { useTextInputFocusTracking } from '../../state/focus'
-import { useTheme } from '../../theme-context'
+import { useTheme } from '../../theme/context'
 import { FormError, FormField } from '../ui/Forms/Form'
 import { INPUT_LIMIT } from './consts'
 import type { RewardInputProps } from './types'

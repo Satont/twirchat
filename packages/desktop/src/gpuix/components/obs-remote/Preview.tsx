@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 
 import type { ObsRemoteConnection } from '../../backend/obs-remote'
 import { useT } from '../../hooks/use-translation'
-import { useTheme } from '../../theme-context'
+import { useTheme } from '../../theme/context'
 import { Text } from '../ui/Texts/Text'
 
 export function Preview({

@@ -12,7 +12,7 @@ import {
 } from '../../../state/custom-commands'
 import { useTextInputFocusTracking } from '../../../state/focus'
 import { useStore } from '../../../state/use-store'
-import { useTheme } from '../../../theme-context'
+import { useTheme } from '../../../theme/context'
 import { SettingsFooter } from '../../settings/SettingsLayout'
 import { Switch } from '../../ui/Forms/Switch'
 import { Text } from '../../ui/Texts/Text'

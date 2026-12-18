@@ -1,7 +1,7 @@
 import { useState } from 'react'
 
 import { useTextInputFocusTracking } from '../../../state/focus'
-import { useTheme } from '../../../theme-context'
+import { useTheme } from '../../../theme/context'
 
 /** .input-sm — focus border via onFocus/onBlur state (GPUIX has no :focus). */
 export function SmallInput({

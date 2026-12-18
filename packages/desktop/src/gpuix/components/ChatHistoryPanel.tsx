@@ -29,7 +29,7 @@ import { settingsStore } from '../state/app'
 import { handleMessageListScroll } from '../state/message-menu'
 import { useStoreSelector } from '../state/use-store'
 import { useWindowScope } from '../state/window-scope'
-import { useTheme } from '../theme-context'
+import { useTheme } from '../theme/context'
 import {
   HistoryButton as Button,
   HistoryChoices as Choices,

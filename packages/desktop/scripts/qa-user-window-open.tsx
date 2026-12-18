@@ -11,7 +11,7 @@ const { useGpuixRequired } = await import('@gpuix/react')
 const { getDesktopBackend } = await import('../src/gpuix/backend/server')
 const { UserCardDialog } = await import('../src/gpuix/components/UserCardDialog')
 const { darkTheme } = await import('../src/gpuix/theme')
-const { ThemeContext } = await import('../src/gpuix/theme-context')
+const { ThemeContext } = await import('../src/gpuix/theme/context')
 const { DesktopWindowManager } = await import('../src/gpuix/window-manager')
 import type { DesktopWindowDescriptor } from '../src/services/window-session'
 

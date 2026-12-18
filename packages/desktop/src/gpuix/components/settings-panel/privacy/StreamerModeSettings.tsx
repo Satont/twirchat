@@ -16,7 +16,7 @@ import {
   streamerModeStore,
 } from '../../../state/streamer-mode'
 import { useStore } from '../../../state/use-store'
-import { useTheme } from '../../../theme-context'
+import { useTheme } from '../../../theme/context'
 import { SettingsFooter } from '../../settings/SettingsLayout'
 import { ActionButton } from '../../ui/Forms/Form'
 import { Switch } from '../../ui/Forms/Switch'

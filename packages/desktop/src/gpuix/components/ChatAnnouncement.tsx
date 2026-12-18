@@ -2,7 +2,7 @@ import type { ReactNode } from 'react'
 
 import { useT } from '../hooks/use-translation'
 import { readableOn, withAlpha } from '../theme'
-import { useTheme } from '../theme-context'
+import { useTheme } from '../theme/context'
 import { Icon } from './ui/Icons/Icon'
 import { ChatText } from './ui/Texts/Text'
 

@@ -18,7 +18,7 @@ import {
 import { createDragMotion, useDragCancellation } from '../hooks/use-drag-motion'
 import { armMessageRowDrag, claimMessageRowClick } from '../message-row-click'
 import { withAlpha } from '../theme'
-import { useTheme } from '../theme-context'
+import { useTheme } from '../theme/context'
 import { Text } from './ui/Texts/Text'
 
 const MAX_DISTANCE = 420

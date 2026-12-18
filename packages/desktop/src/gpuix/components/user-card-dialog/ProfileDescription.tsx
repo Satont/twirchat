@@ -1,4 +1,4 @@
-import { useTheme } from '@gpuix/theme-context'
+import { useTheme } from '@gpuix/theme/context'
 
 export function ProfileDescription({ description }: { description?: string }) {
   const theme = useTheme()

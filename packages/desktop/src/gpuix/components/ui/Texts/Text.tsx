@@ -2,7 +2,7 @@ import { APP_FONT_SIZE_DEFAULT } from '@twirchat/shared/types'
 import type { ReactNode } from 'react'
 
 import { scaleUiFontSize } from '../../../theme'
-import { useAppFontSize, useChatFont, useFont } from '../../../theme-context'
+import { useAppFontSize, useChatFont, useFont } from '../../../theme/context'
 
 type TextStyle = Record<string, unknown>
 

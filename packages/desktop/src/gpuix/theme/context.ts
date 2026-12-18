@@ -1,9 +1,11 @@
 import { APP_FONT_SIZE_DEFAULT, type AppSettings } from '@twirchat/shared/types'
 import { createContext, useContext } from 'react'
 
-import { chatFontFamily, clampAppFontSize, darkTheme, fontFamily, type Theme } from './theme'
+import { darkTheme } from './consts'
+import type { Theme } from './types'
+import { chatFontFamily, clampAppFontSize, fontFamily } from './utils'
 
-export { resolveTheme } from './theme'
+export { resolveTheme } from './utils'
 
 export const ThemeContext = createContext<Theme>(darkTheme)
 export const FontContext = createContext<string | undefined>('Inter')
