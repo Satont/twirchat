@@ -62,7 +62,8 @@ export const ChatTwirNowPlaying = memo(function ChatTwirNowPlaying({
           previous?.targets === targets &&
           previous.track.title === track.title &&
           previous.track.artist === track.artist &&
-          previous.track.imageUrl === track.imageUrl
+          previous.track.imageUrl === track.imageUrl &&
+          previous.track.trackUrl === track.trackUrl
         )
           return previous
         return { targets, track }
