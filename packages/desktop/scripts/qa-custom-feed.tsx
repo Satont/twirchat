@@ -314,12 +314,27 @@ try {
   app.watchedChannelsStore.set(await backend.api.getWatchedChannels())
   click('chat-feed-manage')
   await until(() => find('feed-source-search'), 'compact feed editor with a long source list')
+  const searchBox = find('feed-source-search-box')
+  const searchBoxBounds = searchBox && native.getPaintedElementBounds(searchBox.id)
+  assert(
+    searchBoxBounds && searchBoxBounds.height >= 30,
+    `search box stays unshrunk (got ${searchBoxBounds?.height ?? 'unpainted'})`,
+  )
+  const searchInput = find('feed-source-search')
+  const searchInputBounds = searchInput && native.getPaintedElementBounds(searchInput.id)
+  assert(
+    searchInputBounds && searchInputBounds.height >= 18,
+    `search input stays unshrunk (got ${searchInputBounds?.height ?? 'unpainted'})`,
+  )
   const save = find('feed-save')
   const saveBounds = save && native.getPaintedElementBounds(save.id)
   assert(saveBounds && saveBounds.y + saveBounds.height <= 420, 'save stays visible')
   click('feed-source-search')
   input('type', 'NightArcade')
-  await until(() => find(`feed-source-${other.id}`), 'search across saved sources')
+  await until(
+    () => !find(`feed-source-${twitch.id}`) && find(`feed-source-${other.id}`),
+    'search across saved sources',
+  )
   const source = find(`feed-source-${other.id}`)
   assert(source)
   current().focusElement?.(source.id)
