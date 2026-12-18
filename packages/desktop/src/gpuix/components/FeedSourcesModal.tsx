@@ -1,4 +1,4 @@
-import { useWindowSize } from '@gpuix/react'
+import { useGpuixRequired, useWindowSize, type PublicInstance } from '@gpuix/react'
 import type { WatchedPaneSource } from '@twirchat/shared/types'
 import { useMemo, useRef, useState } from 'react'
 
@@ -67,6 +67,7 @@ export function FeedSourcesModal({
   const { api } = useBackend()
   const { t } = useT()
   const theme = useTheme()
+  const renderer = useGpuixRequired()
   const { height } = useWindowSize()
   const watched = useStore(watchedChannelsStore)
   const saved = useMemo(
@@ -85,7 +86,9 @@ export function FeedSourcesModal({
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const [query, setQuery] = useState('')
-  const queryFocus = useTextInputFocusTracking()
+  const [queryFocused, setQueryFocused] = useState(false)
+  const queryFocus = useTextInputFocusTracking(setQueryFocused)
+  const searchInputRef = useRef<PublicInstance | null>(null)
   const inFlight = useRef(false)
   const selected = useMemo(() => availableSources(selection, saved), [selection, saved])
   const atLimit = selected.size >= MAX_FEED_SOURCES
@@ -294,7 +297,15 @@ export function FeedSourcesModal({
             gap: 8,
           }}
         >
-          <div style={{ display: 'flex', flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          <div
+            style={{
+              display: 'flex',
+              flexDirection: 'row',
+              alignItems: 'center',
+              gap: 8,
+              flexShrink: 0,
+            }}
+          >
             <Text style={{ color: theme.text, fontSize: 12, fontWeight: 600, flexGrow: 1 }}>
               {t('app.feed.selectedCount', { count: selected.size })}
             </Text>
@@ -313,39 +324,61 @@ export function FeedSourcesModal({
             )}
           </div>
           {adding ? (
-            <AddChannelForm
-              cancelable
-              confirmLabel={t('app.feed.addToSelection')}
-              onConfirm={addChannel}
-              onCancel={cancelAdd}
-            />
+            <div style={{ flexShrink: 0 }}>
+              <AddChannelForm
+                cancelable
+                confirmLabel={t('app.feed.addToSelection')}
+                onConfirm={addChannel}
+                onCancel={cancelAdd}
+              />
+            </div>
           ) : null}
           {saved.size > 7 ? (
-            <input
-              testId="feed-source-search"
-              value={query}
-              aria-label={t('app.feed.search')}
-              placeholder={t('app.feed.search')}
-              {...queryFocus}
-              onChange={(event) => setQuery(event.value ?? '')}
-              onKeyDown={(event) => {
-                if (event.key !== 'escape') return
-                event.preventDefault()
-                event.stopPropagation()
-                close()
+            <div
+              testId="feed-source-search-box"
+              onClick={() => {
+                if (searchInputRef.current) renderer.focusElement?.(searchInputRef.current.id)
               }}
-              theme={{ caret: theme.accent.primary }}
               style={{
+                display: 'flex',
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 8,
+                flexShrink: 0,
                 backgroundColor: theme.surface2,
                 borderWidth: 1,
-                borderColor: theme.border,
+                borderColor: queryFocused ? theme.accent.primary : theme.border,
                 borderRadius: 6,
-                color: theme.text,
-                padding: 7,
-                fontSize: 12,
-                focusVisible: focusOutline,
+                paddingTop: 7,
+                paddingBottom: 7,
+                paddingLeft: 10,
+                paddingRight: 10,
               }}
-            />
+            >
+              <Icon name="search" size={13} color={theme.text2} />
+              <input
+                ref={searchInputRef}
+                testId="feed-source-search"
+                value={query}
+                aria-label={t('app.feed.search')}
+                placeholder={t('app.feed.search')}
+                {...queryFocus}
+                onChange={(event) => setQuery(event.value ?? '')}
+                onKeyDown={(event) => {
+                  if (event.key !== 'escape') return
+                  event.preventDefault()
+                  event.stopPropagation()
+                  close()
+                }}
+                theme={{ caret: theme.accent.primary }}
+                style={{
+                  flexGrow: 1,
+                  minWidth: 0,
+                  color: theme.text,
+                  fontSize: 13,
+                }}
+              />
+            </div>
           ) : null}
           {hasChoices ? (
             <div
