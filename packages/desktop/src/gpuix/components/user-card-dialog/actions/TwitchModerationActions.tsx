@@ -6,7 +6,7 @@ import type { IconName } from '@gpuix/icons'
 import { AnimatePresence, motion } from '@gpuix/react'
 import { accountsStore } from '@gpuix/state/accounts'
 import { useStoreSelector } from '@gpuix/state/use-store'
-import { useTheme } from '@gpuix/theme-context'
+import { useTheme } from '@gpuix/theme/context'
 import { useState } from 'react'
 
 import { Text } from '../../ui/Texts/Text'

@@ -25,7 +25,7 @@
       "@gpuix/hooks/*": ["./src/gpuix/hooks/*"],
       "@gpuix/components/*": ["./src/gpuix/components/*"],
       "@gpuix/state/*": ["./src/gpuix/state/*"],
-      "@gpuix/theme/*": ["./src/gpuix/theme*"],
+      "@gpuix/theme/*": ["./src/gpuix/theme/*"],
       "@gpuix/backend/*": ["./src/gpuix/backend/*"],
       "@views/*": ["./src/views/*"]
     }

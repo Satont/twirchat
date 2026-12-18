@@ -1,4 +1,4 @@
-import { useTheme } from '@gpuix/theme-context'
+import { useTheme } from '@gpuix/theme/context'
 
 import type { UserCardSectionHeaderProps } from './types'
 

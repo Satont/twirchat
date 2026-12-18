@@ -1,4 +1,4 @@
-import { useTheme } from '../../../theme-context'
+import { useTheme } from '../../../theme/context'
 import { timestampSize } from '../../../timestamp-format'
 import { ChatText } from './Text'
 

@@ -1,10 +1,8 @@
-import type { CustomPalette, ThemePreset } from '@twirchat/shared/types'
+import type { ThemePreset } from '@twirchat/shared/types'
 
-export interface ThemePresetPalette extends CustomPalette {
-  readonly success?: string
-  readonly warning?: string
-  readonly danger?: string
-}
+import type { ThemePresetPalette } from './types'
+
+export type { ThemePresetPalette } from './types'
 
 type OpenCodePaletteTuple = readonly [
   background: string,

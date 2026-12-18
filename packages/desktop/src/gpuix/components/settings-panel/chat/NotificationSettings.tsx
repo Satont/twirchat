@@ -9,7 +9,7 @@ import {
   notificationPreferences,
 } from '../../../state/highlight-notifications'
 import { useStore } from '../../../state/use-store'
-import { useTheme } from '../../../theme-context'
+import { useTheme } from '../../../theme/context'
 import { SettingsFooter } from '../../settings/SettingsLayout'
 import { FormError, FormField, FormInput } from '../../ui/Forms/Form'
 import { Switch } from '../../ui/Forms/Switch'

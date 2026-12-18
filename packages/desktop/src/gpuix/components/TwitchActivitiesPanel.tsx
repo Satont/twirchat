@@ -22,7 +22,7 @@ import {
   rememberWhisperRecipient,
 } from '../state/twitch-activities'
 import { useStore, useStoreSelector } from '../state/use-store'
-import { useTheme } from '../theme-context'
+import { useTheme } from '../theme/context'
 import { activityCapabilityText } from './twitch-activities/controllers'
 import { Following } from './twitch-activities/Following'
 import { RewardQueue } from './twitch-activities/RewardQueue'

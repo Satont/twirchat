@@ -1,7 +1,7 @@
 import { useState } from 'react'
 
 import { useT } from '../../hooks/use-translation'
-import { useTheme } from '../../theme-context'
+import { useTheme } from '../../theme/context'
 import { Text } from '../ui/Texts/Text'
 
 /** Ghost "Disconnect" button — hover recolors the label, so it needs state. */

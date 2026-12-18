@@ -7,8 +7,10 @@ import type { TwirNowPlaying } from '../../services/twir-now-playing'
 import { useBackend } from '../backend-context'
 import { runUiTask } from '../hooks/run-ui-task'
 import { useT } from '../hooks/use-translation'
+import { showNotice } from '../state/app'
 import { useDesktopWindows } from '../state/desktop-windows'
-import { useTheme } from '../theme-context'
+import { useTheme } from '../theme/context'
+import { Dot, IconButton } from './ui'
 import { Icon } from './ui/Icons/Icon'
 import { RemoteImage } from './ui/Images/RemoteImage'
 import { Text } from './ui/Texts/Text'
@@ -78,7 +80,7 @@ export const ChatTwirNowPlaying = memo(function ChatTwirNowPlaying({
   }, [api, targets])
 
   if (playing?.targets !== targets) return null
-  const { title, artist, imageUrl } = playing.track
+  const { title, artist, imageUrl, trackUrl } = playing.track
   const label = t('chat.banner.nowPlaying', { track: artist ? `${title} · ${artist}` : title })
   const openArtwork =
     imageUrl && windows
@@ -181,8 +183,53 @@ export const ChatTwirNowPlaying = memo(function ChatTwirNowPlaying({
         </div>
         <Tooltip delayDuration={250}>
           <TooltipTrigger asChild>
-            <div style={{ display: 'flex', minWidth: 0, flexShrink: 1 }}>
-              <Text style={{ ...trackText, color: theme.text, fontWeight: 600 }}>{title}</Text>
+            <div
+              style={{
+                display: 'flex',
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 6,
+                minWidth: 0,
+                flexShrink: 1,
+              }}
+            >
+              <Text
+                style={{
+                  ...trackText,
+                  color: theme.accent.light,
+                  fontWeight: 700,
+                }}
+              >
+                {title}
+              </Text>
+              {artist ? (
+                <div
+                  style={{
+                    display: 'flex',
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    gap: 6,
+                  }}
+                >
+                  <Dot color={theme.text2} size={4} />
+                  <Text style={{ ...trackText, color: theme.text2 }}>{artist}</Text>
+                </div>
+              ) : null}
+
+              <IconButton
+                icon="copy"
+                iconSize={12}
+                label={trackUrl ? 'Copy track link' : 'Copy track name'}
+                onClick={() => {
+                  const text = trackUrl ?? (artist ? `${title} · ${artist}` : title)
+                  void api.copyText({ text }).then(
+                    () => {
+                      showNotice('success', t('common.copied'))
+                    },
+                    () => undefined,
+                  )
+                }}
+              />
             </div>
           </TooltipTrigger>
           <TooltipContent
@@ -192,9 +239,6 @@ export const ChatTwirNowPlaying = memo(function ChatTwirNowPlaying({
             <Text style={{ fontSize: 12, color: theme.text }}>{label}</Text>
           </TooltipContent>
         </Tooltip>
-        {artist ? (
-          <Text style={{ ...trackText, color: theme.text2, maxWidth: '44%' }}>{`· ${artist}`}</Text>
-        ) : null}
       </div>
     </div>
   )

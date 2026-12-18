@@ -1,7 +1,7 @@
 import { Icon } from '@gpuix/components/ui/Icons/Icon'
 import { Text } from '@gpuix/components/ui/Texts/Text'
 import { useT } from '@gpuix/hooks/use-translation'
-import { useTheme } from '@gpuix/theme-context'
+import { useTheme } from '@gpuix/theme/context'
 
 import { TABS } from './consts'
 import type { UserCardTabsProps } from './types'

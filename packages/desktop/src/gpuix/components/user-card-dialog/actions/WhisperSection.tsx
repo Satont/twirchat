@@ -1,6 +1,6 @@
 import { ActionButton } from '@gpuix/components/ui/Forms/Form'
 import { useT } from '@gpuix/hooks/use-translation'
-import { useTheme } from '@gpuix/theme-context'
+import { useTheme } from '@gpuix/theme/context'
 
 import { SectionHeader } from '../UserCardUI'
 import type { WhisperSectionProps } from './types'

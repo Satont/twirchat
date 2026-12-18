@@ -46,7 +46,7 @@ import {
 import { allPanels, layoutRevisionStore, layoutStore } from '../state/layout-state'
 import { useStore, useStoreSelector } from '../state/use-store'
 import { useWindowScope } from '../state/window-scope'
-import { useTheme } from '../theme-context'
+import { useTheme } from '../theme/context'
 import { AddChannelForm } from './AddChannelForm'
 import { ChatView } from './ChatView'
 import { FeedSourcesModal } from './FeedSourcesModal'

@@ -1,5 +1,5 @@
 import { useT } from '../../hooks/use-translation'
-import { useTheme } from '../../theme-context'
+import { useTheme } from '../../theme/context'
 import { rewardDisplayTitle } from '../twitch-activities/rewards-helpers'
 import { Icon } from '../ui/Icons/Icon'
 import { RemoteImage } from '../ui/Images/RemoteImage'

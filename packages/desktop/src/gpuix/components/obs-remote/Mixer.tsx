@@ -2,7 +2,7 @@ import { useState } from 'react'
 
 import type { ObsAudioInput, ObsRemoteCommand } from '../../../services/obs-remote'
 import { useT } from '../../hooks/use-translation'
-import { useTheme } from '../../theme-context'
+import { useTheme } from '../../theme/context'
 import { ActionButton, FormInput } from '../ui/Forms/Form'
 import { Text } from '../ui/Texts/Text'
 import { Section } from './Controls'

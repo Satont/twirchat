@@ -9,7 +9,7 @@ import { useT } from '@gpuix/hooks/use-translation'
 import { useUserCardAlias } from '@gpuix/hooks/user-card-dialog/use-user-card-alias'
 import type { IconName } from '@gpuix/icons'
 import { useTextInputFocusTracking } from '@gpuix/state/focus'
-import { useTheme } from '@gpuix/theme-context'
+import { useTheme } from '@gpuix/theme/context'
 import type { UserCardTarget } from '@views/main/utils/chatCommands'
 import { useEffect, useState } from 'react'
 

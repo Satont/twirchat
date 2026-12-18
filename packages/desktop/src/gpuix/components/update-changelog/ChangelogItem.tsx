@@ -1,6 +1,6 @@
 interface ChangelogItemProps {
   item: { label: string; description: string }
-  theme: ReturnType<typeof import('../../theme-context').useTheme>
+  theme: ReturnType<typeof import('../../theme/context').useTheme>
 }
 
 export function ChangelogItem({ item, theme }: ChangelogItemProps) {

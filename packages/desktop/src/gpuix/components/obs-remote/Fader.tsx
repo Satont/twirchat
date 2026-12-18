@@ -3,7 +3,7 @@ import { useRef, useState } from 'react'
 
 import { useDragCancellation, useDragMotion } from '../../hooks/use-drag-motion'
 import { nativeWindow, type NativePaintedElementBounds } from '../../native-window'
-import { useTheme } from '../../theme-context'
+import { useTheme } from '../../theme/context'
 
 const THUMB_WIDTH = 14
 

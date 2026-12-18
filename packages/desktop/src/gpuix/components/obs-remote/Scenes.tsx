@@ -7,7 +7,7 @@ import type {
 } from '../../../services/obs-remote'
 import type { ObsRemoteConnection } from '../../backend/obs-remote'
 import { useT } from '../../hooks/use-translation'
-import { useTheme } from '../../theme-context'
+import { useTheme } from '../../theme/context'
 import { ActionButton, FormInput } from '../ui/Forms/Form'
 import { Text } from '../ui/Texts/Text'
 import { Choice, Section } from './Controls'

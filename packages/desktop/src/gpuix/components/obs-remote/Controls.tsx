@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from 'react'
 
 import { useT } from '../../hooks/use-translation'
-import { useTheme } from '../../theme-context'
+import { useTheme } from '../../theme/context'
 import { ActionButton } from '../ui/Forms/Form'
 import { Text } from '../ui/Texts/Text'
 

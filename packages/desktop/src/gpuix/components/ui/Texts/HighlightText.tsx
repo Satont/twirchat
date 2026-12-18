@@ -1,7 +1,7 @@
 import { useMemo } from 'react'
 
 import { highlightParts } from '../../../settings-highlight'
-import { useTheme } from '../../../theme-context'
+import { useTheme } from '../../../theme/context'
 import { Text } from './Text'
 
 type TextStyle = Record<string, unknown>

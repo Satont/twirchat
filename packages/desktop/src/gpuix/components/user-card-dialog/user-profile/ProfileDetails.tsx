@@ -5,7 +5,7 @@ import { runUiTask } from '@gpuix/hooks/run-ui-task'
 import { useT } from '@gpuix/hooks/use-translation'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@gpuix/react'
 import { withAlpha } from '@gpuix/theme'
-import { useTheme } from '@gpuix/theme-context'
+import { useTheme } from '@gpuix/theme/context'
 import { useMemo, memo } from 'react'
 
 import { getSkeletonColors } from '../metadata-section/skeleton-colors'

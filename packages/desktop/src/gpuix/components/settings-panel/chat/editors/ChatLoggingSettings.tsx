@@ -13,7 +13,7 @@ import {
 import { runUiTask } from '../../../../hooks/run-ui-task'
 import { useT } from '../../../../hooks/use-translation'
 import { PlatformId, platformLabel } from '../../../../platforms'
-import { useTheme } from '../../../../theme-context'
+import { useTheme } from '../../../../theme/context'
 import { SettingsFooter } from '../../../settings/SettingsLayout'
 import { Text } from '../../../ui/Texts/Text'
 

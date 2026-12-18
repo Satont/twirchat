@@ -3,7 +3,7 @@ import { scaleUiFontSize, withAlpha } from '@gpuix/theme'
 import { useState, type ReactNode } from 'react'
 
 import { useTextInputFocusTracking } from '../../../state/focus'
-import { useAppFontSize, useTheme } from '../../../theme-context'
+import { useAppFontSize, useTheme } from '../../../theme/context'
 import { Icon, type IconName } from '../Icons/Icon'
 import { Text } from '../Texts/Text'
 

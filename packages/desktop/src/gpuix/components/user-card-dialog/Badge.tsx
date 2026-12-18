@@ -1,6 +1,6 @@
 import { RemoteImage } from '@gpuix/components/ui/Images/RemoteImage'
 import { withAlpha } from '@gpuix/theme'
-import { useTheme } from '@gpuix/theme-context'
+import { useTheme } from '@gpuix/theme/context'
 import type { Badge as BadgeData } from '@twirchat/shared/types'
 import { memo } from 'react'
 

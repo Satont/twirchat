@@ -8,7 +8,7 @@ import {
   type SettingsSectionId,
 } from '../../settings-search'
 import type { SettingsSearchResult } from '../../settings-search'
-import { useTheme } from '../../theme-context'
+import { useTheme } from '../../theme/context'
 import { Text } from '../ui/Texts/Text'
 
 interface SettingsCategoryNavProps {

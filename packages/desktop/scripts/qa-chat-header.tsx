@@ -23,7 +23,7 @@ const { accountsStore } = await import('../src/gpuix/state/accounts')
 const { layoutStore } = await import('../src/gpuix/state/layout-state')
 const { wireTwitchActivities } = await import('../src/gpuix/state/twitch-activities')
 const { darkTheme } = await import('../src/gpuix/theme')
-const { ThemeContext } = await import('../src/gpuix/theme-context')
+const { ThemeContext } = await import('../src/gpuix/theme/context')
 const { DEFAULT_TRANSLATION_SETTINGS } = await import('../src/services/translation')
 const { captureGuiQaDisplay } = await import('../src/services/gui-qa-screenshot')
 

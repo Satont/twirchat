@@ -9,7 +9,7 @@ import { useCallback, useEffect, useRef } from 'react'
 import type { BotCommandSource, ParsedToken } from '../../views/main/utils/autocompleteUtils'
 import type { AutocompleteSuggestion } from '../hooks/use-autocomplete'
 import { nativeWindow } from '../native-window'
-import { useTheme } from '../theme-context'
+import { useTheme } from '../theme/context'
 import { RemoteImage } from './ui/Images/RemoteImage'
 import { Text } from './ui/Texts/Text'
 

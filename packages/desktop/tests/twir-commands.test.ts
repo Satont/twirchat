@@ -272,7 +272,12 @@ test.each([
   })
   const targets = resolveTwirTargets({ accounts: [account('twitch', '34')] })
   const track = await getTrack(targets)
-  expect(track).toEqual({ title: 'Evening Drive', artist: 'Night Shift', imageUrl: expected })
+  expect(track).toEqual({
+    title: 'Evening Drive',
+    artist: 'Night Shift',
+    imageUrl: expected,
+    trackUrl: undefined,
+  })
 })
 
 test('refreshes current tracks and backs off after rate limiting without retaining stale data', async () => {
@@ -289,8 +294,16 @@ test('refreshes current tracks and backs off after rate limiting without retaini
     },
   })
   const targets = resolveTwirTargets({ accounts: [account('vkplay', '56')] })
-  expect(await getTrack(targets)).toEqual({ title: 'Evening Drive', artist: 'Night Shift' })
-  expect(await getTrack(targets)).toEqual({ title: 'Evening Drive', artist: 'Night Shift' })
+  expect(await getTrack(targets)).toEqual({
+    title: 'Evening Drive',
+    artist: 'Night Shift',
+    trackUrl: undefined,
+  })
+  expect(await getTrack(targets)).toEqual({
+    title: 'Evening Drive',
+    artist: 'Night Shift',
+    trackUrl: undefined,
+  })
   expect(trackRequests).toBe(1)
   now = 30_000
   expect(await getTrack(targets)).toBeNull()
@@ -298,6 +311,10 @@ test('refreshes current tracks and backs off after rate limiting without retaini
   expect(await getTrack(targets)).toBeNull()
   expect(trackRequests).toBe(2)
   now = 90_000
-  expect(await getTrack(targets)).toEqual({ title: 'Evening Drive', artist: 'Night Shift' })
+  expect(await getTrack(targets)).toEqual({
+    title: 'Evening Drive',
+    artist: 'Night Shift',
+    trackUrl: undefined,
+  })
   expect(trackRequests).toBe(3)
 })

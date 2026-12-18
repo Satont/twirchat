@@ -1,5 +1,5 @@
 import { withAlpha } from '../../theme'
-import { useTheme } from '../../theme-context'
+import { useTheme } from '../../theme/context'
 import { Icon } from '../ui/Icons/Icon'
 import { RemoteImage } from '../ui/Images/RemoteImage'
 import type { RewardArtProps } from './types'

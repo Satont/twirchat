@@ -31,7 +31,7 @@ import {
   resolveFont,
   resolveTheme,
   ThemeContext,
-} from '../theme-context'
+} from '../theme/context'
 import { ChatNotice, UpdateToast } from './App'
 import { PlatformsPanel } from './platforms-panel'
 import { SearchAllChatsDialog } from './SearchAllChatsDialog'

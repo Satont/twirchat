@@ -62,7 +62,7 @@ import {
   resolveTheme,
   ThemeContext,
   useTheme,
-} from '../theme-context'
+} from '../theme/context'
 import { loadPendingChangelog, type PendingChangelog } from '../update-changelog'
 import {
   dismissUpdateToast,

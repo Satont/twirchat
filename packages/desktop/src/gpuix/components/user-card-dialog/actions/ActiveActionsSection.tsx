@@ -5,7 +5,7 @@ import { useT } from '@gpuix/hooks/use-translation'
 import type { IconName } from '@gpuix/icons'
 import { chatRulesPreferences, chatRulesStore } from '@gpuix/state/chat-rules'
 import { useStore } from '@gpuix/state/use-store'
-import { useTheme } from '@gpuix/theme-context'
+import { useTheme } from '@gpuix/theme/context'
 import { useEffect } from 'react'
 
 import { SectionHeader } from '../UserCardUI'

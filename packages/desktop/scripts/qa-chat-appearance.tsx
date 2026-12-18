@@ -15,7 +15,7 @@ const { ChatAppearanceDialog } =
   await import('../src/gpuix/components/settings-panel/chat/editors/ChatAppearanceDialog')
 const { DEFAULT_SETTINGS } = await import('@twirchat/shared/types')
 const { darkTheme } = await import('../src/gpuix/theme')
-const { ThemeContext } = await import('../src/gpuix/theme-context')
+const { ThemeContext } = await import('../src/gpuix/theme/context')
 const { captureGuiQaDisplay } = await import('../src/services/gui-qa-screenshot')
 
 const expectScroll = !process.argv.includes('--before')

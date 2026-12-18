@@ -1,5 +1,5 @@
 import { Text } from '@gpuix/components/ui/Texts/Text'
-import { useTheme } from '@gpuix/theme-context'
+import { useTheme } from '@gpuix/theme/context'
 import { initialsOf } from '@views/shared/utils/display-text'
 
 import { accentGradient } from '../utils'

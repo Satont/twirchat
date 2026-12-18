@@ -5,7 +5,7 @@ import { chunkGraphemes, sanitizeDisplayText } from '../../views/shared/utils/di
 import { buildMessageParts } from '../../views/shared/utils/messageParts'
 import type { PluginChannelMessage } from '../../watched-channels/plugin-channels'
 import { readableOn } from '../theme'
-import { useChatFont, useTheme } from '../theme-context'
+import { useChatFont, useTheme } from '../theme/context'
 import { formatMessageTime, timestampSize } from '../timestamp-format'
 import { EmoteArtwork } from './ui/Emotes/EmoteArtwork'
 

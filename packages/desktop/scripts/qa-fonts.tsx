@@ -28,7 +28,7 @@ const {
   resolveFont,
   resolveTheme,
   ThemeContext,
-} = await import('../src/gpuix/theme-context')
+} = await import('../src/gpuix/theme/context')
 const { systemFonts } = await import('../src/services/system-fonts')
 const { captureGuiQaDisplay } = await import('../src/services/gui-qa-screenshot')
 

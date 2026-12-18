@@ -22,7 +22,7 @@ import { useOverlayClose } from '../../state/overlays'
 import { bindSettingsSession, syncSettingsSession } from '../../state/settings-session'
 import { useStore } from '../../state/use-store'
 import { DEFAULT_CUSTOM_PALETTE, normalizePaletteColor } from '../../theme'
-import { useTheme } from '../../theme-context'
+import { useTheme } from '../../theme/context'
 import {
   SettingsDirtyReporterContext,
   SettingsFooter,

@@ -1,5 +1,5 @@
 import { useT } from '../../../hooks/use-translation'
-import { useTheme } from '../../../theme-context'
+import { useTheme } from '../../../theme/context'
 import { SettingsRow, SettingsRowControl, SettingsSection } from '../../settings/SettingsLayout'
 import { Slider } from '../../ui/Forms/Slider'
 import { Switch } from '../../ui/Forms/Switch'

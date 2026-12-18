@@ -6,7 +6,7 @@ import { useT } from '../../../hooks/use-translation'
 import { streamerModeStore } from '../../../state/streamer-mode'
 import { useStoreSelector } from '../../../state/use-store'
 import { semantic } from '../../../theme'
-import { useTheme } from '../../../theme-context'
+import { useTheme } from '../../../theme/context'
 import { Text } from '../Texts/Text'
 
 export function describeStreamerMode(

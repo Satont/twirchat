@@ -5,7 +5,7 @@ import { hexMix } from '@gpuix/components/user-card/format'
 import { useT } from '@gpuix/hooks/use-translation'
 import type { LinearGradientBackground } from '@gpuix/react'
 import { platformColor, withAlpha, type Theme } from '@gpuix/theme'
-import { useTheme } from '@gpuix/theme-context'
+import { useTheme } from '@gpuix/theme/context'
 
 import type { UserCardHeaderAccent, UserCardHeaderProps } from './types'
 import { GhostButton, HeaderPill as HeaderPillUI } from './UserCardUI'

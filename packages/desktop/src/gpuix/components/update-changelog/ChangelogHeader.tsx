@@ -2,7 +2,7 @@ import type { LinearGradientBackground } from '@gpuix/react'
 
 import { useT } from '../../hooks/use-translation'
 import { formatReleaseDate } from '../../release-notes'
-import { useTheme } from '../../theme-context'
+import { useTheme } from '../../theme/context'
 import { Icon } from '../ui/Icons/Icon'
 import { Text } from '../ui/Texts/Text'
 import { HEADER_AVATAR_SIZE, HEADER_AVATAR_RADIUS, HEADER_PADDING } from './constants'

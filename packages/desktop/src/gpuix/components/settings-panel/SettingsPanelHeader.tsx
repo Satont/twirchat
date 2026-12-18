@@ -3,7 +3,7 @@ import type { RefObject } from 'react'
 
 import { useT } from '../../hooks/use-translation'
 import { useTextInputFocusTracking } from '../../state/focus'
-import { useTheme } from '../../theme-context'
+import { useTheme } from '../../theme/context'
 import { ActionButton } from '../ui/Forms/Form'
 import { Icon } from '../ui/Icons/Icon'
 import { Text } from '../ui/Texts/Text'

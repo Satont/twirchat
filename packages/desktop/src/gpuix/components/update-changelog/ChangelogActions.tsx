@@ -1,4 +1,4 @@
-import { useTheme } from '@desktop/gpuix/theme-context'
+import { useTheme } from '@desktop/gpuix/theme/context'
 import { releasePageUrl } from '@desktop/release-urls'
 
 import { useBackend } from '../../backend-context'
