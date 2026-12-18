@@ -261,77 +261,135 @@ export function UserCardHeader({
             }}
           >
             <div
-              testId="user-card-header-badges"
               style={{
                 display: 'flex',
                 flexDirection: 'row',
                 flexWrap: 'wrap',
-                alignItems: 'center',
-                gap: 4,
-                maxWidth: '100%',
+                alignItems: 'flex-start',
+                gap: 8,
+                width: '100%',
                 minWidth: 0,
-                backgroundColor: 'rgba(0, 0, 0, 0.55)',
-                borderRadius: 12,
-                borderWidth: 1,
-                borderColor: 'rgba(255, 255, 255, 0.38)',
-                paddingTop: 2,
-                paddingBottom: 2,
-                paddingLeft: 10,
-                paddingRight: 10,
-                marginBottom: 4,
               }}
             >
-              <Text
+              <div
                 style={{
-                  fontSize: 20,
-                  fontWeight: 800,
-                  color: headerText,
-                  minWidth: 0,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  flexGrow: 9,
                   flexShrink: 1,
+                  flexBasis: 0,
+                  minWidth: 0,
+                  maxWidth: '100%',
                 }}
               >
-                {formatDisplayUsername(target.displayName)}
-              </Text>
-              {userBadges.map((badge, index) => (
                 <div
-                  key={`${badge.type}:${badge.id}:${index}`}
-                  testId={`user-card-header-badge-${index}`}
+                  testId="user-card-header-badges"
                   style={{
-                    width: 20,
-                    height: 20,
-                    borderRadius: 5,
-                    overflow: 'hidden',
-                    flexShrink: 0,
                     display: 'flex',
+                    flexDirection: 'row',
+                    flexWrap: 'wrap',
                     alignItems: 'center',
-                    justifyContent: 'center',
+                    gap: 4,
+                    maxWidth: '100%',
+                    alignSelf: 'flex-start',
+                    backgroundColor: 'rgba(0, 0, 0, 0.55)',
+                    borderRadius: 12,
+                    borderWidth: 1,
+                    borderColor: 'rgba(255, 255, 255, 0.38)',
+                    paddingTop: 2,
+                    paddingBottom: 2,
+                    paddingLeft: 10,
+                    paddingRight: 10,
+                    marginBottom: 4,
                   }}
                 >
-                  {badge.imageUrl ? (
-                    <RemoteImage
-                      url={badge.imageUrl}
-                      objectFit="cover"
-                      style={{ width: 18, height: 18 }}
-                    />
-                  ) : (
+                  <Text
+                    style={{
+                      fontSize: 20,
+                      fontWeight: 800,
+                      color: headerText,
+                      minWidth: 0,
+                      flexShrink: 1,
+                    }}
+                  >
+                    {formatDisplayUsername(target.displayName)}
+                  </Text>
+                  {userBadges.map((badge, index) => (
                     <div
+                      key={`${badge.type}:${badge.id}:${index}`}
+                      testId={`user-card-header-badge-${index}`}
                       style={{
-                        width: 18,
-                        height: 18,
+                        width: 20,
+                        height: 20,
+                        borderRadius: 5,
+                        overflow: 'hidden',
+                        flexShrink: 0,
                         display: 'flex',
                         alignItems: 'center',
                         justifyContent: 'center',
-                        fontSize: 10,
-                        fontWeight: 700,
-                        backgroundColor: withAlpha('#000000', 0.2),
-                        color: headerText,
                       }}
                     >
-                      {badge.text[0]?.toUpperCase() ?? '?'}
+                      {badge.imageUrl ? (
+                        <RemoteImage
+                          url={badge.imageUrl}
+                          objectFit="cover"
+                          style={{ width: 18, height: 18 }}
+                        />
+                      ) : (
+                        <div
+                          style={{
+                            width: 18,
+                            height: 18,
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            fontSize: 10,
+                            fontWeight: 700,
+                            backgroundColor: withAlpha('#000000', 0.2),
+                            color: headerText,
+                          }}
+                        >
+                          {badge.text[0]?.toUpperCase() ?? '?'}
+                        </div>
+                      )}
                     </div>
-                  )}
+                  ))}
                 </div>
-              ))}
+              </div>
+              {channelUrl ? (
+                <div
+                  testId="user-card-header-actions"
+                  style={{
+                    display: 'flex',
+                    flexDirection: 'row',
+                    alignItems: 'flex-start',
+                    justifyContent: 'flex-end',
+                    gap: 8,
+                    flexGrow: 1,
+                    flexShrink: 1,
+                    flexBasis: 120,
+                    minWidth: 120,
+                  }}
+                >
+                  <GhostButton
+                    disabled={openingPublicChannel}
+                    onClick={openPublicChannel}
+                    icon="externalLink"
+                    justify="start"
+                    style={{
+                      backgroundColor: headerButtonBg,
+                      borderColor: headerBorder,
+                      borderRadius: 10,
+                      paddingLeft: 14,
+                      paddingRight: 14,
+                      color: showBanner ? '#ffffff' : undefined,
+                      hover: { backgroundColor: headerButtonHover },
+                    }}
+                  >
+                    {openingPublicChannel ? t('userCard.opening') : t('userCard.openChannel')}
+                  </GhostButton>
+                </div>
+              ) : null}
             </div>
             <div
               style={{
@@ -388,37 +446,6 @@ export function UserCardHeader({
           </div>
         </div>
       </div>
-      {channelUrl ? (
-        <div
-          testId="user-card-header-actions"
-          style={{
-            display: 'flex',
-            flexDirection: 'row',
-            flexWrap: 'wrap',
-            alignItems: 'center',
-            gap: 8,
-            width: '100%',
-          }}
-        >
-          <GhostButton
-            disabled={openingPublicChannel}
-            onClick={openPublicChannel}
-            icon="externalLink"
-            justify="start"
-            style={{
-              backgroundColor: headerButtonBg,
-              borderColor: headerBorder,
-              borderRadius: 10,
-              paddingLeft: 14,
-              paddingRight: 14,
-              color: showBanner ? '#ffffff' : undefined,
-              hover: { backgroundColor: headerButtonHover },
-            }}
-          >
-            {openingPublicChannel ? t('userCard.opening') : t('userCard.openChannel')}
-          </GhostButton>
-        </div>
-      ) : null}
     </div>
   )
 }
