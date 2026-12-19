@@ -2,7 +2,6 @@
 import {
   AlertTriangle,
   Bell,
-  CheckCircle2,
   Clock,
   Globe,
   Home,
@@ -16,7 +15,6 @@ import {
   SlidersHorizontal,
   Smile,
   Users,
-  XCircle,
 } from 'lucide-vue-next'
 import { onUnmounted, ref, watch } from 'vue'
 
@@ -507,161 +505,134 @@ onUnmounted(() => {
           :key="row.uid"
           class="border-t border-white/[0.045] first:border-t-0"
         >
-          <!-- AutoMod Held / Resolved Row -->
+          <!-- AutoMod Held / Resolved Row (1-to-1 GPUIX TwitchAutoModChatRow.tsx) -->
           <div
             v-if="row.kind === 'automod'"
             :class="[
-              'border-l-2 px-3 py-2 transition-colors duration-300',
-              row.autoModState === 'held'
-                ? 'border-[#f59e0b] bg-[#241e16]'
-                : row.autoModState === 'allowed'
-                  ? 'border-[#34d399] bg-[#15221c]'
-                  : 'border-[#f87171] bg-[#24171a]',
+              'flex w-full flex-col gap-1 px-3 py-1.5 transition-colors duration-200',
+              row.autoModState === 'held' ? 'bg-[#f59e0b]/[0.06]' : 'bg-transparent',
             ]"
           >
-            <div class="flex items-center justify-between gap-2 text-[11px]">
-              <div class="flex min-w-0 items-center gap-1.5">
-                <AlertTriangle
-                  v-if="row.autoModState === 'held'"
-                  class="h-3.5 w-3.5 shrink-0 text-[#fbbf24]"
-                />
-                <CheckCircle2
-                  v-else-if="row.autoModState === 'allowed'"
-                  class="h-3.5 w-3.5 shrink-0 text-[#34d399]"
-                />
-                <XCircle v-else class="h-3.5 w-3.5 shrink-0 text-[#f87171]" />
-
+            <div class="flex items-center justify-between gap-3 text-[12px]">
+              <div class="flex min-w-0 flex-1 items-center gap-1.5">
+                <AlertTriangle class="h-3.5 w-3.5 shrink-0 text-[#fbbf24]" />
+                <span class="font-bold text-[#ecebf1]">AutoMod:</span>
                 <span
                   :class="[
-                    'font-semibold',
+                    'truncate',
                     row.autoModState === 'held'
-                      ? 'text-[#fbbf24]'
+                      ? 'text-[#9896a8]'
                       : row.autoModState === 'allowed'
-                        ? 'text-[#34d399]'
-                        : 'text-[#f87171]',
+                        ? 'font-semibold text-[#22c55e]'
+                        : 'font-semibold text-[#ef4444]',
                   ]"
                 >
-                  AutoMod:
-                </span>
-                <span class="truncate text-[#b6b3c4]">
                   <template v-if="row.autoModState === 'held'">
                     Held a message for reason: {{ row.reason }}. Allow will post it in chat.
                   </template>
                   <template v-else-if="row.autoModState === 'allowed'">
-                    Message allowed by @harbormod and posted to chat.
+                    Allowed by @harbormod
                   </template>
-                  <template v-else> Message denied by @harbormod ({{ row.reason }}). </template>
+                  <template v-else> Denied by @harbormod </template>
                 </span>
               </div>
 
-              <!-- Allow / Deny inline actions -->
+              <!-- Allow • Deny inline links (exact GPUIX style) -->
               <div v-if="row.autoModState === 'held'" class="flex shrink-0 items-center gap-1.5">
                 <button
                   :ref="(el) => setActionBtnRef(row.uid, 'allow', el)"
                   type="button"
                   :class="[
-                    'cursor-pointer rounded px-1.5 py-0.5 text-[11px] font-semibold transition',
+                    'cursor-pointer rounded px-1 text-[11px] font-bold transition',
                     activeHighlightUid === row.uid && activeHighlightAction === 'allow'
-                      ? 'bg-[#a78bfa] text-[#17161c] ring-2 ring-[#a78bfa]/40'
-                      : 'text-[#a78bfa] hover:bg-[#a78bfa]/15',
+                      ? 'bg-[#a78bfa]/25 text-[#c4b5fd]'
+                      : 'text-[#a78bfa] hover:opacity-80',
                   ]"
                   @click="resolveAutoMod(row.uid, 'allowed')"
                 >
                   Allow
                 </button>
-                <span class="text-[#686578]">·</span>
+                <span class="text-[11px] text-[#9896a8]">•</span>
                 <button
                   :ref="(el) => setActionBtnRef(row.uid, 'deny', el)"
                   type="button"
                   :class="[
-                    'cursor-pointer rounded px-1.5 py-0.5 text-[11px] font-semibold transition',
+                    'cursor-pointer rounded px-1 text-[11px] font-bold transition',
                     activeHighlightUid === row.uid && activeHighlightAction === 'deny'
-                      ? 'bg-[#f87171] text-[#17161c] ring-2 ring-[#f87171]/40'
-                      : 'text-[#a78bfa] hover:bg-[#f87171]/15 hover:text-[#fca5a5]',
+                      ? 'bg-[#ef4444]/25 text-[#fca5a5]'
+                      : 'text-[#a78bfa] hover:opacity-80',
                   ]"
                   @click="resolveAutoMod(row.uid, 'denied')"
                 >
                   Deny
                 </button>
               </div>
-              <span
-                v-else
-                :class="[
-                  'shrink-0 rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold',
-                  row.autoModState === 'allowed'
-                    ? 'bg-[#34d399]/15 text-[#34d399]'
-                    : 'bg-[#f87171]/15 text-[#f87171]',
-                ]"
-              >
-                {{ row.autoModState === 'allowed' ? 'Allowed' : 'Denied' }}
-              </span>
             </div>
 
             <div
               :class="[
-                'mt-1.5 flex items-baseline gap-2 border-l-2 pl-2.5 text-[12px]',
-                row.autoModState === 'denied'
-                  ? 'border-[#f87171]/40 text-[#7d7a8e] line-through'
-                  : 'border-[#f59e0b]/70 text-[#ecebf1]',
+                'ml-1 flex items-baseline gap-1.5 border-l-2 pl-2 text-[12px] transition-opacity duration-200',
+                row.autoModState === 'held'
+                  ? 'border-[#f59e0b]/80 text-[#ecebf1]'
+                  : row.autoModState === 'allowed'
+                    ? 'border-[#22c55e]/80 text-[#ecebf1] opacity-65'
+                    : 'border-[#ef4444]/80 text-[#ecebf1] opacity-65',
               ]"
             >
-              <span class="font-mono text-[10px] text-[#8d8a9c]">{{ row.time }}</span>
-              <span class="font-semibold text-[#e4e2ec]">{{ row.author }}:</span>
+              <span class="font-mono text-[10.5px] text-[#9896a8]">{{ row.time }}</span>
+              <span class="font-bold text-[#ecebf1]">{{ row.author }}:</span>
               <span class="truncate">{{ row.text }}</span>
             </div>
           </div>
 
-          <!-- DonationAlerts / DonatePay Row -->
+          <!-- DonationAlerts / DonatePay Row (1-to-1 GPUIX DonationChatRow.tsx) -->
           <div
             v-else-if="row.kind === 'donation'"
-            class="border-l-2 border-[#f59e0b]/80 bg-[#1e1b18] px-3 py-2"
+            class="flex items-start gap-2 bg-[#1c1b22] px-3 py-2"
           >
-            <div class="flex items-start gap-2.5">
-              <!-- Exact DonationAlerts / DonatePay icon in aligned 24px column -->
-              <span
-                class="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-[#2a2217]"
+            <span
+              class="mt-0.5 flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-md bg-[#26242f]"
+            >
+              <svg
+                v-if="row.provider === 'DonationAlerts'"
+                class="h-[18px] w-[18px]"
+                viewBox="0 0 24 24"
+                fill="none"
               >
-                <svg
-                  v-if="row.provider === 'DonationAlerts'"
-                  class="h-4 w-4"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                >
-                  <path
-                    d="M5.5 4h7.1c4.4 0 7.4 2.8 7.4 7.1 0 4.3-3 7.1-7.4 7.1H9.7l-2.8 2.8V18.2H5.5V4zm3.4 3.1v8h3.5c2.4 0 4.1-1.6 4.1-4s-1.7-4-4.1-4H8.9z"
-                    fill="#f57d07"
-                  />
-                  <rect x="11.1" y="8.4" width="1.9" height="4" rx="0.8" fill="#f57d07" />
-                  <circle cx="12.05" cy="14.1" r="1" fill="#f57d07" />
-                </svg>
-                <svg v-else class="h-4 w-4" viewBox="0 0 24 24" fill="none">
-                  <circle cx="12" cy="12" r="9" fill="#22c55e" fill-opacity="0.2" />
-                  <path
-                    d="M8.5 7h4.6c2.6 0 4.4 1.6 4.4 4s-1.8 4-4.4 4h-2v2.5H8.5V7zm2.6 2.3v3.4h1.9c1.2 0 2-.7 2-1.7s-.8-1.7-2-1.7h-1.9z"
-                    fill="#4ade80"
-                  />
-                </svg>
-              </span>
+                <path
+                  d="M5.5 4h7.1c4.4 0 7.4 2.8 7.4 7.1 0 4.3-3 7.1-7.4 7.1H9.7l-2.8 2.8V18.2H5.5V4zm3.4 3.1v8h3.5c2.4 0 4.1-1.6 4.1-4s-1.7-4-4.1-4H8.9z"
+                  fill="#f57d07"
+                />
+                <rect x="11.1" y="8.4" width="1.9" height="4" rx="0.8" fill="#f57d07" />
+                <circle cx="12.05" cy="14.1" r="1" fill="#f57d07" />
+              </svg>
+              <svg v-else class="h-[18px] w-[18px]" viewBox="0 0 24 24" fill="none">
+                <circle cx="12" cy="12" r="9" fill="#22c55e" fill-opacity="0.2" />
+                <path
+                  d="M8.5 7h4.6c2.6 0 4.4 1.6 4.4 4s-1.8 4-4.4 4h-2v2.5H8.5V7zm2.6 2.3v3.4h1.9c1.2 0 2-.7 2-1.7s-.8-1.7-2-1.7h-1.9z"
+                  fill="#4ade80"
+                />
+              </svg>
+            </span>
 
-              <div class="min-w-0 flex-1">
-                <div class="flex items-baseline justify-between gap-2">
-                  <div class="flex items-baseline gap-1.5 text-[12px]">
-                    <span class="font-semibold text-white">{{ row.author }}</span>
-                    <span
-                      :class="[
-                        'font-semibold',
-                        row.provider === 'DonationAlerts' ? 'text-[#f59e0b]' : 'text-[#4ade80]',
-                      ]"
-                    >
-                      donated {{ row.amount }}
-                    </span>
-                  </div>
-                  <span class="shrink-0 font-mono text-[10px] text-[#8d8a9c]">
-                    {{ row.provider }} · {{ row.time }}
+            <div class="min-w-0 flex-1">
+              <div class="flex items-baseline justify-between gap-2">
+                <div class="flex items-baseline gap-1.5 text-[12px]">
+                  <span class="font-bold text-[#ecebf1]">{{ row.author }}</span>
+                  <span
+                    :class="[
+                      'font-semibold',
+                      row.provider === 'DonationAlerts' ? 'text-[#f57d07]' : 'text-[#4ade80]',
+                    ]"
+                  >
+                    donated {{ row.amount }}
                   </span>
                 </div>
-                <p class="mt-0.5 text-[12px] leading-snug text-[#c6c3d4]">{{ row.text }}</p>
+                <span class="shrink-0 font-mono text-[10.5px] text-[#9896a8]">
+                  {{ row.provider }} · {{ row.time }}
+                </span>
               </div>
+              <p class="mt-0.5 text-[12px] leading-snug text-[#9896a8]">{{ row.text }}</p>
             </div>
           </div>
 
