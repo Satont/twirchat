@@ -17,7 +17,9 @@ import {
   Smile,
   Users,
 } from 'lucide-vue-next'
-import { onMounted, onUnmounted, ref } from 'vue'
+import { onUnmounted, ref, watch } from 'vue'
+
+import { usePreviewVisibility } from '~/composables/usePreviewVisibility'
 
 type AccountHandle = '@pixelharbor' | '@harbormod' | '@pixelarchive'
 type PaneSide = 'left' | 'right'
@@ -267,8 +269,12 @@ let leftScriptIndex = 3
 let rightScriptIndex = 3
 let leftLineIdx = 0
 let rightLineIdx = 0
+const rootRef = ref<HTMLElement | null>(null)
+const isVisible = usePreviewVisibility(rootRef)
+
 let turnSide: PaneSide = 'left'
 let disposed = false
+let runGeneration = 0
 let leftTimer: ReturnType<typeof setInterval> | null = null
 let rightStartTimer: ReturnType<typeof setTimeout> | null = null
 let rightTimer: ReturnType<typeof setInterval> | null = null
@@ -279,11 +285,11 @@ function pushMessage(side: PaneSide, msg: SplitChatMessage): void {
   target.value = next.length > MAX_VISIBLE ? next.slice(next.length - MAX_VISIBLE) : next
 }
 
-function waitMs(ms: number): Promise<boolean> {
+function waitMs(ms: number, gen: number): Promise<boolean> {
   return new Promise((resolve) => {
     const start = Date.now()
     const tick = (): void => {
-      if (disposed) {
+      if (disposed || gen !== runGeneration) {
         resolve(false)
         return
       }
@@ -302,10 +308,10 @@ function waitMs(ms: number): Promise<boolean> {
   })
 }
 
-async function runPaneTypingLoop(): Promise<void> {
-  if (!(await waitMs(1500))) return
+async function runPaneTypingLoop(gen: number): Promise<void> {
+  if (!(await waitMs(1500, gen))) return
 
-  while (!disposed) {
+  while (!disposed && gen === runGeneration) {
     const side = turnSide
     turnSide = turnSide === 'left' ? 'right' : 'left'
     const line =
@@ -320,14 +326,14 @@ async function runPaneTypingLoop(): Promise<void> {
     targetDraft.value = ''
 
     for (let i = 1; i <= line.length; i += 1) {
-      if (disposed) return
+      if (disposed || gen !== runGeneration) return
       targetDraft.value = line.slice(0, i)
       const ch = line[i - 1]
       const delay = ch === ' ' ? 65 : 44
-      if (!(await waitMs(delay))) return
+      if (!(await waitMs(delay, gen))) return
     }
 
-    if (!(await waitMs(340))) return
+    if (!(await waitMs(340, gen))) return
 
     const acc = getAccount(side === 'left' ? leftAccount.value : rightAccount.value)
     pushMessage(
@@ -346,7 +352,7 @@ async function runPaneTypingLoop(): Promise<void> {
     targetDraft.value = ''
     activeTypingPane.value = null
 
-    if (!(await waitMs(2200))) return
+    if (!(await waitMs(2200, gen))) return
   }
 }
 
@@ -363,34 +369,8 @@ function chooseAccount(side: PaneSide, handle: AccountHandle): void {
   openPicker.value = null
 }
 
-onMounted(() => {
-  const prefersReduced =
-    typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
-  if (prefersReduced) return
-
-  // Independent, staggered intervals so left and right panes never move in lockstep
-  leftTimer = setInterval(() => {
-    if (paused.value || openPicker.value !== null) return
-    const tpl = LEFT_SCRIPT[leftScriptIndex++ % LEFT_SCRIPT.length]
-    if (tpl) pushMessage('left', makeMsg('left', tpl))
-  }, 2400)
-
-  rightStartTimer = setTimeout(() => {
-    if (disposed) return
-    rightTimer = setInterval(() => {
-      if (paused.value || openPicker.value !== null) return
-      const tpl = RIGHT_SCRIPT[rightScriptIndex++ % RIGHT_SCRIPT.length]
-      if (tpl) pushMessage('right', makeMsg('right', tpl))
-    }, 3150)
-  }, 1100)
-
-  runPaneTypingLoop().catch(() => {
-    // Stopped on unmount
-  })
-})
-
-onUnmounted(() => {
-  disposed = true
+function stopAnimations(): void {
+  runGeneration += 1
   if (leftTimer !== null) {
     clearInterval(leftTimer)
     leftTimer = null
@@ -403,11 +383,53 @@ onUnmounted(() => {
     clearInterval(rightTimer)
     rightTimer = null
   }
+  leftDraft.value = ''
+  rightDraft.value = ''
+  activeTypingPane.value = null
+}
+
+function startAnimations(): void {
+  if (disposed || leftTimer !== null) return
+  const gen = runGeneration
+
+  // Independent, staggered intervals so left and right panes never move in lockstep
+  leftTimer = setInterval(() => {
+    if (paused.value || openPicker.value !== null) return
+    const tpl = LEFT_SCRIPT[leftScriptIndex++ % LEFT_SCRIPT.length]
+    if (tpl) pushMessage('left', makeMsg('left', tpl))
+  }, 2400)
+
+  rightStartTimer = setTimeout(() => {
+    if (disposed || gen !== runGeneration) return
+    rightTimer = setInterval(() => {
+      if (paused.value || openPicker.value !== null) return
+      const tpl = RIGHT_SCRIPT[rightScriptIndex++ % RIGHT_SCRIPT.length]
+      if (tpl) pushMessage('right', makeMsg('right', tpl))
+    }, 3150)
+  }, 1100)
+
+  runPaneTypingLoop(gen).catch(() => {
+    // Stopped when hidden or unmounted
+  })
+}
+
+watch(isVisible, (active) => {
+  if (active) {
+    startAnimations()
+  } else {
+    stopAnimations()
+  }
+})
+
+onUnmounted(() => {
+  disposed = true
+  stopAnimations()
 })
 </script>
 
 <template>
   <div
+    ref="rootRef"
     class="flex h-full flex-col overflow-hidden rounded-2xl border border-[#2f2d39] bg-[#17161c] text-[#ecebf1] shadow-[0_24px_70px_-28px_rgba(0,0,0,0.9)] select-none [overflow-anchor:none]"
     @mouseenter="paused = true"
     @mouseleave="paused = false"

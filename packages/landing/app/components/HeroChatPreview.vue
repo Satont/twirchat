@@ -18,7 +18,9 @@ import {
   Smile,
   Users,
 } from 'lucide-vue-next'
-import { computed, nextTick, onMounted, onUnmounted, ref, type ComponentPublicInstance } from 'vue'
+import { computed, nextTick, onUnmounted, ref, watch, type ComponentPublicInstance } from 'vue'
+
+import { usePreviewVisibility } from '~/composables/usePreviewVisibility'
 
 type PlatformKind = 'twitch' | 'kick' | 'youtube' | 'vkplay'
 type ActiveTab = 'my-channels' | 'kick'
@@ -564,25 +566,43 @@ function decideAutoMod(uid: number, decision: 'allowed' | 'denied'): void {
   })
 }
 
-onMounted(() => {
-  const prefersReduced =
-    typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+const isVisible = usePreviewVisibility(windowRef)
 
-  if (prefersReduced) return
-
-  feedTimerId = setInterval(pushBackgroundMessage, 2500)
-  runDemoLoop(runGeneration).catch(() => {
-    // Demo loop cancelled on unmount
-  })
-})
-
-onUnmounted(() => {
-  disposed = true
+function stopAnimations(): void {
   runGeneration += 1
   if (feedTimerId !== null) {
     clearInterval(feedTimerId)
     feedTimerId = null
   }
+  emotePickerOpen.value = false
+  hoveredEmoteId.value = null
+  cursorVisible.value = false
+  cursorClicking.value = false
+  rippleActive.value = false
+  isTyping.value = false
+  composerText.value = ''
+  composerEmote.value = null
+}
+
+function startAnimations(): void {
+  if (disposed || feedTimerId !== null) return
+  feedTimerId = setInterval(pushBackgroundMessage, 2500)
+  runDemoLoop(runGeneration).catch(() => {
+    // Demo loop cancelled when hidden or unmounted
+  })
+}
+
+watch(isVisible, (active) => {
+  if (active) {
+    startAnimations()
+  } else {
+    stopAnimations()
+  }
+})
+
+onUnmounted(() => {
+  disposed = true
+  stopAnimations()
 })
 </script>
 

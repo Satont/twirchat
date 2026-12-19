@@ -18,7 +18,9 @@ import {
   Users,
   XCircle,
 } from 'lucide-vue-next'
-import { onMounted, onUnmounted, ref } from 'vue'
+import { onUnmounted, ref, watch } from 'vue'
+
+import { usePreviewVisibility } from '~/composables/usePreviewVisibility'
 
 type RowKind = 'chat' | 'automod' | 'donation'
 type AutoModState = 'held' | 'allowed' | 'denied'
@@ -351,18 +353,40 @@ function pushNextRow(): void {
   }
 }
 
-onMounted(() => {
-  // Resolve the initial held AutoMod row once so the viewer sees the interaction quickly
-  const initialHeld = rows.value.find((r) => r.kind === 'automod' && r.autoModState === 'held')
-  if (initialHeld) {
-    scheduleAutoModDemo(initialHeld.uid, true)
+const isVisible = usePreviewVisibility(windowRef)
+
+function stopAnimations(): void {
+  if (feedTimer !== null) {
+    clearInterval(feedTimer)
+    feedTimer = null
+  }
+  clearPendingTimers()
+  cursorVisible.value = false
+  cursorClicking.value = false
+  rippleActive.value = false
+  activeHighlightUid.value = null
+  activeHighlightAction.value = null
+}
+
+function startAnimations(): void {
+  if (feedTimer !== null) return
+  const heldRow = rows.value.find((r) => r.kind === 'automod' && r.autoModState === 'held')
+  if (heldRow) {
+    scheduleAutoModDemo(heldRow.uid, heldRow.reason !== 'spam / link')
   }
   feedTimer = setInterval(pushNextRow, 2800)
+}
+
+watch(isVisible, (active) => {
+  if (active) {
+    startAnimations()
+  } else {
+    stopAnimations()
+  }
 })
 
 onUnmounted(() => {
-  if (feedTimer) clearInterval(feedTimer)
-  clearPendingTimers()
+  stopAnimations()
 })
 </script>
 

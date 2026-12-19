@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { Eye, EyeOff, Globe, MessageSquare, Monitor, Settings } from 'lucide-vue-next'
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onUnmounted, ref, watch } from 'vue'
+
+import { usePreviewVisibility } from '~/composables/usePreviewVisibility'
 
 type SceneId = 'lighthouse' | 'starting' | 'intermission'
 
@@ -97,6 +99,9 @@ function togglePanicMute(): void {
   panicMuted.value = !panicMuted.value
 }
 
+const rootRef = ref<HTMLElement | null>(null)
+const isVisible = usePreviewVisibility(rootRef)
+
 let meterTick = 0
 let sceneCycleIdx = 0
 let meterTimer: ReturnType<typeof setInterval> | null = null
@@ -106,39 +111,62 @@ const DESKTOP_WAVE = [48, 62, 54, 71, 46, 65, 58, 76, 52, 60]
 const MIC_WAVE = [64, 82, 52, 74, 88, 60, 44, 78, 68, 56]
 const CPU_READINGS = ['1.0%', '1.1%', '0.9%', '1.2%', '1.0%']
 
-onMounted(() => {
-  meterTimer = setInterval(() => {
-    meterTick += 1
-    if (panicMuted.value) {
-      desktopLevel.value = 0
-      micLevel.value = 0
-    } else {
-      desktopLevel.value = DESKTOP_WAVE[meterTick % DESKTOP_WAVE.length] ?? 55
-      micLevel.value = MIC_WAVE[(meterTick + 3) % MIC_WAVE.length] ?? 65
-    }
-    if (meterTick % 5 === 0) {
-      cpuUsage.value = CPU_READINGS[(meterTick / 5) % CPU_READINGS.length] ?? '1.0%'
-    }
-  }, 240)
+function stopAnimations(): void {
+  if (meterTimer !== null) {
+    clearInterval(meterTimer)
+    meterTimer = null
+  }
+  if (sceneTimer !== null) {
+    clearInterval(sceneTimer)
+    sceneTimer = null
+  }
+}
 
-  sceneTimer = setInterval(() => {
-    if (userInteracted.value) return
-    sceneCycleIdx = (sceneCycleIdx + 1) % SCENE_ORDER.length
-    const next = SCENE_ORDER[sceneCycleIdx]
-    if (next) {
-      activeSceneId.value = next
-    }
-  }, 4200)
+function startAnimations(): void {
+  if (meterTimer === null) {
+    meterTimer = setInterval(() => {
+      meterTick += 1
+      if (panicMuted.value) {
+        desktopLevel.value = 0
+        micLevel.value = 0
+      } else {
+        desktopLevel.value = DESKTOP_WAVE[meterTick % DESKTOP_WAVE.length] ?? 55
+        micLevel.value = MIC_WAVE[(meterTick + 3) % MIC_WAVE.length] ?? 65
+      }
+      if (meterTick % 5 === 0) {
+        cpuUsage.value = CPU_READINGS[(meterTick / 5) % CPU_READINGS.length] ?? '1.0%'
+      }
+    }, 240)
+  }
+
+  if (sceneTimer === null) {
+    sceneTimer = setInterval(() => {
+      if (userInteracted.value) return
+      sceneCycleIdx = (sceneCycleIdx + 1) % SCENE_ORDER.length
+      const next = SCENE_ORDER[sceneCycleIdx]
+      if (next) {
+        activeSceneId.value = next
+      }
+    }, 4200)
+  }
+}
+
+watch(isVisible, (active) => {
+  if (active) {
+    startAnimations()
+  } else {
+    stopAnimations()
+  }
 })
 
 onUnmounted(() => {
-  if (meterTimer) clearInterval(meterTimer)
-  if (sceneTimer) clearInterval(sceneTimer)
+  stopAnimations()
 })
 </script>
 
 <template>
   <div
+    ref="rootRef"
     class="flex h-full flex-col overflow-hidden rounded-2xl border border-[#2f2d39] bg-[#17161c] text-[#ecebf1] shadow-[0_24px_70px_-28px_rgba(0,0,0,0.9)] select-none [overflow-anchor:none]"
   >
     <!-- Top AppNavigation Bar (OBS icon active) -->
