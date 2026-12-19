@@ -4,7 +4,8 @@ import { BlockList, isIP } from 'node:net'
 
 import { decodeHTMLAttribute } from 'entities'
 
-import { parseTelegramCaption, type CaptionToken } from './chat-link-caption'
+import { parseTelegramCaption } from './caption'
+import type { CaptionToken } from './types'
 
 const MAX_URL_LENGTH = 4096
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024
@@ -81,17 +82,11 @@ const DNS_NAME =
   /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u
 const LOCAL_SUFFIX = /\.(?:localhost|local|internal|home\.arpa|onion|invalid|test|example)$/u
 
+import type { ChatImageFetchResult } from './types'
+
 interface ChatImageNetwork {
   resolveAddresses: (hostname: string, signal: AbortSignal) => Promise<readonly string[]>
   fetch: (url: URL, options: BunFetchRequestInit) => Promise<Response>
-}
-
-export interface ChatImageFetchResult {
-  bytes: Uint8Array
-  title?: string
-  description?: string
-  caption?: CaptionToken[]
-  avatar?: boolean
 }
 
 interface LinkTarget {

@@ -1,5 +1,5 @@
 import { setRuntimeConfig } from '../runtime-config'
-import { prepareChatImage } from './chat-image-preview-renderer'
+import { prepareChatImage } from './chat/image-preview/renderer'
 import { getPaintNameImage, cosmeticPaintSchema } from './cosmetics'
 import { modifiedEmoteImage } from './emote-image'
 import { disableImageSweeps } from './image-cache-sweep'

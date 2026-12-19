@@ -1,8 +1,8 @@
 import type { Account, Platform, WatchedChannel } from '@twirchat/shared/types'
 
-import { t } from '../i18n'
-import { AccountStore } from '../store/account-store'
-import { WatchedChannelStore } from '../store/watched-channels-store'
+import { t } from '../../i18n'
+import { AccountStore } from '../../store/account-store'
+import { WatchedChannelStore } from '../../store/watched-channels-store'
 
 /** The account a chat sends with: its own choice while saved, else the platform default. */
 export function chatAccount(

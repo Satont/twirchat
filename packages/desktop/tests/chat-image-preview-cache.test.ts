@@ -5,8 +5,8 @@ import { join, resolve } from 'node:path'
 
 import sharp from 'sharp'
 
-import type { ChatImageFetchResult } from '../src/services/chat-image-preview'
-import { createChatImagePreviewCache } from '../src/services/chat-image-preview-cache'
+import type { ChatImageFetchResult } from '../src/services/chat/image-preview'
+import { createChatImagePreviewCache } from '../src/services/chat/image-preview'
 
 const URL = 'https://example.com/short'
 
@@ -48,7 +48,7 @@ test('prepares chat previews from a compiled executable with staged Sharp', asyn
     const entry = join(directory, 'preview.ts')
     const executable = join(directory, process.platform === 'win32' ? 'preview.exe' : 'preview')
     const source = await image(24, 12)
-    const cacheModule = resolve(import.meta.dir, '../src/services/chat-image-preview-cache.ts')
+    const cacheModule = resolve(import.meta.dir, '../src/services/chat/image-preview/cache.ts')
     await symlink(
       resolve(import.meta.dir, '../../../node_modules'),
       join(directory, 'node_modules'),

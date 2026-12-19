@@ -17,7 +17,7 @@ import type { ChannelActions } from '../../services/channel-actions'
 import {
   DEFAULT_CHAT_PAUSE_PREFERENCES,
   validateChatPausePreferences,
-} from '../../services/chat-pause'
+} from '../../services/chat/pause'
 import {
   CHATTERINO_IMPORT_CATEGORIES,
   detectChatterinoClientKind,

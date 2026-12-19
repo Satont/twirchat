@@ -12,7 +12,7 @@ import {
   SELECTION_ARM_PAUSE_MS,
   validateChatPausePreferences,
   type ChatPauseReason,
-} from '../src/services/chat-pause'
+} from '../src/services/chat/pause'
 import { literal, required } from './fixture-values'
 
 function fixture() {

@@ -11,7 +11,7 @@ import type {
 } from '@twirchat/shared/types'
 import type { ModerationSettings } from '@twirchat/shared/user-profile'
 
-import type { ChatPausePreferences } from '../chat-pause'
+import type { ChatPausePreferences } from '../chat/pause'
 import type { CommunityBadgePreferences } from '../community-badges'
 import type { ImageUploaderSettings } from '../image-uploader'
 import type { MessageSimilaritySettings } from '../message-similarity'

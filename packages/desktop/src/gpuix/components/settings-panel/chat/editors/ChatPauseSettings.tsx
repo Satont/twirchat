@@ -6,7 +6,7 @@ import {
   validateChatPausePreferences,
   type ChatPausePreferences,
   type PauseModifierKey,
-} from '../../../../../services/chat-pause'
+} from '../../../../../services/chat/pause'
 import { useBackend } from '../../../../backend-context'
 import { runUiTask } from '../../../../hooks/run-ui-task'
 import { useT } from '../../../../hooks/use-translation'

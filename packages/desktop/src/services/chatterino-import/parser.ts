@@ -8,7 +8,7 @@ import type {
   UsernameDisplayMode,
 } from '@twirchat/shared/types'
 
-import type { ChatPausePreferences } from '../chat-pause'
+import type { ChatPausePreferences } from '../chat/pause'
 import type { CommunityBadgePreferences } from '../community-badges'
 import type { ImageUploaderSettings } from '../image-uploader'
 import type { MessageSimilaritySettings } from '../message-similarity'

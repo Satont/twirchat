@@ -1,11 +1,10 @@
 import {
   ChatToolsError,
+  isPlatformCommandName,
   parseCommandDuration,
   parseCommandInteger,
-  isPlatformCommandName,
   parseSlashCommand,
   splitCommandArguments,
-  type PlatformCommandName,
   type PlatformCommandResult,
   type RoomState,
 } from '@twirchat/shared/channel-tools'
@@ -13,144 +12,20 @@ import { TWITCH_HELIX_BASE } from '@twirchat/shared/constants'
 import { TWITCH_TIMEOUT } from '@twirchat/shared/moderation-timeout'
 import { z } from 'zod'
 
+import { resolveTwitchUserId, type TwitchUserCredentials } from '../../twitch-users'
+import { TWITCH_SCOPES } from './consts'
+import type { ChatToolsDependencies, ChatToolsInput } from './types'
 import {
-  TWITCH_MANAGE_CHAT_MESSAGES_SCOPE,
-  TWITCH_MANAGE_BANNED_USERS_SCOPE,
-} from './moderation/twitch-scopes'
-import { resolveTwitchUserId, type TwitchUserCredentials } from './twitch-users'
-
-export interface ChatToolsInput extends TwitchUserCredentials {
-  channelSlug: string
-  platformUserId: string
-  scopes: readonly string[]
-}
-
-const TWITCH_SCOPES: Record<PlatformCommandName, readonly string[]> = {
-  ban: [TWITCH_MANAGE_BANNED_USERS_SCOPE],
-  timeout: [TWITCH_MANAGE_BANNED_USERS_SCOPE],
-  unban: [TWITCH_MANAGE_BANNED_USERS_SCOPE],
-  untimeout: [TWITCH_MANAGE_BANNED_USERS_SCOPE],
-  delete: [TWITCH_MANAGE_CHAT_MESSAGES_SCOPE],
-  clear: [TWITCH_MANAGE_CHAT_MESSAGES_SCOPE],
-  slow: ['moderator:manage:chat_settings'],
-  slowoff: ['moderator:manage:chat_settings'],
-  followers: ['moderator:manage:chat_settings'],
-  followersoff: ['moderator:manage:chat_settings'],
-  subscribers: ['moderator:manage:chat_settings'],
-  subscribersoff: ['moderator:manage:chat_settings'],
-  emoteonly: ['moderator:manage:chat_settings'],
-  emoteonlyoff: ['moderator:manage:chat_settings'],
-  uniquechat: ['moderator:manage:chat_settings'],
-  uniquechatoff: ['moderator:manage:chat_settings'],
-  announce: ['moderator:manage:announcements'],
-  announceblue: ['moderator:manage:announcements'],
-  announcegreen: ['moderator:manage:announcements'],
-  announceorange: ['moderator:manage:announcements'],
-  announcepurple: ['moderator:manage:announcements'],
-  color: ['user:manage:chat_color'],
-  commercial: ['channel:edit:commercial'],
-  raid: ['channel:manage:raids'],
-  unraid: ['channel:manage:raids'],
-  shoutout: ['moderator:manage:shoutouts'],
-  mod: ['channel:manage:moderators'],
-  unmod: ['channel:manage:moderators'],
-  vip: ['channel:manage:vips'],
-  unvip: ['channel:manage:vips'],
-  mods: ['moderation:read', 'channel:manage:moderators'],
-  vips: ['channel:read:vips', 'channel:manage:vips'],
-  block: ['user:manage:blocked_users'],
-  unblock: ['user:manage:blocked_users'],
-  w: ['user:manage:whispers'],
-  whisper: ['user:manage:whispers'],
-  warn: ['moderator:manage:warnings'],
-  shield: ['moderator:manage:shield_mode'],
-  shieldoff: ['moderator:manage:shield_mode'],
-  blockedterms: ['moderator:read:blocked_terms', 'moderator:manage:blocked_terms'],
-  blockterm: ['moderator:manage:blocked_terms'],
-  unblockterm: ['moderator:manage:blocked_terms'],
-  automodallow: ['moderator:manage:automod'],
-  automoddeny: ['moderator:manage:automod'],
-  restrict: ['moderator:manage:suspicious_users'],
-  monitor: ['moderator:manage:suspicious_users'],
-  unrestrict: ['moderator:manage:suspicious_users'],
-  unmonitor: ['moderator:manage:suspicious_users'],
-  clip: ['clips:edit'],
-  marker: ['channel:manage:broadcast'],
-  title: [],
-  category: [],
-  uptime: [],
-  usercolor: [],
-}
-
-export interface ChatToolsDependencies {
-  fetch(input: string, init?: RequestInit): Promise<Response>
-  resolveTwitchUserId(
-    identifier: string,
-    credentials: TwitchUserCredentials,
-  ): Promise<string | null>
-}
+  assertInput,
+  boundedText,
+  normalizeHelixRoomState,
+  requireArguments,
+  requireScope,
+} from './utils'
 
 const defaultDependencies: ChatToolsDependencies = {
   fetch: (...args) => fetch(...args),
   resolveTwitchUserId,
-}
-
-function requireScope(input: ChatToolsInput, scopes: readonly string[]): void {
-  if (scopes.length && !scopes.some((scope) => input.scopes.includes(scope))) {
-    throw new ChatToolsError(`Reconnect Twitch to grant ${scopes.join(' or ')}.`, 403)
-  }
-}
-
-function requireArguments(
-  args: string[],
-  minimum: 2,
-  maximum: number,
-  usage: string,
-): asserts args is [string, string, ...string[]]
-function requireArguments(
-  args: string[],
-  minimum: 1,
-  maximum: number,
-  usage: string,
-): asserts args is [string, ...string[]]
-function requireArguments(args: string[], minimum: number, maximum: number, usage: string): void
-function requireArguments(args: string[], minimum: number, maximum: number, usage: string): void {
-  if (args.length < minimum || args.length > maximum) throw new ChatToolsError(`Usage: ${usage}`)
-}
-
-function boundedText(text: string, maximum: number, label: string): string {
-  if (!text || Array.from(text).length > maximum)
-    throw new ChatToolsError(`${label} must contain 1–${maximum} characters.`)
-  return text
-}
-
-function assertInput(input: ChatToolsInput): void {
-  if (!input.accessToken || !input.platformUserId || !input.channelSlug)
-    throw new ChatToolsError('An authenticated account and channel are required.', 401)
-  if (!Array.isArray(input.scopes) || !input.scopes.every((scope) => typeof scope === 'string'))
-    throw new ChatToolsError('Account scopes are required.')
-}
-
-interface HelixRoomSettings {
-  slow_mode: boolean
-  slow_mode_wait_time: number | null
-  follower_mode: boolean
-  follower_mode_duration: number | null
-  subscriber_mode: boolean
-  emote_mode: boolean
-  unique_chat_mode: boolean
-}
-
-export function normalizeHelixRoomState(channelId: string, state: HelixRoomSettings): RoomState {
-  return {
-    platform: 'twitch',
-    channelId: channelId.replace(/^#/, '').toLowerCase(),
-    slowSeconds: state.slow_mode ? (state.slow_mode_wait_time ?? 30) : 0,
-    followersOnlyMinutes: state.follower_mode ? (state.follower_mode_duration ?? 0) : null,
-    subscribersOnly: state.subscriber_mode,
-    emoteOnly: state.emote_mode,
-    uniqueChat: state.unique_chat_mode,
-  }
 }
 
 export function createChatToolsService(dependencies: ChatToolsDependencies = defaultDependencies) {
@@ -620,3 +495,6 @@ export function createChatToolsService(dependencies: ChatToolsDependencies = def
     },
   }
 }
+
+export type { ChatToolsDependencies, ChatToolsInput } from './types'
+export { normalizeHelixRoomState } from './utils'

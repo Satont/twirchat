@@ -2,7 +2,7 @@ import {
   DEFAULT_CHAT_PAUSE_PREFERENCES,
   validateChatPausePreferences,
   type ChatPausePreferences,
-} from '../../services/chat-pause'
+} from '../../services/chat/pause'
 import { persistentResource } from '../../state/persistent-resources'
 import type { PreferenceStore } from './preferences'
 import { createPreferenceStore, type PreferenceApi } from './preferences'

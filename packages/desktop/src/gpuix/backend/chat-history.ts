@@ -6,7 +6,7 @@ import type { NormalizedChatMessage } from '@twirchat/shared/types'
 import { z } from 'zod'
 
 import { getDbPath } from '../../runtime-config'
-import { formatChatTranscript } from '../../services/chat-transcript'
+import { formatChatTranscript } from '../../services/chat/transcript'
 import { platformSchema } from '../../services/persisted-schemas'
 import type {
   ChatHistoryQuery,

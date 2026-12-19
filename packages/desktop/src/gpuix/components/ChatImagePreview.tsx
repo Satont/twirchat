@@ -2,13 +2,14 @@ import type { StyleDesc } from '@gpuix/react'
 import type { NormalizedChatMessage } from '@twirchat/shared/types'
 import { memo, useContext, useEffect, useMemo, useState } from 'react'
 
-import { isTelegramHostUrl, isTelegramPostUrl } from '../../services/chat-image-preview'
-import type { ChatImagePreview } from '../../services/chat-image-preview-renderer'
 import {
+  isTelegramHostUrl,
+  isTelegramPostUrl,
   MAX_TELEGRAM_CAPTION_CHARS,
   trimCaptionTokens,
   type CaptionToken,
-} from '../../services/chat-link-caption'
+  type ChatImagePreview,
+} from '../../services/chat/image-preview'
 import { useBackend } from '../backend-context'
 import { runUiTask } from '../hooks/run-ui-task'
 import { useT } from '../hooks/use-translation'

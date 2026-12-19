@@ -24,8 +24,8 @@ import {
   hoverPauseDurationMs,
   DOUBLE_CLICK_PAUSE_MS,
   SELECTION_ARM_PAUSE_MS,
-} from '../../services/chat-pause'
-import { formatChatTranscript } from '../../services/chat-transcript'
+} from '../../services/chat/pause'
+import { formatChatTranscript } from '../../services/chat/transcript'
 import { isTwitchMembershipNoticeKind } from '../../services/twitch-system-message'
 import { ownChatSendTargets } from '../../views/main/utils/chat-send-targets'
 import type { UserCardTarget } from '../../views/main/utils/chatCommands'

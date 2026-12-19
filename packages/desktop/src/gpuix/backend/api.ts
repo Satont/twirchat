@@ -72,12 +72,12 @@ import type { PluginTransportInfo } from '../../plugins/api'
 import { backendFetch } from '../../runtime-config'
 import type { AccountSessions } from '../../services/account-sessions'
 import type { ChannelActions } from '../../services/channel-actions'
-import { channelAccount, platformAccount } from '../../services/chat-accounts'
+import { channelAccount, platformAccount } from '../../services/chat/accounts'
 import {
   createChatImagePreviewCache,
   type ChatImagePreview,
-} from '../../services/chat-image-preview-cache'
-import { createChatToolsService } from '../../services/chat-tools'
+} from '../../services/chat/image-preview'
+import { createChatToolsService } from '../../services/chat/tools'
 import type {
   ChannelChatters,
   ChatterGroup,
