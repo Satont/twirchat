@@ -218,7 +218,7 @@ const RIGHT_LINES = [
   'GG everyone, queueing the next co-op map!',
 ]
 
-const MAX_VISIBLE = 7
+const MAX_VISIBLE = 12
 let nextUid = 1
 let leftClockSec = 20 * 3600 + 42 * 60
 let rightClockSec = 20 * 3600 + 42 * 60 + 2
@@ -249,12 +249,14 @@ function getAccount(handle: AccountHandle): AccountOption {
   return ACCOUNTS.find((a) => a.handle === handle) ?? DEFAULT_ACCOUNT
 }
 
-const leftMessages = ref<SplitChatMessage[]>(
-  LEFT_SCRIPT.slice(0, 6).map((tpl) => makeMsg('left', tpl)),
-)
-const rightMessages = ref<SplitChatMessage[]>(
-  RIGHT_SCRIPT.slice(0, 6).map((tpl) => makeMsg('right', tpl)),
-)
+const leftMessages = ref<SplitChatMessage[]>([
+  ...LEFT_SCRIPT.map((tpl) => makeMsg('left', tpl)),
+  ...LEFT_SCRIPT.slice(0, 3).map((tpl) => makeMsg('left', tpl)),
+])
+const rightMessages = ref<SplitChatMessage[]>([
+  ...RIGHT_SCRIPT.map((tpl) => makeMsg('right', tpl)),
+  ...RIGHT_SCRIPT.slice(0, 3).map((tpl) => makeMsg('right', tpl)),
+])
 
 const leftAccount = ref<AccountHandle>('@pixelharbor')
 const rightAccount = ref<AccountHandle>('@harbormod')
@@ -264,8 +266,8 @@ const rightDraft = ref('')
 const activeTypingPane = ref<PaneSide | null>(null)
 const paused = ref(false)
 
-let leftScriptIndex = 6
-let rightScriptIndex = 6
+let leftScriptIndex = 3
+let rightScriptIndex = 3
 let leftLineIdx = 0
 let rightLineIdx = 0
 let turnSide: PaneSide = 'left'
