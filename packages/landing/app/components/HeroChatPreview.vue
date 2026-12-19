@@ -18,14 +18,24 @@ import {
   Smile,
   Users,
 } from 'lucide-vue-next'
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, type ComponentPublicInstance } from 'vue'
 
 type PlatformKind = 'twitch' | 'kick' | 'youtube' | 'vkplay'
 type ActiveTab = 'my-channels' | 'kick'
 
+interface EmoteDef {
+  id: string
+  name: string
+  provider: '7TV' | 'BTTV' | 'FFZ'
+  glyph: string
+  bg: string
+  accent: string
+}
+
 interface MessagePart {
   text: string
-  kind?: 'mention' | 'link'
+  kind?: 'mention' | 'link' | 'emote'
+  emote?: EmoteDef
 }
 
 interface ChatFeedMessage {
@@ -81,6 +91,17 @@ type FeedTemplate =
   | Omit<ChatFeedAnnouncement, 'uid' | 'time'>
   | Omit<ChatFeedAutoMod, 'uid' | 'time' | 'decision'>
   | Omit<ChatFeedDonation, 'uid' | 'time'>
+
+const EMOTES: EmoteDef[] = [
+  { id: 'pagman', name: 'PagMan', provider: '7TV', glyph: '😮', bg: '#2e2547', accent: '#c4b5fd' },
+  { id: 'catjam', name: 'catJAM', provider: '7TV', glyph: '🐱', bg: '#1e3529', accent: '#86efac' },
+  { id: 'kekw', name: 'KEKW', provider: 'BTTV', glyph: '😆', bg: '#3b2c1a', accent: '#fcd34d' },
+  { id: 'clap', name: 'Clap', provider: 'BTTV', glyph: '👏', bg: '#1f2f46', accent: '#7dd3fc' },
+  { id: 'ez', name: 'EZ', provider: '7TV', glyph: '😎', bg: '#2b2440', accent: '#a78bfa' },
+  { id: 'hype', name: 'POGGERS', provider: 'FFZ', glyph: '🔥', bg: '#3f222a', accent: '#fda4af' },
+  { id: 'gg', name: 'FeelsGood', provider: 'BTTV', glyph: '✨', bg: '#1e3236', accent: '#5eead4' },
+  { id: 'ggwp', name: 'NODDERS', provider: '7TV', glyph: '🫡', bg: '#273123', accent: '#bef264' },
+]
 
 const MY_CHANNELS_SCRIPT: FeedTemplate[] = [
   {
@@ -250,18 +271,6 @@ const KICK_SCRIPT: FeedTemplate[] = [
   },
 ]
 
-const TWITCH_COMPOSER_LINES: string[] = [
-  'Welcome in everyone! Building the lighthouse next.',
-  'Thanks for the tip @luna — adding the brass bell!',
-  'Switching OBS scene to the harbor docks now!',
-]
-
-const KICK_COMPOSER_LINES: string[] = [
-  'Jumping into Kick chat — co-op run starts now!',
-  'Grab the spare lantern @kite, shortcut is ahead!',
-  'Checkpoint cleared! One more run tonight.',
-]
-
 const MAX_VISIBLE = 7
 const BASE_SECONDS = 20 * 3600 + 42 * 60
 
@@ -287,6 +296,20 @@ function materialize(template: FeedTemplate): ChatFeedItem {
   return { ...template, uid, time }
 }
 
+const windowRef = ref<HTMLElement | null>(null)
+const tabMyChannelsRef = ref<HTMLElement | null>(null)
+const tabKickRef = ref<HTMLElement | null>(null)
+const smileBtnRef = ref<HTMLElement | null>(null)
+const emoteTileRefs = ref<Record<string, HTMLElement | null>>({})
+
+function setEmoteTileRef(id: string, el: Element | ComponentPublicInstance | null): void {
+  if (el instanceof HTMLElement) {
+    emoteTileRefs.value[id] = el
+  } else {
+    emoteTileRefs.value[id] = null
+  }
+}
+
 const activeTab = ref<ActiveTab>('my-channels')
 const myChannelsItems = ref<ChatFeedItem[]>(
   MY_CHANNELS_SCRIPT.slice(0, 6).map((t) => materialize(t)),
@@ -295,8 +318,18 @@ const kickItems = ref<ChatFeedItem[]>(KICK_SCRIPT.slice(0, 6).map((t) => materia
 const paused = ref(false)
 const rateText = ref('0.6 msg/s')
 const composerText = ref('')
+const composerEmote = ref<EmoteDef | null>(null)
 const isTyping = ref(false)
 const sendPulse = ref(false)
+const emotePickerOpen = ref(false)
+const hoveredEmoteId = ref<string | null>(null)
+
+// Animated cursor state
+const cursorVisible = ref(false)
+const cursorX = ref(240)
+const cursorY = ref(240)
+const cursorClicking = ref(false)
+const rippleActive = ref(false)
 
 const visibleItems = computed(() =>
   activeTab.value === 'my-channels' ? myChannelsItems.value : kickItems.value,
@@ -304,14 +337,9 @@ const visibleItems = computed(() =>
 
 let myChannelsCursor = 6
 let kickCursor = 6
-let twitchLineCursor = 0
-let kickLineCursor = 0
-let ticksInTab = 0
-
-let timerId: ReturnType<typeof setInterval> | null = null
-let typingTimerId: ReturnType<typeof setTimeout> | null = null
-let pulseTimerId: ReturnType<typeof setTimeout> | null = null
-let switchTimerId: ReturnType<typeof setTimeout> | null = null
+let feedTimerId: ReturnType<typeof setInterval> | null = null
+let runGeneration = 0
+let disposed = false
 
 const rateSamples = ['0.6 msg/s', '0.8 msg/s', '1.1 msg/s', '0.9 msg/s', '0.7 msg/s']
 let rateIndex = 0
@@ -325,105 +353,196 @@ function appendToTab(tab: ActiveTab, item: ChatFeedItem): void {
   rateText.value = rateSamples[rateIndex] ?? '0.6 msg/s'
 }
 
-function clearTypingTimers(): void {
-  if (typingTimerId !== null) {
-    clearTimeout(typingTimerId)
-    typingTimerId = null
-  }
-  if (switchTimerId !== null) {
-    clearTimeout(switchTimerId)
-    switchTimerId = null
-  }
+function waitMs(ms: number, gen: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const start = Date.now()
+    const check = (): void => {
+      if (disposed || gen !== runGeneration) {
+        resolve(false)
+        return
+      }
+      if (paused.value) {
+        setTimeout(check, 180)
+        return
+      }
+      const elapsed = Date.now() - start
+      if (elapsed >= ms) {
+        resolve(true)
+        return
+      }
+      setTimeout(check, Math.min(80, ms - elapsed))
+    }
+    setTimeout(check, Math.min(80, ms))
+  })
 }
 
-function selectTab(tab: ActiveTab): void {
-  if (activeTab.value === tab) return
-  clearTypingTimers()
-  isTyping.value = false
-  composerText.value = ''
-  activeTab.value = tab
-  ticksInTab = 0
+function moveCursorTo(el: HTMLElement | null): void {
+  const container = windowRef.value
+  if (!container || !el) return
+  const cRect = container.getBoundingClientRect()
+  const eRect = el.getBoundingClientRect()
+  cursorX.value = Math.round(eRect.left - cRect.left + eRect.width * 0.55)
+  cursorY.value = Math.round(eRect.top - cRect.top + eRect.height * 0.55)
+  cursorVisible.value = true
 }
 
-function startUserTyping(): void {
-  if (isTyping.value) return
-  const tab = activeTab.value
-  const fullLine =
-    tab === 'kick'
-      ? KICK_COMPOSER_LINES[kickLineCursor++ % KICK_COMPOSER_LINES.length]
-      : TWITCH_COMPOSER_LINES[twitchLineCursor++ % TWITCH_COMPOSER_LINES.length]
+async function clickCursor(gen: number): Promise<boolean> {
+  cursorClicking.value = true
+  rippleActive.value = true
+  if (!(await waitMs(140, gen))) return false
+  cursorClicking.value = false
+  if (!(await waitMs(220, gen))) return false
+  rippleActive.value = false
+  return true
+}
 
-  if (!fullLine) return
-
+async function typeLine(text: string, gen: number): Promise<boolean> {
   isTyping.value = true
   composerText.value = ''
-  let charIndex = 0
-
-  const stepChar = (): void => {
-    if (paused.value) {
-      typingTimerId = setTimeout(stepChar, 220)
-      return
-    }
-    if (activeTab.value !== tab) {
-      isTyping.value = false
-      composerText.value = ''
-      return
-    }
-
-    if (charIndex < fullLine.length) {
-      charIndex += 1
-      composerText.value = fullLine.slice(0, charIndex)
-      const ch = fullLine[charIndex - 1]
-      const delay = ch === ' ' ? 70 : ch === '.' || ch === '!' ? 115 : 46
-      typingTimerId = setTimeout(stepChar, delay)
-      return
-    }
-
-    typingTimerId = setTimeout(() => {
-      if (paused.value) {
-        typingTimerId = setTimeout(stepChar, 220)
-        return
-      }
-      if (activeTab.value !== tab) {
-        isTyping.value = false
-        composerText.value = ''
-        return
-      }
-
-      const sent = materialize({
-        kind: 'message',
-        platform: tab === 'kick' ? 'kick' : 'twitch',
-        initial: 'P',
-        avatarBg: tab === 'kick' ? '#bbf7d0' : '#c4b5fd',
-        avatarText: tab === 'kick' ? '#052e16' : '#2e1065',
-        author: 'pixelharbor',
-        authorColor: tab === 'kick' ? '#53fc18' : '#a78bfa',
-        parts: [{ text: fullLine }],
-      })
-
-      appendToTab(tab, sent)
-      composerText.value = ''
-      isTyping.value = false
-      sendPulse.value = true
-      pulseTimerId = setTimeout(() => {
-        sendPulse.value = false
-      }, 280)
-
-      // After sending, smoothly switch to the other tab and type there next
-      switchTimerId = setTimeout(() => {
-        if (paused.value) return
-        const nextTab: ActiveTab = tab === 'my-channels' ? 'kick' : 'my-channels'
-        activeTab.value = nextTab
-        ticksInTab = 0
-        typingTimerId = setTimeout(startUserTyping, 1100)
-      }, 1900)
-    }, 360)
+  for (let i = 1; i <= text.length; i += 1) {
+    if (disposed || gen !== runGeneration) return false
+    composerText.value = text.slice(0, i)
+    const ch = text[i - 1]
+    const delay = ch === ' ' ? 68 : ch === '.' || ch === '!' ? 110 : 44
+    if (!(await waitMs(delay, gen))) return false
   }
-
-  typingTimerId = setTimeout(stepChar, 240)
+  return true
 }
 
-function pushNext(): void {
+async function sendComposer(tab: ActiveTab, gen: number): Promise<boolean> {
+  const parts: MessagePart[] = []
+  if (composerText.value) {
+    parts.push({ text: composerEmote.value ? `${composerText.value} ` : composerText.value })
+  }
+  if (composerEmote.value) {
+    parts.push({ text: composerEmote.value.name, kind: 'emote', emote: composerEmote.value })
+  }
+  if (parts.length === 0) return true
+
+  const sent = materialize({
+    kind: 'message',
+    platform: tab === 'kick' ? 'kick' : 'twitch',
+    initial: 'P',
+    avatarBg: tab === 'kick' ? '#bbf7d0' : '#c4b5fd',
+    avatarText: tab === 'kick' ? '#052e16' : '#2e1065',
+    author: 'pixelharbor',
+    authorColor: tab === 'kick' ? '#53fc18' : '#a78bfa',
+    parts,
+  })
+
+  appendToTab(tab, sent)
+  composerText.value = ''
+  composerEmote.value = null
+  isTyping.value = false
+  sendPulse.value = true
+  if (!(await waitMs(280, gen))) return false
+  sendPulse.value = false
+  return true
+}
+
+async function pickEmoteWithCursor(emoteId: string, gen: number): Promise<boolean> {
+  const emote = EMOTES.find((item) => item.id === emoteId)
+  if (!emote) return true
+
+  moveCursorTo(smileBtnRef.value)
+  if (!(await waitMs(650, gen))) return false
+  if (!(await clickCursor(gen))) return false
+
+  emotePickerOpen.value = true
+  await nextTick()
+  if (!(await waitMs(260, gen))) return false
+
+  const tile = emoteTileRefs.value[emote.id] ?? null
+  moveCursorTo(tile)
+  if (!(await waitMs(560, gen))) return false
+  hoveredEmoteId.value = emote.id
+  if (!(await waitMs(200, gen))) return false
+  if (!(await clickCursor(gen))) return false
+
+  composerEmote.value = emote
+  hoveredEmoteId.value = null
+  emotePickerOpen.value = false
+  if (!(await waitMs(260, gen))) return false
+  cursorVisible.value = false
+  return true
+}
+
+async function switchTabWithCursor(targetTab: ActiveTab, gen: number): Promise<boolean> {
+  const targetEl = targetTab === 'kick' ? tabKickRef.value : tabMyChannelsRef.value
+  moveCursorTo(targetEl)
+  if (!(await waitMs(680, gen))) return false
+  if (!(await clickCursor(gen))) return false
+  activeTab.value = targetTab
+  if (!(await waitMs(380, gen))) return false
+  cursorVisible.value = false
+  return true
+}
+
+async function runDemoLoop(gen: number): Promise<void> {
+  const cycles: Array<{
+    tab: ActiveTab
+    text: string
+    emoteId: string | null
+  }> = [
+    {
+      tab: 'my-channels',
+      text: 'Building the lighthouse next!',
+      emoteId: 'pagman',
+    },
+    {
+      tab: 'kick',
+      text: 'Jumping into Kick — co-op run starts now!',
+      emoteId: null,
+    },
+    {
+      tab: 'kick',
+      text: 'Checkpoint cleared, lets gooo',
+      emoteId: 'catjam',
+    },
+    {
+      tab: 'my-channels',
+      text: 'Thanks for the tip @luna — adding the bell!',
+      emoteId: 'clap',
+    },
+  ]
+
+  let index = 0
+  if (!(await waitMs(1200, gen))) return
+
+  while (!disposed && gen === runGeneration) {
+    const step = cycles[index % cycles.length]
+    index += 1
+    if (!step) break
+
+    if (activeTab.value !== step.tab) {
+      if (!(await switchTabWithCursor(step.tab, gen))) return
+      if (!(await waitMs(600, gen))) return
+    }
+
+    if (!(await typeLine(step.text, gen))) return
+    if (step.emoteId) {
+      if (!(await pickEmoteWithCursor(step.emoteId, gen))) return
+    } else {
+      if (!(await waitMs(320, gen))) return
+    }
+
+    if (!(await sendComposer(step.tab, gen))) return
+    if (!(await waitMs(2200, gen))) return
+  }
+}
+
+function selectTabManual(tab: ActiveTab): void {
+  runGeneration += 1
+  emotePickerOpen.value = false
+  hoveredEmoteId.value = null
+  cursorVisible.value = false
+  isTyping.value = false
+  composerText.value = ''
+  composerEmote.value = null
+  activeTab.value = tab
+}
+
+function pushBackgroundMessage(): void {
   if (paused.value) return
   const tab = activeTab.value
   const tpl =
@@ -431,14 +550,8 @@ function pushNext(): void {
       ? MY_CHANNELS_SCRIPT[myChannelsCursor++ % MY_CHANNELS_SCRIPT.length]
       : KICK_SCRIPT[kickCursor++ % KICK_SCRIPT.length]
 
-  if (!tpl) return
-
-  appendToTab(tab, materialize(tpl))
-  ticksInTab += 1
-
-  if (ticksInTab >= 2 && !isTyping.value && switchTimerId === null) {
-    ticksInTab = 0
-    startUserTyping()
+  if (tpl) {
+    appendToTab(tab, materialize(tpl))
   }
 }
 
@@ -457,19 +570,18 @@ onMounted(() => {
 
   if (prefersReduced) return
 
-  timerId = setInterval(pushNext, 2200)
-  typingTimerId = setTimeout(startUserTyping, 1200)
+  feedTimerId = setInterval(pushBackgroundMessage, 2500)
+  runDemoLoop(runGeneration).catch(() => {
+    // Demo loop cancelled on unmount
+  })
 })
 
 onUnmounted(() => {
-  if (timerId !== null) {
-    clearInterval(timerId)
-    timerId = null
-  }
-  clearTypingTimers()
-  if (pulseTimerId !== null) {
-    clearTimeout(pulseTimerId)
-    pulseTimerId = null
+  disposed = true
+  runGeneration += 1
+  if (feedTimerId !== null) {
+    clearInterval(feedTimerId)
+    feedTimerId = null
   }
 })
 </script>
@@ -488,8 +600,39 @@ onUnmounted(() => {
 
     <!-- Real TwirChat darkTheme window: bg #17161c, border #2f2d39 -->
     <div
-      class="overflow-hidden rounded-xl border border-[#2f2d39] bg-[#17161c] text-[#ecebf1] shadow-[0_28px_80px_-20px_rgba(0,0,0,0.95)]"
+      ref="windowRef"
+      class="relative overflow-hidden rounded-xl border border-[#2f2d39] bg-[#17161c] text-[#ecebf1] shadow-[0_28px_80px_-20px_rgba(0,0,0,0.95)]"
     >
+      <!-- Animated Demo Pointer Cursor -->
+      <div
+        class="demo-cursor pointer-events-none absolute top-0 left-0 z-30"
+        :style="{
+          transform: `translate3d(${cursorX}px, ${cursorY}px, 0)`,
+          opacity: cursorVisible ? 1 : 0,
+        }"
+        aria-hidden="true"
+      >
+        <span
+          v-if="rippleActive"
+          class="cursor-ripple absolute -top-2.5 -left-2.5 h-6 w-6 rounded-full border-2"
+          :class="activeTab === 'kick' ? 'border-[#53fc18]' : 'border-[#a78bfa]'"
+        />
+        <svg
+          class="h-5 w-5 drop-shadow-[0_3px_6px_rgba(0,0,0,0.75)] transition-transform duration-100"
+          :class="cursorClicking ? 'scale-90' : 'scale-100'"
+          viewBox="0 0 24 24"
+          fill="none"
+        >
+          <path
+            d="M4.5 2.5L19.5 11.2L12.6 13.1L9.6 19.8L4.5 2.5Z"
+            fill="#111116"
+            stroke="#FFFFFF"
+            stroke-width="1.7"
+            stroke-linejoin="round"
+          />
+        </svg>
+      </div>
+
       <!-- 1. Real AppNavigation + ChannelTabBar (navBg: #121116) -->
       <div
         class="flex h-10 items-center justify-between border-b border-[#2f2d39] bg-[#121116] px-2"
@@ -525,6 +668,7 @@ onUnmounted(() => {
 
           <!-- Tab 1: My channels -->
           <button
+            ref="tabMyChannelsRef"
             type="button"
             :class="[
               'flex h-10 cursor-pointer items-center gap-1.5 border-b-2 px-2.5 text-xs font-medium transition-colors',
@@ -532,7 +676,7 @@ onUnmounted(() => {
                 ? 'border-[#a78bfa] bg-[#1c1b22] text-[#ecebf1]'
                 : 'border-transparent text-[#9896a8] hover:bg-white/[0.04] hover:text-[#ecebf1]',
             ]"
-            @click="selectTab('my-channels')"
+            @click="selectTabManual('my-channels')"
           >
             <Home class="h-3.5 w-3.5 shrink-0 opacity-80" />
             <span class="truncate">My channels</span>
@@ -541,6 +685,7 @@ onUnmounted(() => {
 
           <!-- Tab 2: NightShift (Kick) -->
           <button
+            ref="tabKickRef"
             type="button"
             :class="[
               'flex h-10 cursor-pointer items-center gap-1.5 border-b-2 px-2.5 text-xs font-medium transition-colors',
@@ -548,7 +693,7 @@ onUnmounted(() => {
                 ? 'border-[#53fc18] bg-[#1c1b22] text-[#ecebf1]'
                 : 'border-transparent text-[#9896a8] hover:bg-white/[0.04] hover:text-[#ecebf1]',
             ]"
-            @click="selectTab('kick')"
+            @click="selectTabManual('kick')"
           >
             <svg class="h-3 w-3 shrink-0 text-[#53fc18]" viewBox="0 0 24 24" fill="currentColor">
               <path
@@ -848,6 +993,14 @@ onUnmounted(() => {
                     <span v-else-if="part.kind === 'link'" class="text-[#a78bfa]">{{
                       part.text
                     }}</span>
+                    <span
+                      v-else-if="part.kind === 'emote' && part.emote"
+                      class="inline-flex items-center gap-1 rounded-md border border-white/[0.1] px-1.5 py-0.5 align-middle text-[11px] font-semibold"
+                      :style="{ backgroundColor: part.emote.bg, color: part.emote.accent }"
+                    >
+                      <span>{{ part.emote.glyph }}</span>
+                      <span>{{ part.emote.name }}</span>
+                    </span>
                     <template v-else>{{ part.text }}</template>
                   </template>
                 </p>
@@ -855,6 +1008,44 @@ onUnmounted(() => {
             </div>
           </div>
         </TransitionGroup>
+
+        <!-- Real EmotePicker Popover (anchored above composer) -->
+        <Transition name="emote-pop">
+          <div
+            v-if="emotePickerOpen"
+            class="absolute right-2.5 bottom-2 z-20 w-[264px] overflow-hidden rounded-xl border border-[#34323f] bg-[#1f1e26] shadow-[0_18px_48px_-12px_rgba(0,0,0,0.9)]"
+          >
+            <div
+              class="flex items-center justify-between border-b border-white/[0.07] bg-[#17161c] px-3 py-2 text-[11px]"
+            >
+              <div class="flex items-center gap-2 font-semibold">
+                <span class="text-[#a78bfa]">7TV</span>
+                <span class="text-[#9896a8]">BTTV</span>
+                <span class="text-[#9896a8]">FFZ</span>
+              </div>
+              <span class="font-mono text-[10px] text-[#9896a8]">Channel emotes</span>
+            </div>
+
+            <div class="grid grid-cols-4 gap-1.5 p-2.5">
+              <div
+                v-for="emote in EMOTES"
+                :key="emote.id"
+                :ref="(el) => setEmoteTileRef(emote.id, el)"
+                :class="[
+                  'flex flex-col items-center justify-center rounded-lg border px-1 py-2 transition',
+                  hoveredEmoteId === emote.id
+                    ? 'scale-105 border-[#a78bfa] bg-[#a78bfa]/20'
+                    : 'border-white/[0.06] bg-[#17161c]',
+                ]"
+              >
+                <span class="text-base leading-none">{{ emote.glyph }}</span>
+                <span class="mt-1 max-w-full truncate text-[9px] font-medium text-[#ecebf1]/80">
+                  {{ emote.name }}
+                </span>
+              </div>
+            </div>
+          </div>
+        </Transition>
       </div>
 
       <!-- 4. Real Bottom Composer (switches platform icon between Twitch & Kick!) -->
@@ -892,11 +1083,21 @@ onUnmounted(() => {
             </svg>
           </span>
 
-          <div class="min-w-0 flex-1 overflow-hidden text-xs whitespace-nowrap">
-            <template v-if="composerText">
-              <span class="text-[#ecebf1]">{{ composerText }}</span>
+          <div
+            class="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden text-xs whitespace-nowrap"
+          >
+            <template v-if="composerText || composerEmote">
+              <span v-if="composerText" class="truncate text-[#ecebf1]">{{ composerText }}</span>
               <span
-                class="composer-caret ml-0.5 inline-block h-3.5 w-[1.5px] align-middle"
+                v-if="composerEmote"
+                class="inline-flex shrink-0 items-center gap-1 rounded border border-white/10 px-1.5 py-0.5 text-[10px] font-semibold"
+                :style="{ backgroundColor: composerEmote.bg, color: composerEmote.accent }"
+              >
+                <span>{{ composerEmote.glyph }}</span>
+                <span>{{ composerEmote.name }}</span>
+              </span>
+              <span
+                class="composer-caret inline-block h-3.5 w-[1.5px] shrink-0"
                 :class="activeTab === 'kick' ? 'bg-[#53fc18]' : 'bg-[#a78bfa]'"
               />
             </template>
@@ -904,7 +1105,16 @@ onUnmounted(() => {
               {{ activeTab === 'kick' ? 'Send to NightShift (Kick)...' : 'Send a message...' }}
             </span>
           </div>
-          <Smile class="h-4 w-4 shrink-0 text-[#9896a8]" />
+
+          <button
+            ref="smileBtnRef"
+            type="button"
+            class="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded transition"
+            :class="emotePickerOpen ? 'bg-[#a78bfa]/20 text-[#a78bfa]' : 'text-[#9896a8]'"
+            aria-label="Emote picker"
+          >
+            <Smile class="h-4 w-4" />
+          </button>
         </div>
       </div>
     </div>
@@ -912,6 +1122,40 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
+.demo-cursor {
+  transition:
+    transform 0.62s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.22s ease;
+}
+
+.cursor-ripple {
+  animation: cursor-ripple-out 0.34s ease-out forwards;
+}
+
+@keyframes cursor-ripple-out {
+  from {
+    opacity: 0.9;
+    transform: scale(0.45);
+  }
+  to {
+    opacity: 0;
+    transform: scale(1.6);
+  }
+}
+
+.emote-pop-enter-active,
+.emote-pop-leave-active {
+  transition:
+    opacity 0.18s ease,
+    transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.emote-pop-enter-from,
+.emote-pop-leave-to {
+  opacity: 0;
+  transform: translateY(6px) scale(0.97);
+}
+
 .chat-msg-enter-active,
 .chat-msg-leave-active {
   transition:
