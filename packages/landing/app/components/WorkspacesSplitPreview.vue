@@ -231,10 +231,7 @@ function formatTime(secsTotal: number): string {
   return `${hh}:${mm}:${ss}`
 }
 
-function makeMsg(
-  side: PaneSide,
-  tpl: Omit<SplitChatMessage, 'uid' | 'time'>,
-): SplitChatMessage {
+function makeMsg(side: PaneSide, tpl: Omit<SplitChatMessage, 'uid' | 'time'>): SplitChatMessage {
   const uid = nextUid++
   const time = formatTime(side === 'left' ? leftClockSec : rightClockSec)
   if (side === 'left') {
@@ -368,8 +365,7 @@ function chooseAccount(side: PaneSide, handle: AccountHandle): void {
 
 onMounted(() => {
   const prefersReduced =
-    typeof window !== 'undefined' &&
-    window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
   if (prefersReduced) return
 
   // Independent, staggered intervals so left and right panes never move in lockstep
@@ -412,7 +408,7 @@ onUnmounted(() => {
 
 <template>
   <div
-    class="flex h-full flex-col overflow-hidden rounded-2xl border border-[#2f2d39] bg-[#17161c] text-[#ecebf1] shadow-[0_24px_70px_-28px_rgba(0,0,0,0.9)] select-none"
+    class="flex h-full flex-col overflow-hidden rounded-2xl border border-[#2f2d39] bg-[#17161c] text-[#ecebf1] shadow-[0_24px_70px_-28px_rgba(0,0,0,0.9)] select-none [overflow-anchor:none]"
     @mouseenter="paused = true"
     @mouseleave="paused = false"
   >
