@@ -1,0 +1,21 @@
+# TwirChat hosted backend (`chat.twir.app`) for multi-node Kubernetes (Traefik + cert-manager + Argo CD).
+# Deployed from the `production` branch by `.github/workflows/backend-deploy.yml`.
+# Prerequisite out-of-band Secret in namespace `twirchat`: `twirchat-env` (all backend env vars + DATABASE_URL).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: twirchat
+
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: twirchat
+    includeSelectors: false
+
+resources:
+  - namespace.yaml
+  - service.yaml
+  - deployment.yaml
+  - ingress.yaml
+
+images:
+  - name: ghcr.io/satont/twirchat/backend
+    newTag: 1.25.5

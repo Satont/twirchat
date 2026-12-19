@@ -1,0 +1,89 @@
+# Shared Let's Encrypt certificate + Traefik v3 IngressRoutes for `chat.twir.app`.
+# HTTP (`web` :80) and HTTPS (`websecure` :443) are split into separate IngressRoutes
+# because Traefik v3 treats any IngressRoute with `spec.tls` as HTTPS-only.
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: chat-twir-app-tls
+spec:
+  secretName: chat-twir-app-tls
+  issuerRef:
+    name: letsencrypt-prod
+    kind: ClusterIssuer
+  dnsNames:
+    - chat.twir.app
+---
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: twirchat-security-headers
+spec:
+  headers:
+    stsSeconds: 31536000
+    stsIncludeSubdomains: true
+    stsPreload: true
+    frameDeny: true
+    contentTypeNosniff: true
+    referrerPolicy: strict-origin-when-cross-origin
+    contentSecurityPolicy: "default-src 'self'; connect-src 'self' ws: wss:;"
+---
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: twirchat-compress
+spec:
+  compress: {}
+---
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: twirchat-http
+spec:
+  entryPoints:
+    - web
+  routes:
+    - kind: Rule
+      match: 'Host(`chat.twir.app`) && PathPrefix(`/ws`)'
+      priority: 20
+      middlewares:
+        - name: twirchat-security-headers
+      services:
+        - name: twirchat-backend
+          port: 3000
+    - kind: Rule
+      match: 'Host(`chat.twir.app`)'
+      priority: 10
+      middlewares:
+        - name: twirchat-compress
+        - name: twirchat-security-headers
+      services:
+        - name: twirchat-backend
+          port: 3000
+---
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: twirchat-https
+spec:
+  entryPoints:
+    - websecure
+  tls:
+    secretName: chat-twir-app-tls
+  routes:
+    - kind: Rule
+      match: 'Host(`chat.twir.app`) && PathPrefix(`/ws`)'
+      priority: 20
+      middlewares:
+        - name: twirchat-security-headers
+      services:
+        - name: twirchat-backend
+          port: 3000
+    - kind: Rule
+      match: 'Host(`chat.twir.app`)'
+      priority: 10
+      middlewares:
+        - name: twirchat-compress
+        - name: twirchat-security-headers
+      services:
+        - name: twirchat-backend
+          port: 3000
