@@ -109,12 +109,15 @@ jobs:
           fi
 
       - name: Trigger Argo CD sync
-        if: ${{ secrets.ARGOCD_AUTH_TOKEN != '' }}
         shell: bash
         env:
           ARGOCD_SERVER: ${{ vars.ARGOCD_SERVER || 'https://argocd.twir.app' }}
           ARGOCD_AUTH_TOKEN: ${{ secrets.ARGOCD_AUTH_TOKEN }}
         run: |
+          if [ -z "$ARGOCD_AUTH_TOKEN" ]; then
+            echo "ARGOCD_AUTH_TOKEN is not set; Argo CD will auto-sync from production branch"
+            exit 0
+          fi
           curl --fail --silent --show-error --max-time 30 \
             -X POST \
             -H "Authorization: Bearer ${ARGOCD_AUTH_TOKEN}" \
