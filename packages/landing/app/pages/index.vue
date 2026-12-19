@@ -27,15 +27,6 @@ useHead({
   title: 'TwirChat — Native Desktop Chat for Twitch, Kick, VK Video Live & YouTube',
 })
 
-const runtimeConfig = useRuntimeConfig()
-
-function assetUrl(path: string): string {
-  const base = runtimeConfig.app.baseURL.endsWith('/')
-    ? runtimeConfig.app.baseURL
-    : `${runtimeConfig.app.baseURL}/`
-  return `${base}${path.replace(/^\/+/, '')}`
-}
-
 const selectedThemeId = ref<string>(THEME_PRESETS[0]?.id ?? 'default-dark')
 const detectedOs = ref<OsId | null>(null)
 
@@ -233,15 +224,7 @@ onMounted(() => {
         <div class="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
           <div class="grid grid-cols-1 items-stretch gap-10 lg:grid-cols-12 lg:gap-12">
             <div class="order-2 lg:order-1 lg:col-span-7">
-              <div
-                class="flex h-full items-center justify-center overflow-hidden rounded-2xl border border-white/[0.1] bg-[#0D0D12] p-2 shadow-[0_24px_70px_-28px_rgba(0,0,0,0.85)]"
-              >
-                <img
-                  :src="assetUrl('images/automod-and-donationalerts.png')"
-                  alt="My channels with a Twitch AutoMod hold and DonationAlerts notification"
-                  class="h-full w-full rounded-xl object-contain"
-                />
-              </div>
+              <ModerationDonationsPreview />
             </div>
 
             <div class="order-1 flex flex-col justify-between gap-6 lg:order-2 lg:col-span-5">
@@ -347,15 +330,7 @@ onMounted(() => {
             </div>
 
             <div class="lg:col-span-7">
-              <div
-                class="flex h-full items-center justify-center overflow-hidden rounded-2xl border border-white/[0.1] bg-[#0D0D12] p-2 shadow-[0_24px_70px_-28px_rgba(0,0,0,0.85)]"
-              >
-                <img
-                  :src="assetUrl('images/user-card.png')"
-                  alt="TwirChat user card with profile, moderation, notes, and history tabs"
-                  class="h-full w-full rounded-xl object-contain"
-                />
-              </div>
+              <UserCardPreview />
             </div>
           </div>
         </div>
@@ -366,15 +341,7 @@ onMounted(() => {
         <div class="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
           <div class="grid grid-cols-1 items-stretch gap-10 lg:grid-cols-12 lg:gap-12">
             <div class="order-2 lg:order-1 lg:col-span-7">
-              <div
-                class="flex h-full items-center justify-center overflow-hidden rounded-2xl border border-white/[0.1] bg-[#0D0D12] p-2 shadow-[0_24px_70px_-28px_rgba(0,0,0,0.85)]"
-              >
-                <img
-                  :src="assetUrl('images/obs-remote.png')"
-                  alt="OBS Remote with a connected profile, scene controls, and an audio mixer"
-                  class="h-full w-full rounded-xl object-contain"
-                />
-              </div>
+              <ObsRemotePreview />
             </div>
 
             <div class="order-1 flex flex-col justify-between gap-6 lg:order-2 lg:col-span-5">
@@ -479,108 +446,9 @@ onMounted(() => {
               </div>
             </div>
 
-            <!-- Real TwirChat Composer Autocomplete Popup Preview -->
+            <!-- Real Animated TwirChat Composer Autocomplete Popup Preview -->
             <div class="lg:col-span-6">
-              <div
-                class="flex h-full flex-col justify-between overflow-hidden rounded-2xl border border-[#2f2d39] bg-[#17161c] p-5 shadow-[0_24px_70px_-28px_rgba(0,0,0,0.9)] select-none"
-              >
-                <!-- Autocomplete Popover (#1f1e26) -->
-                <div
-                  class="flex flex-1 flex-col overflow-hidden rounded-xl border border-[#34323f] bg-[#1f1e26]"
-                >
-                  <div
-                    class="flex items-center justify-between border-b border-white/[0.06] px-3.5 py-2.5 text-[11px] text-[#9896a8]"
-                  >
-                    <span>Bot commands · #pixelharbor</span>
-                    <span class="font-mono text-[10px]">Tab to complete</span>
-                  </div>
-
-                  <div class="grid flex-1 grid-rows-6 divide-y divide-white/[0.045] text-xs">
-                    <div
-                      class="flex items-center justify-between gap-3 bg-[#a78bfa]/15 px-3.5 py-2.5"
-                    >
-                      <div class="flex min-w-0 items-center gap-2">
-                        <span class="font-mono font-semibold text-white">!song</span>
-                        <span class="truncate text-[#9896a8]">Show currently playing track</span>
-                      </div>
-                      <span
-                        class="shrink-0 rounded-md border border-brand/40 bg-brand/15 px-2 py-0.5 font-mono text-[10px] font-medium text-brand-soft"
-                      >
-                        Twir
-                      </span>
-                    </div>
-
-                    <div class="flex items-center justify-between gap-3 px-3.5 py-2.5">
-                      <div class="flex min-w-0 items-center gap-2">
-                        <span class="font-mono font-semibold text-[#ecebf1]">!so</span>
-                        <span class="truncate text-[#9896a8]">Shoutout another streamer</span>
-                      </div>
-                      <span
-                        class="shrink-0 rounded-md border border-brand-blue/35 bg-brand-blue/15 px-2 py-0.5 font-mono text-[10px] font-medium text-[#7cc0ff]"
-                      >
-                        JeetBot
-                      </span>
-                    </div>
-
-                    <div class="flex items-center justify-between gap-3 px-3.5 py-2.5">
-                      <div class="flex min-w-0 items-center gap-2">
-                        <span class="font-mono font-semibold text-[#ecebf1]">!schedule</span>
-                        <span class="truncate text-[#9896a8]">Upcoming stream times</span>
-                      </div>
-                      <span
-                        class="shrink-0 rounded-md border border-twitch/35 bg-twitch/15 px-2 py-0.5 font-mono text-[10px] font-medium text-[#c9a8ff]"
-                      >
-                        Fossabot
-                      </span>
-                    </div>
-
-                    <div class="flex items-center justify-between gap-3 px-3.5 py-2.5">
-                      <div class="flex min-w-0 items-center gap-2">
-                        <span class="font-mono font-semibold text-[#ecebf1]">!socials</span>
-                        <span class="truncate text-[#9896a8]">Discord, YouTube &amp; links</span>
-                      </div>
-                      <span
-                        class="shrink-0 rounded-md border border-white/15 bg-white/[0.06] px-2 py-0.5 font-mono text-[10px] font-medium text-ink-secondary"
-                      >
-                        Nightbot
-                      </span>
-                    </div>
-
-                    <div class="flex items-center justify-between gap-3 px-3.5 py-2.5">
-                      <div class="flex min-w-0 items-center gap-2">
-                        <span class="font-mono font-semibold text-[#ecebf1]">#weather</span>
-                        <span class="truncate text-[#9896a8]">Check local weather forecast</span>
-                      </div>
-                      <span
-                        class="shrink-0 rounded-md border border-warning/35 bg-warning/15 px-2 py-0.5 font-mono text-[10px] font-medium text-[#fcd34d]"
-                      >
-                        PotatBotat
-                      </span>
-                    </div>
-
-                    <div class="flex items-center justify-between gap-3 px-3.5 py-2.5">
-                      <div class="flex min-w-0 items-center gap-2">
-                        <span class="font-mono font-semibold text-[#ecebf1]">$ping</span>
-                        <span class="truncate text-[#9896a8]">Check bot latency &amp; uptime</span>
-                      </div>
-                      <span
-                        class="shrink-0 rounded-md border border-success/35 bg-success/15 px-2 py-0.5 font-mono text-[10px] font-medium text-[#59f3a6]"
-                      >
-                        Supibot
-                      </span>
-                    </div>
-                  </div>
-                </div>
-
-                <!-- Composer Input underneath -->
-                <div
-                  class="mt-3 flex shrink-0 items-center gap-2 rounded-lg border border-[#a78bfa]/55 bg-[#121116] px-3 py-2"
-                >
-                  <span class="font-mono text-xs text-white">!s</span>
-                  <span class="h-3.5 w-[1.5px] bg-[#a78bfa]" />
-                  <span class="ml-auto font-mono text-[11px] text-[#9896a8]">6 bots active</span>
-                </div>
-              </div>
+              <BotAutocompletePreview />
             </div>
           </div>
         </div>

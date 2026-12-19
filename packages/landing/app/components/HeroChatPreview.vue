@@ -601,7 +601,7 @@ onUnmounted(() => {
     <!-- Real TwirChat darkTheme window: bg #17161c, border #2f2d39 -->
     <div
       ref="windowRef"
-      class="relative overflow-hidden rounded-xl border border-[#2f2d39] bg-[#17161c] text-[#ecebf1] shadow-[0_28px_80px_-20px_rgba(0,0,0,0.95)]"
+      class="relative overflow-hidden rounded-xl border border-[#2f2d39] bg-[#17161c] text-[#ecebf1] shadow-[0_28px_80px_-20px_rgba(0,0,0,0.95)] [overflow-anchor:none]"
     >
       <!-- Animated Demo Pointer Cursor -->
       <div
@@ -716,7 +716,7 @@ onUnmounted(() => {
 
       <!-- 2. Real Pane Header + Feed Controls -->
       <div
-        class="flex items-center justify-between gap-2 border-b border-[#2f2d39] bg-[#17161c] px-3 py-2"
+        class="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-[#2f2d39] bg-[#17161c] px-3"
       >
         <div v-if="activeTab === 'my-channels'" class="flex min-w-0 items-center gap-2">
           <span class="text-[10px] font-semibold tracking-wider text-[#9896a8]">LIVE CHAT</span>
@@ -1056,7 +1056,7 @@ onUnmounted(() => {
       <div class="border-t border-[#2f2d39] bg-[#1c1b22] p-2">
         <div
           :class="[
-            'flex items-center gap-2 rounded-md border bg-[#17161c] px-2 py-1.5 transition-colors duration-200',
+            'flex h-9 items-center gap-2 rounded-md border bg-[#17161c] px-2 transition-colors duration-200',
             isTyping
               ? activeTab === 'kick'
                 ? 'border-[#53fc18]/60 shadow-[0_0_0_1px_rgba(83,252,24,0.18)]'
