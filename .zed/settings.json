@@ -1,24 +1,62 @@
 {
   "languages": {
     "TypeScript": {
-      "language_servers": ["tsgo", "vtsls", "oxc"],
-      "formatter": "language_server",
+      "language_servers": ["vtsls"],
+      "formatter": {
+        "external": {
+          "command": "bun",
+          "arguments": ["fmt", "--no-script", "--stdin-filepath", "{buffer_path}"]
+        }
+      },
       "format_on_save": "on"
     },
     "JavaScript": {
-      "language_servers": ["oxc"],
-      "formatter": "language_server",
+      "language_servers": ["vtsls"],
+      "formatter": {
+        "external": {
+          "command": "bun",
+          "arguments": ["fmt", "--no-script", "--stdin-filepath", "{buffer_path}"]
+        }
+      },
+      "format_on_save": "on"
+    },
+    "TSX": {
+      "language_servers": ["vtsls"],
+      "formatter": {
+        "external": {
+          "command": "bun",
+          "arguments": ["fmt", "--no-script", "--stdin-filepath", "{buffer_path}"]
+        }
+      },
       "format_on_save": "on"
     },
     "Vue": {
-      "language_servers": ["vue-language-server", "vtsls", "oxc"],
+      "language_servers": ["vue-language-server", "vtsls"],
+      "formatter": {
+        "external": {
+          "command": "bun",
+          "arguments": ["fmt", "--no-script", "--stdin-filepath", "{buffer_path}"]
+        }
+      },
       "format_on_save": "on"
     },
     "JSON": {
-      "formatter": "language_server"
+      "formatter": {
+        "external": {
+          "command": "bun",
+          "arguments": ["fmt", "--no-script", "--stdin-filepath", "{buffer_path}"]
+        }
+      },
+      "format_on_save": "on"
     },
     "JSONC": {
-      "formatter": "language_server"
+      "formatter": {
+        "external": {
+          "command": "bun",
+          "arguments": ["fmt", "--no-script", "--stdin-filepath", "{buffer_path}"]
+        }
+      },
+      "format_on_save": "on"
     }
   },
   "lsp": {
@@ -28,27 +66,9 @@
           "tsdk": "node_modules/typescript/lib"
         }
       }
-    },
-    "tsgo": {
-      "binary": {
-        "path": "node_modules/.bin/tsgo"
-      }
-    },
-    "oxc": {
-      "binary": {
-        "path": "node_modules/.bin/oxlint",
-        "arguments": ["--lsp"]
-      },
-      "settings": {
-        "configPath": ".oxlintrc.json"
-      }
     }
   },
   "file_types": {
     "Vue": ["vue"]
-  },
-  "code_actions_on_format": {
-    "source.fixAll.oxc": true,
-    "source.organizeImports": false
   }
 }
