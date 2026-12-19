@@ -585,12 +585,16 @@ onUnmounted(() => {
           </div>
         </div>
 
-        <!-- Independent Live Chat Feed -->
-        <div class="relative h-[340px] flex-1 overflow-hidden">
+        <!-- Independent Live Chat Feed (absolute bottom-anchored: zero layout shift) -->
+        <div class="relative min-h-[360px] flex-1 overflow-hidden">
           <div
             class="pointer-events-none absolute inset-x-0 top-0 z-10 h-5 bg-gradient-to-b from-[#17161c] to-transparent"
           />
-          <TransitionGroup name="split-msg" tag="div" class="flex h-full flex-col justify-end">
+          <TransitionGroup
+            name="split-msg"
+            tag="div"
+            class="absolute inset-x-0 bottom-0 flex flex-col"
+          >
             <div
               v-for="msg in side === 'left' ? leftMessages : rightMessages"
               :key="msg.uid"
@@ -679,8 +683,7 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
-.split-msg-enter-active,
-.split-msg-leave-active {
+.split-msg-enter-active {
   transition:
     opacity 0.24s ease-out,
     transform 0.26s cubic-bezier(0.22, 1, 0.36, 1);
@@ -693,11 +696,6 @@ onUnmounted(() => {
 .split-msg-enter-from {
   opacity: 0;
   transform: translateY(8px);
-}
-
-.split-msg-leave-to {
-  opacity: 0;
-  transform: translateY(-6px);
 }
 
 .split-caret {
