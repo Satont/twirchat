@@ -57,6 +57,11 @@ export interface DownloadTarget {
   packageName: string
   requirements: string[]
   ctaLabel: string
+  href: string
+  secondaryCta?: {
+    label: string
+    href: string
+  }
 }
 
 export interface BotIntegrationItem {
@@ -69,6 +74,17 @@ export interface BotIntegrationItem {
 
 export const RELEASES_URL = '#download'
 export const TWIR_APP_URL = 'https://twir.app'
+
+export const DOWNLOAD_URLS = {
+  linux:
+    'https://github.com/Satont/twirchat/releases/latest/download/dev.twirchat.app-linux-x64.AppImage',
+  windows:
+    'https://github.com/Satont/twirchat/releases/latest/download/dev.twirchat.app-win-x64-Setup.exe',
+  macosArm64:
+    'https://github.com/Satont/twirchat/releases/latest/download/dev.twirchat.app-osx-arm64-Setup.pkg',
+  macosX64:
+    'https://github.com/Satont/twirchat/releases/latest/download/dev.twirchat.app-osx-x64-Setup.pkg',
+}
 
 export const BOT_INTEGRATIONS: BotIntegrationItem[] = [
   {
@@ -373,6 +389,7 @@ export const DOWNLOAD_TARGETS: DownloadTarget[] = [
     packageName: 'AppImage · x64',
     requirements: ['glibc 2.35 or newer', 'Vulkan driver', 'FUSE 2 where needed'],
     ctaLabel: 'Download AppImage',
+    href: DOWNLOAD_URLS.linux,
   },
   {
     id: 'windows',
@@ -380,12 +397,22 @@ export const DOWNLOAD_TARGETS: DownloadTarget[] = [
     packageName: 'Setup .exe · x64',
     requirements: ['Windows 10 / 11 (64-bit)', 'Built-in auto-updates', 'Signed installer'],
     ctaLabel: 'Download Setup .exe',
+    href: DOWNLOAD_URLS.windows,
   },
   {
     id: 'macos',
     os: 'macOS',
     packageName: 'Apple Silicon & Intel · .pkg',
-    requirements: ['macOS 13 Ventura or newer', 'Universal .pkg or .app', 'Built-in auto-updates'],
-    ctaLabel: 'Download for macOS',
+    requirements: [
+      'macOS 13 Ventura or newer',
+      'Apple Silicon (arm64) & Intel (x64)',
+      'Built-in auto-updates',
+    ],
+    ctaLabel: 'Apple Silicon (.pkg)',
+    href: DOWNLOAD_URLS.macosArm64,
+    secondaryCta: {
+      label: 'Intel (.pkg)',
+      href: DOWNLOAD_URLS.macosX64,
+    },
   },
 ]

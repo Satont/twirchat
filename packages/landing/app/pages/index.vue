@@ -17,6 +17,7 @@ import { computed, onMounted, ref } from 'vue'
 import {
   BOT_INTEGRATIONS,
   DOWNLOAD_TARGETS,
+  DOWNLOAD_URLS,
   RELEASES_URL,
   SPEC_METRICS,
   THEME_PRESETS,
@@ -42,6 +43,12 @@ const heroDownloadLabel: Record<OsId, string> = {
   linux: 'Download for Linux (AppImage)',
   windows: 'Download for Windows (.exe)',
   macos: 'Download for macOS (.pkg)',
+}
+
+const heroDownloadHref: Record<OsId, string> = {
+  linux: DOWNLOAD_URLS.linux,
+  windows: DOWNLOAD_URLS.windows,
+  macos: DOWNLOAD_URLS.macosArm64,
 }
 
 function detectClientOs(): OsId | null {
@@ -100,7 +107,11 @@ onMounted(() => {
 
               <!-- Auto-detected OS Download CTA + All downloads link -->
               <div class="mt-9 flex flex-col items-start gap-2.5">
-                <UiButton :href="RELEASES_URL" variant="primary" size="lg">
+                <UiButton
+                  :href="detectedOs ? heroDownloadHref[detectedOs] : RELEASES_URL"
+                  variant="primary"
+                  size="lg"
+                >
                   <Download class="h-4 w-4" />
                   <span>{{
                     detectedOs ? heroDownloadLabel[detectedOs] : 'Download TwirChat'
@@ -574,8 +585,22 @@ onMounted(() => {
                 </ul>
               </div>
 
-              <div class="mt-6">
-                <UiButton :href="RELEASES_URL" variant="primary" class="w-full">
+              <div class="mt-6 flex flex-col gap-2">
+                <div v-if="target.secondaryCta" class="grid grid-cols-2 gap-2">
+                  <UiButton :href="target.href" variant="primary" class="w-full px-3 text-xs">
+                    <Download class="h-3.5 w-3.5 shrink-0" />
+                    <span class="truncate">{{ target.ctaLabel }}</span>
+                  </UiButton>
+                  <UiButton
+                    :href="target.secondaryCta.href"
+                    variant="secondary"
+                    class="w-full px-3 text-xs"
+                  >
+                    <Download class="h-3.5 w-3.5 shrink-0" />
+                    <span class="truncate">{{ target.secondaryCta.label }}</span>
+                  </UiButton>
+                </div>
+                <UiButton v-else :href="target.href" variant="primary" class="w-full">
                   <Download class="h-4 w-4" />
                   <span>{{ target.ctaLabel }}</span>
                 </UiButton>
