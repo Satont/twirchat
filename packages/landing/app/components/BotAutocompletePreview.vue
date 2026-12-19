@@ -15,7 +15,9 @@ import {
   Smile,
   Users,
 } from 'lucide-vue-next'
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onUnmounted, ref, watch } from 'vue'
+
+import { usePreviewVisibility } from '~/composables/usePreviewVisibility'
 
 interface BotCommandItem {
   command: string
@@ -251,7 +253,32 @@ function clearTimers(): void {
   pendingTimers.clear()
 }
 
+const rootRef = ref<HTMLElement | null>(null)
+const isVisible = usePreviewVisibility(rootRef)
+
 let scenarioIdx = 0
+
+function stopAnimations(): void {
+  clearTimers()
+  popupOpen.value = false
+  inputText.value = ''
+  tabPressed.value = false
+}
+
+function startAnimations(): void {
+  if (disposed || userInteracted.value || pendingTimers.size > 0) return
+  scheduleLater(() => {
+    runNextScenario()
+  }, 500)
+}
+
+watch(isVisible, (active) => {
+  if (active) {
+    startAnimations()
+  } else {
+    stopAnimations()
+  }
+})
 
 function runNextScenario(): void {
   if (disposed || userInteracted.value) return
@@ -302,12 +329,6 @@ function runNextScenario(): void {
   }, afterTypeMs + 2900)
 }
 
-onMounted(() => {
-  scheduleLater(() => {
-    runNextScenario()
-  }, 600)
-})
-
 onUnmounted(() => {
   disposed = true
   clearTimers()
@@ -316,6 +337,7 @@ onUnmounted(() => {
 
 <template>
   <div
+    ref="rootRef"
     class="flex h-full min-h-[430px] flex-col overflow-hidden rounded-2xl border border-[#2f2d39] bg-[#17161c] text-[#ecebf1] shadow-[0_24px_70px_-28px_rgba(0,0,0,0.9)] select-none [overflow-anchor:none]"
   >
     <!-- Top AppNavigation + ChannelTabBar -->

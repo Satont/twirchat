@@ -20,7 +20,9 @@ import {
   Trash2,
   Users,
 } from 'lucide-vue-next'
-import { onMounted, onUnmounted, ref } from 'vue'
+import { onUnmounted, ref, watch } from 'vue'
+
+import { usePreviewVisibility } from '~/composables/usePreviewVisibility'
 
 type UserCardTab = 'profile' | 'moderation' | 'notes' | 'history'
 
@@ -111,6 +113,9 @@ const isPinned = ref(false)
 const userInteracted = ref(false)
 const selectedTimeout = ref<string>('10m')
 
+const rootRef = ref<HTMLElement | null>(null)
+const isVisible = usePreviewVisibility(rootRef)
+
 let cycleIndex = 0
 let cycleTimer: ReturnType<typeof setInterval> | null = null
 
@@ -124,7 +129,15 @@ function togglePin(): void {
   userInteracted.value = true
 }
 
-onMounted(() => {
+function stopAnimations(): void {
+  if (cycleTimer !== null) {
+    clearInterval(cycleTimer)
+    cycleTimer = null
+  }
+}
+
+function startAnimations(): void {
+  if (cycleTimer !== null) return
   cycleTimer = setInterval(() => {
     if (userInteracted.value) return
     cycleIndex = (cycleIndex + 1) % TAB_CYCLE.length
@@ -138,15 +151,24 @@ onMounted(() => {
       isPinned.value = false
     }
   }, 3600)
+}
+
+watch(isVisible, (active) => {
+  if (active) {
+    startAnimations()
+  } else {
+    stopAnimations()
+  }
 })
 
 onUnmounted(() => {
-  if (cycleTimer) clearInterval(cycleTimer)
+  stopAnimations()
 })
 </script>
 
 <template>
   <div
+    ref="rootRef"
     class="relative flex h-full min-h-[520px] flex-col overflow-hidden rounded-2xl border border-[#2f2d39] bg-[#17161c] text-[#ecebf1] shadow-[0_24px_70px_-28px_rgba(0,0,0,0.9)] select-none [overflow-anchor:none]"
   >
     <!-- Dimmed Background TwirChat Window -->
