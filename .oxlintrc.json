@@ -1,5 +1,4 @@
 {
-  "$schema": "./node_modules/oxlint/configuration_schema.json",
   "plugins": ["eslint", "typescript", "import", "oxc", "react", "unicorn", "promise"],
   "env": {
     "browser": true,
