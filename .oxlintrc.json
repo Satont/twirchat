@@ -83,6 +83,8 @@
     "**/node_modules/**",
     "**/dist/**",
     "**/.out/**",
+    "**/.nuxt/**",
+    "**/.output/**",
     "**/*.d.ts",
     "**/coverage/**",
     "**/frontend/bindings/**",
