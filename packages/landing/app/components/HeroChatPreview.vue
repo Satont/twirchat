@@ -271,7 +271,7 @@ const KICK_SCRIPT: FeedTemplate[] = [
   },
 ]
 
-const MAX_VISIBLE = 7
+const MAX_VISIBLE = 10
 const BASE_SECONDS = 20 * 3600 + 42 * 60
 
 function formatClock(totalSeconds: number): string {
@@ -767,7 +767,11 @@ onUnmounted(() => {
           class="pointer-events-none absolute inset-x-0 top-0 z-10 h-6 bg-gradient-to-b from-[#17161c] to-transparent"
         />
 
-        <TransitionGroup name="chat-msg" tag="div" class="flex h-full flex-col justify-end">
+        <TransitionGroup
+          name="chat-msg"
+          tag="div"
+          class="absolute inset-x-0 bottom-0 flex flex-col"
+        >
           <div
             v-for="entry in visibleItems"
             :key="entry.uid"
@@ -1156,8 +1160,7 @@ onUnmounted(() => {
   transform: translateY(6px) scale(0.97);
 }
 
-.chat-msg-enter-active,
-.chat-msg-leave-active {
+.chat-msg-enter-active {
   transition:
     opacity 0.26s ease-out,
     transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
@@ -1170,11 +1173,6 @@ onUnmounted(() => {
 .chat-msg-enter-from {
   opacity: 0;
   transform: translateY(10px);
-}
-
-.chat-msg-leave-to {
-  opacity: 0;
-  transform: translateY(-8px);
 }
 
 .composer-caret {
