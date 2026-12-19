@@ -222,15 +222,7 @@ onMounted(() => {
             </div>
 
             <div class="lg:col-span-7">
-              <div
-                class="flex h-full items-center justify-center overflow-hidden rounded-2xl border border-white/[0.1] bg-[#0D0D12] p-2 shadow-[0_24px_70px_-28px_rgba(0,0,0,0.85)]"
-              >
-                <img
-                  :src="assetUrl('images/pane-accounts.png')"
-                  alt="The same Twitch chat in two panes with different senders and the account picker open"
-                  class="h-full w-full rounded-xl object-contain"
-                />
-              </div>
+              <WorkspacesSplitPreview />
             </div>
           </div>
         </div>
