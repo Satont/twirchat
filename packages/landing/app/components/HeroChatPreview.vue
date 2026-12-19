@@ -18,9 +18,10 @@ import {
   Smile,
   Users,
 } from 'lucide-vue-next'
-import { onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 
 type PlatformKind = 'twitch' | 'kick' | 'youtube' | 'vkplay'
+type ActiveTab = 'my-channels' | 'kick'
 
 interface MessagePart {
   text: string
@@ -81,7 +82,7 @@ type FeedTemplate =
   | Omit<ChatFeedAutoMod, 'uid' | 'time' | 'decision'>
   | Omit<ChatFeedDonation, 'uid' | 'time'>
 
-const FEED_SCRIPT: FeedTemplate[] = [
+const MY_CHANNELS_SCRIPT: FeedTemplate[] = [
   {
     kind: 'announcement',
     initial: 'J',
@@ -163,14 +164,65 @@ const FEED_SCRIPT: FeedTemplate[] = [
     parts: [{ text: 'All 4 chats in one window without lag is actually insane.' }],
   },
   {
+    kind: 'donation',
+    author: 'sova',
+    amount: '500 RUB',
+    message: 'Add a rooftop cat by the harbor bell!',
+  },
+]
+
+const KICK_SCRIPT: FeedTemplate[] = [
+  {
     kind: 'message',
-    platform: 'twitch',
-    initial: 'M',
-    avatarBg: '#bbf7d0',
-    avatarText: '#14532d',
-    author: 'moss',
-    authorColor: '#86efac',
-    parts: [{ text: 'Tiny hanging plants outside the bakery?' }],
+    platform: 'kick',
+    initial: 'L',
+    avatarBg: '#bae6fd',
+    avatarText: '#0c4a6e',
+    author: 'lena',
+    authorColor: '#7dd3fc',
+    parts: [{ text: 'Welcome in! The co-op run starts in a minute.' }],
+  },
+  {
+    kind: 'message',
+    platform: 'kick',
+    initial: 'K',
+    avatarBg: '#99f6e4',
+    avatarText: '#134e4a',
+    author: 'kite',
+    authorColor: '#5eead4',
+    parts: [{ text: 'Has anyone found the shortcut yet?' }],
+  },
+  {
+    kind: 'message',
+    platform: 'kick',
+    initial: 'N',
+    avatarBg: '#fed7aa',
+    avatarText: '#7c2d12',
+    author: 'nova',
+    authorColor: '#fdba74',
+    parts: [{ text: 'Behind the waterfall, if you have the hook.' }],
+  },
+  {
+    kind: 'message',
+    platform: 'kick',
+    initial: 'A',
+    avatarBg: '#fecaca',
+    avatarText: '#7f1d1d',
+    author: 'atlas',
+    authorColor: '#fca5a5',
+    replyTo: { author: 'nova', text: 'Behind the waterfall, if you have the hook.' },
+    parts: [{ text: 'That explains the ledge!' }],
+  },
+  {
+    kind: 'message',
+    platform: 'kick',
+    initial: 'K',
+    avatarBg: '#99f6e4',
+    avatarText: '#134e4a',
+    author: 'kite',
+    authorColor: '#5eead4',
+    firstMessage: true,
+    parts: [{ text: 'First co-op night here. The vibes are great.' }],
   },
   {
     kind: 'message',
@@ -187,40 +239,27 @@ const FEED_SCRIPT: FeedTemplate[] = [
     ],
   },
   {
-    kind: 'donation',
-    author: 'sova',
-    amount: '500 RUB',
-    message: 'Add a rooftop cat by the harbor bell!',
-  },
-  {
     kind: 'message',
-    platform: 'youtube',
+    platform: 'kick',
     initial: 'L',
-    avatarBg: '#c7d2fe',
-    avatarText: '#312e81',
+    avatarBg: '#bae6fd',
+    avatarText: '#0c4a6e',
     author: 'lena',
-    authorColor: '#a5b4fc',
-    firstMessage: true,
-    parts: [{ text: 'Just switched from browser chat — this feels instant.' }],
-  },
-  {
-    kind: 'message',
-    platform: 'twitch',
-    initial: 'J',
-    avatarBg: '#d8b4fe',
-    avatarText: '#3b0764',
-    author: 'juniper',
-    authorColor: '#c4b5fd',
-    replyTo: { author: 'sova', text: 'Add a rooftop cat by the harbor bell!' },
-    parts: [{ text: 'Deal! Rooftop cat goes right next to the lantern.' }],
+    authorColor: '#7dd3fc',
+    parts: [{ text: 'Checkpoint reached. That’s a win in my book.' }],
   },
 ]
 
-const USER_COMPOSER_LINES: string[] = [
+const TWITCH_COMPOSER_LINES: string[] = [
   'Welcome in everyone! Building the lighthouse next.',
-  'Switching OBS scene to the harbor docks now!',
   'Thanks for the tip @luna — adding the brass bell!',
-  'All 4 chats in one pane feels so clean.',
+  'Switching OBS scene to the harbor docks now!',
+]
+
+const KICK_COMPOSER_LINES: string[] = [
+  'Jumping into Kick chat — co-op run starts now!',
+  'Grab the spare lantern @kite, shortcut is ahead!',
+  'Checkpoint cleared! One more run tonight.',
 ]
 
 const MAX_VISIBLE = 7
@@ -248,35 +287,72 @@ function materialize(template: FeedTemplate): ChatFeedItem {
   return { ...template, uid, time }
 }
 
-const initialItems: ChatFeedItem[] = FEED_SCRIPT.slice(0, 6).map((tpl) => materialize(tpl))
-const items = ref<ChatFeedItem[]>(initialItems)
+const activeTab = ref<ActiveTab>('my-channels')
+const myChannelsItems = ref<ChatFeedItem[]>(
+  MY_CHANNELS_SCRIPT.slice(0, 6).map((t) => materialize(t)),
+)
+const kickItems = ref<ChatFeedItem[]>(KICK_SCRIPT.slice(0, 6).map((t) => materialize(t)))
 const paused = ref(false)
 const rateText = ref('0.6 msg/s')
 const composerText = ref('')
 const isTyping = ref(false)
 const sendPulse = ref(false)
 
-let scriptCursor = 6
-let userLineCursor = 0
-let ticksSinceUserMsg = 0
+const visibleItems = computed(() =>
+  activeTab.value === 'my-channels' ? myChannelsItems.value : kickItems.value,
+)
+
+let myChannelsCursor = 6
+let kickCursor = 6
+let twitchLineCursor = 0
+let kickLineCursor = 0
+let ticksInTab = 0
+
 let timerId: ReturnType<typeof setInterval> | null = null
 let typingTimerId: ReturnType<typeof setTimeout> | null = null
 let pulseTimerId: ReturnType<typeof setTimeout> | null = null
+let switchTimerId: ReturnType<typeof setTimeout> | null = null
 
 const rateSamples = ['0.6 msg/s', '0.8 msg/s', '1.1 msg/s', '0.9 msg/s', '0.7 msg/s']
 let rateIndex = 0
 
-function appendItem(item: ChatFeedItem): void {
-  const updated = [...items.value, item]
-  items.value = updated.length > MAX_VISIBLE ? updated.slice(updated.length - MAX_VISIBLE) : updated
+function appendToTab(tab: ActiveTab, item: ChatFeedItem): void {
+  const target = tab === 'my-channels' ? myChannelsItems : kickItems
+  const updated = [...target.value, item]
+  target.value =
+    updated.length > MAX_VISIBLE ? updated.slice(updated.length - MAX_VISIBLE) : updated
   rateIndex = (rateIndex + 1) % rateSamples.length
   rateText.value = rateSamples[rateIndex] ?? '0.6 msg/s'
 }
 
+function clearTypingTimers(): void {
+  if (typingTimerId !== null) {
+    clearTimeout(typingTimerId)
+    typingTimerId = null
+  }
+  if (switchTimerId !== null) {
+    clearTimeout(switchTimerId)
+    switchTimerId = null
+  }
+}
+
+function selectTab(tab: ActiveTab): void {
+  if (activeTab.value === tab) return
+  clearTypingTimers()
+  isTyping.value = false
+  composerText.value = ''
+  activeTab.value = tab
+  ticksInTab = 0
+}
+
 function startUserTyping(): void {
   if (isTyping.value) return
-  const fullLine = USER_COMPOSER_LINES[userLineCursor % USER_COMPOSER_LINES.length]
-  userLineCursor += 1
+  const tab = activeTab.value
+  const fullLine =
+    tab === 'kick'
+      ? KICK_COMPOSER_LINES[kickLineCursor++ % KICK_COMPOSER_LINES.length]
+      : TWITCH_COMPOSER_LINES[twitchLineCursor++ % TWITCH_COMPOSER_LINES.length]
+
   if (!fullLine) return
 
   isTyping.value = true
@@ -288,12 +364,17 @@ function startUserTyping(): void {
       typingTimerId = setTimeout(stepChar, 220)
       return
     }
+    if (activeTab.value !== tab) {
+      isTyping.value = false
+      composerText.value = ''
+      return
+    }
 
     if (charIndex < fullLine.length) {
       charIndex += 1
       composerText.value = fullLine.slice(0, charIndex)
       const ch = fullLine[charIndex - 1]
-      const delay = ch === ' ' ? 75 : ch === '.' || ch === '!' ? 120 : 48
+      const delay = ch === ' ' ? 70 : ch === '.' || ch === '!' ? 115 : 46
       typingTimerId = setTimeout(stepChar, delay)
       return
     }
@@ -303,47 +384,66 @@ function startUserTyping(): void {
         typingTimerId = setTimeout(stepChar, 220)
         return
       }
+      if (activeTab.value !== tab) {
+        isTyping.value = false
+        composerText.value = ''
+        return
+      }
 
       const sent = materialize({
         kind: 'message',
-        platform: 'twitch',
+        platform: tab === 'kick' ? 'kick' : 'twitch',
         initial: 'P',
-        avatarBg: '#c4b5fd',
-        avatarText: '#2e1065',
+        avatarBg: tab === 'kick' ? '#bbf7d0' : '#c4b5fd',
+        avatarText: tab === 'kick' ? '#052e16' : '#2e1065',
         author: 'pixelharbor',
-        authorColor: '#a78bfa',
+        authorColor: tab === 'kick' ? '#53fc18' : '#a78bfa',
         parts: [{ text: fullLine }],
       })
-      appendItem(sent)
+
+      appendToTab(tab, sent)
       composerText.value = ''
       isTyping.value = false
       sendPulse.value = true
       pulseTimerId = setTimeout(() => {
         sendPulse.value = false
       }, 280)
-    }, 380)
+
+      // After sending, smoothly switch to the other tab and type there next
+      switchTimerId = setTimeout(() => {
+        if (paused.value) return
+        const nextTab: ActiveTab = tab === 'my-channels' ? 'kick' : 'my-channels'
+        activeTab.value = nextTab
+        ticksInTab = 0
+        typingTimerId = setTimeout(startUserTyping, 1100)
+      }, 1900)
+    }, 360)
   }
 
-  typingTimerId = setTimeout(stepChar, 260)
+  typingTimerId = setTimeout(stepChar, 240)
 }
 
 function pushNext(): void {
   if (paused.value) return
-  const tpl = FEED_SCRIPT[scriptCursor % FEED_SCRIPT.length]
-  scriptCursor += 1
+  const tab = activeTab.value
+  const tpl =
+    tab === 'my-channels'
+      ? MY_CHANNELS_SCRIPT[myChannelsCursor++ % MY_CHANNELS_SCRIPT.length]
+      : KICK_SCRIPT[kickCursor++ % KICK_SCRIPT.length]
+
   if (!tpl) return
 
-  appendItem(materialize(tpl))
-  ticksSinceUserMsg += 1
+  appendToTab(tab, materialize(tpl))
+  ticksInTab += 1
 
-  if (ticksSinceUserMsg >= 2 && !isTyping.value) {
-    ticksSinceUserMsg = 0
+  if (ticksInTab >= 2 && !isTyping.value && switchTimerId === null) {
+    ticksInTab = 0
     startUserTyping()
   }
 }
 
 function decideAutoMod(uid: number, decision: 'allowed' | 'denied'): void {
-  items.value = items.value.map((entry) => {
+  myChannelsItems.value = myChannelsItems.value.map((entry) => {
     if (entry.uid === uid && entry.kind === 'automod') {
       return { ...entry, decision }
     }
@@ -358,7 +458,7 @@ onMounted(() => {
   if (prefersReduced) return
 
   timerId = setInterval(pushNext, 2200)
-  typingTimerId = setTimeout(startUserTyping, 1400)
+  typingTimerId = setTimeout(startUserTyping, 1200)
 })
 
 onUnmounted(() => {
@@ -366,10 +466,7 @@ onUnmounted(() => {
     clearInterval(timerId)
     timerId = null
   }
-  if (typingTimerId !== null) {
-    clearTimeout(typingTimerId)
-    typingTimerId = null
-  }
+  clearTypingTimers()
   if (pulseTimerId !== null) {
     clearTimeout(pulseTimerId)
     pulseTimerId = null
@@ -397,8 +494,8 @@ onUnmounted(() => {
       <div
         class="flex h-10 items-center justify-between border-b border-[#2f2d39] bg-[#121116] px-2"
       >
-        <div class="flex min-w-0 items-center gap-1">
-          <div class="flex items-center gap-0.5 pr-1.5">
+        <div class="flex min-w-0 items-center gap-0.5">
+          <div class="flex items-center gap-0.5 pr-1">
             <span
               class="inline-flex h-7 w-7 items-center justify-center rounded-md bg-[#a78bfa]/15 text-white"
             >
@@ -414,30 +511,61 @@ onUnmounted(() => {
                 4
               </span>
             </span>
-            <span class="inline-flex h-7 w-7 items-center justify-center rounded-md text-white/45">
+            <span
+              class="hidden h-7 w-7 items-center justify-center rounded-md text-white/45 sm:inline-flex"
+            >
               <Settings class="h-3.5 w-3.5" />
             </span>
-            <span class="inline-flex h-7 w-7 items-center justify-center rounded-md text-white/45">
+            <span
+              class="hidden h-7 w-7 items-center justify-center rounded-md text-white/45 sm:inline-flex"
+            >
               <Monitor class="h-3.5 w-3.5" />
             </span>
           </div>
 
-          <div
-            class="relative flex h-10 items-center gap-1.5 border-b-2 border-[#a78bfa] bg-[#1c1b22] px-2.5 text-xs font-medium text-[#ecebf1]"
+          <!-- Tab 1: My channels -->
+          <button
+            type="button"
+            :class="[
+              'flex h-10 cursor-pointer items-center gap-1.5 border-b-2 px-2.5 text-xs font-medium transition-colors',
+              activeTab === 'my-channels'
+                ? 'border-[#a78bfa] bg-[#1c1b22] text-[#ecebf1]'
+                : 'border-transparent text-[#9896a8] hover:bg-white/[0.04] hover:text-[#ecebf1]',
+            ]"
+            @click="selectTab('my-channels')"
           >
-            <Home class="h-3.5 w-3.5 text-[#9896a8]" />
+            <Home class="h-3.5 w-3.5 shrink-0 opacity-80" />
             <span class="truncate">My channels</span>
             <span class="text-[11px] text-[#9896a8]">128</span>
-          </div>
+          </button>
 
-          <span class="inline-flex h-7 w-7 items-center justify-center text-white/45">
+          <!-- Tab 2: NightShift (Kick) -->
+          <button
+            type="button"
+            :class="[
+              'flex h-10 cursor-pointer items-center gap-1.5 border-b-2 px-2.5 text-xs font-medium transition-colors',
+              activeTab === 'kick'
+                ? 'border-[#53fc18] bg-[#1c1b22] text-[#ecebf1]'
+                : 'border-transparent text-[#9896a8] hover:bg-white/[0.04] hover:text-[#ecebf1]',
+            ]"
+            @click="selectTab('kick')"
+          >
+            <svg class="h-3 w-3 shrink-0 text-[#53fc18]" viewBox="0 0 24 24" fill="currentColor">
+              <path
+                d="M1.333 0h8v5.333H12V2.667h2.667V0h8v8H20v2.667h-2.667v2.666H20V16h2.667v8h-8v-2.667H12v-2.666H9.333V24h-8Z"
+              />
+            </svg>
+            <span class="truncate">NightShift</span>
+            <span class="text-[11px] text-[#9896a8]">386</span>
+          </button>
+
+          <span class="inline-flex h-7 w-6 items-center justify-center text-white/45">
             <Plus class="h-3.5 w-3.5" />
           </span>
         </div>
 
         <div class="hidden items-center gap-1 pr-1 text-[11px] text-white/45 sm:flex">
           <Search class="h-3 w-3" />
-          <span>Search all</span>
         </div>
       </div>
 
@@ -445,7 +573,7 @@ onUnmounted(() => {
       <div
         class="flex items-center justify-between gap-2 border-b border-[#2f2d39] bg-[#17161c] px-3 py-2"
       >
-        <div class="flex min-w-0 items-center gap-2">
+        <div v-if="activeTab === 'my-channels'" class="flex min-w-0 items-center gap-2">
           <span class="text-[10px] font-semibold tracking-wider text-[#9896a8]">LIVE CHAT</span>
           <span
             class="inline-flex items-center gap-1.5 rounded-full border border-[#a78bfa]/40 bg-[#a78bfa]/12 px-2 py-0.5 text-[11px] font-medium text-[#ecebf1]"
@@ -456,7 +584,19 @@ onUnmounted(() => {
           </span>
         </div>
 
-        <div class="flex items-center gap-2 text-[#9896a8]">
+        <div v-else class="flex min-w-0 items-center gap-1.5 text-xs">
+          <span class="h-1.5 w-1.5 shrink-0 rounded-full bg-[#22c55e]" />
+          <svg class="h-3 w-3 shrink-0 text-[#53fc18]" viewBox="0 0 24 24" fill="currentColor">
+            <path
+              d="M1.333 0h8v5.333H12V2.667h2.667V0h8v8H20v2.667h-2.667v2.666H20V16h2.667v8h-8v-2.667H12v-2.666H9.333V24h-8Z"
+            />
+          </svg>
+          <span class="font-semibold tracking-wide text-[#ecebf1]">NIGHTSHIFT</span>
+          <span class="font-medium text-[#22c55e]">386</span>
+          <span class="hidden truncate text-[11px] text-[#9896a8] sm:inline">Gaming</span>
+        </div>
+
+        <div class="flex shrink-0 items-center gap-2 text-[#9896a8]">
           <span class="font-mono text-[10px]">{{ paused ? 'paused' : rateText }}</span>
           <Clock class="h-3 w-3" />
           <SlidersHorizontal class="h-3 w-3" />
@@ -478,14 +618,13 @@ onUnmounted(() => {
 
       <!-- 3. Fixed-Height Live Running Chat Stream -->
       <div class="relative h-[420px] overflow-hidden">
-        <!-- Subtle top gradient fade for smoothly exiting messages -->
         <div
           class="pointer-events-none absolute inset-x-0 top-0 z-10 h-6 bg-gradient-to-b from-[#17161c] to-transparent"
         />
 
         <TransitionGroup name="chat-msg" tag="div" class="flex h-full flex-col justify-end">
           <div
-            v-for="entry in items"
+            v-for="entry in visibleItems"
             :key="entry.uid"
             class="shrink-0 border-t border-white/[0.045] first:border-t-0"
           >
@@ -718,19 +857,32 @@ onUnmounted(() => {
         </TransitionGroup>
       </div>
 
-      <!-- 4. Real Bottom Composer with Live Typing Animation -->
+      <!-- 4. Real Bottom Composer (switches platform icon between Twitch & Kick!) -->
       <div class="border-t border-[#2f2d39] bg-[#1c1b22] p-2">
         <div
           :class="[
             'flex items-center gap-2 rounded-md border bg-[#17161c] px-2 py-1.5 transition-colors duration-200',
             isTyping
-              ? 'border-[#a78bfa]/65 shadow-[0_0_0_1px_rgba(167,139,250,0.2)]'
+              ? activeTab === 'kick'
+                ? 'border-[#53fc18]/60 shadow-[0_0_0_1px_rgba(83,252,24,0.18)]'
+                : 'border-[#a78bfa]/65 shadow-[0_0_0_1px_rgba(167,139,250,0.2)]'
               : sendPulse
                 ? 'border-[#22c55e]/60'
                 : 'border-[#2f2d39]',
           ]"
         >
           <span
+            v-if="activeTab === 'kick'"
+            class="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded border border-[#53fc18]/40 bg-[#53fc18]/12 text-[#53fc18]"
+          >
+            <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="currentColor">
+              <path
+                d="M1.333 0h8v5.333H12V2.667h2.667V0h8v8H20v2.667h-2.667v2.666H20V16h2.667v8h-8v-2.667H12v-2.666H9.333V24h-8Z"
+              />
+            </svg>
+          </span>
+          <span
+            v-else
             class="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded border border-[#a78bfa]/35 bg-[#a78bfa]/12 text-[#a78bfa]"
           >
             <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="currentColor">
@@ -739,14 +891,18 @@ onUnmounted(() => {
               />
             </svg>
           </span>
+
           <div class="min-w-0 flex-1 overflow-hidden text-xs whitespace-nowrap">
             <template v-if="composerText">
               <span class="text-[#ecebf1]">{{ composerText }}</span>
               <span
-                class="composer-caret ml-0.5 inline-block h-3.5 w-[1.5px] align-middle bg-[#a78bfa]"
+                class="composer-caret ml-0.5 inline-block h-3.5 w-[1.5px] align-middle"
+                :class="activeTab === 'kick' ? 'bg-[#53fc18]' : 'bg-[#a78bfa]'"
               />
             </template>
-            <span v-else class="text-[#9896a8]">Send a message...</span>
+            <span v-else class="text-[#9896a8]">
+              {{ activeTab === 'kick' ? 'Send to NightShift (Kick)...' : 'Send a message...' }}
+            </span>
           </div>
           <Smile class="h-4 w-4 shrink-0 text-[#9896a8]" />
         </div>
