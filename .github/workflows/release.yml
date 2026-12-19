@@ -177,3 +177,14 @@ jobs:
         run: |
           gh release upload "$RELEASE_TAG" final-assets/* --clobber --repo "$GITHUB_REPOSITORY"
           gh release edit "$RELEASE_TAG" --draft=false --latest --repo "$GITHUB_REPOSITORY"
+
+  deploy:
+    needs: [version, backend, publish]
+    permissions:
+      contents: write
+    uses: ./.github/workflows/backend-deploy.yml
+    with:
+      ref: ${{ needs.version.outputs.sha }}
+      version: ${{ needs.version.outputs.version }}
+    secrets:
+      ARGOCD_AUTH_TOKEN: ${{ secrets.ARGOCD_AUTH_TOKEN }}

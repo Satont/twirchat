@@ -1,0 +1,127 @@
+name: Backend deploy
+
+on:
+  workflow_call:
+    inputs:
+      ref:
+        description: Source commit or tag whose deploy/kubernetes manifests to publish
+        type: string
+        required: true
+      version:
+        description: Backend container image tag to deploy (e.g. 1.25.5)
+        type: string
+        required: true
+    secrets:
+      ARGOCD_AUTH_TOKEN:
+        required: false
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Backend container image tag to deploy (e.g. 1.25.5)
+        required: true
+        type: string
+      ref:
+        description: Source ref for deploy/kubernetes manifests (defaults to current branch)
+        required: false
+        type: string
+        default: ''
+
+permissions:
+  contents: write
+
+concurrency:
+  group: backend-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Update production branch and sync Argo CD
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Validate version format
+        shell: bash
+        env:
+          DEPLOY_VERSION: ${{ inputs.version }}
+        run: |
+          echo "$DEPLOY_VERSION" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$' || {
+            echo "Invalid backend image tag: $DEPLOY_VERSION" >&2
+            exit 1
+          }
+
+      - name: Checkout source manifests
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          path: source
+          persist-credentials: false
+
+      - name: Checkout or initialize production branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          path: prod
+
+      - name: Update deploy/kubernetes on production branch
+        shell: bash
+        env:
+          DEPLOY_VERSION: ${{ inputs.version }}
+          SOURCE_REF: ${{ inputs.ref || github.sha }}
+        run: |
+          cd prod
+          if git ls-remote --exit-code --heads origin production >/dev/null 2>&1; then
+            git fetch origin production
+            git checkout -B production origin/production
+          else
+            git checkout --orphan production
+            git rm -rf . >/dev/null 2>&1 || true
+          fi
+
+          rm -rf deploy/kubernetes
+          mkdir -p deploy
+          cp -a ../source/deploy/kubernetes deploy/kubernetes
+
+          python3 - "$DEPLOY_VERSION" <<'PY'
+          import pathlib, re, sys
+          version = sys.argv[1]
+          path = pathlib.Path("deploy/kubernetes/kustomization.yaml")
+          text = path.read_text()
+          updated, count = re.subn(
+              r"(-\s+name:\s+ghcr\.io/satont/twirchat/backend\s*\n\s+newTag:\s+)(\S+)",
+              rf"\g<1>{version}",
+              text,
+              count=1,
+          )
+          if count != 1:
+              raise SystemExit("Expected ghcr.io/satont/twirchat/backend image pin in kustomization.yaml")
+          path.write_text(updated)
+          PY
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add deploy/kubernetes
+
+          if git diff --cached --quiet; then
+            echo "No changes to deploy/kubernetes on production branch"
+          else
+            git commit -m "chore(deploy): release twirchat backend ${DEPLOY_VERSION}"
+            git push origin HEAD:refs/heads/production
+          fi
+
+      - name: Trigger Argo CD sync
+        shell: bash
+        env:
+          ARGOCD_SERVER: ${{ vars.ARGOCD_SERVER || 'https://argocd.twir.app' }}
+          ARGOCD_AUTH_TOKEN: ${{ secrets.ARGOCD_AUTH_TOKEN }}
+        run: |
+          if [ -z "$ARGOCD_AUTH_TOKEN" ]; then
+            echo "ARGOCD_AUTH_TOKEN is not set; Argo CD will auto-sync from production branch"
+            exit 0
+          fi
+          curl --fail --silent --show-error --max-time 30 \
+            -X POST \
+            -H "Authorization: Bearer ${ARGOCD_AUTH_TOKEN}" \
+            -H "Content-Type: application/json" \
+            -d '{"prune":true,"dryRun":false}' \
+            "${ARGOCD_SERVER}/api/v1/applications/twirchat/sync" >/dev/null
+          echo "Triggered Argo CD sync for application twirchat"
