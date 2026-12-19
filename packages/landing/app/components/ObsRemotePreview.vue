@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Eye, EyeOff, Globe, MessageSquare, Monitor, Settings } from 'lucide-vue-next'
+import { Globe, MessageSquare, Monitor, Settings } from 'lucide-vue-next'
 import { computed, onUnmounted, ref, watch } from 'vue'
 
 import { usePreviewVisibility } from '~/composables/usePreviewVisibility'
@@ -189,25 +189,43 @@ onUnmounted(() => {
       </span>
     </div>
 
-    <!-- Main OBS Remote Body -->
-    <div class="flex flex-1 flex-col justify-between gap-3 p-3.5 sm:p-4">
-      <!-- Header & Connection Status -->
-      <div class="flex flex-wrap items-start justify-between gap-2">
+    <!-- Header & Connection Bar (1-to-1 GPUIX ObsRemoteController.tsx) -->
+    <div class="flex shrink-0 flex-col gap-2 border-b border-[#2f2d39] px-3.5 py-3">
+      <div class="flex items-start justify-between gap-2">
         <div>
-          <div class="text-sm font-semibold text-white">OBS Remote</div>
-          <div class="mt-0.5 flex items-center gap-1.5 text-[10px] font-medium text-[#4ade80]">
-            <span class="h-1.5 w-1.5 rounded-full bg-[#4ade80]" />
-            <span>Connected · OBS 33.0.0 · Streaming PC</span>
+          <div class="text-[15px] font-bold text-[#ecebf1]">OBS Remote</div>
+          <div class="mt-0.5 text-[10.5px] font-medium text-[#4ade80]">
+            Connected · OBS 33.0.0 · Streaming PC
           </div>
         </div>
         <span
-          class="rounded-md border border-[#34323f] bg-[#211f2a] px-2.5 py-1 text-[10px] font-medium text-[#d4d2df]"
+          class="rounded-md border border-[#2f2d39] bg-[#1f1e26] px-2.5 py-1 text-[10.5px] font-medium text-[#ecebf1]"
         >
           Add connection
         </span>
       </div>
 
-      <!-- Action Toolbar -->
+      <div class="flex flex-wrap items-center gap-1.5 text-[10.5px]">
+        <span class="rounded-md bg-[#a78bfa] px-2.5 py-1 font-semibold text-[#17161c]">
+          Streaming PC
+        </span>
+        <span class="rounded-md bg-[#a78bfa] px-2.5 py-1 font-semibold text-[#17161c]">
+          Disconnect
+        </span>
+        <span class="rounded-md border border-[#2f2d39] bg-[#1f1e26] px-2.5 py-1 text-[#ecebf1]">
+          Edit
+        </span>
+        <span
+          class="rounded-md border border-[#ef4444]/35 bg-[#ef4444]/10 px-2.5 py-1 text-[#fca5a5]"
+        >
+          Remove
+        </span>
+      </div>
+    </div>
+
+    <!-- Main OBS Remote Body -->
+    <div class="flex flex-1 flex-col justify-between gap-2.5 p-3.5">
+      <!-- Stream / Record Toolbar -->
       <div class="flex flex-wrap items-center gap-1.5">
         <button
           type="button"
@@ -215,12 +233,12 @@ onUnmounted(() => {
             'inline-flex cursor-pointer items-center gap-1.5 rounded-md px-2.5 py-1 text-[11px] font-semibold transition',
             isLive
               ? 'bg-[#a78bfa] text-[#17161c]'
-              : 'border border-[#34323f] bg-[#22202b] text-[#d4d2df]',
+              : 'border border-[#2f2d39] bg-[#1f1e26] text-[#ecebf1]',
           ]"
           @click="isLive = !isLive"
         >
           <span v-if="isLive" class="h-1.5 w-1.5 animate-pulse rounded-full bg-[#ef4444]" />
-          <span>{{ isLive ? 'Live' : 'Go live' }}</span>
+          <span>{{ isLive ? 'Go live' : 'Stop live' }}</span>
         </button>
 
         <button
@@ -228,8 +246,8 @@ onUnmounted(() => {
           :class="[
             'cursor-pointer rounded-md border px-2.5 py-1 text-[11px] font-medium transition',
             isRecording
-              ? 'border-[#f87171]/50 bg-[#f87171]/20 text-[#fca5a5]'
-              : 'border-[#34323f] bg-[#22202b] text-[#d4d2df] hover:border-[#4b485c]',
+              ? 'border-[#ef4444]/50 bg-[#ef4444]/20 text-[#fca5a5]'
+              : 'border-[#2f2d39] bg-[#1f1e26] text-[#ecebf1] hover:border-[#4b485c]',
           ]"
           @click="isRecording = !isRecording"
         >
@@ -237,17 +255,22 @@ onUnmounted(() => {
         </button>
 
         <span
-          class="rounded-md border border-[#2f2d39] bg-[#1e1d26] px-2.5 py-1 text-[11px] text-[#c7c5d3]"
+          class="rounded-md border border-[#2f2d39] bg-[#1f1e26] px-2 py-1 text-[10.5px] text-[#9896a8]"
+        >
+          Pause
+        </span>
+        <span
+          class="rounded-md border border-[#2f2d39] bg-[#1f1e26] px-2 py-1 text-[10.5px] text-[#ecebf1]"
         >
           Virtual camera
         </span>
         <span
-          class="rounded-md border border-[#2f2d39] bg-[#1e1d26] px-2.5 py-1 text-[11px] text-[#c7c5d3]"
+          class="rounded-md border border-[#2f2d39] bg-[#1f1e26] px-2 py-1 text-[10.5px] text-[#ecebf1]"
         >
           Replay buffer
         </span>
         <span
-          class="hidden rounded-md border border-[#2f2d39] bg-[#1e1d26] px-2.5 py-1 text-[11px] text-[#c7c5d3] sm:inline-block"
+          class="hidden rounded-md border border-[#2f2d39] bg-[#1f1e26] px-2 py-1 text-[10.5px] text-[#ecebf1] sm:inline-block"
         >
           Studio mode
         </span>
@@ -337,14 +360,15 @@ onUnmounted(() => {
                 v-for="src in sources"
                 :key="src.id"
                 type="button"
-                class="flex w-full cursor-pointer items-center justify-between rounded-md border border-[#2c2a36] bg-[#1e1d26] px-2.5 py-1 text-[10px] text-[#d4d2df] transition hover:border-[#464357]"
+                :class="[
+                  'w-full cursor-pointer rounded-md border px-2.5 py-1 text-left text-[10.5px] font-medium transition',
+                  src.visible
+                    ? 'border-[#a78bfa] bg-[#a78bfa] font-semibold text-[#17161c]'
+                    : 'border-[#2f2d39] bg-[#1f1e26] text-[#9896a8] hover:border-[#464357]',
+                ]"
                 @click="toggleSource(src.id)"
               >
-                <span :class="src.visible ? 'text-[#ecebf1]' : 'text-[#6c697d] line-through'">
-                  {{ src.name }}
-                </span>
-                <Eye v-if="src.visible" class="h-3 w-3 text-[#a78bfa]" />
-                <EyeOff v-else class="h-3 w-3 text-[#6c697d]" />
+                {{ src.visible ? `● ${src.name}` : `○ ${src.name}` }}
               </button>
             </div>
           </div>
@@ -379,31 +403,55 @@ onUnmounted(() => {
         </div>
 
         <div class="mt-2 grid grid-cols-2 gap-2.5">
-          <!-- Desktop Audio -->
-          <div class="rounded-lg border border-[#2f2d39] bg-[#1e1d26] p-2.5">
-            <div class="flex items-center justify-between text-[11px]">
-              <span class="font-semibold text-white">Desktop Audio</span>
-              <span class="font-mono text-[10px] text-[#9896a8]">
-                {{ panicMuted ? 'MUTED' : '-12.0 dB' }}
-              </span>
-            </div>
-            <!-- Stereo VU Meter -->
-            <div class="mt-2 space-y-1">
-              <div class="h-1.5 w-full overflow-hidden rounded-full bg-[#121116]">
+          <!-- Desktop Audio (1-to-1 GPUIX obs-remote/Mixer.tsx) -->
+          <div class="rounded-[7px] bg-[#1f1e26] p-2.5">
+            <div class="text-[11.5px] font-semibold text-[#ecebf1]">Desktop Audio</div>
+            <div class="text-[9.5px] text-[#9896a8]">Global · Output</div>
+            <!-- Stereo VU Meter (exact GPUIX threshold colors) -->
+            <div class="mt-1.5 space-y-[3px]">
+              <div class="h-[7px] w-full overflow-hidden rounded-[2px] bg-[#2f2d39]">
                 <div
-                  class="h-full rounded-full bg-gradient-to-r from-[#34d399] via-[#a3e635] to-[#fbbf24] transition-all duration-200"
+                  class="h-full transition-all duration-200"
+                  :class="
+                    desktopLevel >= 82
+                      ? 'bg-[#ef4444]'
+                      : desktopLevel >= 65
+                        ? 'bg-[#eab308]'
+                        : 'bg-[#22c55e]'
+                  "
                   :style="{ width: `${desktopLevel}%` }"
                 />
               </div>
-              <div class="h-1.5 w-full overflow-hidden rounded-full bg-[#121116]">
+              <div class="h-[7px] w-full overflow-hidden rounded-[2px] bg-[#2f2d39]">
                 <div
-                  class="h-full rounded-full bg-gradient-to-r from-[#34d399] via-[#a3e635] to-[#fbbf24] transition-all duration-200"
+                  class="h-full transition-all duration-200"
+                  :class="
+                    desktopLevel - 6 >= 82
+                      ? 'bg-[#ef4444]'
+                      : desktopLevel - 6 >= 65
+                        ? 'bg-[#eab308]'
+                        : 'bg-[#22c55e]'
+                  "
                   :style="{ width: `${Math.max(0, desktopLevel - 6)}%` }"
                 />
               </div>
             </div>
-            <!-- Volume slider track -->
-            <div class="relative mt-2.5 h-1.5 w-full rounded-full bg-[#2f2d39]">
+            <!-- dB Input + Set row -->
+            <div class="mt-2 flex items-center gap-1.5 text-[10px]">
+              <span
+                class="w-16 rounded border border-[#2f2d39] bg-[#17161c] px-1.5 py-0.5 font-mono text-[#ecebf1]"
+              >
+                {{ panicMuted ? 'MUTED' : '-12.0' }}
+              </span>
+              <span class="text-[#9896a8]">dB</span>
+              <span
+                class="rounded border border-[#2f2d39] bg-[#262530] px-1.5 py-0.5 text-[#9896a8]"
+              >
+                Set
+              </span>
+            </div>
+            <!-- Volume fader track -->
+            <div class="relative mt-2 h-1.5 w-full rounded-full bg-[#2f2d39]">
               <div
                 class="h-full rounded-full bg-[#a78bfa]"
                 :style="{ width: `${panicMuted ? 0 : desktopSlider}%` }"
@@ -415,31 +463,55 @@ onUnmounted(() => {
             </div>
           </div>
 
-          <!-- Microphone -->
-          <div class="rounded-lg border border-[#2f2d39] bg-[#1e1d26] p-2.5">
-            <div class="flex items-center justify-between text-[11px]">
-              <span class="font-semibold text-white">Microphone</span>
-              <span class="font-mono text-[10px] text-[#9896a8]">
-                {{ panicMuted ? 'MUTED' : '-6.5 dB' }}
-              </span>
-            </div>
-            <!-- Stereo VU Meter -->
-            <div class="mt-2 space-y-1">
-              <div class="h-1.5 w-full overflow-hidden rounded-full bg-[#121116]">
+          <!-- Microphone (1-to-1 GPUIX obs-remote/Mixer.tsx) -->
+          <div class="rounded-[7px] bg-[#1f1e26] p-2.5">
+            <div class="text-[11.5px] font-semibold text-[#ecebf1]">Microphone</div>
+            <div class="text-[9.5px] text-[#9896a8]">Active · Output</div>
+            <!-- Stereo VU Meter (exact GPUIX threshold colors) -->
+            <div class="mt-1.5 space-y-[3px]">
+              <div class="h-[7px] w-full overflow-hidden rounded-[2px] bg-[#2f2d39]">
                 <div
-                  class="h-full rounded-full bg-gradient-to-r from-[#34d399] via-[#fbbf24] to-[#f87171] transition-all duration-200"
+                  class="h-full transition-all duration-200"
+                  :class="
+                    micLevel >= 82
+                      ? 'bg-[#ef4444]'
+                      : micLevel >= 65
+                        ? 'bg-[#eab308]'
+                        : 'bg-[#22c55e]'
+                  "
                   :style="{ width: `${micLevel}%` }"
                 />
               </div>
-              <div class="h-1.5 w-full overflow-hidden rounded-full bg-[#121116]">
+              <div class="h-[7px] w-full overflow-hidden rounded-[2px] bg-[#2f2d39]">
                 <div
-                  class="h-full rounded-full bg-gradient-to-r from-[#34d399] via-[#fbbf24] to-[#f87171] transition-all duration-200"
+                  class="h-full transition-all duration-200"
+                  :class="
+                    micLevel - 5 >= 82
+                      ? 'bg-[#ef4444]'
+                      : micLevel - 5 >= 65
+                        ? 'bg-[#eab308]'
+                        : 'bg-[#22c55e]'
+                  "
                   :style="{ width: `${Math.max(0, micLevel - 5)}%` }"
                 />
               </div>
             </div>
-            <!-- Volume slider track -->
-            <div class="relative mt-2.5 h-1.5 w-full rounded-full bg-[#2f2d39]">
+            <!-- dB Input + Set row -->
+            <div class="mt-2 flex items-center gap-1.5 text-[10px]">
+              <span
+                class="w-16 rounded border border-[#2f2d39] bg-[#17161c] px-1.5 py-0.5 font-mono text-[#ecebf1]"
+              >
+                {{ panicMuted ? 'MUTED' : '-6.5' }}
+              </span>
+              <span class="text-[#9896a8]">dB</span>
+              <span
+                class="rounded border border-[#2f2d39] bg-[#262530] px-1.5 py-0.5 text-[#9896a8]"
+              >
+                Set
+              </span>
+            </div>
+            <!-- Volume fader track -->
+            <div class="relative mt-2 h-1.5 w-full rounded-full bg-[#2f2d39]">
               <div
                 class="h-full rounded-full bg-[#a78bfa]"
                 :style="{ width: `${panicMuted ? 0 : micSlider}%` }"

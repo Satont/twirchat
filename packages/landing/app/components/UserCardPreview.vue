@@ -5,8 +5,10 @@ import {
   Check,
   Clock,
   ExternalLink,
+  FileText,
   Gift,
   Globe,
+  History,
   Home,
   MessageSquare,
   Monitor,
@@ -18,6 +20,7 @@ import {
   Shield,
   Smile,
   Trash2,
+  User,
   Users,
 } from 'lucide-vue-next'
 import { onUnmounted, ref, watch } from 'vue'
@@ -237,36 +240,44 @@ onUnmounted(() => {
         </div>
       </div>
 
-      <!-- Overlay Backdrop + User Card -->
-      <div class="absolute inset-0 flex items-center justify-center bg-black/45 p-4">
+      <!-- Overlay Backdrop + User Card (1-to-1 GPUIX UserCardDialog) -->
+      <div class="absolute inset-0 flex items-center justify-center bg-black/45 p-3.5">
         <div
-          class="flex w-full max-w-[520px] flex-col overflow-hidden rounded-2xl border border-[#34323f] bg-[#1a1921] shadow-[0_24px_60px_-16px_rgba(0,0,0,0.95)]"
+          class="flex w-full max-w-[520px] flex-col overflow-hidden rounded-2xl border border-[#2f2d39] bg-[#17161c] shadow-[0_24px_60px_-16px_rgba(0,0,0,0.95)]"
         >
-          <!-- User Card Purple Header Banner -->
+          <!-- Inset UserCardHeader (135deg gradient, borderRadius 16px, margin 14px) -->
           <div
-            class="flex items-center justify-between gap-3 border-b border-white/[0.06] bg-gradient-to-r from-[#4b278a]/80 via-[#311d58]/70 to-[#1f1c2b] px-4 py-3"
+            class="m-3.5 mb-2.5 flex items-center justify-between gap-3 rounded-2xl border border-white/[0.14] px-4 py-3.5 shadow-[0_12px_30px_#00000066]"
+            style="
+              background: linear-gradient(
+                135deg,
+                rgba(109, 69, 194, 0.72) 0%,
+                rgba(49, 29, 88, 0.45) 55%,
+                rgba(23, 22, 28, 0.85) 100%
+              );
+            "
           >
             <div class="flex items-center gap-3">
               <div
-                class="flex h-12 w-12 shrink-0 items-center justify-center rounded-full border border-[#a78bfa]/45 bg-[#46267d] text-base font-bold text-[#e9d5ff]"
+                class="flex h-12 w-12 shrink-0 items-center justify-center rounded-full border-2 border-white/60 bg-black/25 text-[15px] font-extrabold text-white"
               >
                 JU
               </div>
               <div>
                 <div class="flex items-center gap-2">
-                  <span class="text-sm font-semibold text-white">Juniper</span>
+                  <span class="text-sm font-bold text-white">Juniper</span>
                   <span
-                    class="inline-flex items-center gap-1 rounded bg-[#2a233d] px-1.5 py-0.5 text-[9px] font-semibold tracking-wider text-[#d8b4fe]"
+                    class="inline-flex items-center gap-1 rounded-full border border-white/15 bg-black/30 px-2 py-0.5 text-[9px] font-bold tracking-wider text-white/90"
                   >
                     TWITCH
                   </span>
                 </div>
-                <div class="text-xs text-[#b8b3cc]">@juniper</div>
+                <div class="text-xs text-white/85">@juniper</div>
               </div>
             </div>
 
             <span
-              class="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-[#6d45c2] px-3 py-1.5 text-[11px] font-semibold text-white shadow-sm"
+              class="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-white/15 bg-black/35 px-3 py-1.5 text-[11px] font-semibold text-white"
             >
               <span>Open channel</span>
               <ExternalLink class="h-3 w-3" />
@@ -274,8 +285,8 @@ onUnmounted(() => {
           </div>
 
           <!-- Alias + Pin Row -->
-          <div class="px-4 pt-3">
-            <div class="rounded-xl border border-white/[0.07] bg-[#211f2a]/70 p-2.5">
+          <div class="px-3.5">
+            <div class="rounded-xl border border-white/[0.07] bg-[#1c1b22] p-2.5">
               <div class="flex items-center gap-2">
                 <span
                   class="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-[#a78bfa]/20 text-[#c4b5fd]"
@@ -283,10 +294,10 @@ onUnmounted(() => {
                   <PenLine class="h-3.5 w-3.5" />
                 </span>
                 <div class="min-w-0 flex-1">
-                  <div class="text-[11px] font-semibold text-white">Display alias</div>
+                  <div class="text-[11px] font-semibold text-[#ecebf1]">Display alias</div>
                 </div>
                 <div
-                  class="flex items-center gap-1.5 rounded-md border border-[#353342] bg-[#15141b] px-2.5 py-1 text-[11px] text-[#c7c5d3]"
+                  class="flex items-center gap-1.5 rounded-md border border-[#2f2d39] bg-[#121116] px-2.5 py-1 text-[11px] text-[#c7c5d3]"
                 >
                   <span>juniper</span>
                 </div>
@@ -299,7 +310,7 @@ onUnmounted(() => {
               </div>
 
               <div
-                class="mt-2 flex items-center justify-between gap-2 border-t border-white/[0.05] pt-2"
+                class="mt-2 flex items-center justify-between gap-2 border-t border-white/[0.06] pt-2"
               >
                 <button
                   type="button"
@@ -307,7 +318,7 @@ onUnmounted(() => {
                     'inline-flex cursor-pointer items-center gap-1.5 rounded-md border px-2.5 py-1 text-[11px] font-medium transition',
                     isPinned
                       ? 'border-[#a78bfa]/60 bg-[#a78bfa]/20 text-[#e9d5ff]'
-                      : 'border-[#353342] bg-[#262430] text-[#c7c5d3] hover:border-[#4b485c]',
+                      : 'border-[#2f2d39] bg-[#24232d] text-[#c7c5d3] hover:border-[#4b485c]',
                   ]"
                   @click="togglePin"
                 >
@@ -319,22 +330,32 @@ onUnmounted(() => {
             </div>
           </div>
 
-          <!-- Tabs Bar -->
-          <div class="flex items-center gap-1.5 px-4 pt-3">
-            <button
-              v-for="tab in TABS"
-              :key="tab.id"
-              type="button"
-              :class="[
-                'cursor-pointer rounded-lg px-2.5 py-1.5 text-[11px] font-semibold transition-colors',
-                activeTab === tab.id
-                  ? 'bg-[#a78bfa] text-[#17161c]'
-                  : 'border border-white/[0.07] bg-[#22202b] text-[#c7c5d3] hover:bg-[#2a2835]',
-              ]"
-              @click="selectTab(tab.id)"
+          <!-- UserCardTabs Well (1-to-1 GPUIX UserCardTabs.tsx) -->
+          <div class="px-3.5 pt-2.5">
+            <div
+              class="grid grid-cols-4 gap-1 rounded-xl border border-white/[0.08] bg-[#121116] p-1"
             >
-              {{ tab.label }}
-            </button>
+              <button
+                v-for="tab in TABS"
+                :key="tab.id"
+                type="button"
+                :class="[
+                  'flex cursor-pointer items-center justify-center gap-1.5 rounded-[9px] border px-2 py-1.5 text-[11px] transition-all',
+                  activeTab === tab.id
+                    ? 'border-[#7c3aed] bg-gradient-to-br from-[#a78bfa] to-[#7c3aed] font-bold text-white shadow-[0_4px_14px_rgba(124,58,237,0.35)]'
+                    : 'border-transparent bg-transparent font-semibold text-[#9896a8] hover:bg-white/[0.05] hover:text-[#ecebf1]',
+                ]"
+                @click="selectTab(tab.id)"
+              >
+                <User v-if="tab.id === 'profile'" class="h-3 w-3 shrink-0" />
+                <Shield v-else-if="tab.id === 'moderation'" class="h-3 w-3 shrink-0" />
+                <FileText v-else-if="tab.id === 'notes'" class="h-3 w-3 shrink-0" />
+                <History v-else class="h-3 w-3 shrink-0" />
+                <span class="truncate">{{
+                  tab.id === 'moderation' ? 'Moderation' : tab.label
+                }}</span>
+              </button>
+            </div>
           </div>
 
           <!-- Fixed-Height Tab Content (zero layout jump) -->

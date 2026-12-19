@@ -417,55 +417,33 @@ onUnmounted(() => {
         </div>
       </TransitionGroup>
 
-      <!-- Floating Composer Autocomplete Popover -->
+      <!-- Floating AutocompletePopup (1-to-1 GPUIX AutocompletePopup.tsx) -->
       <Transition name="bot-pop">
         <div
           v-if="popupOpen"
-          class="absolute inset-x-2.5 bottom-2 z-20 overflow-hidden rounded-xl border border-[#3a3748] bg-[#1f1e26]/98 shadow-[0_18px_48px_-12px_rgba(0,0,0,0.95)] backdrop-blur-sm"
+          class="absolute bottom-1.5 left-2 z-20 w-[336px] max-w-[calc(100%-16px)] overflow-hidden rounded-lg border border-[#2f2d39] bg-[#1f1e26] p-1 shadow-[0_4px_16px_#00000066]"
         >
-          <div
-            class="flex items-center justify-between border-b border-white/[0.06] bg-[#191820] px-3 py-1.5 text-[10px] text-[#9896a8]"
-          >
-            <span>Bot commands · #pixelharbor</span>
-            <span
-              :class="[
-                'rounded px-1.5 py-0.5 font-mono text-[9.5px] transition-colors',
-                tabPressed ? 'bg-[#a78bfa] text-[#17161c]' : 'bg-white/[0.06] text-[#b4b0c7]',
-              ]"
-            >
-              Tab to complete
-            </span>
-          </div>
-
-          <div class="divide-y divide-white/[0.045] text-xs">
+          <div class="flex flex-col gap-0.5">
             <button
               v-for="item in filteredCommands"
               :key="item.command"
               type="button"
               :class="[
-                'flex w-full cursor-pointer items-center justify-between gap-3 px-3 py-2 text-left transition-colors',
-                activeCommand === item.command ? 'bg-[#a78bfa]/18' : 'hover:bg-white/[0.04]',
+                'flex h-8 w-full cursor-pointer items-center gap-2 rounded-[4px] px-2 text-left transition-colors',
+                activeCommand === item.command ? 'bg-[#a78bfa]/15' : 'hover:bg-white/[0.05]',
               ]"
               @click="selectManualCommand(item)"
             >
-              <div class="flex min-w-0 items-center gap-2">
-                <span
-                  :class="[
-                    'font-mono font-semibold',
-                    activeCommand === item.command ? 'text-white' : 'text-[#ecebf1]',
-                  ]"
-                >
-                  {{ item.command }}
-                </span>
-                <span class="truncate text-[11px] text-[#9896a8]">{{ item.description }}</span>
-              </div>
+              <span class="max-w-[55%] truncate text-[13px] font-semibold text-[#ecebf1]">
+                {{ item.command }}
+              </span>
+              <span class="min-w-0 flex-1 truncate text-[11.5px] text-[#9896a8]">
+                {{ item.description }}
+              </span>
               <span
-                :class="[
-                  'shrink-0 rounded-md border px-2 py-0.5 font-mono text-[10px] font-medium',
-                  item.badgeClass,
-                ]"
+                class="shrink-0 rounded-[3px] border border-[#2f2d39] px-1 text-[10px] font-semibold text-[#9896a8]"
               >
-                {{ item.botName }}
+                {{ item.botName === 'JeetBot' ? 'jeetbot' : item.botName }}
               </span>
             </button>
           </div>
