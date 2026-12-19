@@ -7,7 +7,7 @@ import {
   isTelegramHostUrl,
   isTelegramPostUrl,
   isTelegramPreviewUrl,
-} from '../src/services/chat-image-preview'
+} from '../src/services/chat/image-preview'
 
 const PNG = Uint8Array.of(137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82)
 const IMAGE_URL = 'https://images.example.com/image'
@@ -478,7 +478,7 @@ test('enforces the streaming byte budget without Content-Length', async () => {
 })
 
 test('reads telegram caption only from the requested post', async () => {
-  const { parseTelegramCaption } = await import('../src/services/chat-link-caption')
+  const { parseTelegramCaption } = await import('../src/services/chat/image-preview')
   const html = `
     <div class="tgme_widget_message" data-post="chan/1"><div class="tgme_widget_message_photo"></div></div>
     <div class="tgme_widget_message" data-post="chan/2"><div class="tgme_widget_message_text js-message_text">wrong</div></div>
@@ -489,6 +489,18 @@ test('reads telegram caption only from the requested post', async () => {
       .map((token) => token.text)
       .join(''),
   ).toBe('wrong')
+})
+
+test('trims telegram caption to preview limit', async () => {
+  const { parseTelegramCaption } = await import('../src/services/chat/image-preview')
+  const longText = 'a'.repeat(750)
+  const html = `
+    <div class="tgme_widget_message" data-post="chan/1"><div class="tgme_widget_message_text js-message_text">${longText}</div></div>
+  `
+  const tokens = parseTelegramCaption(html, 'chan/1')
+  const text = tokens.map((token) => token.text).join('')
+  expect(Array.from(text).length).toBe(701)
+  expect(text.endsWith('…')).toBe(true)
 })
 
 test('returns no image after abort, DNS failure or transport failure', async () => {

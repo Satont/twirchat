@@ -1,0 +1,11 @@
+[fmt]
+printWidth = 100
+singleQuote = true
+semi = false
+tabWidth = 2
+useTabs = false
+trailingComma = "all"
+bracketSpacing = true
+bracketSameLine = false
+arrowParens = "always"
+endOfLine = "lf"

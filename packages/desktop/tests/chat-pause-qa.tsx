@@ -6,7 +6,7 @@ import assert from 'node:assert/strict'
 import { z } from 'zod'
 
 import type { DesktopBackend } from '../src/gpuix/backend/contract'
-import type { ChatPausePreferences } from '../src/services/chat-pause'
+import type { ChatPausePreferences } from '../src/services/chat/pause'
 await import('../src/gpuix/native-bootstrap')
 const React = await import('react')
 const { createRenderer, createRoot, startFrameLoop, TooltipProvider } = await import('@gpuix/react')
@@ -21,7 +21,7 @@ const { createDesktopApi } = await import('../src/gpuix/backend/api')
 const { ChatAggregator } = await import('../src/chat/aggregator')
 const { BackendConnection } = await import('../src/backend-connection')
 const { WatchedChannelManager } = await import('../src/watched-channels/manager')
-const { validateChatPausePreferences } = await import('../src/services/chat-pause')
+const { validateChatPausePreferences } = await import('../src/services/chat/pause')
 const events = createDesktopEvents()
 const api = createDesktopApi({
   events,

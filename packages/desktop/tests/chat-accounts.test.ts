@@ -18,7 +18,7 @@ import {
   createTwitchSenderPool,
   type TwitchSenderClient,
 } from '../src/platforms/twitch/sender-pool'
-import { channelAccount, chatAccount, chatSender } from '../src/services/chat-accounts'
+import { channelAccount, chatAccount, chatSender } from '../src/services/chat/accounts'
 import { sevenTVService } from '../src/seventv'
 import { AccountStore } from '../src/store/account-store'
 import { getDb, initDb } from '../src/store/db'

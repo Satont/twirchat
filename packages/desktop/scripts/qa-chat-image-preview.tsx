@@ -49,7 +49,7 @@ const channel: WatchedChannel = {
   createdAt: 0,
 }
 const backend = getDesktopBackend()
-const { createChatImagePreviewCache } = await import('../src/services/chat-image-preview-cache')
+const { createChatImagePreviewCache } = await import('../src/services/chat/image-preview')
 const { default: sharp } = await import('sharp')
 const bytes = await sharp({
   create: { width: 480, height: 270, channels: 3, background: '#2aab95' },

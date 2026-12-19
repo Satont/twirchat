@@ -8,7 +8,7 @@ import {
   createMentionMatcher,
   type SearchDetails,
 } from '../src/gpuix/chat-tools'
-import { formatChatTranscript } from '../src/services/chat-transcript'
+import { formatChatTranscript } from '../src/services/chat/transcript'
 
 const account: Account = {
   id: 'account-twitch',

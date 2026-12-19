@@ -1,7 +1,7 @@
 import { z } from 'zod'
 
-import { captionTokenSchema } from './chat-link-caption'
-import { loadSharp } from './paint-renderer'
+import { loadSharp } from '../../paint-renderer'
+import { captionTokenSchema } from './types'
 
 export const chatImagePreviewSchema = z
   .object({

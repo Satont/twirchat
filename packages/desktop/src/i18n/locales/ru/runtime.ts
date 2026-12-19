@@ -87,6 +87,7 @@ export const ruRuntime = {
   'runtime.updater.downloaded': 'Обновление загружено — перезапустите приложение',
   'runtime.updater.available': 'Доступно обновление {version}',
   'runtime.updater.checkFailed': 'Не удалось проверить обновления: {error}',
+  'runtime.updater.rateLimited': 'Превышен лимит запросов к GitHub API — попробуйте позже',
   'runtime.updater.noUpdateToDownload': 'Нет проверенного обновления для загрузки',
   'runtime.updater.downloading': 'Загрузка обновления',
   'runtime.updater.downloadFailed': 'Не удалось загрузить обновление: {error}',

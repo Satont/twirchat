@@ -58,7 +58,7 @@ import {
   validatePlayerSettings,
   spawnChannelPlayer,
 } from '../../services/channel-actions'
-import { channelAccount } from '../../services/chat-accounts'
+import { channelAccount } from '../../services/chat/accounts'
 import { createDesktopProviderRuntime } from '../../services/provider-runtime'
 import { buildSevenTvSystemMessage } from '../../services/seventv-system-message'
 import { createStreamerModeService } from '../../services/streamer-mode'

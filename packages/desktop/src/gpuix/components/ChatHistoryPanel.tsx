@@ -6,7 +6,7 @@ import type {
 } from '@twirchat/shared/types'
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
-import { formatChatTranscript } from '../../services/chat-transcript'
+import { formatChatTranscript } from '../../services/chat/transcript'
 import type {
   ChatHistoryQuery,
   UserChatHistoryCursor,

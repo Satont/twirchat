@@ -1,13 +1,10 @@
-import { deleteOldestEntry } from './bounded-cache'
-import { fetchChatImage, type ChatImageFetchResult } from './chat-image-preview'
-import {
-  chatImagePreviewSchema,
-  prepareChatImage,
-  type ChatImagePreview,
-} from './chat-image-preview-renderer'
-import { paintWorker } from './paint-worker-client'
+import { deleteOldestEntry } from '../../bounded-cache'
+import { paintWorker } from '../../paint-worker-client'
+import { fetchChatImage } from './fetch'
+import { chatImagePreviewSchema, prepareChatImage, type ChatImagePreview } from './renderer'
+import type { ChatImageFetchResult } from './types'
 
-export type { ChatImagePreview } from './chat-image-preview-renderer'
+export type { ChatImagePreview } from './renderer'
 
 interface PreviewJob {
   users: number
@@ -27,7 +24,7 @@ interface CacheOptions {
   now?: () => number
 }
 
-const CACHE_VERSION = 'v4'
+const CACHE_VERSION = 'v5'
 
 export function createChatImagePreviewCache({
   load = fetchChatImage,

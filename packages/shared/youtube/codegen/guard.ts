@@ -16,9 +16,8 @@ export async function assertGeneratedSources(paths: readonly string[]): Promise<
   const child = Bun.spawn(
     [
       process.execPath,
-      'x',
-      '--no-install',
-      'oxlint',
+      'lint',
+      '--no-script',
       '--config',
       resolve(import.meta.dir, 'oxlint.json'),
       '--disable-nested-config',

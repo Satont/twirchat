@@ -144,12 +144,13 @@
 
 ## Code Formatting and Linting
 
-This project uses **oxlint** (linter) and **oxfmt** (formatter) from the Oxc toolchain.
+This project uses Bun 1.5 built-in tools: **`bun lint`** (linter), **`bun fmt`** (formatter), and **`bun check`** (type checker).
 
 ### Configuration
 
-- **Linter config**: `.oxlintrc.json`
-- **Formatter config**: `.oxfmtrc.json`
+- **Bun config**: `bunfig.toml` (`[fmt]` defaults)
+- **Linter config**: `.oxlintrc.json` (read by `bun lint`)
+- **Formatter config**: `.oxfmtrc.json` (read by `bun fmt`)
 - **Format rules**: max 100 chars per line, no semicolons, single quotes, sorted imports
 
 ### Scripts
@@ -159,7 +160,8 @@ bun run lint          # Check for lint errors
 bun run lint:fix      # Fix auto-fixable lint issues
 bun run format        # Format all files
 bun run format:check  # Check formatting without modifying
-bun run check         # Run typecheck + lint + format check
+bun run typecheck     # Run type checking (bun check)
+bun run check         # Run quality/docs/typecheck + lint + format check
 bun run fix           # Fix lint and format issues
 ```
 
@@ -175,9 +177,9 @@ Before declaring any task complete:
 
 ### Editor Integration
 
-**VSCode**: Extension `oxc.oxc-vscode` — auto-format and fix on save enabled
-**Zed**: Extension "Oxc" — configured in `.zed/settings.json`
-**JetBrains**: Plugin "Oxc" — external tools configured in `.idea/`
+Use `bun run fix` (or `bun run format` / `bun run lint:fix`) for formatting and lint fixes.
+
+`bun lint` currently has no language server, so editor diagnostics may still come from Oxc/TypeScript tooling if configured (`.zed/settings.json`, `.idea/`, VSCode). Keep editor config aligned with `.oxlintrc.json` / `.oxfmtrc.json`.
 
 ---
 

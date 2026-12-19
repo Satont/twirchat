@@ -85,6 +85,7 @@ export const runtime = {
   'runtime.updater.downloaded': 'Update downloaded — restart to apply',
   'runtime.updater.available': 'Update {version} is available',
   'runtime.updater.checkFailed': 'Update check failed: {error}',
+  'runtime.updater.rateLimited': 'GitHub API rate limit reached — try again later',
   'runtime.updater.noUpdateToDownload': 'No checked update to download',
   'runtime.updater.downloading': 'Downloading update',
   'runtime.updater.downloadFailed': 'Update download failed: {error}',

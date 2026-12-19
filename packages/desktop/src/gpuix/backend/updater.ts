@@ -23,6 +23,7 @@ import { getDbPath } from '../../runtime-config'
 import { prepareLinuxUpdateLocator } from '../../services/linux-update-runtime'
 import { readSettingValue, writeSettingValue } from '../../store/settings-kv'
 import type { DesktopEvents } from './events'
+import { updaterErrorMessage } from './updater-error'
 
 const log = logger('updater')
 
@@ -171,7 +172,7 @@ export function createUpdater(
         return { updateAvailable: true, version: target.Version, currentVersion }
       } catch (error) {
         if (visibility.manual)
-          emit('update-error', t('runtime.updater.checkFailed', { error: String(error) }))
+          emit('update-error', updaterErrorMessage(error, 'runtime.updater.checkFailed'))
         else log.warn('Automatic update check failed', { error: String(error) })
         return { updateAvailable: false, currentVersion }
       } finally {
@@ -241,7 +242,7 @@ export function createUpdater(
           return { success: true }
         } catch (error) {
           state = { kind: 'available', info }
-          emit('update-error', t('runtime.updater.downloadFailed', { error: String(error) }))
+          emit('update-error', updaterErrorMessage(error, 'runtime.updater.downloadFailed'))
           return { success: false, error: String(error) }
         }
       })
@@ -264,7 +265,7 @@ export function createUpdater(
           scheduleUpdateExit()
         } catch (error) {
           state = { kind: 'ready', info }
-          emit('update-error', t('runtime.updater.installFailed', { error: String(error) }))
+          emit('update-error', updaterErrorMessage(error, 'runtime.updater.installFailed'))
         }
       })
       state = { kind: 'applying', info, result }
