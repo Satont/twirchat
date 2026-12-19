@@ -1,5 +1,4 @@
 {
-  "$schema": "./node_modules/oxlint/configuration_schema.json",
   "plugins": ["eslint", "typescript", "import", "oxc", "react", "unicorn", "promise"],
   "env": {
     "browser": true,
@@ -83,6 +82,8 @@
     "**/node_modules/**",
     "**/dist/**",
     "**/.out/**",
+    "**/.nuxt/**",
+    "**/.output/**",
     "**/*.d.ts",
     "**/coverage/**",
     "**/frontend/bindings/**",

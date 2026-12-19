@@ -414,17 +414,9 @@ beforeAll(async () => {
       return Bun.write(join(parent, fixtureFilename(fixture, index)), fixture.code)
     }),
   )
-  // Oxlint's RuleTester raw-transfer parser cannot run under Bun. Exercise the
-  // actual pinned CLI and plugin host, including its TypeScript/TSX parser.
+  // Exercise Bun's built-in linter and JS plugin host, including its TypeScript/TSX parser.
   const result = Bun.spawnSync(
-    [
-      resolve(import.meta.dir, '../node_modules/.bin/oxlint'),
-      '--config',
-      config,
-      '--format',
-      'json',
-      directory,
-    ],
+    [process.execPath, 'lint', '--no-script', '--config', config, '--format', 'json', directory],
     { cwd: join(directory, desktop), stdout: 'pipe', stderr: 'pipe' },
   )
   expect(result.exitCode, result.stderr.toString()).toBe(1)
@@ -478,11 +470,7 @@ for (const [index, fixture] of fixtures.entries()) {
 
 test('import sorting keeps native bootstrap before native module imports', () => {
   const result = Bun.spawnSync(
-    [
-      resolve(import.meta.dir, '../node_modules/.bin/oxfmt'),
-      '--stdin-filepath',
-      'native-bootstrap-fixture.ts',
-    ],
+    [process.execPath, 'fmt', '--no-script', '--stdin-filepath', 'native-bootstrap-fixture.ts'],
     {
       stdin: Buffer.from(
         "import './native-bootstrap'\nimport { createRenderer } from '@gpuix/react'\nimport { App } from './App'\n",

@@ -4,6 +4,8 @@ node_modules
 # output
 out
 .out/
+.nuxt/
+.output/
 dist
 !packages/desktop/dist/
 !packages/desktop/dist/main/

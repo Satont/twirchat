@@ -1,0 +1,61 @@
+@import 'tailwindcss';
+
+@theme {
+  --font-sans: 'Inter', system-ui, -apple-system, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+
+  --color-canvas: #09090b;
+  --color-surface: #111116;
+  --color-surface-elevated: #181820;
+  --color-surface-hover: #21212b;
+
+  --color-brand: #5d58f5;
+  --color-brand-hover: #6d68ff;
+  --color-brand-soft: #b0adff;
+  --color-brand-blue: #1f84fc;
+  --color-brand-violet: #844bff;
+
+  --color-ink: #ffffff;
+  --color-ink-secondary: #e3e6ed;
+  --color-ink-muted: #adb0b8;
+  --color-ink-subtle: #72757d;
+
+  --color-success: #00d66b;
+  --color-warning: #ffb000;
+  --color-danger: #ff2357;
+
+  --color-twitch: #9146ff;
+  --color-kick: #53fc18;
+  --color-vkplay: #0077ff;
+  --color-youtube: #ff0033;
+}
+
+@layer base {
+  html {
+    background-color: var(--color-canvas);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+    scroll-behavior: smooth;
+    overflow-anchor: none;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  ::selection {
+    background-color: rgba(93, 88, 245, 0.35);
+    color: #ffffff;
+  }
+}
+
+.twir-hero-glow {
+  background:
+    radial-gradient(55% 420px at 50% -110px, rgba(93, 88, 245, 0.28), transparent 72%),
+    radial-gradient(42% 340px at 82% 16%, rgba(24, 31, 78, 0.55), transparent 70%);
+}
+
+.twir-subtle-grid {
+  background-image:
+    linear-gradient(to right, rgba(255, 255, 255, 0.03) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.03) 1px, transparent 1px);
+  background-size: 40px 40px;
+}
