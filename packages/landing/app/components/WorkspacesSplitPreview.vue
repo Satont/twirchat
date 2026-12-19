@@ -20,6 +20,7 @@ import {
 import { onMounted, onUnmounted, ref } from 'vue'
 
 type AccountHandle = '@pixelharbor' | '@harbormod' | '@pixelarchive'
+type PaneSide = 'left' | 'right'
 
 interface AccountOption {
   handle: AccountHandle
@@ -52,7 +53,7 @@ const DEFAULT_ACCOUNT: AccountOption = {
   subtitle: 'Default account',
 }
 
-const PANE_SIDES: Array<'left' | 'right'> = ['left', 'right']
+const PANE_SIDES: PaneSide[] = ['left', 'right']
 
 const ACCOUNTS: AccountOption[] = [
   DEFAULT_ACCOUNT,
@@ -73,7 +74,7 @@ const ACCOUNTS: AccountOption[] = [
   },
 ]
 
-const SCRIPT: Array<Omit<SplitChatMessage, 'uid' | 'time'>> = [
+const LEFT_SCRIPT: Array<Omit<SplitChatMessage, 'uid' | 'time'>> = [
   {
     initial: 'J',
     avatarBg: '#d8b4fe',
@@ -140,19 +141,87 @@ const SCRIPT: Array<Omit<SplitChatMessage, 'uid' | 'time'>> = [
   },
 ]
 
+const RIGHT_SCRIPT: Array<Omit<SplitChatMessage, 'uid' | 'time'>> = [
+  {
+    initial: 'L',
+    avatarBg: '#bae6fd',
+    avatarText: '#0c4a6e',
+    author: 'lena',
+    authorColor: '#7dd3fc',
+    text: 'Welcome in! The co-op run starts in a minute.',
+  },
+  {
+    initial: 'K',
+    avatarBg: '#99f6e4',
+    avatarText: '#134e4a',
+    author: 'kite',
+    authorColor: '#5eead4',
+    text: 'Has anyone found the shortcut yet?',
+  },
+  {
+    initial: 'N',
+    avatarBg: '#fed7aa',
+    avatarText: '#7c2d12',
+    author: 'nova',
+    authorColor: '#fdba74',
+    text: 'Behind the waterfall, if you have the hook.',
+  },
+  {
+    initial: 'A',
+    avatarBg: '#fecaca',
+    avatarText: '#7f1d1d',
+    author: 'atlas',
+    authorColor: '#fca5a5',
+    text: 'That explains the ledge!',
+  },
+  {
+    initial: 'K',
+    avatarBg: '#99f6e4',
+    avatarText: '#134e4a',
+    author: 'kite',
+    authorColor: '#5eead4',
+    text: 'First co-op night here. The vibes are great.',
+  },
+  {
+    initial: 'N',
+    avatarBg: '#fed7aa',
+    avatarText: '#7c2d12',
+    author: 'nova',
+    authorColor: '#fdba74',
+    text: 'Grab the spare lantern before the bridge.',
+  },
+  {
+    initial: 'L',
+    avatarBg: '#bae6fd',
+    avatarText: '#0c4a6e',
+    author: 'lena',
+    authorColor: '#7dd3fc',
+    text: 'Checkpoint reached. That’s a win in my book.',
+  },
+  {
+    initial: 'A',
+    avatarBg: '#fecaca',
+    avatarText: '#7f1d1d',
+    author: 'atlas',
+    authorColor: '#fca5a5',
+    text: 'Okay, one more run. We’ve got this.',
+  },
+]
+
 const LEFT_LINES = [
   'Adding the tiny garden right by the stairs!',
   'Switching to warm lantern light now.',
 ]
 
 const RIGHT_LINES = [
-  '!pin Palette links are in the channel info!',
-  'Mod note: keeping chat clean during the raid.',
+  '!pin Shortcut is behind the waterfall!',
+  'GG everyone, queueing the next co-op map!',
 ]
 
 const MAX_VISIBLE = 7
 let nextUid = 1
-let clockSec = 20 * 3600 + 42 * 60
+let leftClockSec = 20 * 3600 + 42 * 60
+let rightClockSec = 20 * 3600 + 42 * 60 + 2
 
 function formatTime(secsTotal: number): string {
   const s = secsTotal % 86400
@@ -162,10 +231,17 @@ function formatTime(secsTotal: number): string {
   return `${hh}:${mm}:${ss}`
 }
 
-function makeMsg(tpl: Omit<SplitChatMessage, 'uid' | 'time'>): SplitChatMessage {
+function makeMsg(
+  side: PaneSide,
+  tpl: Omit<SplitChatMessage, 'uid' | 'time'>,
+): SplitChatMessage {
   const uid = nextUid++
-  const time = formatTime(clockSec)
-  clockSec += 6
+  const time = formatTime(side === 'left' ? leftClockSec : rightClockSec)
+  if (side === 'left') {
+    leftClockSec += 5
+  } else {
+    rightClockSec += 7
+  }
   return { ...tpl, uid, time }
 }
 
@@ -173,25 +249,35 @@ function getAccount(handle: AccountHandle): AccountOption {
   return ACCOUNTS.find((a) => a.handle === handle) ?? DEFAULT_ACCOUNT
 }
 
-const messages = ref<SplitChatMessage[]>(SCRIPT.slice(0, 6).map((tpl) => makeMsg(tpl)))
+const leftMessages = ref<SplitChatMessage[]>(
+  LEFT_SCRIPT.slice(0, 6).map((tpl) => makeMsg('left', tpl)),
+)
+const rightMessages = ref<SplitChatMessage[]>(
+  RIGHT_SCRIPT.slice(0, 6).map((tpl) => makeMsg('right', tpl)),
+)
+
 const leftAccount = ref<AccountHandle>('@pixelharbor')
 const rightAccount = ref<AccountHandle>('@harbormod')
-const openPicker = ref<'left' | 'right' | null>(null)
+const openPicker = ref<PaneSide | null>(null)
 const leftDraft = ref('')
 const rightDraft = ref('')
-const activeTypingPane = ref<'left' | 'right' | null>(null)
+const activeTypingPane = ref<PaneSide | null>(null)
 const paused = ref(false)
 
-let scriptIndex = 6
+let leftScriptIndex = 6
+let rightScriptIndex = 6
 let leftLineIdx = 0
 let rightLineIdx = 0
-let turnSide: 'left' | 'right' = 'left'
+let turnSide: PaneSide = 'left'
 let disposed = false
-let bgTimer: ReturnType<typeof setInterval> | null = null
+let leftTimer: ReturnType<typeof setInterval> | null = null
+let rightStartTimer: ReturnType<typeof setTimeout> | null = null
+let rightTimer: ReturnType<typeof setInterval> | null = null
 
-function pushMessage(msg: SplitChatMessage): void {
-  const next = [...messages.value, msg]
-  messages.value = next.length > MAX_VISIBLE ? next.slice(next.length - MAX_VISIBLE) : next
+function pushMessage(side: PaneSide, msg: SplitChatMessage): void {
+  const target = side === 'left' ? leftMessages : rightMessages
+  const next = [...target.value, msg]
+  target.value = next.length > MAX_VISIBLE ? next.slice(next.length - MAX_VISIBLE) : next
 }
 
 function waitMs(ms: number): Promise<boolean> {
@@ -218,7 +304,7 @@ function waitMs(ms: number): Promise<boolean> {
 }
 
 async function runPaneTypingLoop(): Promise<void> {
-  if (!(await waitMs(1400))) return
+  if (!(await waitMs(1500))) return
 
   while (!disposed) {
     const side = turnSide
@@ -242,11 +328,12 @@ async function runPaneTypingLoop(): Promise<void> {
       if (!(await waitMs(delay))) return
     }
 
-    if (!(await waitMs(350))) return
+    if (!(await waitMs(340))) return
 
     const acc = getAccount(side === 'left' ? leftAccount.value : rightAccount.value)
     pushMessage(
-      makeMsg({
+      side,
+      makeMsg(side, {
         initial: acc.initial,
         avatarBg: acc.avatarBg,
         avatarText: acc.avatarText,
@@ -260,15 +347,15 @@ async function runPaneTypingLoop(): Promise<void> {
     targetDraft.value = ''
     activeTypingPane.value = null
 
-    if (!(await waitMs(2300))) return
+    if (!(await waitMs(2200))) return
   }
 }
 
-function togglePicker(side: 'left' | 'right'): void {
+function togglePicker(side: PaneSide): void {
   openPicker.value = openPicker.value === side ? null : side
 }
 
-function chooseAccount(side: 'left' | 'right', handle: AccountHandle): void {
+function chooseAccount(side: PaneSide, handle: AccountHandle): void {
   if (side === 'left') {
     leftAccount.value = handle
   } else {
@@ -279,14 +366,25 @@ function chooseAccount(side: 'left' | 'right', handle: AccountHandle): void {
 
 onMounted(() => {
   const prefersReduced =
-    typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    typeof window !== 'undefined' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches
   if (prefersReduced) return
 
-  bgTimer = setInterval(() => {
+  // Independent, staggered intervals so left and right panes never move in lockstep
+  leftTimer = setInterval(() => {
     if (paused.value || openPicker.value !== null) return
-    const tpl = SCRIPT[scriptIndex++ % SCRIPT.length]
-    if (tpl) pushMessage(makeMsg(tpl))
-  }, 2600)
+    const tpl = LEFT_SCRIPT[leftScriptIndex++ % LEFT_SCRIPT.length]
+    if (tpl) pushMessage('left', makeMsg('left', tpl))
+  }, 2400)
+
+  rightStartTimer = setTimeout(() => {
+    if (disposed) return
+    rightTimer = setInterval(() => {
+      if (paused.value || openPicker.value !== null) return
+      const tpl = RIGHT_SCRIPT[rightScriptIndex++ % RIGHT_SCRIPT.length]
+      if (tpl) pushMessage('right', makeMsg('right', tpl))
+    }, 3150)
+  }, 1100)
 
   runPaneTypingLoop().catch(() => {
     // Stopped on unmount
@@ -295,9 +393,17 @@ onMounted(() => {
 
 onUnmounted(() => {
   disposed = true
-  if (bgTimer !== null) {
-    clearInterval(bgTimer)
-    bgTimer = null
+  if (leftTimer !== null) {
+    clearInterval(leftTimer)
+    leftTimer = null
+  }
+  if (rightStartTimer !== null) {
+    clearTimeout(rightStartTimer)
+    rightStartTimer = null
+  }
+  if (rightTimer !== null) {
+    clearInterval(rightTimer)
+    rightTimer = null
   }
 })
 </script>
@@ -354,7 +460,8 @@ onUnmounted(() => {
               d="M11.571 4.714h1.715v5.143H11.57zm4.715 0H18v5.143h-1.714zM6 0L1.714 4.286v15.428h5.143V24l4.286-4.286h3.428L22.286 12V0zm14.571 11.143l-3.428 3.428h-3.429l-3 3v-3H6.857V1.714h13.714Z"
             />
           </svg>
-          <span>PixelHarbor</span>
+          <span>Live workspace</span>
+          <span class="text-[11px] text-[#9896a8]">1.7K</span>
         </div>
 
         <span class="inline-flex h-7 w-6 items-center justify-center text-white/45">
@@ -372,7 +479,6 @@ onUnmounted(() => {
     <div
       class="grid min-h-0 flex-1 grid-cols-1 divide-y divide-[#2f2d39] sm:grid-cols-2 sm:divide-x sm:divide-y-0"
     >
-      <!-- Left & Right Panes rendered symmetrically -->
       <div v-for="side in PANE_SIDES" :key="side" class="relative flex min-h-0 flex-col">
         <!-- Pane Header with Account Picker Pill -->
         <div class="relative border-b border-[#2f2d39] bg-[#17161c] px-2.5 py-2">
@@ -380,12 +486,29 @@ onUnmounted(() => {
             <div class="flex min-w-0 items-center gap-1.5 text-[11px]">
               <GripVertical class="h-3 w-3 shrink-0 text-white/25" />
               <span class="h-1.5 w-1.5 shrink-0 rounded-full bg-[#22c55e]" />
-              <svg class="h-3 w-3 shrink-0 text-[#9146ff]" viewBox="0 0 24 24" fill="currentColor">
+              <svg
+                v-if="side === 'left'"
+                class="h-3 w-3 shrink-0 text-[#9146ff]"
+                viewBox="0 0 24 24"
+                fill="currentColor"
+              >
                 <path
                   d="M11.571 4.714h1.715v5.143H11.57zm4.715 0H18v5.143h-1.714zM6 0L1.714 4.286v15.428h5.143V24l4.286-4.286h3.428L22.286 12V0zm14.571 11.143l-3.428 3.428h-3.429l-3 3v-3H6.857V1.714h13.714Z"
                 />
               </svg>
-              <span class="truncate font-semibold tracking-wide text-[#ecebf1]">PIXELHARBOR</span>
+              <svg
+                v-else
+                class="h-3 w-3 shrink-0 text-[#53fc18]"
+                viewBox="0 0 24 24"
+                fill="currentColor"
+              >
+                <path
+                  d="M1.333 0h8v5.333H12V2.667h2.667V0h8v8H20v2.667h-2.667v2.666H20V16h2.667v8h-8v-2.667H12v-2.666H9.333V24h-8Z"
+                />
+              </svg>
+              <span class="truncate font-semibold tracking-wide text-[#ecebf1]">
+                {{ side === 'left' ? 'PIXELHARBOR' : 'NIGHTSHIFT' }}
+              </span>
             </div>
 
             <button
@@ -408,7 +531,7 @@ onUnmounted(() => {
           </div>
 
           <div class="mt-1.5 flex items-center gap-2 text-[10px] text-[#9896a8]">
-            <span class="font-mono">0.8 msg/s</span>
+            <span class="font-mono">{{ side === 'left' ? '1.3K · Art' : '386 · Gaming' }}</span>
             <Clock class="h-2.5 w-2.5" />
             <SlidersHorizontal class="h-2.5 w-2.5" />
             <Search class="h-2.5 w-2.5" />
@@ -424,7 +547,7 @@ onUnmounted(() => {
             class="absolute top-10 right-2.5 z-20 w-48 overflow-hidden rounded-xl border border-[#34323f] bg-[#1f1e26] py-1 shadow-[0_16px_40px_-10px_rgba(0,0,0,0.9)]"
           >
             <div class="px-3 py-1.5 text-[10px] font-medium text-[#9896a8]">
-              Send in PixelHarbor as
+              Send in {{ side === 'left' ? 'PixelHarbor' : 'NightShift' }} as
             </div>
             <button
               v-for="acc in ACCOUNTS"
@@ -460,15 +583,15 @@ onUnmounted(() => {
           </div>
         </div>
 
-        <!-- Synchronized Live Chat Feed -->
+        <!-- Independent Live Chat Feed -->
         <div class="relative h-[340px] flex-1 overflow-hidden">
           <div
             class="pointer-events-none absolute inset-x-0 top-0 z-10 h-5 bg-gradient-to-b from-[#17161c] to-transparent"
           />
           <TransitionGroup name="split-msg" tag="div" class="flex h-full flex-col justify-end">
             <div
-              v-for="msg in messages"
-              :key="`${side}-${msg.uid}`"
+              v-for="msg in side === 'left' ? leftMessages : rightMessages"
+              :key="msg.uid"
               class="flex shrink-0 items-start gap-2 border-t border-white/[0.045] px-2.5 py-1.5 first:border-t-0"
             >
               <span
@@ -504,10 +627,15 @@ onUnmounted(() => {
           <div
             :class="[
               'flex items-center gap-1.5 rounded-md border bg-[#17161c] px-2 py-1.5 transition-colors duration-200',
-              activeTypingPane === side ? 'border-[#a78bfa]/65' : 'border-[#2f2d39]',
+              activeTypingPane === side
+                ? side === 'right'
+                  ? 'border-[#53fc18]/60'
+                  : 'border-[#a78bfa]/65'
+                : 'border-[#2f2d39]',
             ]"
           >
             <span
+              v-if="side === 'left'"
               class="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded border border-[#a78bfa]/35 bg-[#a78bfa]/12 text-[#a78bfa]"
             >
               <svg class="h-3 w-3" viewBox="0 0 24 24" fill="currentColor">
@@ -516,12 +644,23 @@ onUnmounted(() => {
                 />
               </svg>
             </span>
+            <span
+              v-else
+              class="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded border border-[#53fc18]/40 bg-[#53fc18]/12 text-[#53fc18]"
+            >
+              <svg class="h-3 w-3" viewBox="0 0 24 24" fill="currentColor">
+                <path
+                  d="M1.333 0h8v5.333H12V2.667h2.667V0h8v8H20v2.667h-2.667v2.666H20V16h2.667v8h-8v-2.667H12v-2.666H9.333V24h-8Z"
+                />
+              </svg>
+            </span>
 
             <div class="min-w-0 flex-1 overflow-hidden text-[11px] whitespace-nowrap">
               <template v-if="side === 'left' ? leftDraft : rightDraft">
                 <span class="text-[#ecebf1]">{{ side === 'left' ? leftDraft : rightDraft }}</span>
                 <span
-                  class="split-caret ml-0.5 inline-block h-3 w-[1.5px] align-middle bg-[#a78bfa]"
+                  class="split-caret ml-0.5 inline-block h-3 w-[1.5px] align-middle"
+                  :class="side === 'right' ? 'bg-[#53fc18]' : 'bg-[#a78bfa]'"
                 />
               </template>
               <span v-else class="truncate text-[#9896a8]">
