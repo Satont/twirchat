@@ -16,6 +16,42 @@ const MESSAGE_TEXT = '<div class="tgme_widget_message_text'
 const TAG = /<\/?([a-z0-9-]+)\b([^>]*)>/giu
 const EMOJI = /<tg-emoji\b[^>]*>[\s\S]*?<b>([\s\S]*?)<\/b>[\s\S]*?<\/tg-emoji>/giu
 
+export const MAX_TELEGRAM_CAPTION_CHARS = 450
+
+export function trimCaptionTokens(tokens: CaptionToken[], limit: number): CaptionToken[] {
+  if (limit <= 0) return []
+  let remaining = limit
+  const result: CaptionToken[] = []
+  let truncated = false
+
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i]
+    if (!token) continue
+    const chars = Array.from(token.text)
+    if (chars.length <= remaining) {
+      result.push(token)
+      remaining -= chars.length
+      if (remaining === 0 && i < tokens.length - 1) {
+        truncated = true
+        break
+      }
+      continue
+    }
+
+    result.push({ ...token, text: `${chars.slice(0, remaining).join('')}…` })
+    return result
+  }
+
+  if (truncated) {
+    const last = result.at(-1)
+    if (last && !last.text.endsWith('…')) {
+      result[result.length - 1] = { ...last, text: `${last.text}…` }
+    }
+  }
+
+  return result
+}
+
 function tokenize(html: string): CaptionToken[] {
   const tokens: CaptionToken[] = []
   let bold = 0
@@ -92,5 +128,8 @@ export function parseTelegramCaption(html: string, postKey: string): CaptionToke
   const contentStart = section.indexOf('>', textStart + MESSAGE_TEXT.length)
   const contentEnd = section.indexOf('</div>', contentStart)
   if (contentStart < 0 || contentEnd < 0) return []
-  return tokenize(section.slice(contentStart + 1, contentEnd).replace(EMOJI, '$1'))
+  return trimCaptionTokens(
+    tokenize(section.slice(contentStart + 1, contentEnd).replace(EMOJI, '$1')),
+    MAX_TELEGRAM_CAPTION_CHARS,
+  )
 }

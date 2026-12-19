@@ -5,6 +5,7 @@ import type { UpdateInfo } from 'velopack'
 import { APP_VERSION } from '../src/build-info'
 import { createDesktopEvents } from '../src/gpuix/backend/events'
 import { createUpdater, type UpdaterRuntime } from '../src/gpuix/backend/updater'
+import { t } from '../src/i18n'
 
 test('build-info falls back to dev without CI --define', () => {
   expect(APP_VERSION).toBe('dev')
@@ -42,10 +43,12 @@ function updateInfo(version = '1.2.0'): UpdateInfo {
 function createHarness() {
   const events = createDesktopEvents()
   const statuses: string[] = []
+  const messages: string[] = []
   const hashes: Array<string | undefined> = []
   const progresses: Array<number | undefined> = []
   events.on('update_status', (event) => {
     statuses.push(event.status)
+    messages.push(event.message)
     hashes.push(event.hash)
     progresses.push(event.progress)
   })
@@ -93,6 +96,7 @@ function createHarness() {
   return {
     updater: createUpdater(events, scheduleExit, runtime),
     statuses,
+    messages,
     hashes,
     progresses,
     checks,
@@ -131,6 +135,31 @@ test('concurrent checks share one native request', async () => {
   expect(harness.checkCount).toBe(1)
   check.resolve(updateInfo())
   expect(await first).toEqual(await second)
+})
+
+test.each([403, 429])(
+  'rate-limited update checks (%s) show the rate limit message',
+  async (status) => {
+    const harness = createHarness()
+    harness.setCheckResult(
+      Promise.reject(new Error(`Network error: Http error: http status: ${status};`)),
+    )
+    expect(await harness.updater.check()).toEqual({
+      updateAvailable: false,
+      currentVersion: '1.1.0',
+    })
+    expect(harness.statuses.at(-1)).toBe('update-error')
+    expect(harness.messages.at(-1)).toBe(t('runtime.updater.rateLimited'))
+  },
+)
+
+test('other update check failures keep the raw error detail', async () => {
+  const harness = createHarness()
+  harness.setCheckResult(Promise.reject(new Error('feed unavailable')))
+  await harness.updater.check()
+  expect(harness.messages.at(-1)).toBe(
+    t('runtime.updater.checkFailed', { error: 'Error: feed unavailable' }),
+  )
 })
 
 test('skipping a release during its check suppresses the result before download starts', async () => {
@@ -218,6 +247,19 @@ test('failed downloads remain retryable without allowing an incomplete package t
   harness.setDownloadResult(Promise.resolve())
   expect(await harness.updater.download()).toEqual({ success: true })
   expect(harness.downloads).toHaveLength(2)
+})
+
+test('a rate-limited download reports the rate limit message and stays retryable', async () => {
+  const harness = createHarness()
+  const download = Promise.withResolvers<void>()
+  harness.setDownloadResult(download.promise)
+  await harness.updater.check()
+  const downloading = harness.updater.download()
+  download.reject(new Error('Http error: http status: 403'))
+  expect((await downloading).success).toBe(false)
+  expect(harness.messages.at(-1)).toBe(t('runtime.updater.rateLimited'))
+  harness.setDownloadResult(Promise.resolve())
+  expect((await harness.updater.download()).success).toBe(true)
 })
 
 test('rechecking the same release preserves the ready package and duplicate downloads do no work', async () => {

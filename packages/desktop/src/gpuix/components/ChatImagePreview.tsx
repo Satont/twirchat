@@ -4,7 +4,11 @@ import { memo, useContext, useEffect, useMemo, useState } from 'react'
 
 import { isTelegramHostUrl, isTelegramPostUrl } from '../../services/chat-image-preview'
 import type { ChatImagePreview } from '../../services/chat-image-preview-renderer'
-import type { CaptionToken } from '../../services/chat-link-caption'
+import {
+  MAX_TELEGRAM_CAPTION_CHARS,
+  trimCaptionTokens,
+  type CaptionToken,
+} from '../../services/chat-link-caption'
 import { useBackend } from '../backend-context'
 import { runUiTask } from '../hooks/run-ui-task'
 import { useT } from '../hooks/use-translation'
@@ -47,11 +51,10 @@ function captionLines(
   description: string | undefined,
   caption: CaptionToken[] | undefined,
 ): CaptionLine[] {
-  const source: CaptionToken[] = caption?.length
-    ? caption
-    : description
-      ? [{ text: description }]
-      : []
+  const source: CaptionToken[] = trimCaptionTokens(
+    caption?.length ? caption : description ? [{ text: description }] : [],
+    MAX_TELEGRAM_CAPTION_CHARS,
+  )
   if (source.length === 0) return []
   const lines: CaptionPart[][] = [[]]
   const keys = new Map<string, number>()

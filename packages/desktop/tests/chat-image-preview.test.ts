@@ -491,6 +491,18 @@ test('reads telegram caption only from the requested post', async () => {
   ).toBe('wrong')
 })
 
+test('trims telegram caption to preview limit', async () => {
+  const { parseTelegramCaption } = await import('../src/services/chat-link-caption')
+  const longText = 'a'.repeat(750)
+  const html = `
+    <div class="tgme_widget_message" data-post="chan/1"><div class="tgme_widget_message_text js-message_text">${longText}</div></div>
+  `
+  const tokens = parseTelegramCaption(html, 'chan/1')
+  const text = tokens.map((token) => token.text).join('')
+  expect(Array.from(text).length).toBe(701)
+  expect(text.endsWith('…')).toBe(true)
+})
+
 test('returns no image after abort, DNS failure or transport failure', async () => {
   const failedDns = fixture({ addresses: () => Promise.reject(new Error('DNS failed')) })
   expect(await failedDns.fetchImage(IMAGE_URL, new AbortController().signal)).toBeUndefined()
