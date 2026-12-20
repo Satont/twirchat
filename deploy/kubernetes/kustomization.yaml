@@ -19,4 +19,4 @@ resources:
 
 images:
   - name: ghcr.io/satont/twirchat/backend
-    newTag: 1.25.12
+    newTag: 1.25.13
