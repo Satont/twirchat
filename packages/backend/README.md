@@ -95,8 +95,10 @@ Client credentials and cookies are never forwarded, redirects are rejected, and
 arbitrary GraphQL queries are not accepted.
 
 When `REDIS_URL` is set, the provider relay (gzip-compressed metadata catalogs, cosmetics,
-404s, and images up to 4 MiB for 24 hours), Twitch badge caches, and Twitch emote catalogs
-are stored in Redis instead of process RAM. Without `REDIS_URL`, the shared metadata FIFO
+404s, and images up to 4 MiB for 24 hours), Twitch badge caches, Twitch emote catalogs,
+and active 7TV channel emote sets (stored as Redis Hashes under `seventv:meta:*` and
+`seventv:emotes:*` for O(1) live EventAPI updates) are stored in Redis instead of process RAM.
+Without `REDIS_URL`, the shared metadata FIFO
 cache holds at most 512 entries / 16 MiB (gzip-compressed for payloads ≥ 1 KiB and served
 compressed when clients accept gzip) and images stream directly without caching in memory.
 In both modes, in-flight metadata requests coalesce, upstream concurrency is capped at

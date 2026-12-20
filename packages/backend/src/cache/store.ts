@@ -6,13 +6,20 @@ const log = logger('redis-cache')
 const REDIS_URL_PATTERN = /^(?:rediss?|valkeys?):\/\//i
 const ERROR_LOG_INTERVAL_MS = 30_000
 const DEFAULT_OPERATION_TIMEOUT_MS = 1500
+const HASH_CHUNK_SIZE = 250
 
 export interface CacheStore {
   getBytes(key: string): Promise<Uint8Array<ArrayBuffer> | null>
   setBytes(key: string, value: Uint8Array<ArrayBuffer>, ttlMs: number): Promise<void>
   getJson<T>(key: string, parse: (value: unknown) => T | undefined): Promise<T | null>
   setJson(key: string, value: unknown, ttlMs: number): Promise<void>
-  delete(key: string): Promise<void>
+  hget(key: string, field: string): Promise<string | null>
+  hset(key: string, fields: Record<string, string>, ttlMs?: number): Promise<void>
+  hdel(key: string, ...fields: string[]): Promise<void>
+  hgetall(key: string): Promise<Record<string, string> | null>
+  hvals(key: string): Promise<string[] | null>
+  replaceHash(key: string, fields: Record<string, string>, ttlMs: number): Promise<void>
+  delete(...keys: string[]): Promise<void>
   close(): void
 }
 
@@ -147,10 +154,110 @@ export function createRedisCacheStore(url: string, options: RedisCacheOptions = 
         warn('setJson', error)
       }
     },
-    async delete(key: string): Promise<void> {
+    async hget(key: string, field: string): Promise<string | null> {
+      try {
+        if (!(await waitIfConnecting())) return null
+        return await withTimeout(client.hget(fullKey(key), field), operationTimeoutMs, 'hget')
+      } catch (error) {
+        warn('hget', error)
+        return null
+      }
+    },
+    async hset(key: string, fields: Record<string, string>, ttlMs?: number): Promise<void> {
+      if (Object.keys(fields).length === 0) return
       try {
         if (!(await waitIfConnecting())) return
-        await withTimeout(client.del(fullKey(key)), operationTimeoutMs, 'delete')
+        const full = fullKey(key)
+        await withTimeout(client.hset(full, fields), operationTimeoutMs, 'hset')
+        if (ttlMs !== undefined) {
+          await withTimeout(
+            client.pexpire(full, Math.max(1, Math.round(ttlMs))),
+            operationTimeoutMs,
+            'hset:pexpire',
+          )
+        }
+      } catch (error) {
+        warn('hset', error)
+      }
+    },
+    async hdel(key: string, ...fields: string[]): Promise<void> {
+      const [first, ...rest] = fields
+      if (first === undefined) return
+      try {
+        if (!(await waitIfConnecting())) return
+        await withTimeout(client.hdel(fullKey(key), first, ...rest), operationTimeoutMs, 'hdel')
+      } catch (error) {
+        warn('hdel', error)
+      }
+    },
+    async hgetall(key: string): Promise<Record<string, string> | null> {
+      try {
+        if (!(await waitIfConnecting())) return null
+        const result = await withTimeout(
+          client.hgetall(fullKey(key)),
+          operationTimeoutMs,
+          'hgetall',
+        )
+        return Object.keys(result).length > 0 ? result : null
+      } catch (error) {
+        warn('hgetall', error)
+        return null
+      }
+    },
+    async hvals(key: string): Promise<string[] | null> {
+      try {
+        if (!(await waitIfConnecting())) return null
+        return await withTimeout(client.hvals(fullKey(key)), operationTimeoutMs, 'hvals')
+      } catch (error) {
+        warn('hvals', error)
+        return null
+      }
+    },
+    async replaceHash(key: string, fields: Record<string, string>, ttlMs: number): Promise<void> {
+      try {
+        if (!(await waitIfConnecting())) return
+        const target = fullKey(key)
+        const entries = Object.entries(fields)
+        if (entries.length === 0) {
+          await withTimeout(client.del(target), operationTimeoutMs, 'replaceHash:del')
+          return
+        }
+        const clampedTtl = Math.max(1, Math.round(ttlMs))
+        const tmp = `${target}:tmp:${crypto.randomUUID()}`
+        try {
+          for (let index = 0; index < entries.length; index += HASH_CHUNK_SIZE) {
+            const chunk: Record<string, string> = {}
+            const end = Math.min(index + HASH_CHUNK_SIZE, entries.length)
+            for (let cursor = index; cursor < end; cursor++) {
+              const entry = entries[cursor]
+              if (entry) chunk[entry[0]] = entry[1]
+            }
+            // eslint-disable-next-line no-await-in-loop -- Chunked writes avoid oversized Redis commands.
+            await withTimeout(client.hset(tmp, chunk), operationTimeoutMs, 'replaceHash:hset')
+          }
+          await withTimeout(
+            client.pexpire(tmp, clampedTtl),
+            operationTimeoutMs,
+            'replaceHash:pexpire',
+          )
+          await withTimeout(client.rename(tmp, target), operationTimeoutMs, 'replaceHash:rename')
+        } catch (error) {
+          await client.del(tmp).catch(() => {})
+          throw error
+        }
+      } catch (error) {
+        warn('replaceHash', error)
+      }
+    },
+    async delete(...keys: string[]): Promise<void> {
+      if (keys.length === 0) return
+      try {
+        if (!(await waitIfConnecting())) return
+        await withTimeout(
+          client.del(...keys.map((key) => fullKey(key))),
+          operationTimeoutMs,
+          'delete',
+        )
       } catch (error) {
         warn('delete', error)
       }
