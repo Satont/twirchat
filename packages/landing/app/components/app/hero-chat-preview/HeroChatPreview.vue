@@ -2,7 +2,6 @@
 import {
   AlertTriangle,
   Bell,
-  ChevronDown,
   Globe,
   Home,
   MessageSquare,
@@ -459,7 +458,6 @@ onUnmounted(() => {
           >
             <Home class="h-3.5 w-3.5 shrink-0 opacity-80" />
             <span class="truncate">My channels</span>
-            <span class="text-[11px] text-[#9896a8]">128</span>
           </button>
           <button
             ref="tabKickRef"
@@ -489,15 +487,15 @@ onUnmounted(() => {
       <div
         class="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-[#2f2d39] bg-[#17161c] px-3"
       >
-        <div v-if="activeTab === ActiveTab.MyChannels" class="flex min-w-0 items-center gap-2">
-          <span class="text-[10px] font-semibold tracking-wider text-[#9896a8]">LIVE CHAT</span>
-          <span
-            class="inline-flex items-center gap-1.5 rounded-full border border-[#a78bfa]/40 bg-[#a78bfa]/12 px-2 py-0.5 text-[11px] font-medium text-[#ecebf1]"
-          >
-            <span class="h-1.5 w-1.5 rounded-full bg-[#a78bfa]" />
-            <span>alexue4</span>
-            <span class="text-[#9896a8]">128</span>
-          </span>
+        <div
+          v-if="activeTab === ActiveTab.MyChannels"
+          class="flex min-w-0 items-center gap-1.5 text-[11px]"
+        >
+          <span class="truncate text-[#9896a8]">Satont, alexue4</span>
+          <span class="text-[#7b788b]">·</span>
+          <span class="h-1.5 w-1.5 shrink-0 rounded-full bg-[#22c55e]" />
+          <span class="font-medium text-[#22c55e]">128</span>
+          <span class="text-[#9896a8]">watching</span>
         </div>
 
         <div v-else class="flex min-w-0 items-center gap-1.5 text-xs">
@@ -513,6 +511,7 @@ onUnmounted(() => {
         </div>
 
         <div class="flex shrink-0 items-center gap-2 text-[#9896a8]">
+          <Settings v-if="activeTab === ActiveTab.MyChannels" class="h-3 w-3" />
           <button
             type="button"
             class="inline-flex cursor-pointer items-center justify-center transition hover:text-white"
@@ -900,13 +899,20 @@ onUnmounted(() => {
             />
           </svg>
           <template v-else>
+            <svg
+              class="h-3.5 w-3.5 shrink-0 text-[#53fc18]/85"
+              viewBox="0 0 24 24"
+              fill="currentColor"
+            >
+              <path
+                d="M1.333 0h8v5.333H12V2.667h2.667V0h8v8H20v2.667h-2.667v2.666H20V16h2.667v8h-8v-2.667H12v-2.666H9.333V24h-8Z"
+              />
+            </svg>
             <svg class="h-4 w-4 shrink-0 text-[#9146ff]" viewBox="0 0 24 24" fill="currentColor">
               <path
                 d="M11.571 4.714h1.715v5.143H11.57zm4.715 0H18v5.143h-1.714zM6 0L1.714 4.286v15.428h5.143V24l4.286-4.286h3.428L22.286 12V0zm14.571 11.143l-3.428 3.428h-3.429l-3 3v-3H6.857V1.714h13.714Z"
               />
             </svg>
-            <span class="text-[11px] font-medium text-[#c7c5d3]">To alexue4</span>
-            <ChevronDown class="h-3 w-3 text-[#7b788b]" />
           </template>
         </div>
 

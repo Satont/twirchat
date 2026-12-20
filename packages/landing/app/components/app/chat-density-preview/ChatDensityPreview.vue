@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import {
   Bell,
-  ChevronDown,
   Globe,
   Home,
   MessageSquare,
@@ -104,7 +103,6 @@ onUnmounted(stopFeed)
         >
           <Home class="h-3.5 w-3.5 text-[#a78bfa]" />
           <span>My channels</span>
-          <span class="font-mono text-[10px] text-[#9896a8]">128</span>
         </div>
 
         <Plus class="ml-1 h-3.5 w-3.5 text-[#9896a8]" />
@@ -115,17 +113,16 @@ onUnmounted(stopFeed)
     <div
       class="flex h-9 shrink-0 items-center justify-between border-b border-[#2f2d39] bg-[#191820] px-3"
     >
-      <div class="flex items-center gap-2">
-        <span class="text-[10px] font-semibold tracking-wider text-[#9896a8]">LIVE CHAT</span>
-        <span
-          class="inline-flex items-center gap-1.5 rounded-full border border-[#a78bfa]/40 bg-[#a78bfa]/15 px-2.5 py-0.5 text-[11px] font-medium text-[#e9e4ff]"
-        >
-          <span class="h-1.5 w-1.5 rounded-full bg-[#a78bfa]" />
-          <span>alexue4</span>
-        </span>
+      <div class="flex min-w-0 items-center gap-1.5 text-[11px]">
+        <span class="truncate text-[#9896a8]">Satont, alexue4</span>
+        <span class="text-[#7b788b]">·</span>
+        <span class="h-1.5 w-1.5 shrink-0 rounded-full bg-[#22c55e]" />
+        <span class="font-medium text-[#22c55e]">128</span>
+        <span class="text-[#9896a8]">watching</span>
       </div>
 
       <div class="flex items-center gap-2 text-[#8d8a9c]">
+        <Settings class="h-3 w-3" />
         <Pause class="h-3 w-3" />
         <Bell class="h-3 w-3" />
         <MoreVertical class="h-3 w-3" />
@@ -295,13 +292,16 @@ onUnmounted(stopFeed)
       class="flex h-11 shrink-0 items-center gap-2.5 border-t border-[#2f2d39] bg-[#141319] px-3 text-xs text-[#7b788b]"
     >
       <div class="flex shrink-0 items-center gap-1.5">
+        <svg class="h-3.5 w-3.5 shrink-0 text-[#53fc18]/85" viewBox="0 0 24 24" fill="currentColor">
+          <path
+            d="M1.333 0h8v5.333H12V2.667h2.667V0h8v8H20v2.667h-2.667v2.666H20V16h2.667v8h-8v-2.667H12v-2.666H9.333V24h-8Z"
+          />
+        </svg>
         <svg class="h-4 w-4 shrink-0 text-[#a970ff]" viewBox="0 0 24 24" fill="currentColor">
           <path
             d="M4.3 3 3 6.3v13.4h4.5V22l2.3-2.3h3.6l6.6-6.6V3H4.3zm14.1 9.4-2.7 2.7h-4.5l-2.3 2.3v-2.3H6.2V4.8h12.2v7.6z"
           />
         </svg>
-        <span class="text-[11px] font-medium text-[#c7c5d3]">To alexue4</span>
-        <ChevronDown class="h-3 w-3 text-[#7b788b]" />
       </div>
       <span class="h-4 w-px shrink-0 bg-white/15" />
       <span class="flex-1 truncate">Typing message...</span>
