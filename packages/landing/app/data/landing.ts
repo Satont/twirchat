@@ -51,6 +51,14 @@ export interface ThemePreset {
   }
 }
 
+export interface DownloadArchOption {
+  id: 'arm64' | 'x64'
+  label: string
+  packageName: string
+  ctaLabel: string
+  href: string
+}
+
 export interface DownloadTarget {
   id: OsId
   os: string
@@ -58,10 +66,7 @@ export interface DownloadTarget {
   requirements: string[]
   ctaLabel: string
   href: string
-  secondaryCta?: {
-    label: string
-    href: string
-  }
+  archOptions?: DownloadArchOption[]
 }
 
 export interface BotIntegrationItem {
@@ -402,17 +407,29 @@ export const DOWNLOAD_TARGETS: DownloadTarget[] = [
   {
     id: 'macos',
     os: 'macOS',
-    packageName: 'Apple Silicon & Intel · .pkg',
+    packageName: 'Apple Silicon (arm64) · .pkg',
     requirements: [
       'macOS 13 Ventura or newer',
       'Apple Silicon (arm64) & Intel (x64)',
       'Built-in auto-updates',
     ],
-    ctaLabel: 'Apple Silicon (.pkg)',
+    ctaLabel: 'Download .pkg (Apple Silicon)',
     href: DOWNLOAD_URLS.macosArm64,
-    secondaryCta: {
-      label: 'Intel (.pkg)',
-      href: DOWNLOAD_URLS.macosX64,
-    },
+    archOptions: [
+      {
+        id: 'arm64',
+        label: 'Apple Silicon',
+        packageName: 'Apple Silicon (arm64) · .pkg',
+        ctaLabel: 'Download .pkg (Apple Silicon)',
+        href: DOWNLOAD_URLS.macosArm64,
+      },
+      {
+        id: 'x64',
+        label: 'Intel',
+        packageName: 'Intel (x64) · .pkg',
+        ctaLabel: 'Download .pkg (Intel)',
+        href: DOWNLOAD_URLS.macosX64,
+      },
+    ],
   },
 ]
