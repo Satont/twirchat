@@ -21,6 +21,7 @@ import { ActionButton, FormError, FormField, FormInput } from '../ui/Forms/Form'
 import { Modal } from '../ui/Modals/Modal'
 import { Text } from '../ui/Texts/Text'
 import { Choice, Section, timecode } from './Controls'
+import { createObsMeterStore } from './meter-store'
 import { Mixer } from './Mixer'
 import { Preview } from './Preview'
 import { Scenes } from './Scenes'
@@ -46,6 +47,7 @@ export function ObsRemoteController({ active }: { active: boolean }) {
   const [connection, setConnection] = useState<ObsRemoteConnection | null>(null)
   const connectionRef = useRef<ObsRemoteConnection | null>(null)
   const [snapshot, setSnapshot] = useState<ObsRemoteSnapshot>(createObsRemoteSnapshot)
+  const [meters] = useState(createObsMeterStore)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [editor, setEditor] = useState<ObsRemoteProfileDraft | null>(null)
@@ -119,6 +121,7 @@ export function ObsRemoteController({ active }: { active: boolean }) {
     const previous = connectionRef.current
     connectionRef.current = null
     setConnection(null)
+    meters.reset()
     setSnapshot(createObsRemoteSnapshot())
     if (previous) await previous.dispose()
   }
@@ -126,9 +129,18 @@ export function ObsRemoteController({ active }: { active: boolean }) {
   async function connect() {
     await disconnect()
     const token = generation.current
-    const next = await api.obsRemote.createSession(selected, (state) => {
-      if (mounted.current && token === generation.current) setSnapshot(state)
-    })
+    const next = await api.obsRemote.createSession(
+      selected,
+      (state) => {
+        if (mounted.current && token === generation.current) {
+          meters.setInputs(state.inputs)
+          setSnapshot(state)
+        }
+      },
+      (levels) => {
+        if (mounted.current && token === generation.current) meters.setLevels(levels)
+      },
+    )
     if (!mounted.current || token !== generation.current) {
       await next.dispose()
       return
@@ -576,6 +588,7 @@ export function ObsRemoteController({ active }: { active: boolean }) {
         <Mixer
           key={selected}
           inputs={snapshot.inputs}
+          meters={meters}
           panicActive={snapshot.panicActive}
           run={run}
           disabled={disabled}

@@ -20,8 +20,9 @@ export interface ObsAudioInput {
   monitoring: string
   active: boolean
   global: boolean
-  levels: number[]
 }
+
+export type ObsAudioMeterLevels = ReadonlyMap<string, readonly number[]>
 
 export interface ObsOutputStatus {
   active: boolean
@@ -106,6 +107,45 @@ const meterSchema = z.array(
 )
 const specialInputsSchema = z.record(z.string(), z.string().nullable())
 
+const METER_MIN_INTERVAL_MS = 16
+const METER_SILENCE_FLOOR = 1e-4
+const EMPTY_METER_LEVELS: ObsAudioMeterLevels = new Map()
+
+function parseMeterLevels(inputs: unknown): ObsAudioMeterLevels | null {
+  const result = meterSchema.safeParse(inputs)
+  if (!result.success) return null
+  let levels: Map<string, readonly number[]> | undefined
+  for (const input of result.data) {
+    let audible = false
+    const channels = input.inputLevelsMul.map((channel) => {
+      const value = channel[1] ?? channel[0] ?? 0
+      if (value > METER_SILENCE_FLOOR) {
+        audible = true
+        return value
+      }
+      return 0
+    })
+    if (audible) {
+      levels ??= new Map()
+      levels.set(input.inputName, channels)
+    }
+  }
+  return levels ?? EMPTY_METER_LEVELS
+}
+
+function sameMeterLevels(left: ObsAudioMeterLevels, right: ObsAudioMeterLevels): boolean {
+  if (left === right) return true
+  if (left.size !== right.size) return false
+  for (const [name, leftChannels] of left) {
+    const rightChannels = right.get(name)
+    if (!rightChannels || leftChannels.length !== rightChannels.length) return false
+    for (let index = 0; index < leftChannels.length; index++) {
+      if (leftChannels[index] !== rightChannels[index]) return false
+    }
+  }
+  return true
+}
+
 function idleOutput(): ObsOutputStatus {
   return {
     active: false,
@@ -168,7 +208,11 @@ export class ObsRemoteSession {
   private timer: ReturnType<typeof setTimeout> | undefined
   private refreshTask: Promise<void> | undefined
   private dirty = true
+  private meteringEnabled = false
   private lastMeterAt = 0
+  private lastMeters: ObsAudioMeterLevels = EMPTY_METER_LEVELS
+  private pendingMeters: ObsAudioMeterLevels | undefined
+  private meterTimer: ReturnType<typeof setTimeout> | undefined
   private lastStatusAt = 0
   private inputRevision = 0
   private readonly panicMutes = new Map<string, boolean>()
@@ -179,10 +223,12 @@ export class ObsRemoteSession {
     private readonly url: string,
     private readonly password: string,
     private readonly publish: (snapshot: ObsRemoteSnapshot) => void,
+    private readonly publishMeters?: (levels: ObsAudioMeterLevels) => void,
   ) {
     this.obs.on('ConnectionClosed', () => {
       this.cancellation.abort()
       this.stopTimer()
+      this.clearMeters()
       this.update({
         connected: false,
         error: this.disposed ? null : t('notices.obs.connectionClosed'),
@@ -190,23 +236,22 @@ export class ObsRemoteSession {
     })
     this.obs.on('ConnectionError', (error) => this.update({ error: error.message }))
     this.obs.on('InputVolumeMeters', ({ inputs }) => {
-      const now = Date.now()
-      if (now - this.lastMeterAt < 100) return
-      this.lastMeterAt = now
-      const result = meterSchema.safeParse(inputs)
-      if (!result.success) return
-      const levels = new Map(
-        result.data.map((input) => [
-          input.inputName,
-          input.inputLevelsMul.map((channel) => channel[1] ?? channel[0] ?? 0),
-        ]),
-      )
-      this.update({
-        inputs: this.snapshot.inputs.map((input) => ({
-          ...input,
-          levels: levels.get(input.name) ?? [],
-        })),
-      })
+      if (this.disposed || !this.meteringEnabled) return
+      const levels = parseMeterLevels(inputs)
+      if (!levels) return
+      const remaining = METER_MIN_INTERVAL_MS - (Date.now() - this.lastMeterAt)
+      if (remaining <= 0) {
+        this.stopMeterTimer()
+        this.emitMeters(levels)
+        return
+      }
+      this.pendingMeters = levels
+      this.meterTimer ??= setTimeout(() => {
+        const next = this.pendingMeters
+        this.meterTimer = undefined
+        this.pendingMeters = undefined
+        if (next && this.meteringEnabled) this.emitMeters(next)
+      }, remaining)
     })
     const invalidate = () => {
       this.dirty = true
@@ -354,6 +399,25 @@ export class ObsRemoteSession {
     this.timer = undefined
   }
 
+  private stopMeterTimer(): void {
+    clearTimeout(this.meterTimer)
+    this.meterTimer = undefined
+    this.pendingMeters = undefined
+  }
+
+  private emitMeters(levels: ObsAudioMeterLevels): void {
+    if (this.disposed) return
+    if (sameMeterLevels(this.lastMeters, levels)) return
+    this.lastMeters = levels
+    this.lastMeterAt = Date.now()
+    this.publishMeters?.(levels)
+  }
+
+  private clearMeters(): void {
+    this.stopMeterTimer()
+    this.emitMeters(EMPTY_METER_LEVELS)
+  }
+
   private schedule(): void {
     this.stopTimer()
     if (this.disposed || !this.snapshot.connected) return
@@ -492,8 +556,6 @@ export class ObsRemoteSession {
               monitoring: monitor.monitorType,
               active: active.has(inputName),
               global: globals.has(inputName),
-              levels:
-                this.snapshot.inputs.find((previous) => previous.name === inputName)?.levels ?? [],
             })
           } catch (error) {
             // Inputs without audio reject the audio-specific requests.
@@ -605,14 +667,14 @@ export class ObsRemoteSession {
 
   async setMetering(enabled: boolean): Promise<void> {
     if (this.disposed) return
+    this.meteringEnabled = enabled
+    if (!enabled) this.clearMeters()
     await this.bounded(
       this.obs.reidentify({
         eventSubscriptions:
           EventSubscription.All | (enabled ? EventSubscription.InputVolumeMeters : 0),
       }),
     )
-    if (!enabled)
-      this.update({ inputs: this.snapshot.inputs.map((input) => ({ ...input, levels: [] })) })
   }
 
   run(command: ObsRemoteCommand): Promise<void> {
@@ -774,8 +836,10 @@ export class ObsRemoteSession {
   async dispose(): Promise<void> {
     if (this.disposed) return
     this.disposed = true
+    this.meteringEnabled = false
     this.cancellation.abort()
     this.stopTimer()
+    this.stopMeterTimer()
     this.obs.removeAllListeners()
     this.panicMutes.clear()
     await this.bounded(this.obs.disconnect(), true)

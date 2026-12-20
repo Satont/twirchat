@@ -1,7 +1,11 @@
 import { z } from 'zod'
 
 import { t } from '../../i18n'
-import { ObsRemoteSession, type ObsRemoteSnapshot } from '../../services/obs-remote'
+import {
+  ObsRemoteSession,
+  type ObsAudioMeterLevels,
+  type ObsRemoteSnapshot,
+} from '../../services/obs-remote'
 import { decryptAsync, encryptAsync } from '../../store/crypto'
 import { getDb } from '../../store/db'
 
@@ -152,6 +156,7 @@ export const obsRemoteApi = {
   async createSession(
     id: string,
     publish: (snapshot: ObsRemoteSnapshot) => void,
+    publishMeters?: (levels: ObsAudioMeterLevels) => void,
   ): Promise<ObsRemoteConnection> {
     const profile = readProfiles().find((entry) => entry.id === id)
     if (!profile) throw new Error(t('misc.obsRemoteProfiles.removed'))
@@ -160,6 +165,6 @@ export const obsRemoteApi = {
           throw new Error(t('misc.obsRemoteProfiles.readPasswordFailed'))
         })
       : ''
-    return new ObsRemoteSession(profile.url, password, publish)
+    return new ObsRemoteSession(profile.url, password, publish, publishMeters)
   },
 }
