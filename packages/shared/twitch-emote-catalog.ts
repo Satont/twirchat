@@ -122,22 +122,39 @@ export async function parseTwitchEmoteResponse(response: Response): Promise<Row>
   }
 }
 
-export function createTwitchEmoteCatalog() {
+export interface TwitchEmoteCatalogCache {
+  get(key: string): Promise<EmoteCatalogEntry[] | null>
+  set(key: string, emotes: EmoteCatalogEntry[], ttlMs: number): Promise<void>
+}
+
+export interface CreateTwitchEmoteCatalogOptions {
+  cache?: TwitchEmoteCatalogCache
+}
+
+export function createTwitchEmoteCatalog(options?: CreateTwitchEmoteCatalogOptions) {
+  const externalCache = options?.cache
   const catalogs = new Map<string, { expires: number; emotes: EmoteCatalogEntry[] }>()
   const pending = new Map<string, Promise<EmoteCatalogEntry[]>>()
   const forcedPending = new Set<string>()
-  const get = (input: {
+  const get = async (input: {
     channelSlug: string
     source: CatalogSource
     force?: boolean
   }): Promise<EmoteCatalogEntry[]> => {
     const channel = normalizeTwitchChannel(input.channelSlug)
     if (channel && !/^[a-z0-9_]{1,30}$/.test(channel))
-      return Promise.reject(new EmoteCatalogError('Enter a valid Twitch channel name or ID.'))
+      throw new EmoteCatalogError('Enter a valid Twitch channel name or ID.')
     const { source } = input
     const cacheKey = `${source.kind === 'user' ? source.cacheKey : 'anonymous'}:${channel}`
-    const cached = catalogs.get(cacheKey)
-    if (!input.force && cached && cached.expires > Date.now()) return Promise.resolve(cached.emotes)
+    if (!input.force) {
+      if (externalCache) {
+        const cached = await externalCache.get(cacheKey)
+        if (cached) return cached
+      } else {
+        const cached = catalogs.get(cacheKey)
+        if (cached && cached.expires > Date.now()) return cached.emotes
+      }
+    }
     const inflight = pending.get(cacheKey)
     if (inflight)
       return input.force && !forcedPending.has(cacheKey)
@@ -245,11 +262,15 @@ export function createTwitchEmoteCatalog() {
       for (const emote of [...mergedUser, ...local, ...globals])
         if (!aliases.has(emote.alias)) aliases.set(emote.alias, emote)
       const emotes = [...aliases.values()]
-      catalogs.set(cacheKey, { emotes, expires: Date.now() + 300_000 })
-      while (catalogs.size > 100) {
-        const oldest = catalogs.keys().next()
-        if (oldest.done) break
-        catalogs.delete(oldest.value)
+      if (externalCache) {
+        await externalCache.set(cacheKey, emotes, 300_000)
+      } else {
+        catalogs.set(cacheKey, { emotes, expires: Date.now() + 300_000 })
+        while (catalogs.size > 100) {
+          const oldest = catalogs.keys().next()
+          if (oldest.done) break
+          catalogs.delete(oldest.value)
+        }
       }
       return emotes
     })().finally(() => {

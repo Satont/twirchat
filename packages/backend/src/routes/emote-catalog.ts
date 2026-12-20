@@ -2,6 +2,7 @@ import { EmoteCatalogError } from '@twirchat/shared/twitch-emote-catalog'
 import { z } from 'zod'
 
 import { createEmoteCatalogService } from '../api/emote-catalog'
+import { sharedCacheStore } from '../cache/store'
 import { json, requireClient } from './utils'
 
 export function createEmoteCatalogRoutes(service = createEmoteCatalogService()) {
@@ -68,4 +69,6 @@ export function createEmoteCatalogRoutes(service = createEmoteCatalogService()) 
   }
 }
 
-export const emoteCatalogRoutes = createEmoteCatalogRoutes()
+export const emoteCatalogRoutes = createEmoteCatalogRoutes(
+  createEmoteCatalogService(undefined, sharedCacheStore),
+)

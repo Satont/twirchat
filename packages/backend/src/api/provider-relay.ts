@@ -6,6 +6,8 @@ import {
 } from '@twirchat/shared/emote-proxy'
 import { z } from 'zod'
 
+import { sharedCacheStore, type CacheStore } from '../cache/store'
+
 export class ProviderRelayError extends Error {
   constructor(
     message: string,
@@ -30,9 +32,11 @@ interface Waiter {
 interface ProviderRelayOptions {
   fetch?: (url: string, init?: RequestInit) => Promise<Response>
   now?: () => number
+  store?: CacheStore
   maxBytes?: number
   maxEntries?: number
   imageBytes?: number
+  maxCachedImageBytes?: number
   metadataBytes?: number
   timeoutMs?: number
   maxConcurrent?: number
@@ -41,7 +45,30 @@ interface ProviderRelayOptions {
 interface MetadataRequestOptions {
   acceptGzip?: boolean
 }
+interface ImageCacheCapture {
+  maxBytes: number
+  onComplete(bytes: Uint8Array<ArrayBuffer>): void
+}
+interface DecodedRelayEntry {
+  status: number
+  contentType: string
+  gzipped: boolean
+  bytes: Uint8Array<ArrayBuffer>
+}
+
 const GZIP_THRESHOLD_BYTES = 1024
+const DEFAULT_MAX_CACHED_IMAGE_BYTES = 4 * 1024 * 1024
+const IMAGE_TTL_MS = 86_400_000
+const CATALOG_TTL_MS = 300_000
+const COSMETICS_TTL_MS = 60_000
+const NEGATIVE_TTL_MS = 30_000
+
+const relayEnvelopeHeaderSchema = z.strictObject({
+  g: z.boolean(),
+  s: z.number().int().min(100).max(599),
+  t: z.string().max(256),
+})
+
 const identifier = z.string().regex(/^[A-Za-z0-9_-]{1,100}$/)
 const cosmeticsSchema = z.strictObject({
   query: z.union([
@@ -57,6 +84,41 @@ const presenceSchema = z.strictObject({
   kind: z.literal(1),
   data: z.strictObject({ id: identifier, platform: z.enum(['TWITCH', 'KICK']) }),
 })
+
+const encoder = new TextEncoder()
+const decoder = new TextDecoder()
+
+function encodeRelayEntry(entry: DecodedRelayEntry): Uint8Array<ArrayBuffer> {
+  const headerBytes = encoder.encode(
+    JSON.stringify({ g: entry.gzipped, s: entry.status, t: entry.contentType }),
+  )
+  const out = new Uint8Array(4 + headerBytes.byteLength + entry.bytes.byteLength)
+  new DataView(out.buffer).setUint32(0, headerBytes.byteLength, false)
+  out.set(headerBytes, 4)
+  out.set(entry.bytes, 4 + headerBytes.byteLength)
+  return out
+}
+
+function decodeRelayEntry(raw: Uint8Array<ArrayBuffer>): DecodedRelayEntry | null {
+  if (raw.byteLength < 4) return null
+  const headerLength = new DataView(raw.buffer, raw.byteOffset, raw.byteLength).getUint32(0, false)
+  if (headerLength === 0 || 4 + headerLength > raw.byteLength) return null
+  let parsedJson: unknown
+  try {
+    parsedJson = JSON.parse(decoder.decode(raw.subarray(4, 4 + headerLength)))
+  } catch {
+    return null
+  }
+  const parsed = relayEnvelopeHeaderSchema.safeParse(parsedJson)
+  if (!parsed.success) return null
+  const payload = raw.slice(4 + headerLength)
+  return {
+    bytes: payload,
+    contentType: parsed.data.t,
+    gzipped: parsed.data.g,
+    status: parsed.data.s,
+  }
+}
 
 function looksLikeJsonDocument(data: Uint8Array, contentType: string): boolean {
   if (/^\s*text\/html\b/i.test(contentType)) return false
@@ -79,14 +141,26 @@ function looksLikeJsonDocument(data: Uint8Array, contentType: string): boolean {
   return first === 0x7b ? data[end] === 0x7d : data[end] === 0x5d
 }
 
+function concatChunks(chunks: Uint8Array[], totalBytes: number): Uint8Array<ArrayBuffer> {
+  const result = new Uint8Array(totalBytes)
+  let offset = 0
+  for (const chunk of chunks) {
+    result.set(chunk, offset)
+    offset += chunk.byteLength
+  }
+  return result
+}
+
 function createLimitedImageStream(
   body: ReadableStream<Uint8Array>,
   limit: number,
   onDone: () => void,
+  capture?: ImageCacheCapture,
 ): ReadableStream<Uint8Array> {
   const reader = body.getReader()
   let size = 0
   let finished = false
+  let captured: Uint8Array[] | null = capture ? [] : null
   const finish = () => {
     if (finished) return
     finished = true
@@ -98,25 +172,40 @@ function createLimitedImageStream(
       try {
         const chunk = await reader.read()
         if (chunk.done) {
+          const chunksToSave = captured
+          captured = null
           finish()
           controller.close()
+          if (capture && chunksToSave) {
+            capture.onComplete(concatChunks(chunksToSave, size))
+          }
           return
         }
         size += chunk.value.byteLength
         if (size > limit) {
+          captured = null
           await reader.cancel().catch(() => {})
           finish()
           controller.error(new ProviderRelayError('Provider response is too large.', 413))
           return
         }
+        if (captured && capture) {
+          if (size <= capture.maxBytes) {
+            captured.push(chunk.value)
+          } else {
+            captured = null
+          }
+        }
         controller.enqueue(chunk.value)
       } catch (error) {
+        captured = null
         await reader.cancel().catch(() => {})
         finish()
         controller.error(error)
       }
     },
     async cancel(reason) {
+      captured = null
       await reader.cancel(reason).catch(() => {})
       finish()
     },
@@ -143,13 +232,7 @@ export async function readRelayBody(
       if (size > limit) throw new ProviderRelayError('Provider response is too large.', 413)
       chunks.push(chunk.value)
     }
-    const result = new Uint8Array(size)
-    let offset = 0
-    for (const chunk of chunks) {
-      result.set(chunk, offset)
-      offset += chunk.byteLength
-    }
-    return result
+    return concatChunks(chunks, size)
   } finally {
     await reader.cancel().catch(() => {})
     reader.releaseLock()
@@ -159,20 +242,22 @@ export async function readRelayBody(
 export function createProviderRelay(options: ProviderRelayOptions = {}) {
   const fetcher = options.fetch ?? ((url, init) => fetch(url, init))
   const now = options.now ?? Date.now
+  const store = options.store
   const cache = new Map<string, CachedResponse>()
   let order: Array<{ key: string; version: number }> = []
-  const pending = new Map<string, Promise<CachedResponse>>()
+  const pending = new Map<string, Promise<DecodedRelayEntry>>()
   const waiting: Waiter[] = []
   const maxBytes = options.maxBytes ?? 16 * 1024 * 1024
   const maxEntries = options.maxEntries ?? 512
   const maxConcurrent = options.maxConcurrent ?? 8
   const maxPending = options.maxPending ?? 128
+  const maxCachedImageBytes = options.maxCachedImageBytes ?? DEFAULT_MAX_CACHED_IMAGE_BYTES
   let bytes = 0
   let version = 0
   let active = 0
   let pendingImages = 0
 
-  const remember = (entry: CachedResponse) => {
+  const rememberLocal = (entry: CachedResponse) => {
     if (entry.bytes.byteLength > maxBytes) return
     const previous = cache.get(entry.key)
     if (previous) bytes -= previous.bytes.byteLength
@@ -191,6 +276,7 @@ export function createProviderRelay(options: ProviderRelayOptions = {}) {
     if (order.length > maxEntries * 2)
       order = order.filter((item) => cache.get(item.key)?.version === item.version)
   }
+
   const acquire = (signal: AbortSignal): Promise<void> => {
     if (signal.aborted)
       return Promise.reject(new ProviderRelayError('Provider request timed out.', 504))
@@ -219,20 +305,64 @@ export function createProviderRelay(options: ProviderRelayOptions = {}) {
     if (next) next.start()
     else active--
   }
-  const requestMetadata = (
+
+  const readCachedEntry = async (
+    namespace: 'meta' | 'img',
+    key: string,
+  ): Promise<DecodedRelayEntry | null> => {
+    if (store) {
+      const raw = await store.getBytes(`relay:${namespace}:${key}`)
+      return raw ? decodeRelayEntry(raw) : null
+    }
+    const existing = cache.get(key)
+    if (existing && existing.expires > now()) {
+      return {
+        bytes: existing.bytes,
+        contentType: existing.contentType,
+        gzipped: existing.gzipped,
+        status: existing.status,
+      }
+    }
+    return null
+  }
+
+  const writeCachedEntry = async (
+    namespace: 'meta' | 'img',
+    key: string,
+    entry: DecodedRelayEntry,
+    ttlMs: number,
+  ): Promise<void> => {
+    if (store) {
+      await store.setBytes(`relay:${namespace}:${key}`, encodeRelayEntry(entry), ttlMs)
+      return
+    }
+    rememberLocal({
+      bytes: entry.bytes,
+      contentType: entry.contentType,
+      expires: now() + ttlMs,
+      gzipped: entry.gzipped,
+      key,
+      status: entry.status,
+      version: ++version,
+    })
+  }
+
+  const requestMetadata = async (
     key: string,
     url: string,
     kind: 'catalog' | 'cosmetics' | 'presence',
     body?: string,
-  ): Promise<CachedResponse> => {
-    const existing = cache.get(key)
-    if (existing && existing.expires > now()) return Promise.resolve(existing)
+  ): Promise<DecodedRelayEntry> => {
+    if (kind !== 'presence') {
+      const existing = await readCachedEntry('meta', key)
+      if (existing) return existing
+    }
     const inflight = pending.get(key)
     if (inflight) return inflight
     if (pending.size + pendingImages >= maxPending)
-      return Promise.reject(new ProviderRelayError('Provider relay is busy.', 503))
+      throw new ProviderRelayError('Provider relay is busy.', 503)
     const signal = AbortSignal.timeout(options.timeoutMs ?? 10_000)
-    const task = (async () => {
+    const task = (async (): Promise<DecodedRelayEntry> => {
       await acquire(signal)
       try {
         const upstream = await fetcher(url, {
@@ -271,18 +401,22 @@ export function createProviderRelay(options: ProviderRelayOptions = {}) {
             gzipped = true
           }
         }
-        const result: CachedResponse = {
-          key,
-          version: ++version,
+        const entry: DecodedRelayEntry = {
           bytes: storedBytes,
+          contentType: upstream.status === 404 ? 'text/plain; charset=utf-8' : contentType,
           gzipped,
           status: upstream.status,
-          contentType: upstream.status === 404 ? 'text/plain; charset=utf-8' : contentType,
-          expires:
-            now() + (upstream.status === 404 ? 30_000 : kind === 'catalog' ? 300_000 : 60_000),
         }
-        if (shouldCache) remember(result)
-        return result
+        if (shouldCache) {
+          const ttlMs =
+            upstream.status === 404
+              ? NEGATIVE_TTL_MS
+              : kind === 'catalog'
+                ? CATALOG_TTL_MS
+                : COSMETICS_TTL_MS
+          await writeCachedEntry('meta', key, entry, ttlMs)
+        }
+        return entry
       } catch (error) {
         if (signal.aborted) throw new ProviderRelayError('Provider request timed out.', 504)
         throw error
@@ -293,7 +427,11 @@ export function createProviderRelay(options: ProviderRelayOptions = {}) {
     pending.set(key, task)
     return task
   }
-  const response = (entry: CachedResponse, requestOptions?: MetadataRequestOptions): Response => {
+
+  const metadataResponse = (
+    entry: DecodedRelayEntry,
+    requestOptions?: MetadataRequestOptions,
+  ): Response => {
     const acceptGzip = requestOptions?.acceptGzip === true
     const headers: Record<string, string> = {
       'Content-Type': entry.contentType || 'application/json',
@@ -314,18 +452,33 @@ export function createProviderRelay(options: ProviderRelayOptions = {}) {
           : entry.bytes
     return new Response(payload, { status: entry.status, headers })
   }
+
+  const notFoundResponse = (): Response =>
+    new Response(null, {
+      status: 404,
+      headers: {
+        'Content-Type': 'text/plain; charset=utf-8',
+        'Cache-Control': 'public, max-age=30',
+        'Access-Control-Allow-Origin': '*',
+        'X-Content-Type-Options': 'nosniff',
+        'X-Proxy-By': 'twirchat',
+      },
+    })
+
   return {
     async image(source: string): Promise<Response> {
       const target = providerImageSource(source)
       if (!target) throw new ProviderRelayError('Unsupported provider image URL.')
       const key = target.href
-      const existing = cache.get(key)
-      if (existing && existing.expires > now()) {
-        return new Response(null, {
+      const existing = await readCachedEntry('img', key)
+      if (existing) {
+        if (existing.status === 404) return notFoundResponse()
+        return new Response(existing.bytes, {
           status: existing.status,
           headers: {
             'Content-Type': existing.contentType,
-            'Cache-Control': 'public, max-age=30',
+            'Content-Length': String(existing.bytes.byteLength),
+            'Cache-Control': 'public, max-age=86400',
             'Access-Control-Allow-Origin': '*',
             'X-Content-Type-Options': 'nosniff',
             'X-Proxy-By': 'twirchat',
@@ -355,26 +508,19 @@ export function createProviderRelay(options: ProviderRelayOptions = {}) {
         })
         if (upstream.status === 404) {
           await upstream.body?.cancel()
-          remember({
+          await writeCachedEntry(
+            'img',
             key,
-            version: ++version,
-            bytes: new Uint8Array(0),
-            gzipped: false,
-            status: 404,
-            contentType: 'text/plain; charset=utf-8',
-            expires: now() + 30_000,
-          })
-          releaseImageSlot()
-          return new Response(null, {
-            status: 404,
-            headers: {
-              'Content-Type': 'text/plain; charset=utf-8',
-              'Cache-Control': 'public, max-age=30',
-              'Access-Control-Allow-Origin': '*',
-              'X-Content-Type-Options': 'nosniff',
-              'X-Proxy-By': 'twirchat',
+            {
+              bytes: new Uint8Array(0),
+              contentType: 'text/plain; charset=utf-8',
+              gzipped: false,
+              status: 404,
             },
-          })
+            NEGATIVE_TTL_MS,
+          )
+          releaseImageSlot()
+          return notFoundResponse()
         }
         if (!upstream.ok) {
           await upstream.body?.cancel()
@@ -404,10 +550,31 @@ export function createProviderRelay(options: ProviderRelayOptions = {}) {
           releaseImageSlot()
           return new Response(null, { status: upstream.status, headers })
         }
-        return new Response(createLimitedImageStream(upstream.body, limit, releaseImageSlot), {
-          status: upstream.status,
-          headers,
-        })
+        const shouldCacheImage =
+          store !== undefined &&
+          (Number.isNaN(contentLength) || contentLength <= maxCachedImageBytes)
+        const capture: ImageCacheCapture | undefined = shouldCacheImage
+          ? {
+              maxBytes: maxCachedImageBytes,
+              onComplete(imageBytes) {
+                writeCachedEntry(
+                  'img',
+                  key,
+                  {
+                    bytes: imageBytes,
+                    contentType,
+                    gzipped: false,
+                    status: upstream.status,
+                  },
+                  IMAGE_TTL_MS,
+                ).catch(() => {})
+              },
+            }
+          : undefined
+        return new Response(
+          createLimitedImageStream(upstream.body, limit, releaseImageSlot, capture),
+          { status: upstream.status, headers },
+        )
       } catch (error) {
         releaseImageSlot()
         if (signal.aborted) throw new ProviderRelayError('Provider request timed out.', 504)
@@ -423,7 +590,7 @@ export function createProviderRelay(options: ProviderRelayOptions = {}) {
       if (!target) throw new ProviderRelayError('Unsupported provider metadata URL.')
       if (target.kind === 'catalog') {
         if (body !== undefined) throw new ProviderRelayError('Catalog requests must use GET.')
-        return response(
+        return metadataResponse(
           await requestMetadata(target.url.href, target.url.href, 'catalog'),
           requestOptions,
         )
@@ -434,7 +601,7 @@ export function createProviderRelay(options: ProviderRelayOptions = {}) {
           : presenceSchema.safeParse(body)
       if (!parsed.success) throw new ProviderRelayError('Invalid provider request.')
       const serialized = JSON.stringify(parsed.data)
-      return response(
+      return metadataResponse(
         await requestMetadata(
           target.url.href + ':' + serialized,
           target.url.href,
@@ -447,4 +614,4 @@ export function createProviderRelay(options: ProviderRelayOptions = {}) {
   }
 }
 
-export const providerRelay = createProviderRelay()
+export const providerRelay = createProviderRelay({ store: sharedCacheStore })

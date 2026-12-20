@@ -1,6 +1,10 @@
 import { logger } from '@twirchat/shared/logger'
 
+import type { CacheStore } from '../cache/store'
+
 const log = logger('stale-cache')
+
+const MIN_STALE_STORE_TTL_MS = 24 * 60 * 60 * 1000
 
 interface Entry<T> {
   value: T
@@ -15,20 +19,59 @@ export interface StaleCacheOptions<T> {
   maxEntries: number
   load(key: string): Promise<T>
   now?: () => number
+  store?: CacheStore
+  parse?: (value: unknown) => T | undefined
+}
+
+function parseEnvelope<T>(
+  raw: unknown,
+  parseValue: (value: unknown) => T | undefined,
+): Entry<T> | undefined {
+  if (typeof raw !== 'object' || raw === null || !('expiresAt' in raw) || !('value' in raw)) {
+    return undefined
+  }
+  if (typeof raw.expiresAt !== 'number' || !Number.isFinite(raw.expiresAt)) return undefined
+  const value = parseValue(raw.value)
+  if (value === undefined) return undefined
+  return { expiresAt: raw.expiresAt, value }
 }
 
 /**
- * Bounded LRU cache that shares in-flight loads and keeps serving the last good value while
- * reloads fail, so an upstream outage does not turn into errors for every caller.
+ * Bounded LRU cache (or Redis-backed cache when `store` + `parse` are provided) that shares
+ * in-flight loads and keeps serving the last good value while reloads fail, so an upstream
+ * outage does not turn into errors for every caller.
  */
 export function createStaleCache<T>(options: StaleCacheOptions<T>) {
   const now = options.now ?? Date.now
   const entries = new Map<string, Entry<T>>()
   const pending = new Map<string, Promise<T>>()
+  const store = options.store
+  const parseValue = options.parse
+  const remoteTtlMs = Math.max(options.ttlMs * 6, MIN_STALE_STORE_TTL_MS)
 
-  const store = (key: string, value: T, ttlMs: number) => {
+  const remoteKey = (key: string) => `stale:${options.name}:${key}`
+
+  const readEntry = async (key: string): Promise<Entry<T> | undefined> => {
+    if (store && parseValue) {
+      const entry = await store.getJson(remoteKey(key), (raw) => parseEnvelope(raw, parseValue))
+      return entry ?? undefined
+    }
+    const entry = entries.get(key)
+    if (entry && entry.expiresAt > now()) {
+      entries.delete(key)
+      entries.set(key, entry)
+    }
+    return entry
+  }
+
+  const writeEntry = async (key: string, value: T, ttlMs: number): Promise<void> => {
+    const entry: Entry<T> = { expiresAt: now() + ttlMs, value }
+    if (store && parseValue) {
+      await store.setJson(remoteKey(key), entry, remoteTtlMs)
+      return
+    }
     entries.delete(key)
-    entries.set(key, { value, expiresAt: now() + ttlMs })
+    entries.set(key, entry)
     while (entries.size > options.maxEntries) {
       const oldest = entries.keys().next().value
       if (oldest === undefined) break
@@ -36,35 +79,33 @@ export function createStaleCache<T>(options: StaleCacheOptions<T>) {
     }
   }
 
-  const reload = async (key: string): Promise<T> => {
+  const reload = async (key: string, stale?: Entry<T>): Promise<T> => {
     try {
       const value = await options.load(key)
-      store(key, value, options.ttlMs)
+      await writeEntry(key, value, options.ttlMs)
       return value
     } catch (error) {
-      const stale = entries.get(key)
-      if (!stale) throw error
+      const fallback = stale ?? (store && parseValue ? undefined : entries.get(key))
+      if (!fallback) throw error
       log.warn('Serving stale entry after reload failure', {
         cache: options.name,
         key,
         error: String(error),
       })
-      store(key, stale.value, options.retryMs)
-      return stale.value
+      await writeEntry(key, fallback.value, options.retryMs)
+      return fallback.value
     }
   }
 
   return {
-    get(key: string): Promise<T> {
-      const entry = entries.get(key)
+    async get(key: string): Promise<T> {
+      const entry = await readEntry(key)
       if (entry && entry.expiresAt > now()) {
-        entries.delete(key)
-        entries.set(key, entry)
-        return Promise.resolve(entry.value)
+        return entry.value
       }
       const existing = pending.get(key)
       if (existing) return existing
-      const result = reload(key).finally(() => pending.delete(key))
+      const result = reload(key, entry).finally(() => pending.delete(key))
       pending.set(key, result)
       return result
     },

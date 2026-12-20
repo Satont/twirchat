@@ -9,6 +9,25 @@ import { json, requireClient } from './utils'
 type Relay = ReturnType<typeof createProviderRelay>
 type Authorize = (request: Request) => Promise<{ clientSecret: string } | Response>
 
+function acceptsGzipEncoding(header: string | null): boolean {
+  if (!header) return false
+  for (const part of header.split(',')) {
+    const [rawEncoding, ...params] = part.trim().split(';')
+    const encoding = rawEncoding?.trim().toLowerCase()
+    if (encoding !== 'gzip' && encoding !== 'x-gzip') continue
+    let quality = 1
+    for (const param of params) {
+      const [key, value] = param.split('=')
+      if (key?.trim().toLowerCase() === 'q' && value !== undefined) {
+        const parsed = Number(value.trim())
+        quality = Number.isFinite(parsed) ? parsed : 0
+      }
+    }
+    if (quality > 0) return true
+  }
+  return false
+}
+
 function failure(error: unknown): Response {
   return error instanceof ProviderRelayError
     ? json({ error: error.message }, error.status)
@@ -33,7 +52,7 @@ export function createProviderProxyRoutes(
           throw new ProviderRelayError('Provider request must be valid JSON.')
         }
       }
-      const acceptGzip = /\bgzip\b/i.test(request.headers.get('accept-encoding') ?? '')
+      const acceptGzip = acceptsGzipEncoding(request.headers.get('accept-encoding'))
       return await service.metadata(source, body, { acceptGzip })
     } catch (error) {
       return failure(error)
