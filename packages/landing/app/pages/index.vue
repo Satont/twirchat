@@ -33,6 +33,7 @@ const {
         :selected-theme-id="selectedThemeId"
         @select="selectTheme"
       />
+      <ComparisonSection />
       <DownloadSection />
     </main>
   </div>

@@ -1,5 +1,6 @@
 export { default as BotsSection } from './BotsSection.vue'
 export { default as ChatDensitySection } from './ChatDensitySection.vue'
+export { ComparisonSection } from './comparison'
 export { default as DownloadSection } from './DownloadSection.vue'
 export { default as HeroSection } from './HeroSection.vue'
 export { default as MetricsSection } from './MetricsSection.vue'
