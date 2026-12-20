@@ -1,0 +1,98 @@
+# Stateless static Nuxt landing page (`chat.twir.app/`).
+# Runs nginx-unprivileged on port 8080 with a read-only root filesystem so landing updates
+# roll out independently without restarting `twirchat-backend` or dropping desktop WebSockets.
+apiVersion: v1
+kind: Service
+metadata:
+  name: twirchat-landing
+  labels:
+    app.kubernetes.io/name: twirchat-landing
+spec:
+  selector:
+    app.kubernetes.io/name: twirchat-landing
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+      protocol: TCP
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: twirchat-landing
+  labels:
+    app.kubernetes.io/name: twirchat-landing
+spec:
+  replicas: 1
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: twirchat-landing
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: twirchat-landing
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      priorityClassName: platform-default
+      terminationGracePeriodSeconds: 15
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 101
+        runAsGroup: 101
+        fsGroup: 101
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: landing
+          image: ghcr.io/satont/twirchat/landing:1.25.15
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: 3
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 2
+            periodSeconds: 10
+            timeoutSeconds: 2
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 20
+            timeoutSeconds: 2
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              cpu: 100m
+              memory: 64Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ['ALL']
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            medium: Memory
+            sizeLimit: 16Mi

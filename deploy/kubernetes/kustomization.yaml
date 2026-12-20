@@ -15,8 +15,11 @@ resources:
   - redis.yaml
   - service.yaml
   - deployment.yaml
+  - landing.yaml
   - ingress.yaml
 
 images:
   - name: ghcr.io/satont/twirchat/backend
     newTag: 1.25.5
+  - name: ghcr.io/satont/twirchat/landing
+    newTag: 1.25.15

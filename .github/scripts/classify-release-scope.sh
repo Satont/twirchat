@@ -44,7 +44,7 @@ has_backend_change=0
 while IFS= read -r -d '' path; do
   has_files=1
   case "$path" in
-    packages/backend/* | deploy/* | docker/* | docker-compose.yml | .dockerignore | .env.production.example | .github/workflows/backend-build.yml | .github/workflows/backend-deploy.yml)
+    packages/backend/* | packages/landing/* | deploy/* | docker/* | docker-compose.yml | .dockerignore | .env.production.example | .github/workflows/backend-build.yml | .github/workflows/backend-deploy.yml | .github/workflows/landing-build.yml)
       has_backend_change=1
       ;;
     docs/*) ;;

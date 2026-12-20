@@ -13,6 +13,8 @@
 **/.env
 **/.env.*
 **/.out
+**/.nuxt
+**/.output
 **/dist
 **/out
 **/bin
