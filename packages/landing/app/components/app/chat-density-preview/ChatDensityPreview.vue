@@ -77,21 +77,30 @@ onUnmounted(stopFeed)
   >
     <!-- Top AppNavigation + ChannelTabBar -->
     <div
-      class="flex h-10 shrink-0 items-center justify-between border-b border-[#2f2d39] bg-[#1c1b22] px-2.5"
+      class="flex h-10 shrink-0 items-center justify-between border-b border-[#2f2d39] bg-[#121116] px-2"
     >
-      <div class="flex items-center gap-1.5">
-        <span
-          class="inline-flex h-7 w-7 items-center justify-center rounded-md bg-[#2a2835] text-[#a78bfa]"
-        >
-          <MessageSquare class="h-3.5 w-3.5" />
-        </span>
-        <span class="inline-flex h-7 w-7 items-center justify-center rounded-md text-[#9896a8]">
-          <Globe class="h-3.5 w-3.5" />
-        </span>
-        <span class="inline-flex h-7 w-7 items-center justify-center rounded-md text-[#9896a8]">
-          <Settings class="h-3.5 w-3.5" />
-        </span>
-        <span class="mx-0.5 h-4 w-px shrink-0 bg-white/15" />
+      <div class="flex items-center gap-0.5">
+        <div class="flex items-center gap-0.5 pr-1">
+          <span
+            class="inline-flex h-7 w-7 items-center justify-center rounded-md bg-[#a78bfa]/15 text-[#a78bfa]"
+          >
+            <MessageSquare class="h-4 w-4" />
+          </span>
+          <span
+            class="relative inline-flex h-7 w-7 items-center justify-center rounded-md text-[#9896a8]"
+          >
+            <Globe class="h-4 w-4" />
+            <span
+              class="absolute -top-0.5 -right-0.5 inline-flex h-[13px] min-w-[12px] items-center justify-center rounded-[7px] border border-[#121116] bg-[#25242d] px-0.5 text-[9px] leading-[11px] font-bold text-[#86efac]"
+            >
+              4
+            </span>
+          </span>
+          <span class="inline-flex h-7 w-7 items-center justify-center rounded-md text-[#9896a8]">
+            <Settings class="h-4 w-4" />
+          </span>
+        </div>
+        <span class="mx-1 h-4 w-px shrink-0 bg-white/15" />
         <span
           class="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[#c8c5d6]"
         >
@@ -99,9 +108,9 @@ onUnmounted(stopFeed)
         </span>
 
         <div
-          class="flex h-10 items-center gap-1.5 border-b-2 border-[#a78bfa] bg-[#25232e] px-2.5 text-[11px] font-medium text-white"
+          class="mt-1.5 flex items-center gap-[5px] rounded-t-[6px] border-b-2 border-[#a78bfa] bg-[#a78bfa]/10 px-[9px] pt-[5px] pb-[4px] text-xs font-medium text-[#a78bfa]"
         >
-          <Home class="h-3.5 w-3.5 text-[#a78bfa]" />
+          <Home class="h-[13px] w-[13px]" />
           <span>My channels</span>
         </div>
 
@@ -111,21 +120,21 @@ onUnmounted(stopFeed)
 
     <!-- Pane Subheader -->
     <div
-      class="flex h-9 shrink-0 items-center justify-between border-b border-[#2f2d39] bg-[#191820] px-3"
+      class="flex min-h-[34px] shrink-0 items-center justify-between border-b border-[#2f2d39] bg-[#17161c] py-1 pr-2 pl-2.5"
     >
       <div class="flex min-w-0 items-center gap-1.5 text-[11px]">
-        <span class="truncate text-[#9896a8]">Satont, alexue4</span>
-        <span class="text-[#7b788b]">·</span>
-        <span class="h-1.5 w-1.5 shrink-0 rounded-full bg-[#22c55e]" />
-        <span class="font-medium text-[#22c55e]">128</span>
+        <span class="truncate text-[#9896a8]">Satont</span>
+        <span class="text-[#9896a8]/60">·</span>
+        <span class="h-[7px] w-[7px] shrink-0 rounded-full bg-[#22c55e]" />
+        <span class="font-semibold text-[#22c55e]">128</span>
         <span class="text-[#9896a8]">watching</span>
       </div>
 
-      <div class="flex items-center gap-2 text-[#8d8a9c]">
-        <Settings class="h-3 w-3" />
-        <Pause class="h-3 w-3" />
-        <Bell class="h-3 w-3" />
-        <MoreVertical class="h-3 w-3" />
+      <div class="flex items-center gap-2 text-[#9896a8]">
+        <Settings class="h-[13px] w-[13px]" />
+        <Pause class="h-3.5 w-3.5" />
+        <Bell class="h-3.5 w-3.5" />
+        <MoreVertical class="h-3.5 w-3.5" />
       </div>
     </div>
 
@@ -145,7 +154,16 @@ onUnmounted(stopFeed)
         <div
           v-for="msg in messages"
           :key="`compact-${msg.uid}`"
-          class="flex flex-wrap items-center border-t border-white/[0.045] px-3 py-1 text-[12px] leading-[1.35] first:border-t-0"
+          :class="[
+            'flex flex-wrap items-center border-t border-white/[0.045] px-3 py-1 text-[12px] leading-[1.35] first:border-t-0',
+            msg.platform === 'kick'
+              ? 'border-l-2 border-l-[#53fc18]'
+              : msg.platform === 'youtube'
+                ? 'border-l-2 border-l-[#ff0033]'
+                : msg.platform === 'vkplay'
+                  ? 'border-l-2 border-l-[#0077ff]'
+                  : 'border-l-2 border-l-[#9146ff]',
+          ]"
         >
           <span class="mr-1.5 shrink-0 font-mono text-[10.5px] text-[#9896a8]">
             {{ msg.time }}
@@ -156,44 +174,6 @@ onUnmounted(stopFeed)
             :fallback-bg="msg.avatarBg"
             :fallback-text="msg.avatarText"
           />
-          <span
-            class="mr-1.5 inline-flex shrink-0 items-center gap-1 rounded border border-white/8 bg-white/[0.06] px-1.5 py-0 text-[10px] font-medium text-[#b4b0c7]"
-          >
-            <svg
-              v-if="msg.platform === 'twitch'"
-              class="h-2.5 w-2.5 text-[#a970ff]"
-              viewBox="0 0 24 24"
-              fill="currentColor"
-            >
-              <path
-                d="M4.3 3 3 6.3v13.4h4.5V22l2.3-2.3h3.6l6.6-6.6V3H4.3zm14.1 9.4-2.7 2.7h-4.5l-2.3 2.3v-2.3H6.2V4.8h12.2v7.6z"
-              />
-            </svg>
-            <svg
-              v-else-if="msg.platform === 'kick'"
-              class="h-2.5 w-2.5 text-[#53fc18]"
-              viewBox="0 0 24 24"
-              fill="currentColor"
-            >
-              <path
-                d="M1.333 0h8v5.333H12V2.667h2.667V0h8v8H20v2.667h-2.667v2.666H20V16h2.667v8h-8v-2.667H12v-2.666H9.333V24h-8Z"
-              />
-            </svg>
-            <svg
-              v-else-if="msg.platform === 'vkplay'"
-              class="h-2.5 w-2.5 text-[#0077ff]"
-              viewBox="0 0 24 24"
-              fill="currentColor"
-            >
-              <circle cx="12" cy="12" r="10" />
-            </svg>
-            <svg v-else class="h-2.5 w-2.5 text-[#ff0033]" viewBox="0 0 24 24" fill="currentColor">
-              <path
-                d="M23.5 6.2a3 3 0 0 0-2.1-2.1C19.5 3.5 12 3.5 12 3.5s-7.5 0-9.4.6A3 3 0 0 0 .5 6.2 31.4 31.4 0 0 0 0 12a31.4 31.4 0 0 0 .5 5.8 3 3 0 0 0 2.1 2.1c1.9.6 9.4.6 9.4.6s7.5 0 9.4-.6a3 3 0 0 0 2.1-2.1A31.4 31.4 0 0 0 24 12a31.4 31.4 0 0 0-.5-5.8ZM9.6 15.6V8.4l6.3 3.6-6.3 3.6Z"
-              />
-            </svg>
-            <span>{{ msg.platform === 'kick' ? 'satont' : 'alexue4' }}</span>
-          </span>
           <ChatRoleBadge
             v-if="msg.badge"
             :role="msg.badge === 'MOD' ? 'mod' : msg.badge === 'VIP' ? 'vip' : 'sub'"
@@ -217,7 +197,16 @@ onUnmounted(stopFeed)
         <div
           v-for="msg in messages"
           :key="`standard-${msg.uid}`"
-          class="flex items-start gap-2.5 border-t border-white/[0.045] px-3.5 py-2 first:border-t-0"
+          :class="[
+            'flex items-start gap-2.5 border-t border-white/[0.045] px-3.5 py-2 first:border-t-0',
+            msg.platform === 'kick'
+              ? 'border-l-2 border-l-[#53fc18]'
+              : msg.platform === 'youtube'
+                ? 'border-l-2 border-l-[#ff0033]'
+                : msg.platform === 'vkplay'
+                  ? 'border-l-2 border-l-[#0077ff]'
+                  : 'border-l-2 border-l-[#9146ff]',
+          ]"
         >
           <ChatUserAvatar
             :name="msg.author"
@@ -228,49 +217,6 @@ onUnmounted(stopFeed)
 
           <div class="min-w-0 flex-1">
             <div class="flex flex-wrap items-center gap-1.5">
-              <span
-                class="inline-flex items-center gap-1 rounded border border-white/8 bg-white/[0.06] px-1.5 py-0.5 text-[10px] font-medium text-[#b4b0c7]"
-              >
-                <svg
-                  v-if="msg.platform === 'twitch'"
-                  class="h-2.5 w-2.5 text-[#a970ff]"
-                  viewBox="0 0 24 24"
-                  fill="currentColor"
-                >
-                  <path
-                    d="M4.3 3 3 6.3v13.4h4.5V22l2.3-2.3h3.6l6.6-6.6V3H4.3zm14.1 9.4-2.7 2.7h-4.5l-2.3 2.3v-2.3H6.2V4.8h12.2v7.6z"
-                  />
-                </svg>
-                <svg
-                  v-else-if="msg.platform === 'kick'"
-                  class="h-2.5 w-2.5 text-[#53fc18]"
-                  viewBox="0 0 24 24"
-                  fill="currentColor"
-                >
-                  <path
-                    d="M1.333 0h8v5.333H12V2.667h2.667V0h8v8H20v2.667h-2.667v2.666H20V16h2.667v8h-8v-2.667H12v-2.666H9.333V24h-8Z"
-                  />
-                </svg>
-                <svg
-                  v-else-if="msg.platform === 'vkplay'"
-                  class="h-2.5 w-2.5 text-[#0077ff]"
-                  viewBox="0 0 24 24"
-                  fill="currentColor"
-                >
-                  <circle cx="12" cy="12" r="10" />
-                </svg>
-                <svg
-                  v-else
-                  class="h-2.5 w-2.5 text-[#ff0033]"
-                  viewBox="0 0 24 24"
-                  fill="currentColor"
-                >
-                  <path
-                    d="M23.5 6.2a3 3 0 0 0-2.1-2.1C19.5 3.5 12 3.5 12 3.5s-7.5 0-9.4.6A3 3 0 0 0 .5 6.2 31.4 31.4 0 0 0 0 12a31.4 31.4 0 0 0 .5 5.8 3 3 0 0 0 2.1 2.1c1.9.6 9.4.6 9.4.6s7.5 0 9.4-.6a3 3 0 0 0 2.1-2.1A31.4 31.4 0 0 0 24 12a31.4 31.4 0 0 0-.5-5.8ZM9.6 15.6V8.4l6.3 3.6-6.3 3.6Z"
-                  />
-                </svg>
-                <span>{{ msg.platform === 'kick' ? 'satont' : 'alexue4' }}</span>
-              </span>
               <ChatRoleBadge
                 v-if="msg.badge"
                 :role="msg.badge === 'MOD' ? 'mod' : msg.badge === 'VIP' ? 'vip' : 'sub'"
@@ -289,24 +235,37 @@ onUnmounted(stopFeed)
 
     <!-- Flat Full-Bleed Composer (1-to-1 GPUIX ChatInput) -->
     <div
-      class="flex h-11 shrink-0 items-center gap-2.5 border-t border-[#2f2d39] bg-[#141319] px-3 text-xs text-[#7b788b]"
+      class="flex min-h-[38px] shrink-0 items-center gap-1.5 border-t border-[#2f2d39] bg-[#17161c] px-1.5 py-1 text-[13px] text-[#9896a8]/60"
     >
-      <div class="flex shrink-0 items-center gap-1.5">
-        <svg class="h-3.5 w-3.5 shrink-0 text-[#53fc18]/85" viewBox="0 0 24 24" fill="currentColor">
-          <path
-            d="M1.333 0h8v5.333H12V2.667h2.667V0h8v8H20v2.667h-2.667v2.666H20V16h2.667v8h-8v-2.667H12v-2.666H9.333V24h-8Z"
-          />
-        </svg>
-        <svg class="h-4 w-4 shrink-0 text-[#a970ff]" viewBox="0 0 24 24" fill="currentColor">
-          <path
-            d="M4.3 3 3 6.3v13.4h4.5V22l2.3-2.3h3.6l6.6-6.6V3H4.3zm14.1 9.4-2.7 2.7h-4.5l-2.3 2.3v-2.3H6.2V4.8h12.2v7.6z"
-          />
-        </svg>
+      <div class="flex shrink-0 items-center gap-0.5 border-r border-[#2f2d39] pr-[5px]">
+        <span
+          class="inline-flex h-7 w-6 items-center justify-center rounded-[5px] bg-[#53fc18]/[0.16]"
+        >
+          <svg class="h-3.5 w-3.5 shrink-0 text-[#53fc18]" viewBox="0 0 24 24" fill="currentColor">
+            <path
+              d="M1.333 0h8v5.333H12V2.667h2.667V0h8v8H20v2.667h-2.667v2.666H20V16h2.667v8h-8v-2.667H12v-2.666H9.333V24h-8Z"
+            />
+          </svg>
+        </span>
+        <span
+          class="inline-flex h-7 w-6 items-center justify-center rounded-[5px] bg-[#9146ff]/[0.16]"
+        >
+          <svg class="h-3.5 w-3.5 shrink-0 text-[#9146ff]" viewBox="0 0 24 24" fill="currentColor">
+            <path
+              d="M11.571 4.714h1.715v5.143H11.57zm4.715 0H18v5.143h-1.714zM6 0L1.714 4.286v15.428h5.143V24l4.286-4.286h3.428L22.286 12V0zm14.571 11.143l-3.428 3.428h-3.429l-3 3v-3H6.857V1.714h13.714Z"
+            />
+          </svg>
+        </span>
       </div>
-      <span class="h-4 w-px shrink-0 bg-white/15" />
-      <span class="flex-1 truncate">Typing message...</span>
-      <Smile class="h-4 w-4 shrink-0 text-[#9896a8]" />
-      <Send class="h-3.5 w-3.5 shrink-0 text-[#7b788b]" />
+      <span class="flex-1 truncate">Send a message...</span>
+      <span class="inline-flex h-7 w-7 shrink-0 items-center justify-center text-[#9896a8]">
+        <Smile class="h-4 w-4" />
+      </span>
+      <span
+        class="inline-flex h-7 w-7 shrink-0 items-center justify-center text-[#9896a8] opacity-45"
+      >
+        <Send class="h-[15px] w-[15px]" />
+      </span>
     </div>
   </div>
 </template>

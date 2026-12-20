@@ -179,41 +179,46 @@ onUnmounted(() => {
   >
     <!-- Top Bar (1-to-1 GPUIX WindowTitleBar) -->
     <div
-      class="flex h-10 shrink-0 items-center justify-between border-b border-[#2f2d39] bg-[#1c1b22] px-2.5 opacity-60"
+      class="flex h-10 shrink-0 items-center justify-between border-b border-[#2f2d39] bg-[#121116] px-2 opacity-60"
     >
-      <div class="flex items-center gap-1.5">
-        <span
-          class="inline-flex h-7 w-7 items-center justify-center rounded-md bg-[#2a2835] text-[#a78bfa]"
-        >
-          <MessageSquare class="h-3.5 w-3.5" />
-        </span>
-        <span
-          class="relative inline-flex h-7 w-7 items-center justify-center rounded-md text-[#9896a8]"
-        >
-          <Globe class="h-3.5 w-3.5" />
+      <div class="flex items-center gap-0.5">
+        <div class="flex items-center gap-0.5 pr-1">
           <span
-            class="absolute -top-0.5 -right-0.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-[#34d399] px-1 text-[8px] font-bold text-[#052e16]"
+            class="inline-flex h-7 w-7 items-center justify-center rounded-md bg-[#a78bfa]/15 text-[#a78bfa]"
           >
-            3
+            <MessageSquare class="h-4 w-4" />
           </span>
-        </span>
-        <span class="inline-flex h-7 w-7 items-center justify-center rounded-md text-[#9896a8]">
-          <Settings class="h-3.5 w-3.5" />
-        </span>
-        <span class="mx-0.5 h-4 w-px shrink-0 bg-white/15" />
+          <span
+            class="relative inline-flex h-7 w-7 items-center justify-center rounded-md text-[#9896a8]"
+          >
+            <Globe class="h-4 w-4" />
+            <span
+              class="absolute -top-0.5 -right-0.5 inline-flex h-[13px] min-w-[12px] items-center justify-center rounded-[7px] border border-[#121116] bg-[#25242d] px-0.5 text-[9px] leading-[11px] font-bold text-[#86efac]"
+            >
+              3
+            </span>
+          </span>
+          <span class="inline-flex h-7 w-7 items-center justify-center rounded-md text-[#9896a8]">
+            <Settings class="h-4 w-4" />
+          </span>
+        </div>
+        <span class="mx-1 h-4 w-px shrink-0 bg-white/15" />
         <span
           class="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[#c8c5d6]"
         >
           <Search class="h-3.5 w-3.5" />
         </span>
-        <div class="flex items-center gap-1.5 px-2 text-[11px] text-[#9896a8]">
-          <Home class="h-3.5 w-3.5" />
+        <div
+          class="mt-1.5 flex items-center gap-[5px] px-[9px] pt-[5px] pb-[4px] text-xs font-medium text-[#9896a8]"
+        >
+          <Home class="h-[13px] w-[13px]" />
           <span>My channels</span>
         </div>
         <div
-          class="flex h-10 items-center gap-1.5 border-b-2 border-[#a78bfa] bg-[#25232e] px-2.5 text-[11px] font-medium text-white"
+          class="relative mt-1.5 flex items-center gap-[5px] rounded-t-[6px] border-b-2 border-[#a78bfa] bg-[#a78bfa]/10 px-[9px] pt-[5px] pb-[4px] text-xs font-medium text-[#a78bfa]"
         >
-          <span>alexue4</span>
+          <span class="absolute top-[3px] left-[2px] h-[5px] w-[5px] rounded-full bg-[#a78bfa]" />
+          <span>satont</span>
         </div>
         <Plus class="ml-1 h-3.5 w-3.5 text-[#9896a8]" />
       </div>
@@ -244,7 +249,7 @@ onUnmounted(() => {
 
       <div class="absolute inset-0 flex items-center justify-center bg-black/50 p-3">
         <div
-          class="flex w-full max-w-[540px] flex-col overflow-hidden rounded-2xl border border-[#34323f] bg-[#1a1921] shadow-[0_24px_60px_-16px_rgba(0,0,0,0.95)]"
+          class="flex w-full max-w-[540px] flex-col overflow-hidden rounded-2xl border border-[#34323f] bg-[#211f28] shadow-[0_24px_60px_-16px_rgba(0,0,0,0.95)]"
         >
           <!-- Banner Header (1-to-1 GPUIX UserCardDialog) -->
           <div
@@ -320,13 +325,13 @@ onUnmounted(() => {
                 ]"
                 @click="selectTab(tab.id)"
               >
-                <Users v-if="tab.id === UserCardTab.Profile" class="h-3 w-3 shrink-0" />
+                <Users v-if="tab.id === UserCardTab.Profile" class="h-3.5 w-3.5 shrink-0" />
                 <SlidersHorizontal
                   v-else-if="tab.id === UserCardTab.Moderation"
-                  class="h-3 w-3 shrink-0"
+                  class="h-3.5 w-3.5 shrink-0"
                 />
-                <PenLine v-else-if="tab.id === UserCardTab.Notes" class="h-3 w-3 shrink-0" />
-                <Clock v-else class="h-3 w-3 shrink-0" />
+                <PenLine v-else-if="tab.id === UserCardTab.Notes" class="h-3.5 w-3.5 shrink-0" />
+                <Clock v-else class="h-3.5 w-3.5 shrink-0" />
                 <span class="truncate">{{ tab.label }}</span>
               </button>
             </div>
@@ -540,7 +545,7 @@ onUnmounted(() => {
                   <div class="min-w-0">
                     <div class="text-xs font-semibold text-white">Chat logs</div>
                     <div class="truncate text-[10px] text-[#9896a8]">
-                      Messages from this user in alexue4
+                      Messages from this user in Satont
                     </div>
                   </div>
                 </div>
@@ -583,17 +588,28 @@ onUnmounted(() => {
 
     <!-- Flat Full-Bleed Composer -->
     <div
-      class="flex h-11 shrink-0 items-center gap-2.5 border-t border-[#2f2d39] bg-[#141319] px-3 text-xs text-[#7b788b] opacity-50"
+      class="flex min-h-[38px] shrink-0 items-center gap-1.5 border-t border-[#2f2d39] bg-[#17161c] px-1.5 py-1 text-[13px] text-[#9896a8]/60 opacity-50"
     >
-      <svg class="h-4 w-4 shrink-0 text-[#9146ff]" viewBox="0 0 24 24" fill="currentColor">
-        <path
-          d="M11.571 4.714h1.715v5.143H11.57zm4.715 0H18v5.143h-1.714zM6 0L1.714 4.286v15.428h5.143V24l4.286-4.286h3.428L22.286 12V0zm14.571 11.143l-3.428 3.428h-3.429l-3 3v-3H6.857V1.714h13.714Z"
-        />
-      </svg>
-      <span class="h-4 w-px shrink-0 bg-white/15" />
-      <span class="flex-1 truncate">Typing message...</span>
-      <Smile class="h-4 w-4 shrink-0 text-[#9896a8]" />
-      <Send class="h-3.5 w-3.5 shrink-0 text-[#7b788b]" />
+      <div class="flex shrink-0 items-center border-r border-[#2f2d39] pr-[5px]">
+        <span
+          class="inline-flex h-7 w-6 items-center justify-center rounded-[5px] bg-[#9146ff]/[0.16]"
+        >
+          <svg class="h-3.5 w-3.5 shrink-0 text-[#9146ff]" viewBox="0 0 24 24" fill="currentColor">
+            <path
+              d="M11.571 4.714h1.715v5.143H11.57zm4.715 0H18v5.143h-1.714zM6 0L1.714 4.286v15.428h5.143V24l4.286-4.286h3.428L22.286 12V0zm14.571 11.143l-3.428 3.428h-3.429l-3 3v-3H6.857V1.714h13.714Z"
+            />
+          </svg>
+        </span>
+      </div>
+      <span class="flex-1 truncate">Send a message...</span>
+      <span class="inline-flex h-7 w-7 shrink-0 items-center justify-center text-[#9896a8]">
+        <Smile class="h-4 w-4" />
+      </span>
+      <span
+        class="inline-flex h-7 w-7 shrink-0 items-center justify-center text-[#9896a8] opacity-45"
+      >
+        <Send class="h-[15px] w-[15px]" />
+      </span>
     </div>
 
     <!-- Animated Virtual Cursor -->

@@ -121,22 +121,27 @@ onUnmounted(() => {
     ref="rootRef"
     class="flex h-full flex-col overflow-hidden rounded-2xl border border-[#2f2d39] bg-[#17161c] text-[#ecebf1] shadow-[0_24px_70px_-28px_rgba(0,0,0,0.9)] select-none [overflow-anchor:none]"
   >
-    <div
-      class="flex h-10 shrink-0 items-center gap-1.5 border-b border-[#2f2d39] bg-[#1c1b22] px-2.5"
-    >
+    <div class="flex h-10 shrink-0 items-center gap-1 border-b border-[#2f2d39] bg-[#121116] px-2">
       <span class="inline-flex h-7 w-7 items-center justify-center rounded-md text-[#9896a8]">
-        <MessageSquare class="h-3.5 w-3.5" />
-      </span>
-      <span class="inline-flex h-7 w-7 items-center justify-center rounded-md text-[#9896a8]">
-        <Globe class="h-3.5 w-3.5" />
-      </span>
-      <span class="inline-flex h-7 w-7 items-center justify-center rounded-md text-[#9896a8]">
-        <Settings class="h-3.5 w-3.5" />
+        <MessageSquare class="h-4 w-4" />
       </span>
       <span
-        class="inline-flex h-7 w-7 items-center justify-center rounded-md bg-[#2a2835] text-[#a78bfa]"
+        class="relative inline-flex h-7 w-7 items-center justify-center rounded-md text-[#9896a8]"
       >
-        <Monitor class="h-3.5 w-3.5" />
+        <Globe class="h-4 w-4" />
+        <span
+          class="absolute -top-0.5 -right-0.5 inline-flex h-[13px] min-w-[12px] items-center justify-center rounded-[7px] border border-[#121116] bg-[#25242d] px-0.5 text-[9px] leading-[11px] font-bold text-[#86efac]"
+        >
+          4
+        </span>
+      </span>
+      <span class="inline-flex h-7 w-7 items-center justify-center rounded-md text-[#9896a8]">
+        <Settings class="h-4 w-4" />
+      </span>
+      <span
+        class="inline-flex h-7 w-7 items-center justify-center rounded-md bg-[#a78bfa]/15 text-[#a78bfa]"
+      >
+        <Monitor class="h-4 w-4" />
       </span>
     </div>
     <div class="flex shrink-0 flex-col gap-2 border-b border-[#2f2d39] px-3.5 py-3">

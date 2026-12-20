@@ -255,22 +255,22 @@ onUnmounted(() => {
           <span
             class="inline-flex h-7 w-7 items-center justify-center rounded-md bg-[#a78bfa]/15 text-[#a78bfa]"
           >
-            <MessageSquare class="h-3.5 w-3.5" />
+            <MessageSquare class="h-4 w-4" />
           </span>
           <span
-            class="relative inline-flex h-7 w-7 items-center justify-center rounded-md text-white/45"
+            class="relative inline-flex h-7 w-7 items-center justify-center rounded-md text-[#9896a8]"
           >
-            <Globe class="h-3.5 w-3.5" />
+            <Globe class="h-4 w-4" />
             <span
-              class="absolute top-1 right-0.5 inline-flex h-3 min-w-3 items-center justify-center rounded-full bg-[#22c55e] px-0.5 text-[8px] font-bold text-[#052e16]"
+              class="absolute -top-0.5 -right-0.5 inline-flex h-[13px] min-w-[12px] items-center justify-center rounded-[7px] border border-[#121116] bg-[#25242d] px-0.5 text-[9px] leading-[11px] font-bold text-[#86efac]"
             >
               3
             </span>
           </span>
           <span
-            class="hidden h-7 w-7 items-center justify-center rounded-md text-white/45 sm:inline-flex"
+            class="hidden h-7 w-7 items-center justify-center rounded-md text-[#9896a8] sm:inline-flex"
           >
-            <Settings class="h-3.5 w-3.5" />
+            <Settings class="h-4 w-4" />
           </span>
         </div>
         <span class="mx-1 h-4 w-px shrink-0 bg-white/15" />
@@ -280,24 +280,21 @@ onUnmounted(() => {
           <Search class="h-3.5 w-3.5" />
         </span>
 
-        <div class="hidden items-center gap-1.5 px-2 text-xs text-[#9896a8] sm:flex">
-          <Home class="h-3.5 w-3.5" />
+        <div
+          class="mt-1.5 hidden items-center gap-[5px] px-[9px] pt-[5px] pb-[4px] text-xs font-medium text-[#9896a8] sm:flex"
+        >
+          <Home class="h-[13px] w-[13px]" />
           <span>My channels</span>
         </div>
 
         <div
-          class="flex h-10 items-center gap-1.5 border-b-2 border-[#a78bfa] bg-[#1c1b22] px-2.5 text-xs font-medium text-[#ecebf1]"
+          class="relative mt-1.5 flex items-center gap-[5px] rounded-t-[6px] border-b-2 border-[#a78bfa] bg-[#a78bfa]/10 px-[9px] pt-[5px] pb-[4px] text-xs font-medium text-[#a78bfa]"
         >
-          <svg class="h-3 w-3 text-[#9146ff]" viewBox="0 0 24 24" fill="currentColor">
-            <path
-              d="M11.571 4.714h1.715v5.143H11.57zm4.715 0H18v5.143h-1.714zM6 0L1.714 4.286v15.428h5.143V24l4.286-4.286h3.428L22.286 12V0zm14.571 11.143l-3.428 3.428h-3.429l-3 3v-3H6.857V1.714h13.714Z"
-            />
-          </svg>
+          <span class="absolute top-[3px] left-[2px] h-[5px] w-[5px] rounded-full bg-[#a78bfa]" />
           <span>Live workspace</span>
-          <span class="text-[11px] text-[#9896a8]">1.7K</span>
         </div>
 
-        <span class="inline-flex h-7 w-6 items-center justify-center text-white/45">
+        <span class="inline-flex h-7 w-6 items-center justify-center text-[#9896a8]">
           <Plus class="h-3.5 w-3.5" />
         </span>
       </div>
@@ -310,7 +307,7 @@ onUnmounted(() => {
           <div class="flex items-center justify-between gap-1.5">
             <div class="flex min-w-0 items-center gap-1.5 text-[11px]">
               <GripVertical class="h-3 w-3 shrink-0 text-white/25" />
-              <span class="h-1.5 w-1.5 shrink-0 rounded-full bg-[#22c55e]" />
+              <span class="h-[7px] w-[7px] shrink-0 rounded-full bg-[#22c55e]" />
               <svg
                 v-if="side === PaneSide.Left"
                 class="h-3 w-3 shrink-0 text-[#9146ff]"
@@ -331,41 +328,41 @@ onUnmounted(() => {
                   d="M1.333 0h8v5.333H12V2.667h2.667V0h8v8H20v2.667h-2.667v2.666H20V16h2.667v8h-8v-2.667H12v-2.666H9.333V24h-8Z"
                 />
               </svg>
-              <span class="truncate font-semibold tracking-wide text-[#ecebf1]">
-                {{ side === PaneSide.Left ? 'ALEXUE4' : 'SATONT' }}
-              </span>
+              <span class="truncate font-semibold tracking-wide text-[#ecebf1]">SATONT</span>
             </div>
 
             <button
               type="button"
-              class="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full border border-[#a78bfa]/35 bg-[#1c1b22] px-2 py-0.5 text-[10.5px] font-medium text-[#ecebf1] transition hover:border-[#a78bfa]"
+              class="inline-flex h-[22px] shrink-0 cursor-pointer items-center gap-[5px] rounded-[11px] bg-white/[0.05] pr-2 pl-[3px] text-[11px] font-semibold text-[#ecebf1] transition hover:bg-white/[0.09]"
               @click="togglePicker(side)"
             >
               <ChatUserAvatar
                 :name="side === PaneSide.Left ? leftAccount : rightAccount"
-                size-class="h-3.5 w-3.5"
+                size-class="h-4 w-4"
               />
               <span>{{ side === PaneSide.Left ? leftAccount : rightAccount }}</span>
             </button>
           </div>
 
-          <div class="mt-1.5 flex items-center justify-between gap-2 text-[10px] text-[#9896a8]">
-            <span class="font-mono">{{
-              side === PaneSide.Left ? '1.3K · Art' : '386 · Gaming'
-            }}</span>
+          <div class="mt-1.5 flex items-center justify-between gap-2 text-[11px] text-[#9896a8]">
+            <span class="flex items-center gap-1.5">
+              <span class="font-semibold text-[#22c55e]">{{
+                side === PaneSide.Left ? '1.3K' : '386'
+              }}</span>
+              <span class="text-[#9896a8]/60">·</span>
+              <span>{{ side === PaneSide.Left ? 'Art' : 'Gaming' }}</span>
+            </span>
             <div class="flex items-center gap-1.5">
-              <Pause class="h-2.5 w-2.5" />
-              <Bell class="h-2.5 w-2.5" />
-              <MoreVertical class="h-2.5 w-2.5" />
+              <Pause class="h-3.5 w-3.5" />
+              <Bell class="h-3.5 w-3.5" />
+              <MoreVertical class="h-3.5 w-3.5" />
             </div>
           </div>
           <div
             v-if="openPicker === side"
-            class="absolute top-10 right-2.5 z-20 w-48 overflow-hidden rounded-xl border border-[#34323f] bg-[#1f1e26] py-1 shadow-[0_16px_40px_-10px_rgba(0,0,0,0.9)]"
+            class="absolute top-10 right-2.5 z-20 w-52 overflow-hidden rounded-[7px] border border-[#2f2d39] bg-[#1f1e26] p-1 shadow-[0_5px_18px_#00000060]"
           >
-            <div class="px-3 py-1.5 text-[10px] font-medium text-[#9896a8]">
-              Send in {{ side === PaneSide.Left ? 'alexue4' : 'satont' }} as
-            </div>
+            <div class="px-3 py-1.5 text-[10px] font-medium text-[#9896a8]">Send in Satont as</div>
             <button
               v-for="acc in ACCOUNTS"
               :key="acc.handle"
@@ -415,7 +412,7 @@ onUnmounted(() => {
             >
               <ChatUserAvatar
                 :name="msg.author"
-                size-class="mt-0.5 h-6 w-6"
+                size-class="mt-0.5 h-7 w-7"
                 :fallback-bg="msg.avatarBg"
                 :fallback-text="msg.avatarText"
               />
@@ -427,8 +424,13 @@ onUnmounted(() => {
                     :platform="side === PaneSide.Right ? 'kick' : 'twitch'"
                   />
                   <ChatRoleBadge
-                    v-else-if="msg.author === 'alexue4' || msg.author === 'Satont'"
+                    v-else-if="msg.author === 'Satont'"
                     role="broadcaster"
+                    :platform="side === PaneSide.Right ? 'kick' : 'twitch'"
+                  />
+                  <ChatRoleBadge
+                    v-else-if="msg.author === 'alexue4'"
+                    role="sub"
                     :platform="side === PaneSide.Right ? 'kick' : 'twitch'"
                   />
                   <ChatRoleBadge
@@ -455,32 +457,41 @@ onUnmounted(() => {
           </TransitionGroup>
         </div>
         <div
-          class="flex h-10 shrink-0 items-center gap-2 border-t border-[#2f2d39] bg-[#141319] px-2.5"
+          class="flex min-h-[38px] shrink-0 items-center gap-1.5 border-t border-[#2f2d39] bg-[#17161c] px-1.5 py-1"
         >
-          <svg
-            v-if="side === PaneSide.Left"
-            class="h-3.5 w-3.5 shrink-0 text-[#9146ff]"
-            viewBox="0 0 24 24"
-            fill="currentColor"
-          >
-            <path
-              d="M11.571 4.714h1.715v5.143H11.57zm4.715 0H18v5.143h-1.714zM6 0L1.714 4.286v15.428h5.143V24l4.286-4.286h3.428L22.286 12V0zm14.571 11.143l-3.428 3.428h-3.429l-3 3v-3H6.857V1.714h13.714Z"
-            />
-          </svg>
-          <svg
-            v-else
-            class="h-3.5 w-3.5 shrink-0 text-[#53fc18]"
-            viewBox="0 0 24 24"
-            fill="currentColor"
-          >
-            <path
-              d="M1.333 0h8v5.333H12V2.667h2.667V0h8v8H20v2.667h-2.667v2.666H20V16h2.667v8h-8v-2.667H12v-2.666H9.333V24h-8Z"
-            />
-          </svg>
+          <div class="flex shrink-0 items-center border-r border-[#2f2d39] pr-[5px]">
+            <span
+              class="relative inline-flex h-7 w-6 items-center justify-center rounded-[5px]"
+              :class="side === PaneSide.Left ? 'bg-[#9146ff]/[0.16]' : 'bg-[#53fc18]/[0.16]'"
+            >
+              <svg
+                v-if="side === PaneSide.Left"
+                class="h-3.5 w-3.5 shrink-0 text-[#9146ff]"
+                viewBox="0 0 24 24"
+                fill="currentColor"
+              >
+                <path
+                  d="M11.571 4.714h1.715v5.143H11.57zm4.715 0H18v5.143h-1.714zM6 0L1.714 4.286v15.428h5.143V24l4.286-4.286h3.428L22.286 12V0zm14.571 11.143l-3.428 3.428h-3.429l-3 3v-3H6.857V1.714h13.714Z"
+                />
+              </svg>
+              <svg
+                v-else
+                class="h-3.5 w-3.5 shrink-0 text-[#53fc18]"
+                viewBox="0 0 24 24"
+                fill="currentColor"
+              >
+                <path
+                  d="M1.333 0h8v5.333H12V2.667h2.667V0h8v8H20v2.667h-2.667v2.666H20V16h2.667v8h-8v-2.667H12v-2.666H9.333V24h-8Z"
+                />
+              </svg>
+              <ChatUserAvatar
+                :name="side === PaneSide.Left ? leftAccount : rightAccount"
+                size-class="absolute right-0 bottom-0 h-3 w-3 ring-[1.5px] ring-[#17161c]"
+              />
+            </span>
+          </div>
 
-          <span class="h-4 w-px shrink-0 bg-white/15" />
-
-          <div class="min-w-0 flex-1 overflow-hidden text-[11px] whitespace-nowrap">
+          <div class="min-w-0 flex-1 overflow-hidden text-[12px] whitespace-nowrap">
             <template v-if="side === PaneSide.Left ? leftDraft : rightDraft">
               <span class="text-[#ecebf1]">{{
                 side === PaneSide.Left ? leftDraft : rightDraft
@@ -490,20 +501,24 @@ onUnmounted(() => {
                 :class="side === PaneSide.Right ? 'bg-[#53fc18]' : 'bg-[#a78bfa]'"
               />
             </template>
-            <span v-else class="truncate text-[#7b788b]">
-              Typing as {{ side === PaneSide.Left ? leftAccount : rightAccount }}...
+            <span v-else class="truncate text-[#9896a8]/60">
+              Send as {{ side === PaneSide.Left ? leftAccount : rightAccount }}...
             </span>
           </div>
 
-          <Smile class="h-3.5 w-3.5 shrink-0 text-[#9896a8]" />
-          <Send
-            class="h-3 w-3 shrink-0 transition-colors"
+          <span class="inline-flex h-7 w-7 shrink-0 items-center justify-center text-[#9896a8]">
+            <Smile class="h-4 w-4" />
+          </span>
+          <span
+            class="inline-flex h-7 w-7 shrink-0 items-center justify-center transition-colors"
             :class="
               (side === PaneSide.Left ? leftDraft : rightDraft)
                 ? 'text-[#a78bfa]'
-                : 'text-[#7b788b]'
+                : 'text-[#9896a8] opacity-45'
             "
-          />
+          >
+            <Send class="h-[15px] w-[15px]" />
+          </span>
         </div>
       </div>
     </div>

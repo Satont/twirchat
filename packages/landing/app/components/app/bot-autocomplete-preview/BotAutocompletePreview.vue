@@ -193,45 +193,67 @@ onUnmounted(() => {
     class="flex h-full min-h-[430px] flex-col overflow-hidden rounded-2xl border border-[#2f2d39] bg-[#17161c] text-[#ecebf1] shadow-[0_24px_70px_-28px_rgba(0,0,0,0.9)] select-none [overflow-anchor:none]"
   >
     <div
-      class="flex h-10 shrink-0 items-center justify-between border-b border-[#2f2d39] bg-[#1c1b22] px-2.5"
+      class="flex h-10 shrink-0 items-center justify-between border-b border-[#2f2d39] bg-[#121116] px-2"
     >
-      <div class="flex items-center gap-1.5">
-        <span
-          class="inline-flex h-7 w-7 items-center justify-center rounded-md bg-[#2a2835] text-[#a78bfa]"
-        >
-          <MessageSquare class="h-3.5 w-3.5" />
-        </span>
-        <span class="inline-flex h-7 w-7 items-center justify-center rounded-md text-[#9896a8]">
-          <Globe class="h-3.5 w-3.5" />
-        </span>
-        <span class="inline-flex h-7 w-7 items-center justify-center rounded-md text-[#9896a8]">
-          <Settings class="h-3.5 w-3.5" />
-        </span>
-        <span class="mx-0.5 h-4 w-px shrink-0 bg-white/15" />
+      <div class="flex items-center gap-0.5">
+        <div class="flex items-center gap-0.5 pr-1">
+          <span
+            class="inline-flex h-7 w-7 items-center justify-center rounded-md bg-[#a78bfa]/15 text-[#a78bfa]"
+          >
+            <MessageSquare class="h-4 w-4" />
+          </span>
+          <span
+            class="relative inline-flex h-7 w-7 items-center justify-center rounded-md text-[#9896a8]"
+          >
+            <Globe class="h-4 w-4" />
+            <span
+              class="absolute -top-0.5 -right-0.5 inline-flex h-[13px] min-w-[12px] items-center justify-center rounded-[7px] border border-[#121116] bg-[#25242d] px-0.5 text-[9px] leading-[11px] font-bold text-[#86efac]"
+            >
+              4
+            </span>
+          </span>
+          <span class="inline-flex h-7 w-7 items-center justify-center rounded-md text-[#9896a8]">
+            <Settings class="h-4 w-4" />
+          </span>
+        </div>
+        <span class="mx-1 h-4 w-px shrink-0 bg-white/15" />
         <span
           class="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[#c8c5d6]"
         >
           <Search class="h-3.5 w-3.5" />
         </span>
 
-        <div class="flex items-center gap-1.5 px-2 text-[11px] text-[#9896a8]">
-          <Home class="h-3.5 w-3.5" />
+        <div
+          class="mt-1.5 flex items-center gap-[5px] px-[9px] pt-[5px] pb-[4px] text-xs font-medium text-[#9896a8]"
+        >
+          <Home class="h-[13px] w-[13px]" />
           <span class="hidden sm:inline">My channels</span>
         </div>
 
         <div
-          class="flex h-10 items-center gap-1.5 border-b-2 border-[#a78bfa] bg-[#25232e] px-2.5 text-[11px] font-medium text-white"
+          class="relative mt-1.5 flex items-center gap-[5px] rounded-t-[6px] border-b-2 border-[#a78bfa] bg-[#a78bfa]/10 px-[9px] pt-[5px] pb-[4px] text-xs font-medium text-[#a78bfa]"
         >
-          <span>#alexue4</span>
+          <span class="absolute top-[3px] left-[2px] h-[5px] w-[5px] rounded-full bg-[#a78bfa]" />
+          <span>satont</span>
         </div>
 
         <Plus class="ml-1 h-3.5 w-3.5 text-[#9896a8]" />
       </div>
-
-      <div class="flex items-center gap-2 text-[#8d8a9c]">
-        <Pause class="h-3 w-3" />
-        <Bell class="h-3 w-3" />
-        <MoreVertical class="h-3 w-3" />
+    </div>
+    <div
+      class="flex min-h-[34px] shrink-0 items-center justify-between gap-2 border-b border-[#2f2d39] bg-[#17161c] py-1 pr-2 pl-2.5"
+    >
+      <div class="flex min-w-0 items-center gap-1.5 text-[11px]">
+        <span class="h-[7px] w-[7px] shrink-0 rounded-full bg-[#22c55e]" />
+        <span class="text-[#9896a8]/60">·</span>
+        <span class="font-semibold text-[#22c55e]">1.3K</span>
+        <span class="text-[#9896a8]/60">·</span>
+        <span class="truncate text-[#9896a8]">Software &amp; Game Dev</span>
+      </div>
+      <div class="flex items-center gap-2 text-[#9896a8]">
+        <Pause class="h-3.5 w-3.5" />
+        <Bell class="h-3.5 w-3.5" />
+        <MoreVertical class="h-3.5 w-3.5" />
       </div>
     </div>
     <div class="relative min-h-[330px] flex-1 overflow-hidden bg-[#17161c]">
@@ -243,7 +265,7 @@ onUnmounted(() => {
         >
           <ChatUserAvatar
             :name="msg.author"
-            size-class="mt-0.5 h-6 w-6"
+            size-class="mt-0.5 h-7 w-7"
             :fallback-bg="msg.avatarBg"
             :fallback-text="msg.avatarText"
           />
@@ -262,7 +284,7 @@ onUnmounted(() => {
       <Transition name="bot-pop">
         <div
           v-if="popupOpen"
-          class="absolute bottom-1.5 left-2 z-20 w-[336px] max-w-[calc(100%-16px)] overflow-hidden rounded-lg border border-[#2f2d39] bg-[#1f1e26] p-1 shadow-[0_4px_16px_#00000066]"
+          class="absolute bottom-1.5 left-2 z-20 w-[336px] max-w-[calc(100%-16px)] overflow-hidden rounded-lg border border-[#2f2d39] bg-[#25242d] p-1 shadow-[0_4px_16px_#00000066]"
         >
           <div class="flex flex-col gap-0.5">
             <button
@@ -292,29 +314,37 @@ onUnmounted(() => {
       </Transition>
     </div>
     <div
-      class="flex h-11 shrink-0 items-center gap-2.5 border-t border-[#2f2d39] bg-[#141319] px-3 text-xs"
+      class="flex min-h-[38px] shrink-0 items-center gap-1.5 border-t border-[#2f2d39] bg-[#17161c] px-1.5 py-1 text-[13px]"
     >
-      <svg class="h-4 w-4 shrink-0 text-[#9146ff]" viewBox="0 0 24 24" fill="currentColor">
-        <path
-          d="M4.3 3 3 6.3v13.4h4.5V22l2.3-2.3h3.6l6.6-6.6V3H4.3zm14.1 9.4-2.7 2.7h-4.5l-2.3 2.3v-2.3H6.2V4.8h12.2v7.6z"
-        />
-        <path d="M14.7 7.6h1.6v4.6h-1.6zM10.4 7.6H12v4.6h-1.6z" />
-      </svg>
-      <span class="h-4 w-px shrink-0 bg-white/15" />
+      <div class="flex shrink-0 items-center border-r border-[#2f2d39] pr-[5px]">
+        <span
+          class="inline-flex h-7 w-6 items-center justify-center rounded-[5px] bg-[#9146ff]/[0.16]"
+        >
+          <svg class="h-3.5 w-3.5 shrink-0 text-[#9146ff]" viewBox="0 0 24 24" fill="currentColor">
+            <path
+              d="M11.571 4.714h1.715v5.143H11.57zm4.715 0H18v5.143h-1.714zM6 0L1.714 4.286v15.428h5.143V24l4.286-4.286h3.428L22.286 12V0zm14.571 11.143l-3.428 3.428h-3.429l-3 3v-3H6.857V1.714h13.714Z"
+            />
+          </svg>
+        </span>
+      </div>
 
       <div class="flex min-w-0 flex-1 items-center">
         <template v-if="inputText">
-          <span class="font-mono text-xs text-white">{{ inputText }}</span>
+          <span class="font-mono text-[13px] text-[#ecebf1]">{{ inputText }}</span>
           <span class="ml-0.5 inline-block h-3.5 w-[1.5px] animate-pulse bg-[#a78bfa]" />
         </template>
-        <span v-else class="text-[#7b788b]">Typing message...</span>
+        <span v-else class="text-[#9896a8]/60">Send a message...</span>
       </div>
 
-      <Smile class="h-4 w-4 shrink-0 text-[#9896a8]" />
-      <Send
-        class="h-3.5 w-3.5 shrink-0 transition-colors"
-        :class="inputText ? 'text-[#a78bfa]' : 'text-[#7b788b]'"
-      />
+      <span class="inline-flex h-7 w-7 shrink-0 items-center justify-center text-[#9896a8]">
+        <Smile class="h-4 w-4" />
+      </span>
+      <span
+        class="inline-flex h-7 w-7 shrink-0 items-center justify-center transition-colors"
+        :class="inputText ? 'text-[#a78bfa]' : 'text-[#9896a8] opacity-45'"
+      >
+        <Send class="h-[15px] w-[15px]" />
+      </span>
     </div>
   </div>
 </template>

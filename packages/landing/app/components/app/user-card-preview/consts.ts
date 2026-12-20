@@ -47,7 +47,7 @@ export const BG_MESSAGES: PreviewChatMessage[] = [
     fg: '#141319',
     author: 'TwirApp',
     color: '#a78bfa',
-    text: 'Chat logs synced for #alexue4.',
+    text: 'Chat logs synced for #satont.',
   },
 ]
 

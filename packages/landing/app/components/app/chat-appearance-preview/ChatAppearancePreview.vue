@@ -206,14 +206,14 @@ onUnmounted(() => {
 <template>
   <div
     ref="rootRef"
-    class="relative flex h-full flex-col overflow-hidden rounded-2xl border border-[#34323f] bg-[#1a1921] text-[#ecebf1] shadow-[0_24px_70px_-20px_rgba(0,0,0,0.9)] select-none [overflow-anchor:none]"
+    class="relative flex h-full flex-col overflow-hidden rounded-2xl border border-[#34323f] bg-[#211f28] text-[#ecebf1] shadow-[0_24px_70px_-20px_rgba(0,0,0,0.9)] select-none [overflow-anchor:none]"
   >
     <!-- Dialog Header (1-to-1 GPUIX ChatAppearanceDialog) -->
     <div
-      class="flex shrink-0 items-center justify-between border-b border-white/8 bg-[#1e1d26] px-4 py-3"
+      class="flex shrink-0 items-center justify-between border-b border-[#2f2d39] bg-[#211f28] px-5 py-3.5"
     >
       <div>
-        <div class="text-sm font-semibold text-white">Chat appearance</div>
+        <div class="text-[16px] font-bold text-[#ecebf1]">Chat appearance</div>
         <div class="text-[11px] text-[#9896a8]">Preview updates as you change the options.</div>
       </div>
       <span class="inline-flex h-6 w-6 items-center justify-center rounded-md text-[#9896a8]">
@@ -222,25 +222,29 @@ onUnmounted(() => {
     </div>
 
     <!-- Live Mini Preview Strip (Fixed height — zero layout jump) -->
-    <div class="mx-3.5 mt-3 shrink-0 overflow-hidden rounded-xl border border-white/8 bg-[#141319]">
+    <div
+      class="mx-3.5 mt-3 shrink-0 overflow-hidden rounded-xl border border-[#2f2d39] bg-[#17161c]"
+    >
       <div
-        class="flex h-7 items-center justify-between border-b border-white/8 bg-[#191820] px-2.5 text-[10px]"
+        class="flex min-h-[30px] items-center justify-between border-b border-[#2f2d39] bg-[#17161c] px-2.5 py-1 text-[11px]"
       >
         <div class="flex items-center gap-1.5">
-          <span class="h-1.5 w-1.5 rounded-full bg-[#22c55e]" />
-          <span class="font-semibold text-[#ecebf1]">ALEXUE4</span>
-          <span class="text-[#22c55e]">1.3K</span>
+          <span class="h-[7px] w-[7px] rounded-full bg-[#22c55e]" />
+          <span class="text-[#9896a8]/60">·</span>
+          <span class="font-semibold text-[#22c55e]">1.3K</span>
+          <span class="text-[#9896a8]/60">·</span>
+          <span class="text-[#9896a8]">Satont</span>
         </div>
         <div class="flex items-center gap-1.5 text-[#9896a8]">
-          <Clock v-if="pinnedSet.has('history')" class="h-2.5 w-2.5 text-[#c4b5fd]" />
-          <Globe v-if="pinnedSet.has('activities')" class="h-2.5 w-2.5 text-[#c4b5fd]" />
-          <Reply v-if="pinnedSet.has('whispers')" class="h-2.5 w-2.5 text-[#c4b5fd]" />
-          <SlidersHorizontal v-if="pinnedSet.has('filters')" class="h-2.5 w-2.5 text-[#c4b5fd]" />
-          <Search v-if="pinnedSet.has('search')" class="h-2.5 w-2.5 text-[#c4b5fd]" />
-          <Users v-if="pinnedSet.has('chatters')" class="h-2.5 w-2.5 text-[#c4b5fd]" />
-          <Pause class="h-2.5 w-2.5" />
-          <Bell class="h-2.5 w-2.5" />
-          <MoreVertical class="h-2.5 w-2.5" />
+          <Clock v-if="pinnedSet.has('history')" class="h-3.5 w-3.5 text-[#c4b5fd]" />
+          <Globe v-if="pinnedSet.has('activities')" class="h-3.5 w-3.5 text-[#c4b5fd]" />
+          <Reply v-if="pinnedSet.has('whispers')" class="h-3.5 w-3.5 text-[#c4b5fd]" />
+          <SlidersHorizontal v-if="pinnedSet.has('filters')" class="h-3.5 w-3.5 text-[#c4b5fd]" />
+          <Search v-if="pinnedSet.has('search')" class="h-3.5 w-3.5 text-[#c4b5fd]" />
+          <Users v-if="pinnedSet.has('chatters')" class="h-3.5 w-3.5 text-[#c4b5fd]" />
+          <Pause class="h-3.5 w-3.5" />
+          <Bell class="h-3.5 w-3.5" />
+          <MoreVertical class="h-3.5 w-3.5" />
         </div>
       </div>
 
@@ -265,7 +269,11 @@ onUnmounted(() => {
             <span v-if="toggles.timestamp" class="shrink-0 font-mono text-[10px] text-[#7b788b]">
               {{ msg.time }}
             </span>
-            <ChatUserAvatar v-if="toggles.avatars" :name="msg.author" size-class="h-4 w-4" />
+            <ChatUserAvatar
+              v-if="toggles.avatars"
+              :name="msg.author"
+              size-class="h-[18px] w-[18px]"
+            />
             <ChatRoleBadge v-if="toggles.badges" :role="msg.role" />
             <span
               class="shrink-0 font-semibold"
@@ -282,7 +290,7 @@ onUnmounted(() => {
           </template>
 
           <template v-else>
-            <ChatUserAvatar v-if="toggles.avatars" :name="msg.author" size-class="mt-0.5 h-6 w-6" />
+            <ChatUserAvatar v-if="toggles.avatars" :name="msg.author" size-class="mt-0.5 h-7 w-7" />
             <div class="min-w-0 flex-1">
               <div class="flex items-center gap-1.5">
                 <ChatRoleBadge v-if="toggles.badges" :role="msg.role" />

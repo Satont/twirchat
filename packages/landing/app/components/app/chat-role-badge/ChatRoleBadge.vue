@@ -34,9 +34,9 @@ const src = computed(() => {
     :src="src"
     :alt="meta.label"
     :title="meta.label"
-    width="18"
-    height="18"
-    class="h-[18px] w-[18px] shrink-0 rounded-[2px] object-contain"
+    width="16"
+    height="16"
+    class="h-4 w-4 shrink-0 rounded-[2px] object-contain"
     draggable="false"
   />
 </template>

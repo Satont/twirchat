@@ -25,7 +25,7 @@ export const DISPLAY_TOGGLES: DisplayToggleItem[] = [
 export const SAMPLE_MESSAGES: PreviewSampleMessage[] = [
   {
     id: 'm1',
-    author: 'alexue4',
+    author: 'Satont',
     authorColor: '#c4b5fd',
     stripeColor: '#a78bfa',
     time: '20:42:04',

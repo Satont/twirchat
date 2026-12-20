@@ -44,19 +44,19 @@ defineProps<Props>()
             class="inline-flex h-7 w-7 items-center justify-center rounded-md"
             :style="{ backgroundColor: `${preset.colors.accent}24`, color: preset.colors.accent }"
           >
-            <MessageSquare class="h-3.5 w-3.5" />
+            <MessageSquare class="h-4 w-4" />
           </span>
           <span
             class="inline-flex h-7 w-7 items-center justify-center rounded-md"
             :style="{ color: preset.colors.muted }"
           >
-            <Globe class="h-3.5 w-3.5" />
+            <Globe class="h-4 w-4" />
           </span>
           <span
             class="inline-flex h-7 w-7 items-center justify-center rounded-md"
             :style="{ color: preset.colors.muted }"
           >
-            <Settings class="h-3.5 w-3.5" />
+            <Settings class="h-4 w-4" />
           </span>
         </div>
         <span class="mx-1 h-4 w-px shrink-0" :style="{ backgroundColor: preset.border }" />
@@ -68,27 +68,26 @@ defineProps<Props>()
         </span>
 
         <div
-          class="hidden items-center gap-1.5 px-2.5 text-xs sm:flex"
+          class="mt-1.5 hidden items-center gap-[5px] px-[9px] pt-[5px] pb-[4px] text-xs font-medium sm:flex"
           :style="{ color: preset.colors.muted }"
         >
-          <Home class="h-3.5 w-3.5" />
+          <Home class="h-[13px] w-[13px]" />
           <span>My channels</span>
         </div>
 
         <div
-          class="flex h-10 items-center gap-1.5 border-b-2 px-2.5 text-xs font-medium transition-colors duration-200"
+          class="relative mt-1.5 flex items-center gap-[5px] rounded-t-[6px] border-b-2 px-[9px] pt-[5px] pb-[4px] text-xs font-medium transition-colors duration-200"
           :style="{
-            backgroundColor: preset.colors.surface,
+            backgroundColor: `${preset.colors.accent}1a`,
             borderColor: preset.colors.accent,
-            color: preset.colors.text,
+            color: preset.colors.accent,
           }"
         >
           <span
-            class="h-1.5 w-1.5 rounded-full"
+            class="absolute top-[3px] left-[2px] h-[5px] w-[5px] rounded-full"
             :style="{ backgroundColor: preset.colors.accent }"
           />
-          <span>alexue4</span>
-          <span class="text-[11px]" :style="{ color: preset.colors.muted }">1.3K</span>
+          <span>satont</span>
         </div>
 
         <span
@@ -100,22 +99,23 @@ defineProps<Props>()
       </div>
     </div>
     <div
-      class="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b px-3.5 py-2 transition-colors duration-200"
+      class="flex min-h-[34px] shrink-0 flex-wrap items-center justify-between gap-2 border-b py-1 pr-2 pl-2.5 transition-colors duration-200"
       :style="{ backgroundColor: preset.colors.bg, borderColor: preset.border }"
     >
-      <div class="flex items-center gap-2 text-xs min-w-0">
-        <span class="h-2 w-2 rounded-full bg-[#22c55e]" />
-        <span class="font-semibold tracking-wide">ALEXUE4</span>
-        <span class="font-medium text-[#22c55e]">1.3K</span>
+      <div class="flex min-w-0 items-center gap-1.5 text-[11px]">
+        <span class="h-[7px] w-[7px] shrink-0 rounded-full bg-[#22c55e]" />
+        <span class="opacity-60" :style="{ color: preset.colors.muted }">·</span>
+        <span class="font-semibold text-[#22c55e]">1.3K</span>
+        <span class="hidden opacity-60 sm:inline" :style="{ color: preset.colors.muted }">·</span>
         <span class="hidden truncate sm:inline" :style="{ color: preset.colors.muted }">
           Software &amp; Game Dev · TwirChat
         </span>
       </div>
 
       <div class="flex items-center gap-2" :style="{ color: preset.colors.muted }">
-        <Pause class="h-3 w-3" />
-        <Bell class="h-3 w-3" />
-        <MoreVertical class="h-3 w-3" />
+        <Pause class="h-3.5 w-3.5" />
+        <Bell class="h-3.5 w-3.5" />
+        <MoreVertical class="h-3.5 w-3.5" />
       </div>
     </div>
     <div class="flex flex-1 flex-col justify-end overflow-hidden">
@@ -177,25 +177,38 @@ defineProps<Props>()
       </div>
     </div>
     <div
-      class="flex h-11 shrink-0 items-center gap-2.5 border-t px-3 transition-colors duration-200"
-      :style="{ backgroundColor: preset.navBg, borderColor: preset.border }"
+      class="flex min-h-[38px] shrink-0 items-center gap-1.5 border-t px-1.5 py-1 transition-colors duration-200"
+      :style="{ backgroundColor: preset.colors.bg, borderColor: preset.border }"
     >
-      <svg
-        class="h-4 w-4 shrink-0"
-        :style="{ color: preset.colors.accent }"
-        viewBox="0 0 24 24"
-        fill="currentColor"
+      <div
+        class="flex shrink-0 items-center border-r pr-[5px]"
+        :style="{ borderColor: preset.border }"
       >
-        <path
-          d="M11.571 4.714h1.715v5.143H11.57zm4.715 0H18v5.143h-1.714zM6 0L1.714 4.286v15.428h5.143V24l4.286-4.286h3.428L22.286 12V0zm14.571 11.143l-3.428 3.428h-3.429l-3 3v-3H6.857V1.714h13.714Z"
-        />
-      </svg>
-      <span class="h-4 w-px shrink-0" :style="{ backgroundColor: preset.border }" />
-      <span class="flex-1 text-xs" :style="{ color: preset.colors.muted }">
-        Typing message...
+        <span
+          class="inline-flex h-7 w-6 items-center justify-center rounded-[5px] bg-[#9146ff]/[0.16]"
+        >
+          <svg class="h-3.5 w-3.5 shrink-0 text-[#9146ff]" viewBox="0 0 24 24" fill="currentColor">
+            <path
+              d="M11.571 4.714h1.715v5.143H11.57zm4.715 0H18v5.143h-1.714zM6 0L1.714 4.286v15.428h5.143V24l4.286-4.286h3.428L22.286 12V0zm14.571 11.143l-3.428 3.428h-3.429l-3 3v-3H6.857V1.714h13.714Z"
+            />
+          </svg>
+        </span>
+      </div>
+      <span class="flex-1 text-[13px] opacity-60" :style="{ color: preset.colors.muted }">
+        Send a message...
       </span>
-      <Smile class="h-4 w-4 shrink-0" :style="{ color: preset.colors.muted }" />
-      <Send class="h-3.5 w-3.5 shrink-0" :style="{ color: preset.colors.muted }" />
+      <span
+        class="inline-flex h-7 w-7 shrink-0 items-center justify-center"
+        :style="{ color: preset.colors.muted }"
+      >
+        <Smile class="h-4 w-4" />
+      </span>
+      <span
+        class="inline-flex h-7 w-7 shrink-0 items-center justify-center opacity-45"
+        :style="{ color: preset.colors.muted }"
+      >
+        <Send class="h-[15px] w-[15px]" />
+      </span>
     </div>
   </div>
 </template>
