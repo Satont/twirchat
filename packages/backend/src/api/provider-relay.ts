@@ -37,6 +37,8 @@ interface ProviderRelayOptions {
   maxEntries?: number
   imageBytes?: number
   maxCachedImageBytes?: number
+  maxRedisImageBytes?: number
+  maxRedisImageEntries?: number
   metadataBytes?: number
   timeoutMs?: number
   maxConcurrent?: number
@@ -58,6 +60,8 @@ interface DecodedRelayEntry {
 
 const GZIP_THRESHOLD_BYTES = 1024
 const DEFAULT_MAX_CACHED_IMAGE_BYTES = 4 * 1024 * 1024
+const DEFAULT_MAX_REDIS_IMAGE_BYTES = 128 * 1024 * 1024
+const DEFAULT_MAX_REDIS_IMAGE_ENTRIES = 2048
 const IMAGE_TTL_MS = 86_400_000
 const CATALOG_TTL_MS = 300_000
 const COSMETICS_TTL_MS = 60_000
@@ -252,10 +256,40 @@ export function createProviderRelay(options: ProviderRelayOptions = {}) {
   const maxConcurrent = options.maxConcurrent ?? 8
   const maxPending = options.maxPending ?? 128
   const maxCachedImageBytes = options.maxCachedImageBytes ?? DEFAULT_MAX_CACHED_IMAGE_BYTES
+  const maxRedisImageBytes = options.maxRedisImageBytes ?? DEFAULT_MAX_REDIS_IMAGE_BYTES
+  const maxRedisImageEntries = options.maxRedisImageEntries ?? DEFAULT_MAX_REDIS_IMAGE_ENTRIES
+  const redisImages = new Map<string, { size: number; version: number }>()
+  let redisImageOrder: Array<{ key: string; version: number }> = []
+  let redisImageBytes = 0
   let bytes = 0
   let version = 0
   let active = 0
   let pendingImages = 0
+
+  const trackRedisImage = (redisKey: string, size: number) => {
+    if (!store) return
+    const previous = redisImages.get(redisKey)
+    if (previous) redisImageBytes -= previous.size
+    const nextVersion = ++version
+    redisImages.set(redisKey, { size, version: nextVersion })
+    redisImageBytes += size
+    redisImageOrder.push({ key: redisKey, version: nextVersion })
+    while (redisImages.size > maxRedisImageEntries || redisImageBytes > maxRedisImageBytes) {
+      const oldest = redisImageOrder.shift()
+      if (!oldest) break
+      const existing = redisImages.get(oldest.key)
+      if (existing?.version === oldest.version) {
+        redisImages.delete(oldest.key)
+        redisImageBytes -= existing.size
+        store.delete(oldest.key).catch(() => {})
+      }
+    }
+    if (redisImageOrder.length > maxRedisImageEntries * 2) {
+      redisImageOrder = redisImageOrder.filter(
+        (item) => redisImages.get(item.key)?.version === item.version,
+      )
+    }
+  }
 
   const rememberLocal = (entry: CachedResponse) => {
     if (entry.bytes.byteLength > maxBytes) return
@@ -326,6 +360,29 @@ export function createProviderRelay(options: ProviderRelayOptions = {}) {
     return null
   }
 
+  const readCachedEntryWithSignal = async (
+    namespace: 'meta' | 'img',
+    key: string,
+    signal: AbortSignal,
+  ): Promise<DecodedRelayEntry | null> => {
+    if (signal.aborted) throw new ProviderRelayError('Provider request timed out.', 504)
+    if (!store) return readCachedEntry(namespace, key)
+    return await new Promise<DecodedRelayEntry | null>((resolve, reject) => {
+      const onAbort = () => reject(new ProviderRelayError('Provider request timed out.', 504))
+      signal.addEventListener('abort', onAbort, { once: true })
+      readCachedEntry(namespace, key).then(
+        (entry) => {
+          signal.removeEventListener('abort', onAbort)
+          resolve(entry)
+        },
+        (error: unknown) => {
+          signal.removeEventListener('abort', onAbort)
+          reject(error instanceof Error ? error : new Error(String(error)))
+        },
+      )
+    })
+  }
+
   const writeCachedEntry = async (
     namespace: 'meta' | 'img',
     key: string,
@@ -333,7 +390,12 @@ export function createProviderRelay(options: ProviderRelayOptions = {}) {
     ttlMs: number,
   ): Promise<void> => {
     if (store) {
-      await store.setBytes(`relay:${namespace}:${key}`, encodeRelayEntry(entry), ttlMs)
+      const redisKey = `relay:${namespace}:${key}`
+      const encoded = encodeRelayEntry(entry)
+      await store.setBytes(redisKey, encoded, ttlMs)
+      if (namespace === 'img' && entry.status !== 404) {
+        trackRedisImage(redisKey, encoded.byteLength)
+      }
       return
     }
     rememberLocal({
@@ -347,22 +409,33 @@ export function createProviderRelay(options: ProviderRelayOptions = {}) {
     })
   }
 
-  const requestMetadata = async (
+  const requestMetadata = (
     key: string,
     url: string,
     kind: 'catalog' | 'cosmetics' | 'presence',
     body?: string,
   ): Promise<DecodedRelayEntry> => {
-    if (kind !== 'presence') {
-      const existing = await readCachedEntry('meta', key)
-      if (existing) return existing
+    if (!store && kind !== 'presence') {
+      const existing = cache.get(key)
+      if (existing && existing.expires > now()) {
+        return Promise.resolve({
+          bytes: existing.bytes,
+          contentType: existing.contentType,
+          gzipped: existing.gzipped,
+          status: existing.status,
+        })
+      }
     }
     const inflight = pending.get(key)
     if (inflight) return inflight
     if (pending.size + pendingImages >= maxPending)
-      throw new ProviderRelayError('Provider relay is busy.', 503)
+      return Promise.reject(new ProviderRelayError('Provider relay is busy.', 503))
     const signal = AbortSignal.timeout(options.timeoutMs ?? 10_000)
     const task = (async (): Promise<DecodedRelayEntry> => {
+      if (store && kind !== 'presence') {
+        const cached = await readCachedEntryWithSignal('meta', key, signal)
+        if (cached) return cached
+      }
       await acquire(signal)
       try {
         const upstream = await fetcher(url, {
@@ -470,20 +543,11 @@ export function createProviderRelay(options: ProviderRelayOptions = {}) {
       const target = providerImageSource(source)
       if (!target) throw new ProviderRelayError('Unsupported provider image URL.')
       const key = target.href
-      const existing = await readCachedEntry('img', key)
-      if (existing) {
-        if (existing.status === 404) return notFoundResponse()
-        return new Response(existing.bytes, {
-          status: existing.status,
-          headers: {
-            'Content-Type': existing.contentType,
-            'Content-Length': String(existing.bytes.byteLength),
-            'Cache-Control': 'public, max-age=86400',
-            'Access-Control-Allow-Origin': '*',
-            'X-Content-Type-Options': 'nosniff',
-            'X-Proxy-By': 'twirchat',
-          },
-        })
+      if (!store) {
+        const existing = cache.get(key)
+        if (existing && existing.expires > now()) {
+          return notFoundResponse()
+        }
       }
       if (pending.size + pendingImages >= maxPending)
         throw new ProviderRelayError('Provider relay is busy.', 503)
@@ -498,6 +562,24 @@ export function createProviderRelay(options: ProviderRelayOptions = {}) {
       }
       const signal = AbortSignal.timeout(options.timeoutMs ?? 10_000)
       try {
+        if (store) {
+          const existing = await readCachedEntryWithSignal('img', key, signal)
+          if (existing) {
+            releaseImageSlot()
+            if (existing.status === 404) return notFoundResponse()
+            return new Response(existing.bytes, {
+              status: existing.status,
+              headers: {
+                'Content-Type': existing.contentType,
+                'Content-Length': String(existing.bytes.byteLength),
+                'Cache-Control': 'public, max-age=86400',
+                'Access-Control-Allow-Origin': '*',
+                'X-Content-Type-Options': 'nosniff',
+                'X-Proxy-By': 'twirchat',
+              },
+            })
+          }
+        }
         await acquire(signal)
         acquired = true
         const upstream = await fetcher(key, {

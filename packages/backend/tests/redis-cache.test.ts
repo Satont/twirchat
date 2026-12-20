@@ -43,6 +43,10 @@ function createFakeStore(now: () => number = Date.now): CacheStore & {
     async setJson(key, value, ttlMs) {
       jsonMap.set(key, { expiresAt: now() + ttlMs, value: JSON.stringify(value) })
     },
+    async delete(key) {
+      bytesMap.delete(key)
+      jsonMap.delete(key)
+    },
     close() {},
   }
 }
@@ -240,5 +244,60 @@ describe('Redis cache store integration', () => {
     // Force refresh bypasses cached catalog
     await serviceB.getTwitchEmotes({ channelSlug: 'satont', force: true })
     expect(calls).toHaveLength(7)
+  })
+
+  test('provider relay bounds slow Redis lookups by maxPending/timeout and evicts oldest Redis images at aggregate cap', async () => {
+    const slowGate = Promise.withResolvers<Uint8Array<ArrayBuffer> | null>()
+    let getBytesCalls = 0
+    const slowStore: CacheStore = {
+      close() {},
+      async delete() {},
+      async getBytes() {
+        getBytesCalls++
+        return await slowGate.promise
+      },
+      async getJson() {
+        return null
+      },
+      async setBytes() {},
+      async setJson() {},
+    }
+    const bounded = createProviderRelay({
+      fetch: fetchUpstream,
+      maxPending: 1,
+      store: slowStore,
+      timeoutMs: 30,
+    })
+    const firstImg = bounded.image('https://cdn.7tv.app/emote/bound/small.gif')
+    await expect(bounded.image('https://cdn.7tv.app/emote/bound2/small.gif')).rejects.toThrow(
+      'busy',
+    )
+    await expect(firstImg).rejects.toThrow('timed out')
+    expect(getBytesCalls).toBe(1)
+    slowGate.resolve(null)
+
+    const cappedStore = createFakeStore()
+    const cappedRelay = createProviderRelay({
+      fetch: fetchUpstream,
+      maxCachedImageBytes: 64,
+      maxRedisImageEntries: 1,
+      store: cappedStore,
+    })
+    const first = await cappedRelay.image('https://cdn.7tv.app/emote/cap1/small.gif')
+    await first.arrayBuffer()
+    await Bun.sleep(5)
+    expect(cappedStore.bytesMap.has('relay:img:https://cdn.7tv.app/emote/cap1/small.gif')).toBe(
+      true,
+    )
+
+    const second = await cappedRelay.image('https://cdn.7tv.app/emote/cap2/small.gif')
+    await second.arrayBuffer()
+    await Bun.sleep(5)
+    expect(cappedStore.bytesMap.has('relay:img:https://cdn.7tv.app/emote/cap1/small.gif')).toBe(
+      false,
+    )
+    expect(cappedStore.bytesMap.has('relay:img:https://cdn.7tv.app/emote/cap2/small.gif')).toBe(
+      true,
+    )
   })
 })
