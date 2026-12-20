@@ -26,6 +26,18 @@ import type { WsData } from './ws/connection-manager.ts'
 import { handleWsClose, handleWsMessage, handleWsOpen, youtubeChatRelay } from './ws/handlers.ts'
 
 const log = logger('backend')
+
+if (process.argv.includes('--healthcheck')) {
+  try {
+    const response = await fetch(`http://127.0.0.1:${config.PORT}/health`, {
+      signal: AbortSignal.timeout(4000),
+    })
+    process.exit(response.ok ? 0 : 1)
+  } catch {
+    process.exit(1)
+  }
+}
+
 const twitchHistoryRoutes = createTwitchHistoryRoutes(
   createTwitchHistoryService({ providers: config.TWITCH_HISTORY_PROVIDERS }),
 )
