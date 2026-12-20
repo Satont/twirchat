@@ -10,7 +10,7 @@ The `Quality` workflow validates pull requests and pushes to `main`:
 
 - TypeScript, Oxlint, Oxfmt, project quality rules and generated YouTube protocol consistency.
 - Bun tests, including the PostgreSQL account fixture in an isolated test container.
-- Backend Docker builds for `linux/amd64` and `linux/arm64`.
+- Backend and landing Docker builds for `linux/amd64` and `linux/arm64`.
 - Native desktop compilation, runtime checks and Velopack packaging on each supported target.
 
 `Required checks` succeeds only after all prerequisite jobs succeed. Pull-request jobs have
@@ -69,20 +69,22 @@ versions always come from the release tag, rather than these local defaults.
      including `packages/desktop`, `packages/shared`, lockfiles, or release tooling): builds all
      desktop and backend artifacts, publishes the GitHub Release, and deploys the backend.
    - **Backend-only release** (automatic when every changed file since the latest desktop GitHub
-     Release is inside `packages/backend/`, `deploy/`, `docker/`, `docker-compose.yml`,
-     `.dockerignore`, `.env.production.example`, `.github/workflows/backend-*.yml`, or `docs/`
-     alongside a backend/deploy change): skips desktop builds and GitHub Release publication,
-     publishes `ghcr.io/satont/twirchat/backend:<version>` and `:latest`, and deploys the backend
-     through `backend-deploy.yml`. Leaving GitHub Releases untouched keeps `/releases/latest`,
-     the Linux installer script, and Velopack delta feeds pointed at the latest desktop release.
+     Release is inside `packages/backend/`, `packages/landing/`, `deploy/`, `docker/`,
+     `docker-compose.yml`, `.dockerignore`, `.env.production.example`,
+     `.github/workflows/backend-*.yml`, `.github/workflows/landing-build.yml`, or `docs/`
+     alongside a server/deploy change): skips desktop builds and GitHub Release publication,
+     publishes `ghcr.io/satont/twirchat/backend:<version>`, `ghcr.io/satont/twirchat/landing:<version>`,
+     and their `:latest` tags, and deploys both through `backend-deploy.yml`. Leaving GitHub Releases
+     untouched keeps `/releases/latest`, the Linux installer script, and Velopack delta feeds pointed
+     at the latest desktop release.
    - Manual `workflow_dispatch` accepts an optional `mode` input (`auto`, `full`, or
      `backend-only`) to force a full desktop rebuild (for example after rotating OAuth secrets) or
-     force a backend-only deployment when unreleased desktop commits are already on `main`.
+     force a server-only deployment when unreleased desktop commits are already on `main`.
 5. For full releases, publication happens after the required builds succeed. The publisher creates
    a draft release (generating notes starting from the previous desktop GitHub Release), uploads
-   the installer packages, update feeds and `SHA256SUMS`, then publishes it. Backend images are
-   published at `ghcr.io/satont/twirchat/backend:<version>` and `:latest`, and `backend-deploy.yml`
-   updates the `production` branch and triggers Argo CD sync.
+   the installer packages, update feeds and `SHA256SUMS`, then publishes it. Server images are
+   published at `ghcr.io/satont/twirchat/backend:<version>` and `ghcr.io/satont/twirchat/landing:<version>`
+   (plus `:latest`), and `backend-deploy.yml` updates the `production` branch and triggers Argo CD sync.
 
 Use the next unused version for later releases. Never move a published version tag to a different
 commit. A failed workflow can be retried for the same unchanged tag; investigate the failed job

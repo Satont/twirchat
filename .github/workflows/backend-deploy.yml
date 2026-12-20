@@ -8,18 +8,28 @@ on:
         type: string
         required: true
       version:
-        description: Backend container image tag to deploy (e.g. 1.25.5)
+        description: Container image tag to deploy for backend (and landing unless landing_version is set)
         type: string
         required: true
+      landing_version:
+        description: Optional landing container image tag override (defaults to version)
+        type: string
+        required: false
+        default: ''
     secrets:
       ARGOCD_AUTH_TOKEN:
         required: false
   workflow_dispatch:
     inputs:
       version:
-        description: Backend container image tag to deploy (e.g. 1.25.5)
+        description: Backend container image tag to deploy (e.g. 1.25.15)
         required: true
         type: string
+      landing_version:
+        description: Landing container image tag to deploy (defaults to version)
+        required: false
+        type: string
+        default: ''
       ref:
         description: Source ref for deploy/kubernetes manifests (defaults to current branch)
         required: false
@@ -43,11 +53,14 @@ jobs:
         shell: bash
         env:
           DEPLOY_VERSION: ${{ inputs.version }}
+          LANDING_DEPLOY_VERSION: ${{ inputs.landing_version || inputs.version }}
         run: |
-          echo "$DEPLOY_VERSION" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$' || {
-            echo "Invalid backend image tag: $DEPLOY_VERSION" >&2
-            exit 1
-          }
+          for tag in "$DEPLOY_VERSION" "$LANDING_DEPLOY_VERSION"; do
+            echo "$tag" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$' || {
+              echo "Invalid container image tag: $tag" >&2
+              exit 1
+            }
+          done
 
       - name: Checkout source manifests
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -66,6 +79,7 @@ jobs:
         shell: bash
         env:
           DEPLOY_VERSION: ${{ inputs.version }}
+          LANDING_DEPLOY_VERSION: ${{ inputs.landing_version || inputs.version }}
           SOURCE_REF: ${{ inputs.ref || github.sha }}
         run: |
           cd prod
@@ -81,20 +95,24 @@ jobs:
           mkdir -p deploy
           cp -a ../source/deploy/kubernetes deploy/kubernetes
 
-          python3 - "$DEPLOY_VERSION" <<'PY'
+          python3 - "$DEPLOY_VERSION" "$LANDING_DEPLOY_VERSION" <<'PY'
           import pathlib, re, sys
-          version = sys.argv[1]
+          backend_version, landing_version = sys.argv[1], sys.argv[2]
           path = pathlib.Path("deploy/kubernetes/kustomization.yaml")
           text = path.read_text()
-          updated, count = re.subn(
-              r"(-\s+name:\s+ghcr\.io/satont/twirchat/backend\s*\n\s+newTag:\s+)(\S+)",
-              rf"\g<1>{version}",
-              text,
-              count=1,
-          )
-          if count != 1:
-              raise SystemExit("Expected ghcr.io/satont/twirchat/backend image pin in kustomization.yaml")
-          path.write_text(updated)
+          for image, version in [
+              ("ghcr.io/satont/twirchat/backend", backend_version),
+              ("ghcr.io/satont/twirchat/landing", landing_version),
+          ]:
+              text, count = re.subn(
+                  rf"(-\s+name:\s+{re.escape(image)}\s*\n\s+newTag:\s+)(\S+)",
+                  rf"\g<1>{version}",
+                  text,
+                  count=1,
+              )
+              if count != 1:
+                  raise SystemExit(f"Expected {image} image pin in kustomization.yaml")
+          path.write_text(text)
           PY
 
           git config user.name "github-actions[bot]"
@@ -104,7 +122,12 @@ jobs:
           if git diff --cached --quiet; then
             echo "No changes to deploy/kubernetes on production branch"
           else
-            git commit -m "chore(deploy): release twirchat backend ${DEPLOY_VERSION}"
+            if [ "$DEPLOY_VERSION" = "$LANDING_DEPLOY_VERSION" ]; then
+              commit_msg="chore(deploy): release twirchat ${DEPLOY_VERSION}"
+            else
+              commit_msg="chore(deploy): release twirchat backend ${DEPLOY_VERSION} and landing ${LANDING_DEPLOY_VERSION}"
+            fi
+            git commit -m "$commit_msg"
             git push origin HEAD:refs/heads/production
           fi
 

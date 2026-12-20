@@ -61,8 +61,15 @@ c_backend2="$(commit_files 'backend deploy and docs' \
   .env.production.example \
   .github/workflows/backend-build.yml \
   .github/workflows/backend-deploy.yml \
+  .github/workflows/landing-build.yml \
   docs/releasing.md)"
 assert_scope backend-only auto v1.0.0 "$c_backend2" 'backend deploy and docs'
+
+# Landing-only changes -> backend-only (skips desktop release).
+c_landing="$(commit_files 'landing copy tweak' \
+  packages/landing/app/pages/index.vue \
+  packages/landing/nginx.conf)"
+assert_scope backend-only auto v1.0.0 "$c_landing" 'landing only'
 
 # Explicit full override forces full even for backend-only diff.
 assert_scope full full v1.0.0 "$c_backend2" 'explicit full override'

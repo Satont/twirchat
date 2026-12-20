@@ -149,9 +149,26 @@ jobs:
       version: ${{ needs.version.outputs.version }}
       publish: true
 
+  landing:
+    needs: [version, validation, desktop, assets-preflight]
+    if: >-
+      !cancelled() &&
+      needs.version.result == 'success' &&
+      needs.validation.result == 'success' &&
+      (needs.version.outputs.build_desktop != 'true' ||
+        (needs.desktop.result == 'success' && needs.assets-preflight.result == 'success'))
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/landing-build.yml
+    with:
+      ref: ${{ needs.version.outputs.sha }}
+      version: ${{ needs.version.outputs.version }}
+      publish: true
+
   publish:
     name: Publish complete release
-    needs: [version, validation, desktop, assets-preflight, backend]
+    needs: [version, validation, desktop, assets-preflight, backend, landing]
     if: needs.version.outputs.build_desktop == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -164,6 +181,7 @@ jobs:
       RELEASE_SHA: ${{ needs.version.outputs.sha }}
       PREVIOUS_DESKTOP_TAG: ${{ needs.version.outputs.previous_desktop_tag }}
       BACKEND_DIGEST: ${{ needs.backend.outputs.digest }}
+      LANDING_DIGEST: ${{ needs.landing.outputs.digest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -198,6 +216,7 @@ jobs:
               printf '\nGPUIX desktop release for Linux x64, Windows x64, and macOS Apple Silicon/Intel.\n\n'
               printf 'Source: `%s`\n\n' "$RELEASE_SHA"
               printf 'Backend image: `ghcr.io/%s/backend@%s`\n\n' "${GITHUB_REPOSITORY,,}" "$BACKEND_DIGEST"
+              printf 'Landing image: `ghcr.io/%s/landing@%s`\n\n' "${GITHUB_REPOSITORY,,}" "$LANDING_DIGEST"
               cat final-assets/signature-*.txt
               printf '\nUnsigned macOS builds are not notarized; unsigned Windows builds may show SmartScreen warnings.\n\n'
               printf 'Use the installer for your architecture. SHA256SUMS covers every attached package and update feed.\n'
@@ -217,11 +236,12 @@ jobs:
           gh release edit "$RELEASE_TAG" --draft=false --latest --repo "$GITHUB_REPOSITORY"
 
   deploy:
-    needs: [version, backend, publish]
+    needs: [version, backend, landing, publish]
     if: >-
       !cancelled() &&
       needs.version.result == 'success' &&
       needs.backend.result == 'success' &&
+      needs.landing.result == 'success' &&
       (needs.version.outputs.build_desktop != 'true' || needs.publish.result == 'success')
     permissions:
       contents: write
