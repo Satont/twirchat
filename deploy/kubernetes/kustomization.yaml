@@ -12,10 +12,11 @@ labels:
 
 resources:
   - namespace.yaml
+  - redis.yaml
   - service.yaml
   - deployment.yaml
   - ingress.yaml
 
 images:
   - name: ghcr.io/satont/twirchat/backend
-    newTag: 1.25.11
+    newTag: 1.25.12

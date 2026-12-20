@@ -46,6 +46,8 @@ spec:
               value: production
             - name: PORT
               value: '3000'
+            - name: REDIS_URL
+              value: 'redis://twirchat-redis:6379'
           envFrom:
             - secretRef:
                 name: twirchat-env
