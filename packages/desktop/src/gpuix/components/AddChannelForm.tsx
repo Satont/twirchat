@@ -4,9 +4,11 @@
  */
 
 import type { PublicInstance } from '@gpuix/react'
-import { useState, type Ref } from 'react'
+import type { Platform } from '@twirchat/shared/types'
+import { useRef, useState, type Ref } from 'react'
 
 import type { PluginTransportInfo } from '../../plugins/api'
+import { parseChannelUrl, resolveChannelInputChange } from '../../services/channel-url'
 import { sanitizeDisplayText } from '../../views/shared/utils/display-text'
 import {
   isPluginPlatform,
@@ -25,6 +27,12 @@ import { Icon } from './ui/Icons/Icon'
 import { Text } from './ui/Texts/Text'
 
 const noPluginTransports: readonly PluginTransportInfo[] = []
+const PLATFORM_IDS: Record<Platform, PlatformId> = {
+  twitch: PlatformId.Twitch,
+  kick: PlatformId.Kick,
+  youtube: PlatformId.YouTube,
+  vkplay: PlatformId.VkPlay,
+}
 
 export function AddChannelForm({
   cancelable,
@@ -57,6 +65,7 @@ export function AddChannelForm({
   const transport = transports.find((item) => item.platform === platform)
   const unavailable = isPluginPlatform(platform) && !transport
   const [slug, setSlug] = useState('')
+  const lastInputRef = useRef('')
   const [inputFocused, setInputFocused] = useState(false)
   const inputFocus = useTextInputFocusTracking(setInputFocused)
 
@@ -67,13 +76,24 @@ export function AddChannelForm({
       ? t('app.addChannel.selectPlatform')
       : t(PLATFORM_INFO[platform].placeholderKey)
 
+  const handleSlugChange = (nextValue: string) => {
+    const resolved = resolveChannelInputChange(lastInputRef.current, nextValue)
+    lastInputRef.current = resolved.value
+    if (resolved.platform) setPlatform(PLATFORM_IDS[resolved.platform])
+    setSlug(resolved.value)
+  }
+
   const confirm = () => {
     if (!canConfirm) return
-    const trimmed =
-      platform === PlatformId.YouTube || isPluginPlatform(platform)
+    const parsed = parseChannelUrl(slug)
+    const targetPlatform = parsed ? PLATFORM_IDS[parsed.platform] : platform
+    const trimmed = parsed
+      ? parsed.channelSlug
+      : targetPlatform === PlatformId.YouTube || isPluginPlatform(targetPlatform)
         ? slug.trim()
         : slug.trim().toLowerCase()
-    onConfirm(platform, trimmed)
+    onConfirm(targetPlatform, trimmed)
+    lastInputRef.current = ''
     setSlug('')
   }
 
@@ -216,7 +236,7 @@ export function AddChannelForm({
           autoFocus={autoFocus}
           value={slug}
           placeholder={placeholder}
-          onChange={(event) => setSlug(event.value ?? '')}
+          onChange={(event) => handleSlugChange(event.value ?? '')}
           onSubmit={confirm}
           {...inputFocus}
           onFocus={() => {
