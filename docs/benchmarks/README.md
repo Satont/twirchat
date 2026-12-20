@@ -85,6 +85,8 @@ absolute application throughput limit. The machine remains shared with the user'
 
 ## Saved baseline and next session
 
+[2026-12-20 Windows custom titlebar](2026-12-20-windows-titlebar/report.md) records the inline `RetainedElement.window_control_area` field, 6 alternating production baseline/candidate pairs, active `TWIRCHAT_WINDOW_CHROME=windows` production runs, the complete 15-scenario development matrix, and real Windows 2025 DirectX/Win32 QA.
+
 [2026-11-09 community badges](2026-11-09-community-badges/report.md) records the cosmetic toggle review, complete development matrix, and paired baseline/candidate production runs.
 
 [2026-11-09 Linux window resizing](2026-11-09-linux-window-resize/report.md) records the
