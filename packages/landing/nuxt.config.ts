@@ -1,3 +1,5 @@
+import { fileURLToPath } from 'node:url'
+
 import tailwindcss from '@tailwindcss/vite'
 
 export default defineNuxtConfig({
@@ -6,8 +8,17 @@ export default defineNuxtConfig({
   future: {
     compatibilityVersion: 4,
   },
-  components: [{ path: '~/components', pathPrefix: false }],
-  css: ['~/assets/css/main.css'],
+  alias: {
+    '@': fileURLToPath(new URL('./app', import.meta.url)),
+  },
+  components: [
+    {
+      path: '@/components',
+      pathPrefix: false,
+      ignore: ['**/types.ts', '**/consts.ts', '**/utils.ts', '**/hooks.ts', '**/index.ts'],
+    },
+  ],
+  css: ['@/assets/css/main.css'],
   vite: {
     plugins: [tailwindcss()],
   },
@@ -20,7 +31,7 @@ export default defineNuxtConfig({
         {
           name: 'description',
           content:
-            'Free GPU-accelerated desktop chat client for streamers, moderators, and viewers on Twitch, Kick, VK Video Live, and YouTube.',
+            'A desktop chat client for Twitch, YouTube, Kick, and VK Play Live. Lightweight chat app for Linux, macOS and Windows',
         },
       ],
       link: [

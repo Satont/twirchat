@@ -8,7 +8,13 @@
     "generate": "nuxt generate",
     "preview": "nuxt preview",
     "postinstall": "nuxt prepare",
-    "typecheck": "nuxt typecheck"
+    "typecheck": "nuxt typecheck",
+    "lint": "bun lint --no-script .",
+    "lint:fix": "bun lint --no-script . --fix",
+    "format": "bun fmt --no-script .",
+    "format:check": "bun fmt --no-script . --check",
+    "check": "bun run typecheck && bun run lint && bun run format:check",
+    "fix": "bun run lint:fix && bun run format"
   },
   "dependencies": {
     "lucide-vue-next": "^0.511.0",
