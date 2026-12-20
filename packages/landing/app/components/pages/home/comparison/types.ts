@@ -13,7 +13,8 @@ export interface ComparisonClient {
 }
 
 export interface ComparisonRow {
-  feature: string
+  title: string
+  description: string
   twirchat: ComparisonCell
   chatterino7: ComparisonCell
   chatterinoPlus: ComparisonCell

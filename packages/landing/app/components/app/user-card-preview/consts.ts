@@ -10,75 +10,57 @@ export const TABS: TabItem[] = [
 
 export const BG_MESSAGES: PreviewChatMessage[] = [
   {
-    initial: 'J',
+    initial: 'A',
     bg: '#d8b4fe',
     fg: '#3b0764',
-    author: 'juniper',
+    author: 'alexue4',
     color: '#c4b5fd',
-    text: 'Good evening! The lighthouse is up first tonight.',
+    text: 'Good evening! Shipping the new GPUIX update tonight.',
   },
   {
-    initial: 'M',
+    initial: 'I',
     bg: '#86efac',
     fg: '#14532d',
-    author: 'moss',
+    author: 'infybtw',
     color: '#86efac',
-    text: 'Try a warmer light at the top.',
+    text: 'Checking the user card layout against desktop now.',
   },
   {
-    initial: 'R',
+    initial: 'S',
     bg: '#93c5fd',
     fg: '#1e3a8a',
-    author: 'reed',
+    author: 'Satont',
     color: '#7dd3fc',
-    text: 'The reflections in the water look great already.',
+    text: 'The profile banner and tabs look super clean.',
   },
   {
     initial: 'L',
     bg: '#fdba74',
     fg: '#7c2d12',
-    author: 'luna',
+    author: 'Lanxre',
     color: '#fdba74',
-    text: 'Could we put a tiny garden by the stairs?',
+    text: 'Private notes and aliases stay local on device.',
   },
   {
-    initial: 'J',
-    bg: '#d8b4fe',
-    fg: '#3b0764',
-    author: 'juniper',
-    color: '#c4b5fd',
-    text: 'Yes! Let’s add it before we wrap up.',
-  },
-  {
-    initial: 'M',
-    bg: '#86efac',
-    fg: '#14532d',
-    author: 'moss',
-    color: '#86efac',
-    text: 'I have the reference pictures ready.',
-  },
-  {
-    initial: 'L',
-    bg: '#fdba74',
-    fg: '#7c2d12',
-    author: 'luna',
-    color: '#fdba74',
-    text: 'I can share a color palette too.',
+    initial: 'T',
+    bg: '#c4b5fd',
+    fg: '#141319',
+    author: 'TwirApp',
+    color: '#a78bfa',
+    text: 'Chat logs synced for #alexue4.',
   },
 ]
 
 export const HISTORY_MESSAGES: HistoryMessage[] = [
-  { time: '20:42:48', text: 'Thanks, luna! Let’s try the bell and a few planters.' },
-  { time: '20:42:00', text: 'We’re finishing the lighthouse tonight. What should go by the door?' },
-  { time: '20:40:14', text: 'Good evening! The lighthouse is up first tonight.' },
-  { time: '20:36:52', text: 'Uploaded the updated dock palette to Discord!' },
+  { time: '20:42:48', text: 'Checking the user card layout against desktop now.' },
+  { time: '20:42:00', text: 'All 4 tabs match the native GPUIX client.' },
+  { time: '20:40:14', text: 'Testing Kick + Twitch combined feeds in one pane.' },
+  { time: '20:36:52', text: 'Pushed the latest TwirChat build to GitHub releases!' },
 ]
-
-export const TIMEOUT_DURATIONS: string[] = ['1m', '10m', '1h', '24h']
 
 export const TAB_CYCLE: UserCardTab[] = [
   UserCardTab.Profile,
-  UserCardTab.History,
-  UserCardTab.Notes,
   UserCardTab.Moderation,
+  UserCardTab.Notes,
+  UserCardTab.History,
 ]

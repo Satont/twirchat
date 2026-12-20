@@ -24,10 +24,10 @@ import { Download } from 'lucide-vue-next'
             Workspaces
           </NuxtLink>
           <NuxtLink
-            to="/#moderation"
+            to="/#user-cards"
             class="rounded-lg px-3 py-1.5 text-sm font-medium text-ink-muted transition hover:bg-white/6 hover:text-white"
           >
-            Moderation
+            User Cards
           </NuxtLink>
           <NuxtLink
             to="/#obs"

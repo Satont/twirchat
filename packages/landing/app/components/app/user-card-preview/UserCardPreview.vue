@@ -1,90 +1,174 @@
 <script setup lang="ts">
 import {
-  Ban,
-  Calendar,
+  AlertTriangle,
   Check,
   Clock,
+  Copy,
   ExternalLink,
-  FileText,
-  Gift,
+  EyeOff,
   Globe,
-  History,
   Home,
+  Lock,
   MessageSquare,
-  Monitor,
   PenLine,
-  Pin,
   Plus,
+  RefreshCw,
   Search,
+  Send,
   Settings,
-  Shield,
+  SlidersHorizontal,
   Smile,
-  Trash2,
-  User,
   Users,
 } from 'lucide-vue-next'
-import { onUnmounted, ref, watch } from 'vue'
+import { nextTick, onUnmounted, ref, watch, type ComponentPublicInstance } from 'vue'
 
 import { usePreviewVisibility } from '@/composables/app/usePreviewVisibility'
 
-import { BG_MESSAGES, HISTORY_MESSAGES, TAB_CYCLE, TABS, TIMEOUT_DURATIONS } from './consts'
+import { BG_MESSAGES, HISTORY_MESSAGES, TABS } from './consts'
 import { UserCardTab } from './types'
 
+type CursorTarget =
+  | 'tab-profile'
+  | 'tab-moderation'
+  | 'tab-notes'
+  | 'tab-history'
+  | 'btn-copy-id'
+  | 'btn-follow'
+  | 'btn-save-alias'
+  | 'btn-refresh'
+
 const activeTab = ref<UserCardTab>(UserCardTab.Profile)
-const isPinned = ref(false)
 const userInteracted = ref(false)
-const selectedTimeout = ref<string>('10m')
+const copiedId = ref(false)
+const isFollowing = ref(false)
+const aliasSaved = ref(false)
+const isRefreshing = ref(false)
 
 const rootRef = ref<HTMLElement | null>(null)
 const isVisible = usePreviewVisibility(rootRef)
 
-let cycleIndex = 0
-let cycleTimer: ReturnType<typeof setInterval> | null = null
+const cursorVisible = ref(false)
+const cursorX = ref(240)
+const cursorY = ref(180)
+const cursorClicking = ref(false)
+const rippleActive = ref(false)
+
+const targetRefs = new Map<CursorTarget, HTMLElement>()
+let runGeneration = 0
+let disposed = false
+
+function setTargetRef(key: CursorTarget, el: Element | ComponentPublicInstance | null): void {
+  if (el instanceof HTMLElement) targetRefs.set(key, el)
+  else targetRefs.delete(key)
+}
 
 function selectTab(tab: UserCardTab): void {
   activeTab.value = tab
   userInteracted.value = true
 }
 
-function togglePin(): void {
-  isPinned.value = !isPinned.value
-  userInteracted.value = true
+function isRunning(gen: number): boolean {
+  return !disposed && !userInteracted.value && gen === runGeneration
 }
 
-function stopAnimations(): void {
-  if (cycleTimer !== null) {
-    clearInterval(cycleTimer)
-    cycleTimer = null
+function waitMs(ms: number, gen: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    setTimeout(() => resolve(isRunning(gen)), ms)
+  })
+}
+
+function moveCursorTo(key: CursorTarget): boolean {
+  const root = rootRef.value
+  const el = targetRefs.get(key)
+  if (!root || !el) return false
+  const rootRect = root.getBoundingClientRect()
+  const rect = el.getBoundingClientRect()
+  cursorX.value = rect.left - rootRect.left + rect.width * 0.55
+  cursorY.value = rect.top - rootRect.top + rect.height * 0.55
+  return true
+}
+
+async function clickTarget(key: CursorTarget, action: () => void, gen: number): Promise<boolean> {
+  await nextTick()
+  if (!moveCursorTo(key)) return waitMs(400, gen)
+  if (!(await waitMs(560, gen))) return false
+  cursorClicking.value = true
+  rippleActive.value = true
+  action()
+  if (!(await waitMs(220, gen))) return false
+  cursorClicking.value = false
+  if (!(await waitMs(240, gen))) return false
+  rippleActive.value = false
+  return waitMs(700, gen)
+}
+
+function triggerCopy(): void {
+  copiedId.value = true
+  setTimeout(() => {
+    copiedId.value = false
+  }, 1100)
+}
+
+function triggerAliasSave(): void {
+  aliasSaved.value = true
+  setTimeout(() => {
+    aliasSaved.value = false
+  }, 1100)
+}
+
+function triggerRefresh(): void {
+  isRefreshing.value = true
+  setTimeout(() => {
+    isRefreshing.value = false
+  }, 750)
+}
+
+async function runDemoCycle(gen: number): Promise<boolean> {
+  if (!(await clickTarget('tab-moderation', () => (activeTab.value = UserCardTab.Moderation), gen)))
+    return false
+  if (!(await clickTarget('btn-copy-id', triggerCopy, gen))) return false
+  if (!(await clickTarget('btn-follow', () => (isFollowing.value = !isFollowing.value), gen)))
+    return false
+  if (!(await clickTarget('tab-notes', () => (activeTab.value = UserCardTab.Notes), gen)))
+    return false
+  if (!(await clickTarget('btn-save-alias', triggerAliasSave, gen))) return false
+  if (!(await clickTarget('tab-history', () => (activeTab.value = UserCardTab.History), gen)))
+    return false
+  if (!(await clickTarget('btn-refresh', triggerRefresh, gen))) return false
+  return clickTarget('tab-profile', () => (activeTab.value = UserCardTab.Profile), gen)
+}
+
+async function runDemoLoop(gen: number): Promise<void> {
+  if (!(await waitMs(650, gen))) return
+  cursorVisible.value = true
+  while (isRunning(gen)) {
+    if (!(await runDemoCycle(gen))) return
   }
 }
 
-function startAnimations(): void {
-  if (cycleTimer !== null) return
-  cycleTimer = setInterval(() => {
-    if (userInteracted.value) return
-    cycleIndex = (cycleIndex + 1) % TAB_CYCLE.length
-    const nextTab = TAB_CYCLE[cycleIndex]
-    if (nextTab) {
-      activeTab.value = nextTab
-    }
-    if (nextTab === UserCardTab.Moderation) {
-      isPinned.value = true
-    } else if (nextTab === UserCardTab.Profile) {
-      isPinned.value = false
-    }
-  }, 3600)
+function stopLoop(): void {
+  runGeneration += 1
+  cursorVisible.value = false
+  cursorClicking.value = false
+  rippleActive.value = false
 }
 
 watch(isVisible, (active) => {
-  if (active) {
-    startAnimations()
+  if (active && !userInteracted.value) {
+    runGeneration += 1
+    runDemoLoop(runGeneration).catch(() => undefined)
   } else {
-    stopAnimations()
+    stopLoop()
   }
 })
 
+watch(userInteracted, (interacted) => {
+  if (interacted) stopLoop()
+})
+
 onUnmounted(() => {
-  stopAnimations()
+  disposed = true
+  stopLoop()
 })
 </script>
 
@@ -93,6 +177,7 @@ onUnmounted(() => {
     ref="rootRef"
     class="relative flex h-full min-h-[520px] flex-col overflow-hidden rounded-2xl border border-[#2f2d39] bg-[#17161c] text-[#ecebf1] shadow-[0_24px_70px_-28px_rgba(0,0,0,0.9)] select-none [overflow-anchor:none]"
   >
+    <!-- Top Bar (1-to-1 GPUIX WindowTitleBar) -->
     <div
       class="flex h-10 shrink-0 items-center justify-between border-b border-[#2f2d39] bg-[#1c1b22] px-2.5 opacity-60"
     >
@@ -115,25 +200,26 @@ onUnmounted(() => {
         <span class="inline-flex h-7 w-7 items-center justify-center rounded-md text-[#9896a8]">
           <Settings class="h-3.5 w-3.5" />
         </span>
-        <span class="inline-flex h-7 w-7 items-center justify-center rounded-md text-[#9896a8]">
-          <Monitor class="h-3.5 w-3.5" />
+        <span class="mx-0.5 h-4 w-px shrink-0 bg-white/15" />
+        <span
+          class="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[#c8c5d6]"
+        >
+          <Search class="h-3.5 w-3.5" />
         </span>
-        <div class="ml-1 flex items-center gap-1.5 px-2 text-[11px] text-[#9896a8]">
+        <div class="flex items-center gap-1.5 px-2 text-[11px] text-[#9896a8]">
           <Home class="h-3.5 w-3.5" />
           <span>My channels</span>
         </div>
         <div
           class="flex h-10 items-center gap-1.5 border-b-2 border-[#a78bfa] bg-[#25232e] px-2.5 text-[11px] font-medium text-white"
         >
-          <span>PixelHarbor</span>
+          <span>alexue4</span>
         </div>
         <Plus class="ml-1 h-3.5 w-3.5 text-[#9896a8]" />
-        <div class="ml-1 hidden items-center gap-1 text-[11px] text-[#7b788b] sm:flex">
-          <Search class="h-3 w-3" />
-          <span>Search all</span>
-        </div>
       </div>
     </div>
+
+    <!-- Backdrop Chat + UserCard Modal -->
     <div class="relative flex-1 overflow-hidden bg-[#121116]">
       <div class="pointer-events-none flex flex-col opacity-25">
         <div
@@ -141,12 +227,12 @@ onUnmounted(() => {
           :key="idx"
           class="flex items-start gap-2.5 border-t border-white/4 px-3 py-2.5 first:border-t-0"
         >
-          <span
-            class="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[10px] font-bold"
-            :style="{ backgroundColor: msg.bg, color: msg.fg }"
-          >
-            {{ msg.initial }}
-          </span>
+          <ChatUserAvatar
+            :name="msg.author"
+            size-class="h-6 w-6"
+            :fallback-bg="msg.bg"
+            :fallback-text="msg.fg"
+          />
           <div class="min-w-0">
             <div class="text-[11px] font-semibold" :style="{ color: msg.color }">
               {{ msg.author }}
@@ -155,184 +241,332 @@ onUnmounted(() => {
           </div>
         </div>
       </div>
-      <div class="absolute inset-0 flex items-center justify-center bg-black/45 p-3.5">
+
+      <div class="absolute inset-0 flex items-center justify-center bg-black/50 p-3">
         <div
-          class="flex w-full max-w-[520px] flex-col overflow-hidden rounded-2xl border border-[#2f2d39] bg-[#17161c] shadow-[0_24px_60px_-16px_rgba(0,0,0,0.95)]"
+          class="flex w-full max-w-[540px] flex-col overflow-hidden rounded-2xl border border-[#34323f] bg-[#1a1921] shadow-[0_24px_60px_-16px_rgba(0,0,0,0.95)]"
         >
+          <!-- Banner Header (1-to-1 GPUIX UserCardDialog) -->
           <div
-            class="m-3.5 mb-2.5 flex items-center justify-between gap-3 rounded-2xl border border-white/14 px-4 py-3.5 shadow-[0_12px_30px_#00000066]"
+            class="relative m-3 mb-2.5 flex items-start justify-between gap-3 overflow-hidden rounded-xl border border-white/12 px-4 py-3.5"
             style="
               background: linear-gradient(
                 135deg,
                 rgba(109, 69, 194, 0.72) 0%,
-                rgba(49, 29, 88, 0.45) 55%,
-                rgba(23, 22, 28, 0.85) 100%
+                rgba(72, 41, 134, 0.58) 55%,
+                rgba(43, 30, 74, 0.78) 100%
               );
             "
           >
-            <div class="flex items-center gap-3">
-              <div
-                class="flex h-12 w-12 shrink-0 items-center justify-center rounded-full border-2 border-white/60 bg-black/25 text-[15px] font-extrabold text-white"
-              >
-                JU
-              </div>
-              <div>
-                <div class="flex items-center gap-2">
-                  <span class="text-sm font-bold text-white">Juniper</span>
-                  <span
-                    class="inline-flex items-center gap-1 rounded-full border border-white/15 bg-black/30 px-2 py-0.5 text-[9px] font-bold tracking-wider text-white/90"
-                  >
-                    TWITCH
-                  </span>
+            <span
+              class="pointer-events-none absolute -top-6 -left-4 h-36 w-36 rounded-full bg-white/[0.06]"
+            />
+            <span
+              class="pointer-events-none absolute -top-10 right-16 h-44 w-44 rounded-full bg-white/[0.06]"
+            />
+
+            <div class="relative z-10 flex items-center gap-3.5">
+              <ChatUserAvatar
+                name="infybtw"
+                size-class="h-14 w-14 border-2 border-white/50 shadow-md"
+              />
+              <div class="flex flex-col items-start gap-1">
+                <div
+                  class="inline-flex items-center gap-1.5 rounded-lg bg-black/45 px-2.5 py-0.5 backdrop-blur-xs"
+                >
+                  <span class="text-sm font-bold text-white">Infybtw</span>
+                  <ChatRoleBadge role="mod" />
+                  <ChatRoleBadge role="vip" />
                 </div>
-                <div class="text-xs text-white/85">@juniper</div>
+                <span
+                  class="inline-flex rounded-full bg-black/45 px-2.5 py-0.5 text-[11px] font-medium text-[#d6d4e0]"
+                >
+                  @infybtw
+                </span>
+                <span
+                  class="inline-flex items-center gap-1 rounded-full bg-[#9146ff] px-2 py-0.5 text-[9px] font-bold tracking-wider text-white"
+                >
+                  <svg class="h-2.5 w-2.5" viewBox="0 0 24 24" fill="currentColor">
+                    <path
+                      d="M4.3 3 3 6.3v13.4h4.5V22l2.3-2.3h3.6l6.6-6.6V3H4.3zm14.1 9.4-2.7 2.7h-4.5l-2.3 2.3v-2.3H6.2V4.8h12.2v7.6z"
+                    />
+                  </svg>
+                  <span>TWITCH</span>
+                </span>
               </div>
             </div>
 
             <span
-              class="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-white/15 bg-black/35 px-3 py-1.5 text-[11px] font-semibold text-white"
+              class="relative z-10 inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-white/10 bg-black/75 px-3 py-1.5 text-[11px] font-medium text-white"
             >
-              <span>Open channel</span>
               <ExternalLink class="h-3 w-3" />
+              <span>Open channel</span>
             </span>
           </div>
-          <div class="px-3.5">
-            <div class="rounded-xl border border-white/7 bg-[#1c1b22] p-2.5">
-              <div class="flex items-center gap-2">
-                <span
-                  class="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-[#a78bfa]/20 text-[#c4b5fd]"
-                >
-                  <PenLine class="h-3.5 w-3.5" />
-                </span>
-                <div class="min-w-0 flex-1">
-                  <div class="text-[11px] font-semibold text-[#ecebf1]">Display alias</div>
-                </div>
-                <div
-                  class="flex items-center gap-1.5 rounded-md border border-[#2f2d39] bg-[#121116] px-2.5 py-1 text-[11px] text-[#c7c5d3]"
-                >
-                  <span>juniper</span>
-                </div>
-                <span
-                  class="inline-flex items-center gap-1 rounded-md bg-[#a78bfa] px-2.5 py-1 text-[11px] font-semibold text-[#17161c]"
-                >
-                  <span>Save</span>
-                  <Check class="h-3 w-3" />
-                </span>
-              </div>
 
-              <div
-                class="mt-2 flex items-center justify-between gap-2 border-t border-white/6 pt-2"
-              >
-                <button
-                  type="button"
-                  :class="[
-                    'inline-flex cursor-pointer items-center gap-1.5 rounded-md border px-2.5 py-1 text-[11px] font-medium transition',
-                    isPinned
-                      ? 'border-[#a78bfa]/60 bg-[#a78bfa]/20 text-[#e9d5ff]'
-                      : 'border-[#2f2d39] bg-[#24232d] text-[#c7c5d3] hover:border-[#4b485c]',
-                  ]"
-                  @click="togglePin"
-                >
-                  <Pin class="h-3 w-3" />
-                  <span>{{ isPinned ? 'Pinned over chat' : 'Pin card' }}</span>
-                </button>
-                <span class="text-[11px] text-[#9896a8]">Open in window</span>
-              </div>
-            </div>
-          </div>
-          <div class="px-3.5 pt-2.5">
-            <div class="grid grid-cols-4 gap-1 rounded-xl border border-white/8 bg-[#121116] p-1">
+          <!-- 4-Tab Bar -->
+          <div class="px-3">
+            <div class="flex items-center gap-1 rounded-xl border border-white/8 bg-[#15141b] p-1">
               <button
                 v-for="tab in TABS"
                 :key="tab.id"
+                :ref="(el) => setTargetRef(`tab-${tab.id}`, el)"
                 type="button"
                 :class="[
-                  'flex cursor-pointer items-center justify-center gap-1.5 rounded-[9px] border px-2 py-1.5 text-[11px] transition-all',
+                  'flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-[11px] whitespace-nowrap transition-all',
                   activeTab === tab.id
-                    ? 'border-[#7c3aed] bg-gradient-to-br from-[#a78bfa] to-[#7c3aed] font-bold text-white shadow-[0_4px_14px_rgba(124,58,237,0.35)]'
-                    : 'border-transparent bg-transparent font-semibold text-[#9896a8] hover:bg-white/5 hover:text-[#ecebf1]',
+                    ? 'bg-[#a78bfa] font-semibold text-[#141319] shadow-sm'
+                    : 'font-medium text-[#9896a8] hover:bg-white/5 hover:text-[#ecebf1]',
                 ]"
                 @click="selectTab(tab.id)"
               >
-                <User v-if="tab.id === UserCardTab.Profile" class="h-3 w-3 shrink-0" />
-                <Shield v-else-if="tab.id === UserCardTab.Moderation" class="h-3 w-3 shrink-0" />
-                <FileText v-else-if="tab.id === UserCardTab.Notes" class="h-3 w-3 shrink-0" />
-                <History v-else class="h-3 w-3 shrink-0" />
-                <span class="truncate">{{
-                  tab.id === UserCardTab.Moderation ? 'Moderation' : tab.label
-                }}</span>
+                <Users v-if="tab.id === UserCardTab.Profile" class="h-3 w-3 shrink-0" />
+                <SlidersHorizontal
+                  v-else-if="tab.id === UserCardTab.Moderation"
+                  class="h-3 w-3 shrink-0"
+                />
+                <PenLine v-else-if="tab.id === UserCardTab.Notes" class="h-3 w-3 shrink-0" />
+                <Clock v-else class="h-3 w-3 shrink-0" />
+                <span class="truncate">{{ tab.label }}</span>
               </button>
             </div>
           </div>
-          <div class="relative h-[168px] overflow-hidden p-3.5 pt-2.5">
+
+          <!-- Fixed-Height Tab Body -->
+          <div class="relative h-[244px] overflow-hidden p-3">
             <Transition name="card-tab">
+              <!-- TAB 1: Profile -->
               <div
                 v-if="activeTab === UserCardTab.Profile"
                 key="profile"
+                class="flex h-full flex-col justify-center rounded-xl border border-white/8 bg-[#1f1e27]/85 p-4 text-center"
+              >
+                <ChatUserAvatar
+                  name="infybtw"
+                  size-class="mx-auto h-16 w-16 border border-white/12 shadow-inner"
+                  rounded-class="rounded-xl"
+                />
+                <div class="mt-2.5 text-sm font-semibold text-white">infybtw</div>
+                <div class="text-xs text-[#9896a8]">@infybtw</div>
+                <div
+                  class="mt-3.5 flex w-full items-center justify-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.03] py-2 text-[11px] font-medium text-[#d6d4e0]"
+                >
+                  <ExternalLink class="h-3 w-3 text-[#9896a8]" />
+                  <span>Open full size</span>
+                </div>
+              </div>
+
+              <!-- TAB 2: Actions & moderation -->
+              <div
+                v-else-if="activeTab === UserCardTab.Moderation"
+                key="moderation"
                 class="flex h-full flex-col gap-2.5"
               >
-                <div
-                  class="flex items-center justify-between rounded-lg border border-white/6 bg-[#211f2a]/60 px-3 py-2 text-[11px]"
-                >
-                  <span class="text-[#c7c5d3]">Live: Offline</span>
-                  <span class="font-mono text-[10px] text-[#9896a8]">#pixelharbor</span>
+                <div class="grid grid-cols-2 gap-2.5">
+                  <div class="rounded-xl border border-white/8 bg-[#1f1e27]/85 p-3">
+                    <div class="flex items-center gap-2">
+                      <span
+                        class="flex h-6 w-6 items-center justify-center rounded-md bg-[#a78bfa]/20 text-[#c4b5fd]"
+                      >
+                        <Users class="h-3.5 w-3.5" />
+                      </span>
+                      <span class="text-xs font-semibold text-white">Active</span>
+                    </div>
+                    <div class="mt-2.5 grid grid-cols-2 gap-1.5">
+                      <button
+                        :ref="(el) => setTargetRef('btn-copy-id', el)"
+                        type="button"
+                        :class="[
+                          'inline-flex cursor-pointer items-center gap-1 rounded-md border px-2 py-1 text-[10px] transition',
+                          copiedId
+                            ? 'border-[#34d399]/50 bg-[#34d399]/15 text-[#86efac]'
+                            : 'border-white/8 bg-white/[0.03] text-[#d6d4e0]',
+                        ]"
+                        @click="triggerCopy"
+                      >
+                        <Check v-if="copiedId" class="h-2.5 w-2.5 shrink-0" />
+                        <Copy v-else class="h-2.5 w-2.5 shrink-0 text-[#9896a8]" />
+                        <span class="truncate">{{ copiedId ? 'Copied!' : 'Copy user ID' }}</span>
+                      </button>
+                      <span
+                        class="inline-flex items-center gap-1 rounded-md border border-white/8 bg-white/[0.03] px-2 py-1 text-[10px] text-[#d6d4e0]"
+                      >
+                        <Copy class="h-2.5 w-2.5 shrink-0 text-[#9896a8]" />
+                        <span class="truncate">Copy name</span>
+                      </span>
+                    </div>
+                    <div
+                      class="mt-1.5 flex items-center gap-1.5 rounded-md border border-white/8 bg-white/[0.03] px-2 py-1 text-[10px] text-[#d6d4e0]"
+                    >
+                      <EyeOff class="h-2.5 w-2.5 shrink-0 text-[#9896a8]" />
+                      <span>Ignore highlights</span>
+                    </div>
+                  </div>
+
+                  <div class="rounded-xl border border-white/8 bg-[#1f1e27]/85 p-3">
+                    <div class="flex items-center gap-2">
+                      <span
+                        class="flex h-6 w-6 items-center justify-center rounded-md bg-[#a78bfa]/20 text-[#c4b5fd]"
+                      >
+                        <Users class="h-3.5 w-3.5" />
+                      </span>
+                      <span class="text-xs font-semibold text-white">Users actions</span>
+                    </div>
+                    <div class="mt-2.5 grid grid-cols-2 gap-1.5">
+                      <span
+                        class="inline-flex items-center gap-1 rounded-md border border-white/8 bg-white/[0.03] px-2 py-1 text-[10px] text-[#d6d4e0]"
+                      >
+                        <Lock class="h-2.5 w-2.5 shrink-0 text-[#9896a8]" />
+                        <span>Block</span>
+                      </span>
+                      <button
+                        :ref="(el) => setTargetRef('btn-follow', el)"
+                        type="button"
+                        :class="[
+                          'inline-flex cursor-pointer items-center gap-1 rounded-md border px-2 py-1 text-[10px] transition',
+                          isFollowing
+                            ? 'border-[#a78bfa]/60 bg-[#a78bfa]/18 text-[#e9d5ff]'
+                            : 'border-white/8 bg-white/[0.03] text-[#d6d4e0]',
+                        ]"
+                        @click="isFollowing = !isFollowing"
+                      >
+                        <Check v-if="isFollowing" class="h-2.5 w-2.5 shrink-0" />
+                        <Plus v-else class="h-2.5 w-2.5 shrink-0 text-[#9896a8]" />
+                        <span>{{ isFollowing ? 'Following' : 'Follow' }}</span>
+                      </button>
+                    </div>
+                  </div>
                 </div>
 
-                <div class="grid flex-1 grid-cols-2 gap-2">
-                  <div class="rounded-lg border border-white/6 bg-[#211f2a]/60 p-2.5">
-                    <div
-                      class="flex items-center gap-1.5 text-[9px] font-semibold tracking-wider text-[#9896a8]"
+                <div class="flex-1 rounded-xl border border-white/8 bg-[#1f1e27]/85 p-3">
+                  <div class="flex items-center gap-2">
+                    <span
+                      class="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-[#a78bfa]/20 text-[#c4b5fd]"
                     >
-                      <Calendar class="h-3 w-3" />
-                      <span>ACCOUNT AGE</span>
+                      <AlertTriangle class="h-3.5 w-3.5" />
+                    </span>
+                    <div class="min-w-0">
+                      <div class="text-xs font-semibold text-white">Warning</div>
+                      <div class="truncate text-[10px] text-[#9896a8]">
+                        Send a formal warning with the selected reason.
+                      </div>
                     </div>
-                    <div class="mt-1 text-xs font-medium text-white">Created 6/1/2019</div>
                   </div>
-                  <div class="rounded-lg border border-white/6 bg-[#211f2a]/60 p-2.5">
-                    <div
-                      class="flex items-center gap-1.5 text-[9px] font-semibold tracking-wider text-[#9896a8]"
-                    >
-                      <Users class="h-3 w-3" />
-                      <span>FOLLOW AGE</span>
-                    </div>
-                    <div class="mt-1 text-xs font-medium text-white">2 years 8 months</div>
-                  </div>
-                  <div class="rounded-lg border border-white/6 bg-[#211f2a]/60 p-2.5">
-                    <div
-                      class="flex items-center gap-1.5 text-[9px] font-semibold tracking-wider text-[#9896a8]"
-                    >
-                      <Gift class="h-3 w-3" />
-                      <span>SUBSCRIPTION</span>
-                    </div>
-                    <div class="mt-1 text-xs font-medium text-[#c4b5fd]">Tier 1 · 14 months</div>
-                  </div>
-                  <div class="rounded-lg border border-white/6 bg-[#211f2a]/60 p-2.5">
-                    <div
-                      class="flex items-center gap-1.5 text-[9px] font-semibold tracking-wider text-[#9896a8]"
-                    >
-                      <Clock class="h-3 w-3" />
-                      <span>CHANNEL ACTIVITY</span>
-                    </div>
-                    <div class="mt-1 text-xs font-medium text-white">1,428 messages</div>
+                  <div class="mt-2 text-[10px] text-[#9896a8]">Reason</div>
+                  <div
+                    class="mt-1 rounded-md border border-white/8 bg-[#141319] px-2.5 py-1 text-[10px] text-[#7b788b]"
+                  >
+                    Select or enter warning reason...
                   </div>
                 </div>
               </div>
+
+              <!-- TAB 3: Notes -->
               <div
-                v-else-if="activeTab === UserCardTab.History"
-                key="history"
-                class="flex h-full flex-col gap-1.5"
+                v-else-if="activeTab === UserCardTab.Notes"
+                key="notes"
+                class="flex h-full flex-col gap-2.5"
               >
-                <div class="flex items-center justify-between text-[10px] text-[#9896a8]">
-                  <span>Recent messages in #pixelharbor</span>
-                  <span class="font-mono">4 shown</span>
+                <div class="rounded-xl border border-white/8 bg-[#1f1e27]/85 p-3">
+                  <div class="flex items-center gap-2">
+                    <span
+                      class="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-[#a78bfa]/20 text-[#c4b5fd]"
+                    >
+                      <PenLine class="h-3.5 w-3.5" />
+                    </span>
+                    <div class="min-w-0">
+                      <div class="text-xs font-semibold text-white">Display alias</div>
+                      <div class="truncate text-[10px] text-[#9896a8]">
+                        Replaces the displayed name in chat. Leave empty to remove alias.
+                      </div>
+                    </div>
+                  </div>
+                  <div class="mt-2.5 flex items-center gap-2">
+                    <div
+                      class="flex-1 rounded-lg border border-white/10 bg-[#141319] px-2.5 py-1.5 text-[11px] text-[#ecebf1]"
+                    >
+                      infybtw
+                    </div>
+                    <button
+                      :ref="(el) => setTargetRef('btn-save-alias', el)"
+                      type="button"
+                      :class="[
+                        'inline-flex cursor-pointer items-center gap-1 rounded-lg px-3 py-1.5 text-[11px] font-semibold transition',
+                        aliasSaved ? 'bg-[#34d399] text-[#052e16]' : 'bg-[#a78bfa] text-[#141319]',
+                      ]"
+                      @click="triggerAliasSave"
+                    >
+                      <Check class="h-3 w-3" />
+                      <span>{{ aliasSaved ? 'Saved' : 'Save' }}</span>
+                    </button>
+                  </div>
                 </div>
+
+                <div class="flex-1 rounded-xl border border-white/8 bg-[#1f1e27]/85 p-3">
+                  <div class="flex items-center gap-2">
+                    <span
+                      class="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-[#a78bfa]/20 text-[#c4b5fd]"
+                    >
+                      <PenLine class="h-3.5 w-3.5" />
+                    </span>
+                    <div class="min-w-0">
+                      <div class="text-xs font-semibold text-white">Make note</div>
+                      <div class="truncate text-[10px] text-[#9896a8]">
+                        Private notes saved on this device. Supports Markdown headings, lists and
+                        quotes.
+                      </div>
+                    </div>
+                  </div>
+                  <div
+                    class="mt-2 rounded-lg border border-white/8 bg-[#141319] px-2.5 py-1.5 text-[11px] text-[#c7c5d3]"
+                  >
+                    Regular community builder — shares custom color palettes for night builds.
+                  </div>
+                </div>
+              </div>
+
+              <!-- TAB 4: History -->
+              <div
+                v-else
+                key="history"
+                class="flex h-full flex-col gap-2 rounded-xl border border-white/8 bg-[#1f1e27]/85 p-3"
+              >
+                <div class="flex items-center gap-2">
+                  <span
+                    class="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-[#a78bfa]/20 text-[#c4b5fd]"
+                  >
+                    <Clock class="h-3.5 w-3.5" />
+                  </span>
+                  <div class="min-w-0">
+                    <div class="text-xs font-semibold text-white">Chat logs</div>
+                    <div class="truncate text-[10px] text-[#9896a8]">
+                      Messages from this user in alexue4
+                    </div>
+                  </div>
+                </div>
+
+                <button
+                  :ref="(el) => setTargetRef('btn-refresh', el)"
+                  type="button"
+                  class="flex cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.03] py-1.5 text-[11px] font-medium text-[#d6d4e0] transition hover:border-white/20"
+                  @click="triggerRefresh"
+                >
+                  <RefreshCw
+                    :class="[
+                      'h-3 w-3 text-[#9896a8]',
+                      isRefreshing ? 'animate-spin text-[#c4b5fd]' : '',
+                    ]"
+                  />
+                  <span>{{ isRefreshing ? 'Refreshing...' : 'Refresh' }}</span>
+                </button>
+
                 <div
-                  class="flex flex-1 flex-col divide-y divide-white/5 overflow-hidden rounded-lg border border-white/6 bg-[#15141b]"
+                  class="flex flex-1 flex-col divide-y divide-white/5 overflow-hidden rounded-lg border border-white/8 bg-[#141319]"
                 >
                   <div
                     v-for="(item, idx) in HISTORY_MESSAGES"
                     :key="idx"
-                    class="flex items-baseline gap-2 px-3 py-1.5 text-[11px]"
+                    class="flex items-baseline gap-2 px-2.5 py-1.5 text-[11px]"
                   >
                     <span class="shrink-0 font-mono text-[10px] text-[#7b788b]">{{
                       item.time
@@ -341,88 +575,51 @@ onUnmounted(() => {
                   </div>
                 </div>
               </div>
-              <div
-                v-else-if="activeTab === UserCardTab.Notes"
-                key="notes"
-                class="flex h-full flex-col gap-2"
-              >
-                <div class="flex items-center justify-between text-[11px]">
-                  <span class="font-semibold text-white">Private moderator notes</span>
-                  <span
-                    class="rounded bg-[#34d399]/15 px-1.5 py-0.5 font-mono text-[10px] text-[#34d399]"
-                  >
-                    Saved locally
-                  </span>
-                </div>
-                <div
-                  class="flex-1 rounded-lg border border-[#a78bfa]/35 bg-[#15141b] p-3 text-xs leading-relaxed text-[#d7d5e2]"
-                >
-                  Regular community builder — shares custom color palettes for night builds and
-                  helps new viewers with chat commands.
-                  <span
-                    class="ml-0.5 inline-block h-3.5 w-[1.5px] animate-pulse bg-[#a78bfa] align-middle"
-                  />
-                </div>
-                <div class="text-[10px] text-[#8d8a9c]">
-                  Visible only in your TwirChat workspace · Never sent to Twitch
-                </div>
-              </div>
-              <div v-else key="moderation" class="flex h-full flex-col justify-between gap-2.5">
-                <div class="rounded-lg border border-white/6 bg-[#211f2a]/60 p-2.5">
-                  <div class="text-[10px] font-semibold tracking-wider text-[#9896a8]">
-                    QUICK TIMEOUT
-                  </div>
-                  <div class="mt-2 grid grid-cols-4 gap-1.5">
-                    <button
-                      v-for="dur in TIMEOUT_DURATIONS"
-                      :key="dur"
-                      type="button"
-                      :class="[
-                        'cursor-pointer rounded-md border py-1.5 font-mono text-xs font-semibold transition',
-                        selectedTimeout === dur
-                          ? 'border-[#fbbf24]/60 bg-[#fbbf24]/20 text-[#fde68a]'
-                          : 'border-white/8 bg-[#15141b] text-[#c7c5d3] hover:border-white/20',
-                      ]"
-                      @click="selectedTimeout = dur"
-                    >
-                      {{ dur }}
-                    </button>
-                  </div>
-                </div>
-
-                <div class="grid grid-cols-3 gap-2">
-                  <div
-                    class="flex items-center justify-center gap-1.5 rounded-lg border border-white/8 bg-[#24222e] py-2 text-[11px] font-semibold text-[#ecebf1]"
-                  >
-                    <Trash2 class="h-3.5 w-3.5 text-[#9896a8]" />
-                    <span>Clear msgs</span>
-                  </div>
-                  <div
-                    class="flex items-center justify-center gap-1.5 rounded-lg border border-[#a78bfa]/35 bg-[#a78bfa]/15 py-2 text-[11px] font-semibold text-[#d8b4fe]"
-                  >
-                    <Shield class="h-3.5 w-3.5" />
-                    <span>VIP / Mod</span>
-                  </div>
-                  <div
-                    class="flex items-center justify-center gap-1.5 rounded-lg border border-[#f87171]/40 bg-[#f87171]/15 py-2 text-[11px] font-semibold text-[#fca5a5]"
-                  >
-                    <Ban class="h-3.5 w-3.5" />
-                    <span>Ban user</span>
-                  </div>
-                </div>
-              </div>
             </Transition>
           </div>
         </div>
       </div>
     </div>
-    <div class="shrink-0 border-t border-[#2f2d39] bg-[#191820] p-2 opacity-50">
-      <div
-        class="flex items-center gap-2 rounded-lg border border-[#2f2d39] bg-[#121116] px-2.5 py-1.5 text-xs text-[#7b788b]"
+
+    <!-- Flat Full-Bleed Composer -->
+    <div
+      class="flex h-11 shrink-0 items-center gap-2.5 border-t border-[#2f2d39] bg-[#141319] px-3 text-xs text-[#7b788b] opacity-50"
+    >
+      <svg class="h-4 w-4 shrink-0 text-[#9146ff]" viewBox="0 0 24 24" fill="currentColor">
+        <path
+          d="M11.571 4.714h1.715v5.143H11.57zm4.715 0H18v5.143h-1.714zM6 0L1.714 4.286v15.428h5.143V24l4.286-4.286h3.428L22.286 12V0zm14.571 11.143l-3.428 3.428h-3.429l-3 3v-3H6.857V1.714h13.714Z"
+        />
+      </svg>
+      <span class="h-4 w-px shrink-0 bg-white/15" />
+      <span class="flex-1 truncate">Typing message...</span>
+      <Smile class="h-4 w-4 shrink-0 text-[#9896a8]" />
+      <Send class="h-3.5 w-3.5 shrink-0 text-[#7b788b]" />
+    </div>
+
+    <!-- Animated Virtual Cursor -->
+    <div
+      v-if="cursorVisible"
+      class="pointer-events-none absolute top-0 left-0 z-30 transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]"
+      :style="{ transform: `translate3d(${cursorX}px, ${cursorY}px, 0)` }"
+    >
+      <span
+        v-if="rippleActive"
+        class="absolute -top-2.5 -left-2.5 h-6 w-6 animate-ping rounded-full bg-[#a78bfa]/45"
+      />
+      <svg
+        class="h-5 w-5 drop-shadow-[0_2px_6px_rgba(0,0,0,0.85)] transition-transform duration-150"
+        :class="cursorClicking ? 'scale-90' : 'scale-100'"
+        viewBox="0 0 24 24"
+        fill="none"
       >
-        <span>Message PixelHarbor as @pixelharbor...</span>
-        <Smile class="ml-auto h-3.5 w-3.5 text-[#7b788b]" />
-      </div>
+        <path
+          d="M5 3L19 12.5L12.5 13.8L9.2 20.5L5 3Z"
+          fill="#ffffff"
+          stroke="#141319"
+          stroke-width="1.6"
+          stroke-linejoin="round"
+        />
+      </svg>
     </div>
   </div>
 </template>
@@ -437,7 +634,7 @@ onUnmounted(() => {
 
 .card-tab-leave-active {
   position: absolute;
-  inset: 0.625rem 0.875rem 0.875rem;
+  inset: 0.75rem;
 }
 
 .card-tab-enter-from {

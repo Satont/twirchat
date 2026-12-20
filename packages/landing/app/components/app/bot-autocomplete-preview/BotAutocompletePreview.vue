@@ -1,19 +1,16 @@
 <script setup lang="ts">
 import {
   Bell,
-  Clock,
   Globe,
   Home,
   MessageSquare,
-  Monitor,
   MoreVertical,
   Pause,
   Plus,
   Search,
+  Send,
   Settings,
-  SlidersHorizontal,
   Smile,
-  Users,
 } from 'lucide-vue-next'
 import { computed, onUnmounted, ref, watch } from 'vue'
 
@@ -63,10 +60,10 @@ function appendMessage(msg: Omit<BotChatMessage, 'uid' | 'time'>): void {
 
 function sendCommand(item: BotCommandItem): void {
   appendMessage({
-    initial: 'P',
+    initial: 'I',
     avatarBg: '#c4b5fd',
     avatarText: '#2e1065',
-    author: 'pixelharbor',
+    author: 'infybtw',
     authorColor: '#c4b5fd',
     text: item.command,
   })
@@ -210,11 +207,14 @@ onUnmounted(() => {
         <span class="inline-flex h-7 w-7 items-center justify-center rounded-md text-[#9896a8]">
           <Settings class="h-3.5 w-3.5" />
         </span>
-        <span class="inline-flex h-7 w-7 items-center justify-center rounded-md text-[#9896a8]">
-          <Monitor class="h-3.5 w-3.5" />
+        <span class="mx-0.5 h-4 w-px shrink-0 bg-white/15" />
+        <span
+          class="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[#c8c5d6]"
+        >
+          <Search class="h-3.5 w-3.5" />
         </span>
 
-        <div class="ml-1 flex items-center gap-1.5 px-2 text-[11px] text-[#9896a8]">
+        <div class="flex items-center gap-1.5 px-2 text-[11px] text-[#9896a8]">
           <Home class="h-3.5 w-3.5" />
           <span class="hidden sm:inline">My channels</span>
         </div>
@@ -222,19 +222,15 @@ onUnmounted(() => {
         <div
           class="flex h-10 items-center gap-1.5 border-b-2 border-[#a78bfa] bg-[#25232e] px-2.5 text-[11px] font-medium text-white"
         >
-          <span>#pixelharbor</span>
+          <span>#alexue4</span>
         </div>
 
         <Plus class="ml-1 h-3.5 w-3.5 text-[#9896a8]" />
       </div>
 
       <div class="flex items-center gap-2 text-[#8d8a9c]">
-        <Clock class="hidden h-3 w-3 sm:block" />
-        <SlidersHorizontal class="hidden h-3 w-3 sm:block" />
-        <Search class="h-3 w-3" />
-        <Bell class="h-3 w-3" />
         <Pause class="h-3 w-3" />
-        <Users class="hidden h-3 w-3 sm:block" />
+        <Bell class="h-3 w-3" />
         <MoreVertical class="h-3 w-3" />
       </div>
     </div>
@@ -245,20 +241,15 @@ onUnmounted(() => {
           :key="msg.uid"
           class="flex items-start gap-2.5 border-t border-white/4.5 px-3 py-2 first:border-t-0"
         >
-          <span
-            class="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[10px] font-bold"
-            :style="{ backgroundColor: msg.avatarBg, color: msg.avatarText }"
-          >
-            {{ msg.initial }}
-          </span>
+          <ChatUserAvatar
+            :name="msg.author"
+            size-class="mt-0.5 h-6 w-6"
+            :fallback-bg="msg.avatarBg"
+            :fallback-text="msg.avatarText"
+          />
           <div class="min-w-0 flex-1">
             <div class="flex items-center gap-1.5">
-              <span
-                v-if="msg.isBot"
-                class="rounded bg-[#a78bfa]/20 px-1 py-0.5 font-mono text-[9px] font-bold text-[#c4b5fd]"
-              >
-                BOT
-              </span>
+              <ChatRoleBadge v-if="msg.isBot" role="bot" />
               <span class="text-[12px] font-semibold" :style="{ color: msg.authorColor }">
                 {{ msg.author }}
               </span>
@@ -300,34 +291,30 @@ onUnmounted(() => {
         </div>
       </Transition>
     </div>
-    <div class="shrink-0 border-t border-[#2f2d39] bg-[#191820] p-2">
-      <div
-        :class="[
-          'flex h-9 items-center gap-2 rounded-lg border bg-[#121116] px-2.5 text-xs transition-colors',
-          popupOpen ? 'border-[#a78bfa]/65' : 'border-[#2f2d39]',
-        ]"
-      >
-        <span
-          class="flex h-5 w-5 shrink-0 items-center justify-center rounded bg-[#25232e] text-[#a970ff]"
-        >
-          <svg class="h-3 w-3" viewBox="0 0 24 24" fill="currentColor">
-            <path
-              d="M4.3 3 3 6.3v13.4h4.5V22l2.3-2.3h3.6l6.6-6.6V3H4.3zm14.1 9.4-2.7 2.7h-4.5l-2.3 2.3v-2.3H6.2V4.8h12.2v7.6z"
-            />
-            <path d="M14.7 7.6h1.6v4.6h-1.6zM10.4 7.6H12v4.6h-1.6z" />
-          </svg>
-        </span>
+    <div
+      class="flex h-11 shrink-0 items-center gap-2.5 border-t border-[#2f2d39] bg-[#141319] px-3 text-xs"
+    >
+      <svg class="h-4 w-4 shrink-0 text-[#9146ff]" viewBox="0 0 24 24" fill="currentColor">
+        <path
+          d="M4.3 3 3 6.3v13.4h4.5V22l2.3-2.3h3.6l6.6-6.6V3H4.3zm14.1 9.4-2.7 2.7h-4.5l-2.3 2.3v-2.3H6.2V4.8h12.2v7.6z"
+        />
+        <path d="M14.7 7.6h1.6v4.6h-1.6zM10.4 7.6H12v4.6h-1.6z" />
+      </svg>
+      <span class="h-4 w-px shrink-0 bg-white/15" />
 
-        <div class="flex min-w-0 flex-1 items-center">
-          <template v-if="inputText">
-            <span class="font-mono text-xs text-white">{{ inputText }}</span>
-            <span class="ml-0.5 inline-block h-3.5 w-[1.5px] animate-pulse bg-[#a78bfa]" />
-          </template>
-          <span v-else class="text-[#7b788b]">Type !, # or $ for bot commands...</span>
-        </div>
-
-        <Smile class="h-3.5 w-3.5 shrink-0 text-[#7b788b]" />
+      <div class="flex min-w-0 flex-1 items-center">
+        <template v-if="inputText">
+          <span class="font-mono text-xs text-white">{{ inputText }}</span>
+          <span class="ml-0.5 inline-block h-3.5 w-[1.5px] animate-pulse bg-[#a78bfa]" />
+        </template>
+        <span v-else class="text-[#7b788b]">Typing message...</span>
       </div>
+
+      <Smile class="h-4 w-4 shrink-0 text-[#9896a8]" />
+      <Send
+        class="h-3.5 w-3.5 shrink-0 transition-colors"
+        :class="inputText ? 'text-[#a78bfa]' : 'text-[#7b788b]'"
+      />
     </div>
   </div>
 </template>

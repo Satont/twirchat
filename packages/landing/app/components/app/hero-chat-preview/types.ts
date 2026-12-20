@@ -14,9 +14,7 @@ export interface EmoteDef {
   id: string
   name: string
   provider: '7TV' | 'BTTV' | 'FFZ'
-  glyph: string
-  bg: string
-  accent: string
+  file: string
 }
 
 export interface MessagePart {

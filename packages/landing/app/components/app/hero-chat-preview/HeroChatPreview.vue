@@ -2,21 +2,19 @@
 import {
   AlertTriangle,
   Bell,
-  Clock,
-  CornerDownRight,
+  ChevronDown,
   Globe,
   Home,
   MessageSquare,
-  Monitor,
   MoreVertical,
   Pause,
   Play,
   Plus,
+  Reply,
   Search,
+  Send,
   Settings,
-  SlidersHorizontal,
   Smile,
-  Users,
 } from 'lucide-vue-next'
 import { computed, nextTick, onUnmounted, ref, watch, type ComponentPublicInstance } from 'vue'
 
@@ -70,6 +68,14 @@ function setEmoteTileRef(id: string, el: Element | ComponentPublicInstance | nul
   }
 }
 
+const {
+  app: { baseURL },
+} = useRuntimeConfig()
+
+function emoteSrc(emote: EmoteDef): string {
+  return `${baseURL}images/emotes/${emote.file}`
+}
+
 const activeTab = ref<ActiveTab>(ActiveTab.MyChannels)
 const myChannelsItems = ref<ChatFeedItem[]>(
   MY_CHANNELS_SCRIPT.slice(0, 6).map((t) => materialize(t)),
@@ -77,7 +83,6 @@ const myChannelsItems = ref<ChatFeedItem[]>(
 const kickItems = ref<ChatFeedItem[]>(KICK_SCRIPT.slice(0, 6).map((t) => materialize(t)))
 
 const paused = ref(false)
-const rateText = ref('0.6 msg/s')
 const composerText = ref('')
 const composerEmote = ref<EmoteDef | null>(null)
 const isTyping = ref(false)
@@ -100,16 +105,11 @@ let feedTimerId: ReturnType<typeof setInterval> | null = null
 let runGeneration = 0
 let disposed = false
 
-const rateSamples = ['0.6 msg/s', '0.8 msg/s', '1.1 msg/s', '0.9 msg/s', '0.7 msg/s']
-let rateIndex = 0
-
 function appendToTab(tab: ActiveTab, item: ChatFeedItem): void {
   const target = tab === ActiveTab.MyChannels ? myChannelsItems : kickItems
   const updated = [...target.value, item]
   target.value =
     updated.length > MAX_VISIBLE ? updated.slice(updated.length - MAX_VISIBLE) : updated
-  rateIndex = (rateIndex + 1) % rateSamples.length
-  rateText.value = rateSamples[rateIndex] ?? '0.6 msg/s'
 }
 
 function isRunning(gen: number): boolean {
@@ -188,10 +188,10 @@ async function sendComposer(tab: ActiveTab, gen: number): Promise<boolean> {
   const sent = materialize({
     kind: 'message',
     platform: tab === ActiveTab.Kick ? PlatformKind.Kick : PlatformKind.Twitch,
-    initial: 'P',
+    initial: 'I',
     avatarBg: tab === ActiveTab.Kick ? '#bbf7d0' : '#c4b5fd',
     avatarText: tab === ActiveTab.Kick ? '#052e16' : '#2e1065',
-    author: 'pixelharbor',
+    author: 'infybtw',
     authorColor: tab === ActiveTab.Kick ? '#53fc18' : '#a78bfa',
     parts,
   })
@@ -252,23 +252,23 @@ async function runDemoLoop(gen: number): Promise<void> {
   }> = [
     {
       tab: ActiveTab.MyChannels,
-      text: 'Building the lighthouse next!',
-      emoteId: 'pagman',
+      text: 'Shipping the GPUIX update next!',
+      emoteId: 'catwow',
     },
     {
       tab: ActiveTab.Kick,
-      text: 'Jumping into Kick — co-op run starts now!',
+      text: 'Jumping into Kick — live chat is synced!',
       emoteId: null,
     },
     {
       tab: ActiveTab.Kick,
-      text: 'Checkpoint cleared, lets gooo',
-      emoteId: 'catjam',
+      text: 'Zero frame drops on Kick, lets gooo',
+      emoteId: 'popcat',
     },
     {
       tab: ActiveTab.MyChannels,
-      text: 'Thanks for the tip @luna — adding the bell!',
-      emoteId: 'clap',
+      text: 'Thanks for the tip @Lanxre — awesome!',
+      emoteId: 'peeposhake',
     },
   ]
 
@@ -439,12 +439,13 @@ onUnmounted(() => {
             >
               <Settings class="h-3.5 w-3.5" />
             </span>
-            <span
-              class="hidden h-7 w-7 items-center justify-center rounded-md text-white/45 sm:inline-flex"
-            >
-              <Monitor class="h-3.5 w-3.5" />
-            </span>
           </div>
+          <span class="mx-1 h-4 w-px shrink-0 bg-white/15" />
+          <span
+            class="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[#c8c5d6]"
+          >
+            <Search class="h-3.5 w-3.5" />
+          </span>
           <button
             ref="tabMyChannelsRef"
             type="button"
@@ -476,17 +477,13 @@ onUnmounted(() => {
                 d="M1.333 0h8v5.333H12V2.667h2.667V0h8v8H20v2.667h-2.667v2.666H20V16h2.667v8h-8v-2.667H12v-2.666H9.333V24h-8Z"
               />
             </svg>
-            <span class="truncate">NightShift</span>
+            <span class="truncate">satont</span>
             <span class="text-[11px] text-[#9896a8]">386</span>
           </button>
 
           <span class="inline-flex h-7 w-6 items-center justify-center text-white/45">
             <Plus class="h-3.5 w-3.5" />
           </span>
-        </div>
-
-        <div class="hidden items-center gap-1 pr-1 text-[11px] text-white/45 sm:flex">
-          <Search class="h-3 w-3" />
         </div>
       </div>
       <div
@@ -498,7 +495,7 @@ onUnmounted(() => {
             class="inline-flex items-center gap-1.5 rounded-full border border-[#a78bfa]/40 bg-[#a78bfa]/12 px-2 py-0.5 text-[11px] font-medium text-[#ecebf1]"
           >
             <span class="h-1.5 w-1.5 rounded-full bg-[#a78bfa]" />
-            <span>pixelharbor</span>
+            <span>alexue4</span>
             <span class="text-[#9896a8]">128</span>
           </span>
         </div>
@@ -510,17 +507,12 @@ onUnmounted(() => {
               d="M1.333 0h8v5.333H12V2.667h2.667V0h8v8H20v2.667h-2.667v2.666H20V16h2.667v8h-8v-2.667H12v-2.666H9.333V24h-8Z"
             />
           </svg>
-          <span class="font-semibold tracking-wide text-[#ecebf1]">NIGHTSHIFT</span>
+          <span class="font-semibold tracking-wide text-[#ecebf1]">SATONT</span>
           <span class="font-medium text-[#22c55e]">386</span>
           <span class="hidden truncate text-[11px] text-[#9896a8] sm:inline">Gaming</span>
         </div>
 
         <div class="flex shrink-0 items-center gap-2 text-[#9896a8]">
-          <span class="font-mono text-[10px]">{{ paused ? 'paused' : rateText }}</span>
-          <Clock class="h-3 w-3" />
-          <SlidersHorizontal class="h-3 w-3" />
-          <Search class="h-3 w-3" />
-          <Bell class="h-3 w-3" />
           <button
             type="button"
             class="inline-flex cursor-pointer items-center justify-center transition hover:text-white"
@@ -530,7 +522,7 @@ onUnmounted(() => {
             <Play v-if="paused" class="h-3 w-3 text-[#a78bfa]" />
             <Pause v-else class="h-3 w-3" />
           </button>
-          <Users class="hidden h-3 w-3 sm:inline" />
+          <Bell class="h-3 w-3" />
           <MoreVertical class="h-3 w-3" />
         </div>
       </div>
@@ -566,12 +558,12 @@ onUnmounted(() => {
                 <span class="text-[12.5px] font-bold text-[#ecebf1]">Announcement</span>
               </div>
               <div class="flex items-start gap-2.5 px-3 py-2">
-                <span
-                  class="mt-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-semibold"
-                  :style="{ backgroundColor: entry.avatarBg, color: entry.avatarText }"
-                >
-                  {{ entry.initial }}
-                </span>
+                <ChatUserAvatar
+                  :name="entry.author"
+                  size-class="mt-0.5 h-7 w-7"
+                  :fallback-bg="entry.avatarBg"
+                  :fallback-text="entry.avatarText"
+                />
                 <div class="min-w-0 flex-1">
                   <div class="flex items-baseline gap-1.5">
                     <span class="text-[13px] font-semibold" :style="{ color: entry.authorColor }">
@@ -684,65 +676,94 @@ onUnmounted(() => {
             <div
               v-else
               :class="[
-                'flex items-start gap-2 px-3 py-2',
+                'flex items-start gap-2.5 px-3 py-2',
                 entry.firstMessage ? 'bg-[#f59e0b]/11' : '',
               ]"
             >
-              <span class="mt-2 inline-flex h-3.5 w-6 shrink-0 items-center justify-center">
-                <svg
-                  v-if="entry.platform === PlatformKind.Twitch"
-                  class="h-3 w-3 text-[#9146ff]"
-                  viewBox="0 0 24 24"
-                  fill="currentColor"
-                >
-                  <path
-                    d="M11.571 4.714h1.715v5.143H11.57zm4.715 0H18v5.143h-1.714zM6 0L1.714 4.286v15.428h5.143V24l4.286-4.286h3.428L22.286 12V0zm14.571 11.143l-3.428 3.428h-3.429l-3 3v-3H6.857V1.714h13.714Z"
-                  />
-                </svg>
-                <svg
-                  v-else-if="entry.platform === PlatformKind.Kick"
-                  class="h-3 w-3 text-[#53fc18]"
-                  viewBox="0 0 24 24"
-                  fill="currentColor"
-                >
-                  <path
-                    d="M1.333 0h8v5.333H12V2.667h2.667V0h8v8H20v2.667h-2.667v2.666H20V16h2.667v8h-8v-2.667H12v-2.666H9.333V24h-8Z"
-                  />
-                </svg>
-                <svg
-                  v-else-if="entry.platform === PlatformKind.VkPlay"
-                  class="h-3 w-3 text-[#0077ff]"
-                  viewBox="0 0 24 24"
-                  fill="currentColor"
-                >
-                  <path
-                    d="M12 0C5.4 0 0 5.4 0 12s5.4 12 12 12 12-5.4 12-12S18.6 0 12 0Zm5.4 15.8h-2.1c-.8 0-1.1-.6-2.5-2-.7-.7-1-.8-1.2-.8-.2 0-.3.1-.3.5v1.8c0 .4-.1.6-1.1.6-1.7 0-3.6-1-4.9-3-2-2.8-2.5-4.9-2.5-5.3 0-.2.1-.4.5-.4h2.1c.4 0 .5.2.6.6.7 2 1.9 3.8 2.4 3.8.2 0 .3-.1.3-.6V8.6c-.1-1-.6-1.1-.6-1.5 0-.2.2-.4.4-.4h3.3c.3 0 .4.2.4.5v3.2c0 .3.1.4.2.4.2 0 .4-.1.7-.4 1.1-1.2 1.9-3.1 1.9-3.1.1-.2.3-.4.6-.4h2.1c.6 0 .8.3.6.8-.3 1.2-2.7 4.6-2.7 4.6-.2.3-.3.5 0 .9.2.3.9.9 1.4 1.4.9.8 1.5 1.5 1.7 2 .2.5-.1.7-.7.7Z"
-                  />
-                </svg>
-                <svg v-else class="h-3 w-3 text-[#ff0033]" viewBox="0 0 24 24" fill="currentColor">
-                  <path
-                    d="M23.5 6.2a3 3 0 0 0-2.1-2.1C19.5 3.5 12 3.5 12 3.5s-7.5 0-9.4.6A3 3 0 0 0 .5 6.2 31.4 31.4 0 0 0 0 12a31.4 31.4 0 0 0 .5 5.8 3 3 0 0 0 2.1 2.1c1.9.6 9.4.6 9.4.6s7.5 0 9.4-.6a3 3 0 0 0 2.1-2.1A31.4 31.4 0 0 0 24 12a31.4 31.4 0 0 0-.5-5.8ZM9.6 15.6V8.4l6.3 3.6-6.3 3.6Z"
-                  />
-                </svg>
-              </span>
-
-              <span
-                class="mt-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-semibold"
-                :style="{ backgroundColor: entry.avatarBg, color: entry.avatarText }"
-              >
-                {{ entry.initial }}
-              </span>
+              <ChatUserAvatar
+                :name="entry.author"
+                size-class="mt-0.5 h-7 w-7"
+                :fallback-bg="entry.avatarBg"
+                :fallback-text="entry.avatarText"
+              />
 
               <div class="min-w-0 flex-1">
                 <div
                   v-if="entry.replyTo"
                   class="mb-0.5 flex items-center gap-1 truncate text-[11px] text-[#9896a8]"
                 >
-                  <CornerDownRight class="h-3 w-3 shrink-0" />
-                  <span class="font-medium text-[#ecebf1]/80">{{ entry.replyTo.author }}</span>
+                  <Reply class="h-3 w-3 shrink-0" />
+                  <span class="font-medium text-[#ecebf1]/90">{{ entry.replyTo.author }}</span>
                   <span class="truncate">: {{ entry.replyTo.text }}</span>
                 </div>
                 <div class="flex flex-wrap items-center gap-1.5">
+                  <!-- Combined feed source pill (hidden in solo feed) -->
+                  <span
+                    v-if="activeTab === ActiveTab.MyChannels"
+                    class="inline-flex items-center gap-1 rounded border border-white/8 bg-white/[0.06] px-1.5 py-0.5 text-[10px] font-medium text-[#b4b0c7]"
+                  >
+                    <svg
+                      v-if="entry.platform === PlatformKind.Twitch"
+                      class="h-2.5 w-2.5 shrink-0 text-[#9146ff]"
+                      viewBox="0 0 24 24"
+                      fill="currentColor"
+                    >
+                      <path
+                        d="M11.571 4.714h1.715v5.143H11.57zm4.715 0H18v5.143h-1.714zM6 0L1.714 4.286v15.428h5.143V24l4.286-4.286h3.428L22.286 12V0zm14.571 11.143l-3.428 3.428h-3.429l-3 3v-3H6.857V1.714h13.714Z"
+                      />
+                    </svg>
+                    <svg
+                      v-else-if="entry.platform === PlatformKind.Kick"
+                      class="h-2.5 w-2.5 shrink-0 text-[#53fc18]"
+                      viewBox="0 0 24 24"
+                      fill="currentColor"
+                    >
+                      <path
+                        d="M1.333 0h8v5.333H12V2.667h2.667V0h8v8H20v2.667h-2.667v2.666H20V16h2.667v8h-8v-2.667H12v-2.666H9.333V24h-8Z"
+                      />
+                    </svg>
+                    <svg
+                      v-else-if="entry.platform === PlatformKind.VkPlay"
+                      class="h-2.5 w-2.5 shrink-0 text-[#0077ff]"
+                      viewBox="0 0 24 24"
+                      fill="currentColor"
+                    >
+                      <path
+                        d="M12 0C5.4 0 0 5.4 0 12s5.4 12 12 12 12-5.4 12-12S18.6 0 12 0Zm5.4 15.8h-2.1c-.8 0-1.1-.6-2.5-2-.7-.7-1-.8-1.2-.8-.2 0-.3.1-.3.5v1.8c0 .4-.1.6-1.1.6-1.7 0-3.6-1-4.9-3-2-2.8-2.5-4.9-2.5-5.3 0-.2.1-.4.5-.4h2.1c.4 0 .5.2.6.6.7 2 1.9 3.8 2.4 3.8.2 0 .3-.1.3-.6V8.6c-.1-1-.6-1.1-.6-1.5 0-.2.2-.4.4-.4h3.3c.3 0 .4.2.4.5v3.2c0 .3.1.4.2.4.2 0 .4-.1.7-.4 1.1-1.2 1.9-3.1 1.9-3.1.1-.2.3-.4.6-.4h2.1c.6 0 .8.3.6.8-.3 1.2-2.7 4.6-2.7 4.6-.2.3-.3.5 0 .9.2.3.9.9 1.4 1.4.9.8 1.5 1.5 1.7 2 .2.5-.1.7-.7.7Z"
+                      />
+                    </svg>
+                    <svg
+                      v-else
+                      class="h-2.5 w-2.5 shrink-0 text-[#ff0033]"
+                      viewBox="0 0 24 24"
+                      fill="currentColor"
+                    >
+                      <path
+                        d="M23.5 6.2a3 3 0 0 0-2.1-2.1C19.5 3.5 12 3.5 12 3.5s-7.5 0-9.4.6A3 3 0 0 0 .5 6.2 31.4 31.4 0 0 0 0 12a31.4 31.4 0 0 0 .5 5.8 3 3 0 0 0 2.1 2.1c1.9.6 9.4.6 9.4.6s7.5 0 9.4-.6a3 3 0 0 0 2.1-2.1A31.4 31.4 0 0 0 24 12a31.4 31.4 0 0 0-.5-5.8ZM9.6 15.6V8.4l6.3 3.6-6.3 3.6Z"
+                      />
+                    </svg>
+                    <span>{{ entry.platform === PlatformKind.Kick ? 'satont' : 'alexue4' }}</span>
+                  </span>
+                  <ChatRoleBadge
+                    v-if="entry.author === 'alexue4' || entry.author === 'Satont'"
+                    role="broadcaster"
+                    :platform="entry.platform === PlatformKind.Kick ? 'kick' : 'twitch'"
+                  />
+                  <ChatRoleBadge
+                    v-else-if="entry.author === 'infybtw'"
+                    role="mod"
+                    :platform="entry.platform === PlatformKind.Kick ? 'kick' : 'twitch'"
+                  />
+                  <ChatRoleBadge
+                    v-else-if="entry.author === 'Lanxre'"
+                    role="vip"
+                    :platform="entry.platform === PlatformKind.Kick ? 'kick' : 'twitch'"
+                  />
+                  <ChatRoleBadge
+                    v-else-if="entry.author === 'TwirApp' || entry.author === 'TwirBot'"
+                    role="bot"
+                    :platform="entry.platform === PlatformKind.Kick ? 'kick' : 'twitch'"
+                  />
                   <span class="text-[13px] font-semibold" :style="{ color: entry.authorColor }">
                     {{ entry.author }}
                   </span>
@@ -754,22 +775,33 @@ onUnmounted(() => {
                   </span>
                   <span class="text-[11px] text-[#9896a8]">{{ entry.time }}</span>
                 </div>
-                <p class="mt-0.5 text-[13px] leading-[1.4] text-[#ecebf1]">
+                <p class="mt-0.5 text-[13px] leading-[1.45] text-[#ecebf1]">
+                  <span
+                    v-if="entry.replyTo"
+                    class="mr-1.5 inline-flex items-center gap-1 rounded-full border border-white/12 bg-white/[0.06] py-0 pr-2 pl-0.5 align-middle text-[12px] font-medium text-[#86efac]"
+                  >
+                    <ChatUserAvatar :name="entry.replyTo.author" size-class="h-4 w-4" />
+                    <span>@{{ entry.replyTo.author }}</span>
+                  </span>
                   <template v-for="(part, idx) in entry.parts" :key="idx">
-                    <span v-if="part.kind === 'mention'" class="font-medium text-[#86efac]">{{
-                      part.text
-                    }}</span>
+                    <span
+                      v-if="part.kind === 'mention'"
+                      class="inline-flex items-center gap-1 rounded-full border border-white/12 bg-white/[0.06] py-0 pr-2 pl-0.5 align-middle text-[12px] font-medium text-[#86efac]"
+                    >
+                      <ChatUserAvatar :name="part.text" size-class="h-4 w-4" />
+                      <span>{{ part.text }}</span>
+                    </span>
                     <span v-else-if="part.kind === 'link'" class="text-[#a78bfa]">{{
                       part.text
                     }}</span>
-                    <span
+                    <img
                       v-else-if="part.kind === 'emote' && part.emote"
-                      class="inline-flex items-center gap-1 rounded-md border border-white/10 px-1.5 py-0.5 align-middle text-[11px] font-semibold"
-                      :style="{ backgroundColor: part.emote.bg, color: part.emote.accent }"
-                    >
-                      <span>{{ part.emote.glyph }}</span>
-                      <span>{{ part.emote.name }}</span>
-                    </span>
+                      :src="emoteSrc(part.emote)"
+                      :alt="part.emote.name"
+                      :title="part.emote.name"
+                      class="ml-1 inline-block h-6 w-auto align-middle object-contain"
+                      draggable="false"
+                    />
                     <template v-else>{{ part.text }}</template>
                   </template>
                 </p>
@@ -780,109 +812,143 @@ onUnmounted(() => {
         <Transition name="emote-pop">
           <div
             v-if="emotePickerOpen"
-            class="absolute right-2.5 bottom-2 z-20 w-[264px] overflow-hidden rounded-xl border border-[#34323f] bg-[#1f1e26] shadow-[0_18px_48px_-12px_rgba(0,0,0,0.9)]"
+            class="absolute right-2.5 bottom-2 z-20 w-[290px] overflow-hidden rounded-xl border border-[#34323f] bg-[#1f1e26] shadow-[0_18px_48px_-12px_rgba(0,0,0,0.92)]"
           >
-            <div
-              class="flex items-center justify-between border-b border-white/7 bg-[#17161c] px-3 py-2 text-[11px]"
-            >
-              <div class="flex items-center gap-2 font-semibold">
-                <span class="text-[#a78bfa]">7TV</span>
-                <span class="text-[#9896a8]">BTTV</span>
-                <span class="text-[#9896a8]">FFZ</span>
-              </div>
-              <span class="font-mono text-[10px] text-[#9896a8]">Channel emotes</span>
+            <!-- Search emotes header -->
+            <div class="flex items-center gap-2 border-b border-white/8 bg-[#1a1921] px-3 py-2">
+              <Search class="h-3.5 w-3.5 shrink-0 text-[#9896a8]" />
+              <span class="h-3.5 w-[1.5px] bg-[#a78bfa]" />
+              <span class="text-[11px] text-[#8d8a9c]">Search emotes...</span>
             </div>
 
-            <div class="grid grid-cols-4 gap-1.5 p-2.5">
+            <!-- Left vertical provider sidebar + Right emote grid -->
+            <div class="flex">
               <div
-                v-for="emote in EMOTES"
-                :key="emote.id"
-                :ref="(el) => setEmoteTileRef(emote.id, el)"
-                :class="[
-                  'flex flex-col items-center justify-center rounded-lg border px-1 py-2 transition',
-                  hoveredEmoteId === emote.id
-                    ? 'scale-105 border-[#a78bfa] bg-[#a78bfa]/20'
-                    : 'border-white/6 bg-[#17161c]',
-                ]"
+                class="flex w-10 shrink-0 flex-col items-center gap-1.5 border-r border-white/7 bg-[#17161c] py-2"
               >
-                <span class="text-base leading-none">{{ emote.glyph }}</span>
-                <span class="mt-1 max-w-full truncate text-[9px] font-medium text-[#ecebf1]/80">
-                  {{ emote.name }}
+                <span
+                  class="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-[#a78bfa]/60 bg-[#a78bfa]/15 text-[#a78bfa]"
+                  title="Global"
+                >
+                  <Globe class="h-3.5 w-3.5" />
                 </span>
+                <span
+                  class="inline-flex h-7 w-7 items-center justify-center rounded-lg font-mono text-[10px] font-bold text-[#d4d2df]"
+                  title="7TV"
+                >
+                  7v
+                </span>
+                <span
+                  class="inline-flex h-7 w-7 items-center justify-center rounded-lg font-mono text-[9px] font-bold text-[#9896a8]"
+                  title="FFZ"
+                >
+                  FFZ
+                </span>
+                <span
+                  class="inline-flex h-7 w-7 items-center justify-center rounded-lg font-mono text-[9px] font-bold text-[#ef4444]/80"
+                  title="BTTV"
+                >
+                  BT
+                </span>
+              </div>
+
+              <div class="flex-1 p-2.5">
+                <div class="mb-1.5 text-[9.5px] font-semibold tracking-wider text-[#9896a8]">
+                  GLOBAL
+                </div>
+                <div class="grid grid-cols-4 gap-1.5">
+                  <div
+                    v-for="emote in EMOTES"
+                    :key="emote.id"
+                    :ref="(el) => setEmoteTileRef(emote.id, el)"
+                    :class="[
+                      'flex flex-col items-center justify-center rounded-lg border px-1 py-2 transition',
+                      hoveredEmoteId === emote.id
+                        ? 'scale-105 border-[#a78bfa] bg-[#a78bfa]/20'
+                        : 'border-white/6 bg-[#17161c]',
+                    ]"
+                  >
+                    <img
+                      :src="emoteSrc(emote)"
+                      :alt="emote.name"
+                      :title="emote.name"
+                      class="h-7 w-auto max-w-full object-contain"
+                      draggable="false"
+                    />
+                    <span class="mt-1 max-w-full truncate text-[9px] font-medium text-[#ecebf1]/80">
+                      {{ emote.name }}
+                    </span>
+                  </div>
+                </div>
               </div>
             </div>
           </div>
         </Transition>
       </div>
-      <div class="border-t border-[#2f2d39] bg-[#1c1b22] p-2">
-        <div
-          :class="[
-            'flex h-9 items-center gap-2 rounded-md border bg-[#17161c] px-2 transition-colors duration-200',
-            isTyping
-              ? activeTab === ActiveTab.Kick
-                ? 'border-[#53fc18]/60 shadow-[0_0_0_1px_rgba(83,252,24,0.18)]'
-                : 'border-[#a78bfa]/65 shadow-[0_0_0_1px_rgba(167,139,250,0.2)]'
-              : sendPulse
-                ? 'border-[#22c55e]/60'
-                : 'border-[#2f2d39]',
-          ]"
-        >
-          <span
+      <div
+        class="flex h-11 shrink-0 items-center gap-2.5 border-t border-[#2f2d39] bg-[#141319] px-3 transition-colors duration-200"
+      >
+        <div class="flex shrink-0 items-center gap-1.5">
+          <svg
             v-if="activeTab === ActiveTab.Kick"
-            class="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded border border-[#53fc18]/40 bg-[#53fc18]/12 text-[#53fc18]"
+            class="h-4 w-4 shrink-0 text-[#53fc18]"
+            viewBox="0 0 24 24"
+            fill="currentColor"
           >
-            <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="currentColor">
-              <path
-                d="M1.333 0h8v5.333H12V2.667h2.667V0h8v8H20v2.667h-2.667v2.666H20V16h2.667v8h-8v-2.667H12v-2.666H9.333V24h-8Z"
-              />
-            </svg>
-          </span>
-          <span
-            v-else
-            class="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded border border-[#a78bfa]/35 bg-[#a78bfa]/12 text-[#a78bfa]"
-          >
-            <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="currentColor">
+            <path
+              d="M1.333 0h8v5.333H12V2.667h2.667V0h8v8H20v2.667h-2.667v2.666H20V16h2.667v8h-8v-2.667H12v-2.666H9.333V24h-8Z"
+            />
+          </svg>
+          <template v-else>
+            <svg class="h-4 w-4 shrink-0 text-[#9146ff]" viewBox="0 0 24 24" fill="currentColor">
               <path
                 d="M11.571 4.714h1.715v5.143H11.57zm4.715 0H18v5.143h-1.714zM6 0L1.714 4.286v15.428h5.143V24l4.286-4.286h3.428L22.286 12V0zm14.571 11.143l-3.428 3.428h-3.429l-3 3v-3H6.857V1.714h13.714Z"
               />
             </svg>
-          </span>
-
-          <div
-            class="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden text-xs whitespace-nowrap"
-          >
-            <template v-if="composerText || composerEmote">
-              <span v-if="composerText" class="truncate text-[#ecebf1]">{{ composerText }}</span>
-              <span
-                v-if="composerEmote"
-                class="inline-flex shrink-0 items-center gap-1 rounded border border-white/10 px-1.5 py-0.5 text-[10px] font-semibold"
-                :style="{ backgroundColor: composerEmote.bg, color: composerEmote.accent }"
-              >
-                <span>{{ composerEmote.glyph }}</span>
-                <span>{{ composerEmote.name }}</span>
-              </span>
-              <span
-                class="composer-caret inline-block h-3.5 w-[1.5px] shrink-0"
-                :class="activeTab === ActiveTab.Kick ? 'bg-[#53fc18]' : 'bg-[#a78bfa]'"
-              />
-            </template>
-            <span v-else class="text-[#9896a8]">
-              {{
-                activeTab === ActiveTab.Kick ? 'Send to NightShift (Kick)...' : 'Send a message...'
-              }}
-            </span>
-          </div>
-
-          <button
-            ref="smileBtnRef"
-            type="button"
-            class="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded transition"
-            :class="emotePickerOpen ? 'bg-[#a78bfa]/20 text-[#a78bfa]' : 'text-[#9896a8]'"
-            aria-label="Emote picker"
-          >
-            <Smile class="h-4 w-4" />
-          </button>
+            <span class="text-[11px] font-medium text-[#c7c5d3]">To alexue4</span>
+            <ChevronDown class="h-3 w-3 text-[#7b788b]" />
+          </template>
         </div>
+
+        <span class="h-4 w-px shrink-0 bg-white/15" />
+
+        <div
+          class="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden text-xs whitespace-nowrap"
+        >
+          <template v-if="composerText || composerEmote">
+            <span v-if="composerText" class="truncate text-[#ecebf1]">{{ composerText }}</span>
+            <img
+              v-if="composerEmote"
+              :src="emoteSrc(composerEmote)"
+              :alt="composerEmote.name"
+              :title="composerEmote.name"
+              class="h-5 w-auto shrink-0 object-contain"
+              draggable="false"
+            />
+            <span
+              class="composer-caret inline-block h-3.5 w-[1.5px] shrink-0"
+              :class="activeTab === ActiveTab.Kick ? 'bg-[#53fc18]' : 'bg-[#a78bfa]'"
+            />
+          </template>
+          <span v-else class="text-[#7b788b]">Typing message...</span>
+        </div>
+
+        <button
+          ref="smileBtnRef"
+          type="button"
+          class="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded transition"
+          :class="emotePickerOpen ? 'bg-[#a78bfa]/20 text-[#a78bfa]' : 'text-[#9896a8]'"
+          aria-label="Emote picker"
+        >
+          <Smile class="h-4 w-4" />
+        </button>
+        <span
+          class="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded transition"
+          :class="composerText || composerEmote ? 'text-[#a78bfa]' : 'text-[#7b788b]'"
+          aria-hidden="true"
+        >
+          <Send class="h-3.5 w-3.5" />
+        </span>
       </div>
     </div>
   </div>

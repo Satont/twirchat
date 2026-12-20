@@ -407,7 +407,7 @@ export const DOWNLOAD_TARGETS: DownloadTarget[] = [
   {
     id: 'macos',
     os: 'macOS',
-    packageName: 'Apple Silicon (arm64) · .pkg',
+    packageName: 'Apple Silicon (arm64)',
     requirements: [
       'macOS 13 Ventura or newer',
       'Apple Silicon (arm64) & Intel (x64)',
@@ -419,14 +419,14 @@ export const DOWNLOAD_TARGETS: DownloadTarget[] = [
       {
         id: 'arm64',
         label: 'Apple Silicon',
-        packageName: 'Apple Silicon (arm64) · .pkg',
+        packageName: 'Apple Silicon (arm64)',
         ctaLabel: 'Download .pkg (Apple Silicon)',
         href: DOWNLOAD_URLS.macosArm64,
       },
       {
         id: 'x64',
         label: 'Intel',
-        packageName: 'Intel (x64) · .pkg',
+        packageName: 'Intel (x64)',
         ctaLabel: 'Download .pkg (Intel)',
         href: DOWNLOAD_URLS.macosX64,
       },

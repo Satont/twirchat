@@ -23,11 +23,11 @@ const {
       <HeroSection :download-href="heroDownloadHref" :download-label="heroDownloadLabel" />
       <MetricsSection />
       <WorkspacesSection />
-      <ModerationSection />
       <UserCardsSection />
       <ObsSection />
       <BotsSection />
       <ChatDensitySection :selected-mode="selectedDensityMode" @select="selectDensityMode" />
+      <ChatAppearanceSection />
       <ThemesSection
         :active-theme-preset="activeThemePreset"
         :selected-theme-id="selectedThemeId"

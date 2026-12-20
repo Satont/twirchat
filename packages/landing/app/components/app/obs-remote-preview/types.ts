@@ -7,11 +7,7 @@ export enum SceneId {
 export interface ObsScene {
   id: SceneId
   name: string
-  eyebrow: string
-  subtitle: string
-  glowClass: string
-  borderClass: string
-  accentText: string
+  image: string
 }
 
 export interface ObsSource {

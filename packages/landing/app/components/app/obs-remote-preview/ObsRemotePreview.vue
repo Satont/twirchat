@@ -8,6 +8,10 @@ import { DEFAULT_SCENE, DEFAULT_SOURCES, SCENE_ORDER, SCENES } from './consts'
 import type { ObsScene } from './types'
 import { SceneId } from './types'
 
+const {
+  app: { baseURL },
+} = useRuntimeConfig()
+
 const activeSceneId = ref<SceneId>(SceneId.Lighthouse)
 const isLive = ref(true)
 const isRecording = ref(false)
@@ -230,32 +234,13 @@ onUnmounted(() => {
             class="relative aspect-[16/10] w-full overflow-hidden rounded-xl border border-[#2f2d39] bg-[#0b1017]"
           >
             <Transition name="obs-scene" mode="out-in">
-              <div
+              <img
                 :key="activeScene.id"
-                :class="[
-                  'flex h-full w-full items-center justify-center bg-gradient-to-br p-4',
-                  activeScene.glowClass,
-                ]"
-              >
-                <div
-                  :class="[
-                    'flex h-full w-full flex-col items-center justify-center rounded-lg border bg-black/20 px-4 text-center backdrop-blur-[2px]',
-                    activeScene.borderClass,
-                  ]"
-                >
-                  <div
-                    :class="[
-                      'font-mono text-[9px] font-semibold tracking-[0.22em] uppercase',
-                      activeScene.accentText,
-                    ]"
-                  >
-                    {{ activeScene.eyebrow }}
-                  </div>
-                  <div class="mt-1.5 text-lg font-bold tracking-tight text-white sm:text-xl">
-                    {{ activeScene.subtitle }}
-                  </div>
-                </div>
-              </div>
+                :src="`${baseURL}images/obs/${activeScene.image}`"
+                :alt="activeScene.name"
+                class="h-full w-full object-cover"
+                draggable="false"
+              />
             </Transition>
           </div>
 

@@ -1,20 +1,17 @@
 <script setup lang="ts">
 import {
   Bell,
-  Clock,
-  CornerDownRight,
   Globe,
   Home,
   MessageSquare,
-  Monitor,
   MoreVertical,
   Pause,
   Plus,
+  Reply,
   Search,
+  Send,
   Settings,
-  SlidersHorizontal,
   Smile,
-  Users,
 } from 'lucide-vue-next'
 
 import type { ThemePreset } from '@/data/landing'
@@ -61,13 +58,14 @@ defineProps<Props>()
           >
             <Settings class="h-3.5 w-3.5" />
           </span>
-          <span
-            class="inline-flex h-7 w-7 items-center justify-center rounded-md"
-            :style="{ color: preset.colors.muted }"
-          >
-            <Monitor class="h-3.5 w-3.5" />
-          </span>
         </div>
+        <span class="mx-1 h-4 w-px shrink-0" :style="{ backgroundColor: preset.border }" />
+        <span
+          class="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md"
+          :style="{ color: preset.colors.text }"
+        >
+          <Search class="h-3.5 w-3.5" />
+        </span>
 
         <div
           class="hidden items-center gap-1.5 px-2.5 text-xs sm:flex"
@@ -89,7 +87,7 @@ defineProps<Props>()
             class="h-1.5 w-1.5 rounded-full"
             :style="{ backgroundColor: preset.colors.accent }"
           />
-          <span>PixelHarbor</span>
+          <span>alexue4</span>
           <span class="text-[11px]" :style="{ color: preset.colors.muted }">1.3K</span>
         </div>
 
@@ -100,14 +98,6 @@ defineProps<Props>()
           <Plus class="h-3.5 w-3.5" />
         </span>
       </div>
-
-      <div
-        class="hidden items-center gap-1.5 text-[11px] sm:flex"
-        :style="{ color: preset.colors.muted }"
-      >
-        <Search class="h-3 w-3" />
-        <span>Search all</span>
-      </div>
     </div>
     <div
       class="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b px-3.5 py-2 transition-colors duration-200"
@@ -115,37 +105,32 @@ defineProps<Props>()
     >
       <div class="flex items-center gap-2 text-xs min-w-0">
         <span class="h-2 w-2 rounded-full bg-[#22c55e]" />
-        <span class="font-semibold tracking-wide">PIXELHARBOR</span>
+        <span class="font-semibold tracking-wide">ALEXUE4</span>
         <span class="font-medium text-[#22c55e]">1.3K</span>
         <span class="hidden truncate sm:inline" :style="{ color: preset.colors.muted }">
-          Art · Building a tiny harbor town
+          Software &amp; Game Dev · TwirChat
         </span>
       </div>
 
       <div class="flex items-center gap-2" :style="{ color: preset.colors.muted }">
-        <span class="font-mono text-[10px]">{{ preset.name }}</span>
-        <Clock class="h-3 w-3" />
-        <SlidersHorizontal class="h-3 w-3" />
-        <Search class="h-3 w-3" />
-        <Bell class="h-3 w-3" />
         <Pause class="h-3 w-3" />
-        <Users class="hidden h-3 w-3 sm:inline" />
+        <Bell class="h-3 w-3" />
         <MoreVertical class="h-3 w-3" />
       </div>
     </div>
-    <div class="flex-1 overflow-hidden">
+    <div class="flex flex-1 flex-col justify-end overflow-hidden">
       <div
         v-for="msg in PREVIEW_MESSAGES"
         :key="msg.id"
         class="flex items-start gap-2.5 border-t px-3.5 py-2.5 first:border-t-0 transition-colors duration-200"
         :style="{ borderColor: preset.divider }"
       >
-        <span
-          class="mt-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-semibold"
-          :style="{ backgroundColor: msg.avatarBg, color: msg.avatarText }"
-        >
-          {{ msg.initial }}
-        </span>
+        <ChatUserAvatar
+          :name="msg.author"
+          size-class="mt-0.5 h-7 w-7"
+          :fallback-bg="msg.avatarBg"
+          :fallback-text="msg.avatarText"
+        />
 
         <div class="min-w-0 flex-1">
           <div
@@ -153,7 +138,7 @@ defineProps<Props>()
             class="mb-0.5 flex items-center gap-1 truncate text-[11px]"
             :style="{ color: preset.colors.muted }"
           >
-            <CornerDownRight class="h-3 w-3 shrink-0" />
+            <Reply class="h-3 w-3 shrink-0" />
             <span class="font-medium" :style="{ color: preset.colors.text }">
               {{ msg.replyTo.author }}
             </span>
@@ -171,6 +156,18 @@ defineProps<Props>()
           </div>
 
           <p class="mt-0.5 text-[13px] leading-[1.45]" :style="{ color: preset.colors.text }">
+            <span
+              v-if="msg.replyTo"
+              class="mr-1.5 inline-flex items-center gap-1 rounded-full border py-0 pr-2 pl-0.5 align-middle text-[12px] font-medium"
+              :style="{
+                borderColor: preset.border,
+                backgroundColor: preset.colors.surface,
+                color: preset.colors.accent,
+              }"
+            >
+              <ChatUserAvatar :name="msg.replyTo.author" size-class="h-4 w-4" />
+              <span>@{{ msg.replyTo.author }}</span>
+            </span>
             <span>{{ msg.text }}</span>
             <span v-if="msg.link" class="font-medium" :style="{ color: preset.colors.accent }">
               {{ msg.link }}
@@ -180,32 +177,25 @@ defineProps<Props>()
       </div>
     </div>
     <div
-      class="shrink-0 border-t p-2.5 transition-colors duration-200"
-      :style="{ backgroundColor: preset.colors.surface, borderColor: preset.border }"
+      class="flex h-11 shrink-0 items-center gap-2.5 border-t px-3 transition-colors duration-200"
+      :style="{ backgroundColor: preset.navBg, borderColor: preset.border }"
     >
-      <div
-        class="flex items-center gap-2 rounded-md border px-2.5 py-1.5 transition-colors duration-200"
-        :style="{ backgroundColor: preset.colors.bg, borderColor: preset.border }"
+      <svg
+        class="h-4 w-4 shrink-0"
+        :style="{ color: preset.colors.accent }"
+        viewBox="0 0 24 24"
+        fill="currentColor"
       >
-        <span
-          class="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded border"
-          :style="{
-            backgroundColor: `${preset.colors.accent}20`,
-            borderColor: `${preset.colors.accent}55`,
-            color: preset.colors.accent,
-          }"
-        >
-          <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="currentColor">
-            <path
-              d="M11.571 4.714h1.715v5.143H11.57zm4.715 0H18v5.143h-1.714zM6 0L1.714 4.286v15.428h5.143V24l4.286-4.286h3.428L22.286 12V0zm14.571 11.143l-3.428 3.428h-3.429l-3 3v-3H6.857V1.714h13.714Z"
-            />
-          </svg>
-        </span>
-        <span class="flex-1 text-xs" :style="{ color: preset.colors.muted }">
-          Send a message...
-        </span>
-        <Smile class="h-4 w-4 shrink-0" :style="{ color: preset.colors.muted }" />
-      </div>
+        <path
+          d="M11.571 4.714h1.715v5.143H11.57zm4.715 0H18v5.143h-1.714zM6 0L1.714 4.286v15.428h5.143V24l4.286-4.286h3.428L22.286 12V0zm14.571 11.143l-3.428 3.428h-3.429l-3 3v-3H6.857V1.714h13.714Z"
+        />
+      </svg>
+      <span class="h-4 w-px shrink-0" :style="{ backgroundColor: preset.border }" />
+      <span class="flex-1 text-xs" :style="{ color: preset.colors.muted }">
+        Typing message...
+      </span>
+      <Smile class="h-4 w-4 shrink-0" :style="{ color: preset.colors.muted }" />
+      <Send class="h-3.5 w-3.5 shrink-0" :style="{ color: preset.colors.muted }" />
     </div>
   </div>
 </template>

@@ -1,4 +1,4 @@
-export type AccountHandle = '@pixelharbor' | '@harbormod' | '@pixelarchive'
+export type AccountHandle = '@infybtw' | '@alexue4' | '@Satont'
 
 export enum PaneSide {
   Left = 'left',

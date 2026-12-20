@@ -1,19 +1,17 @@
 <script setup lang="ts">
 import {
   Bell,
-  Clock,
+  ChevronDown,
   Globe,
   Home,
   MessageSquare,
-  Monitor,
   MoreVertical,
   Pause,
   Plus,
   Search,
+  Send,
   Settings,
-  SlidersHorizontal,
   Smile,
-  Users,
 } from 'lucide-vue-next'
 import { onUnmounted, ref, watch } from 'vue'
 
@@ -94,12 +92,15 @@ onUnmounted(stopFeed)
         <span class="inline-flex h-7 w-7 items-center justify-center rounded-md text-[#9896a8]">
           <Settings class="h-3.5 w-3.5" />
         </span>
-        <span class="inline-flex h-7 w-7 items-center justify-center rounded-md text-[#9896a8]">
-          <Monitor class="h-3.5 w-3.5" />
+        <span class="mx-0.5 h-4 w-px shrink-0 bg-white/15" />
+        <span
+          class="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[#c8c5d6]"
+        >
+          <Search class="h-3.5 w-3.5" />
         </span>
 
         <div
-          class="ml-1 flex h-10 items-center gap-1.5 border-b-2 border-[#a78bfa] bg-[#25232e] px-2.5 text-[11px] font-medium text-white"
+          class="flex h-10 items-center gap-1.5 border-b-2 border-[#a78bfa] bg-[#25232e] px-2.5 text-[11px] font-medium text-white"
         >
           <Home class="h-3.5 w-3.5 text-[#a78bfa]" />
           <span>My channels</span>
@@ -107,11 +108,6 @@ onUnmounted(stopFeed)
         </div>
 
         <Plus class="ml-1 h-3.5 w-3.5 text-[#9896a8]" />
-
-        <div class="ml-1 hidden items-center gap-1.5 text-[11px] text-[#7b788b] sm:flex">
-          <Search class="h-3 w-3" />
-          <span>Search all</span>
-        </div>
       </div>
     </div>
 
@@ -125,20 +121,13 @@ onUnmounted(stopFeed)
           class="inline-flex items-center gap-1.5 rounded-full border border-[#a78bfa]/40 bg-[#a78bfa]/15 px-2.5 py-0.5 text-[11px] font-medium text-[#e9e4ff]"
         >
           <span class="h-1.5 w-1.5 rounded-full bg-[#a78bfa]" />
-          <span>pixelharbor</span>
+          <span>alexue4</span>
         </span>
       </div>
 
       <div class="flex items-center gap-2 text-[#8d8a9c]">
-        <span class="font-mono text-[10px] text-[#9896a8]">
-          {{ mode === 'compact' ? 'Compact' : 'Standard' }}
-        </span>
-        <Clock class="hidden h-3 w-3 sm:block" />
-        <SlidersHorizontal class="hidden h-3 w-3 sm:block" />
-        <Search class="h-3 w-3" />
-        <Bell class="h-3 w-3" />
         <Pause class="h-3 w-3" />
-        <Users class="hidden h-3 w-3 sm:block" />
+        <Bell class="h-3 w-3" />
         <MoreVertical class="h-3 w-3" />
       </div>
     </div>
@@ -164,16 +153,18 @@ onUnmounted(stopFeed)
           <span class="mr-1.5 shrink-0 font-mono text-[10.5px] text-[#9896a8]">
             {{ msg.time }}
           </span>
+          <ChatUserAvatar
+            :name="msg.author"
+            size-class="mr-1.5 inline-block h-[18px] w-[18px] align-text-bottom"
+            :fallback-bg="msg.avatarBg"
+            :fallback-text="msg.avatarText"
+          />
           <span
-            class="mr-1.5 inline-flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-full text-[9px] font-bold"
-            :style="{ backgroundColor: msg.avatarBg, color: msg.avatarText }"
+            class="mr-1.5 inline-flex shrink-0 items-center gap-1 rounded border border-white/8 bg-white/[0.06] px-1.5 py-0 text-[10px] font-medium text-[#b4b0c7]"
           >
-            {{ msg.initial }}
-          </span>
-          <span class="mr-1.5 inline-flex shrink-0 items-center">
             <svg
               v-if="msg.platform === 'twitch'"
-              class="h-3 w-3 text-[#a970ff]"
+              class="h-2.5 w-2.5 text-[#a970ff]"
               viewBox="0 0 24 24"
               fill="currentColor"
             >
@@ -193,31 +184,25 @@ onUnmounted(stopFeed)
             </svg>
             <svg
               v-else-if="msg.platform === 'vkplay'"
-              class="h-3 w-3 text-[#0077ff]"
+              class="h-2.5 w-2.5 text-[#0077ff]"
               viewBox="0 0 24 24"
               fill="currentColor"
             >
               <circle cx="12" cy="12" r="10" />
             </svg>
-            <svg v-else class="h-3 w-3 text-[#ff0033]" viewBox="0 0 24 24" fill="currentColor">
+            <svg v-else class="h-2.5 w-2.5 text-[#ff0033]" viewBox="0 0 24 24" fill="currentColor">
               <path
                 d="M23.5 6.2a3 3 0 0 0-2.1-2.1C19.5 3.5 12 3.5 12 3.5s-7.5 0-9.4.6A3 3 0 0 0 .5 6.2 31.4 31.4 0 0 0 0 12a31.4 31.4 0 0 0 .5 5.8 3 3 0 0 0 2.1 2.1c1.9.6 9.4.6 9.4.6s7.5 0 9.4-.6a3 3 0 0 0 2.1-2.1A31.4 31.4 0 0 0 24 12a31.4 31.4 0 0 0-.5-5.8ZM9.6 15.6V8.4l6.3 3.6-6.3 3.6Z"
               />
             </svg>
+            <span>{{ msg.platform === 'kick' ? 'satont' : 'alexue4' }}</span>
           </span>
-          <span
+          <ChatRoleBadge
             v-if="msg.badge"
-            :class="[
-              'mr-1.5 shrink-0 rounded px-1 py-0 text-[9px] font-bold',
-              msg.badge === 'MOD'
-                ? 'bg-[#22c55e]/20 text-[#4ade80]'
-                : msg.badge === 'VIP'
-                  ? 'bg-[#e879f9]/20 text-[#f0abfc]'
-                  : 'bg-[#a78bfa]/20 text-[#c4b5fd]',
-            ]"
-          >
-            {{ msg.badge }}
-          </span>
+            :role="msg.badge === 'MOD' ? 'mod' : msg.badge === 'VIP' ? 'vip' : 'sub'"
+            :platform="msg.platform === 'kick' ? 'kick' : 'twitch'"
+            class="mr-1.5"
+          />
           <span class="mr-1.5 font-semibold" :style="{ color: msg.authorColor }">
             {{ msg.author }}:
           </span>
@@ -237,70 +222,63 @@ onUnmounted(stopFeed)
           :key="`standard-${msg.uid}`"
           class="flex items-start gap-2.5 border-t border-white/[0.045] px-3.5 py-2 first:border-t-0"
         >
-          <div class="mt-0.5 flex shrink-0 items-center gap-2">
-            <span class="flex w-4 justify-center">
-              <svg
-                v-if="msg.platform === 'twitch'"
-                class="h-3.5 w-3.5 text-[#a970ff]"
-                viewBox="0 0 24 24"
-                fill="currentColor"
-              >
-                <path
-                  d="M4.3 3 3 6.3v13.4h4.5V22l2.3-2.3h3.6l6.6-6.6V3H4.3zm14.1 9.4-2.7 2.7h-4.5l-2.3 2.3v-2.3H6.2V4.8h12.2v7.6z"
-                />
-              </svg>
-              <svg
-                v-else-if="msg.platform === 'kick'"
-                class="h-3 w-3 text-[#53fc18]"
-                viewBox="0 0 24 24"
-                fill="currentColor"
-              >
-                <path
-                  d="M1.333 0h8v5.333H12V2.667h2.667V0h8v8H20v2.667h-2.667v2.666H20V16h2.667v8h-8v-2.667H12v-2.666H9.333V24h-8Z"
-                />
-              </svg>
-              <svg
-                v-else-if="msg.platform === 'vkplay'"
-                class="h-3.5 w-3.5 text-[#0077ff]"
-                viewBox="0 0 24 24"
-                fill="currentColor"
-              >
-                <circle cx="12" cy="12" r="10" />
-              </svg>
-              <svg
-                v-else
-                class="h-3.5 w-3.5 text-[#ff0033]"
-                viewBox="0 0 24 24"
-                fill="currentColor"
-              >
-                <path
-                  d="M23.5 6.2a3 3 0 0 0-2.1-2.1C19.5 3.5 12 3.5 12 3.5s-7.5 0-9.4.6A3 3 0 0 0 .5 6.2 31.4 31.4 0 0 0 0 12a31.4 31.4 0 0 0 .5 5.8 3 3 0 0 0 2.1 2.1c1.9.6 9.4.6 9.4.6s7.5 0 9.4-.6a3 3 0 0 0 2.1-2.1A31.4 31.4 0 0 0 24 12a31.4 31.4 0 0 0-.5-5.8ZM9.6 15.6V8.4l6.3 3.6-6.3 3.6Z"
-                />
-              </svg>
-            </span>
-            <span
-              class="flex h-7 w-7 items-center justify-center rounded-full text-[11px] font-bold"
-              :style="{ backgroundColor: msg.avatarBg, color: msg.avatarText }"
-            >
-              {{ msg.initial }}
-            </span>
-          </div>
+          <ChatUserAvatar
+            :name="msg.author"
+            size-class="mt-0.5 h-7 w-7"
+            :fallback-bg="msg.avatarBg"
+            :fallback-text="msg.avatarText"
+          />
 
           <div class="min-w-0 flex-1">
-            <div class="flex items-center gap-1.5">
+            <div class="flex flex-wrap items-center gap-1.5">
               <span
-                v-if="msg.badge"
-                :class="[
-                  'rounded px-1 py-0 text-[9px] font-bold',
-                  msg.badge === 'MOD'
-                    ? 'bg-[#22c55e]/20 text-[#4ade80]'
-                    : msg.badge === 'VIP'
-                      ? 'bg-[#e879f9]/20 text-[#f0abfc]'
-                      : 'bg-[#a78bfa]/20 text-[#c4b5fd]',
-                ]"
+                class="inline-flex items-center gap-1 rounded border border-white/8 bg-white/[0.06] px-1.5 py-0.5 text-[10px] font-medium text-[#b4b0c7]"
               >
-                {{ msg.badge }}
+                <svg
+                  v-if="msg.platform === 'twitch'"
+                  class="h-2.5 w-2.5 text-[#a970ff]"
+                  viewBox="0 0 24 24"
+                  fill="currentColor"
+                >
+                  <path
+                    d="M4.3 3 3 6.3v13.4h4.5V22l2.3-2.3h3.6l6.6-6.6V3H4.3zm14.1 9.4-2.7 2.7h-4.5l-2.3 2.3v-2.3H6.2V4.8h12.2v7.6z"
+                  />
+                </svg>
+                <svg
+                  v-else-if="msg.platform === 'kick'"
+                  class="h-2.5 w-2.5 text-[#53fc18]"
+                  viewBox="0 0 24 24"
+                  fill="currentColor"
+                >
+                  <path
+                    d="M1.333 0h8v5.333H12V2.667h2.667V0h8v8H20v2.667h-2.667v2.666H20V16h2.667v8h-8v-2.667H12v-2.666H9.333V24h-8Z"
+                  />
+                </svg>
+                <svg
+                  v-else-if="msg.platform === 'vkplay'"
+                  class="h-2.5 w-2.5 text-[#0077ff]"
+                  viewBox="0 0 24 24"
+                  fill="currentColor"
+                >
+                  <circle cx="12" cy="12" r="10" />
+                </svg>
+                <svg
+                  v-else
+                  class="h-2.5 w-2.5 text-[#ff0033]"
+                  viewBox="0 0 24 24"
+                  fill="currentColor"
+                >
+                  <path
+                    d="M23.5 6.2a3 3 0 0 0-2.1-2.1C19.5 3.5 12 3.5 12 3.5s-7.5 0-9.4.6A3 3 0 0 0 .5 6.2 31.4 31.4 0 0 0 0 12a31.4 31.4 0 0 0 .5 5.8 3 3 0 0 0 2.1 2.1c1.9.6 9.4.6 9.4.6s7.5 0 9.4-.6a3 3 0 0 0 2.1-2.1A31.4 31.4 0 0 0 24 12a31.4 31.4 0 0 0-.5-5.8ZM9.6 15.6V8.4l6.3 3.6-6.3 3.6Z"
+                  />
+                </svg>
+                <span>{{ msg.platform === 'kick' ? 'satont' : 'alexue4' }}</span>
               </span>
+              <ChatRoleBadge
+                v-if="msg.badge"
+                :role="msg.badge === 'MOD' ? 'mod' : msg.badge === 'VIP' ? 'vip' : 'sub'"
+                :platform="msg.platform === 'kick' ? 'kick' : 'twitch'"
+              />
               <span class="text-[12.5px] font-semibold" :style="{ color: msg.authorColor }">
                 {{ msg.author }}
               </span>
@@ -312,14 +290,23 @@ onUnmounted(stopFeed)
       </TransitionGroup>
     </div>
 
-    <!-- Bottom Composer -->
-    <div class="shrink-0 border-t border-[#2f2d39] bg-[#191820] p-2">
-      <div
-        class="flex h-9 items-center gap-2 rounded-lg border border-[#2f2d39] bg-[#121116] px-2.5 text-xs text-[#7b788b]"
-      >
-        <span>Send a message...</span>
-        <Smile class="ml-auto h-3.5 w-3.5 text-[#7b788b]" />
+    <!-- Flat Full-Bleed Composer (1-to-1 GPUIX ChatInput) -->
+    <div
+      class="flex h-11 shrink-0 items-center gap-2.5 border-t border-[#2f2d39] bg-[#141319] px-3 text-xs text-[#7b788b]"
+    >
+      <div class="flex shrink-0 items-center gap-1.5">
+        <svg class="h-4 w-4 shrink-0 text-[#a970ff]" viewBox="0 0 24 24" fill="currentColor">
+          <path
+            d="M4.3 3 3 6.3v13.4h4.5V22l2.3-2.3h3.6l6.6-6.6V3H4.3zm14.1 9.4-2.7 2.7h-4.5l-2.3 2.3v-2.3H6.2V4.8h12.2v7.6z"
+          />
+        </svg>
+        <span class="text-[11px] font-medium text-[#c7c5d3]">To alexue4</span>
+        <ChevronDown class="h-3 w-3 text-[#7b788b]" />
       </div>
+      <span class="h-4 w-px shrink-0 bg-white/15" />
+      <span class="flex-1 truncate">Typing message...</span>
+      <Smile class="h-4 w-4 shrink-0 text-[#9896a8]" />
+      <Send class="h-3.5 w-3.5 shrink-0 text-[#7b788b]" />
     </div>
   </div>
 </template>
