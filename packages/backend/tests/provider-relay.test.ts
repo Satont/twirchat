@@ -58,18 +58,19 @@ afterAll(async () => {
   await upstream.stop(true)
 })
 
-test('image relay preserves exact GIF/FFZ paths, bytes and content type; cache/coalescing avoid repeated fetch', async () => {
+test('image relay preserves exact GIF/FFZ paths, bytes and content type; coalesces in-flight fetches without caching image bodies', async () => {
   const relay = createProviderRelay({ fetch: fetchUpstream })
   const source = 'https://cdn.7tv.app/emote/01GBFAYKGR000FWWN7MDZZ8XQN/4x.gif'
   const before = calls.length
   const [first, second] = await Promise.all([relay.image(source), relay.image(source)])
   expect(first.headers.get('content-type')).toBe('image/gif')
+  expect(first.headers.get('cache-control')).toBe('public, max-age=86400')
   expect(first.headers.get('access-control-allow-origin')).toBe('*')
   expect(await first.bytes()).toEqual(new Uint8Array([71, 73, 70, 56, 57, 97]))
   expect(await second.text()).toBe('GIF89a')
   expect(calls.length - before).toBe(1)
   expect(await (await relay.image(source)).text()).toBe('GIF89a')
-  expect(calls.length - before).toBe(1)
+  expect(calls.length - before).toBe(2)
   await relay.image('https://cdn.frankerfacez.com/animated/123/4')
   expect(calls.at(-1)?.path).toBe('/animated/123/4')
   expect(calls.at(-1)?.headers.get('x-client-secret')).toBeNull()
@@ -114,12 +115,16 @@ test('relay bounds streamed responses, rejects non-images and expires negative c
   expect(calls.length - before).toBe(2)
 })
 
-test('cache byte budget evicts oldest data and pending capacity remains bounded', async () => {
-  const relay = createProviderRelay({ fetch: fetchUpstream, maxBytes: 20, maxEntries: 2 })
+test('metadata cache byte budget evicts oldest data and pending capacity remains bounded', async () => {
+  const relay = createProviderRelay({ fetch: fetchUpstream, maxBytes: 60, maxEntries: 2 })
+  const firstCatalog = 'https://api.frankerfacez.com/v1/room/alpha'
+  const secondCatalog = 'https://api.frankerfacez.com/v1/room/beta'
   const before = calls.length
-  await relay.image('https://cdn.7tv.app/emote/1/a')
-  await relay.image('https://cdn.7tv.app/emote/1/b')
-  await relay.image('https://cdn.7tv.app/emote/1/a')
+  await relay.metadata(firstCatalog)
+  await relay.metadata(firstCatalog)
+  expect(calls.length - before).toBe(1)
+  await relay.metadata(secondCatalog)
+  await relay.metadata(firstCatalog)
   expect(calls.length - before).toBe(3)
   const limited = createProviderRelay({ fetch: fetchUpstream, maxPending: 1, timeoutMs: 15 })
   const slow = limited.image('https://cdn.7tv.app/emote/1/slow')

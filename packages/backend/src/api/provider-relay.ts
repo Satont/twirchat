@@ -87,7 +87,7 @@ export function createProviderRelay(options: ProviderRelayOptions = {}) {
   let order: Array<{ key: string; version: number }> = []
   const pending = new Map<string, Promise<CachedResponse>>()
   const waiting: Waiter[] = []
-  const maxBytes = options.maxBytes ?? 96 * 1024 * 1024
+  const maxBytes = options.maxBytes ?? 16 * 1024 * 1024
   const maxEntries = options.maxEntries ?? 512
   const maxConcurrent = options.maxConcurrent ?? 8
   const maxPending = options.maxPending ?? 128
@@ -181,7 +181,13 @@ export function createProviderRelay(options: ProviderRelayOptions = {}) {
           await upstream.body?.cancel()
           throw new ProviderRelayError('Provider returned an unsupported image.', 502)
         }
-        const data = await readRelayBody(upstream, limit)
+        let data: Buffer
+        if (upstream.status === 404) {
+          await upstream.body?.cancel()
+          data = Buffer.alloc(0)
+        } else {
+          data = await readRelayBody(upstream, limit)
+        }
         if (kind !== 'image' && upstream.ok && data.length) {
           try {
             JSON.parse(data.toString('utf8'))
@@ -189,6 +195,7 @@ export function createProviderRelay(options: ProviderRelayOptions = {}) {
             throw new ProviderRelayError('Provider returned invalid JSON.', 502)
           }
         }
+        const shouldCache = kind !== 'presence' && (kind !== 'image' || upstream.status === 404)
         const result: CachedResponse = {
           key,
           version: ++version,
@@ -196,16 +203,9 @@ export function createProviderRelay(options: ProviderRelayOptions = {}) {
           status: upstream.status,
           contentType: upstream.status === 404 ? 'text/plain; charset=utf-8' : contentType,
           expires:
-            now() +
-            (upstream.status === 404
-              ? 30_000
-              : kind === 'image'
-                ? 86_400_000
-                : kind === 'catalog'
-                  ? 300_000
-                  : 60_000),
+            now() + (upstream.status === 404 ? 30_000 : kind === 'catalog' ? 300_000 : 60_000),
         }
-        if (kind !== 'presence') remember(result)
+        if (shouldCache) remember(result)
         return result
       } catch (error) {
         if (signal.aborted) throw new ProviderRelayError('Provider request timed out.', 504)
