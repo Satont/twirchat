@@ -6,12 +6,14 @@ import {
   twitchMessageMetadata,
   type TwitchModerationEvents,
 } from '@desktop/platforms/twitch/adapter'
-import type { NormalizedChatMessage } from '@twirchat/shared/types'
-import { ChatClient, LogLevel, UserState } from '@twurple/chat'
+import type { Account, NormalizedChatMessage } from '@twirchat/shared/types'
+import { ChatClient, ChatMessage, LogLevel, parseTwitchMessage, UserState } from '@twurple/chat'
 
 import { compileChatSearch } from '../src/gpuix/chat-tools'
+import { compileMessageRules, DEFAULT_CHAT_RULES } from '../src/gpuix/message-rules'
 import { createTwitchBadgeCatalog } from '../src/platforms/twitch/badge-catalog'
 import { parseTwitchBadgeCatalog } from '../src/platforms/twitch/badge-data'
+import { normalizeTwitchChatMessage } from '../src/platforms/twitch/normalize-message'
 import { onTwitchSendRejected } from '../src/platforms/twitch/send-outcomes'
 import { createTwitchSenderPool, type TwitchSenderPool } from '../src/platforms/twitch/sender-pool'
 import { normalizedChatMessageSchema } from '../src/services/persisted-schemas'
@@ -540,7 +542,7 @@ describe('Twitch writer and reader', () => {
       const received = Promise.withResolvers<NormalizedChatMessage>()
       adapter.on('message', received.resolve)
       client.irc.receiveLine(
-        '@badges=broadcaster/1;id=real-message;reply-parent-msg-id=parent;reply-parent-msg-body=original;reply-parent-user-id=456;reply-parent-user-login=viewer;reply-parent-display-name=Viewer :satont!satont@satont.tmi.twitch.tv PRIVMSG #satont :reply',
+        '@badges=broadcaster/1;id=real-message;reply-parent-msg-id=parent;reply-parent-msg-body=original;reply-parent-user-id=456;reply-parent-user-login=viewer;reply-parent-display-name=Viewer :satont!satont@satont.tmi.twitch.tv PRIVMSG #satont :@Viewer reply',
       )
       expect(await received.promise).toMatchObject({
         id: 'real-message',
@@ -556,6 +558,89 @@ describe('Twitch writer and reader', () => {
     } finally {
       await adapter.disconnect()
     }
+  })
+
+  test('strips the leading Twitch reply ping while shifting emote positions and preserving intentional mentions', async () => {
+    const normalize = (line: string): NormalizedChatMessage => {
+      const parsed = parseTwitchMessage(line)
+      if (!(parsed instanceof ChatMessage)) throw new Error('Expected ChatMessage')
+      return normalizeTwitchChatMessage(parsed, new Map())
+    }
+
+    const replyTags =
+      'id=r1;user-id=10;display-name=LanorEeazy;reply-parent-msg-id=p1;reply-parent-msg-body=@lanoreeazy\\shello;reply-parent-user-id=20;reply-parent-user-login=infybtw;reply-parent-display-name=InfyBtw'
+
+    // Strips leading @login with emote + emoji offset adjustment.
+    const withEmote = normalize(
+      `@emotes=25:11-15,20-24;${replyTags} :lanoreeazy!lanoreeazy@lanoreeazy.tmi.twitch.tv PRIVMSG #satont :@infybtw 😀 Kappa hi Kappa`,
+    )
+    expect(withEmote.text).toBe('😀 Kappa hi Kappa')
+    expect(withEmote.reply?.parentMessageText).toBe('@lanoreeazy hello')
+    expect(withEmote.emotes).toEqual([
+      {
+        id: '25',
+        imageUrl: 'https://static-cdn.jtvnw.net/emoticons/v2/25/default/dark/1.0',
+        name: 'Kappa',
+        positions: [
+          { start: 3, end: 7 },
+          { start: 12, end: 16 },
+        ],
+      },
+    ])
+
+    // Strips localized display-name ping and only strips one leading ping on double mention.
+    const localized = normalize(
+      '@id=r2;user-id=10;emotes=25:5-9;reply-parent-msg-id=p1;reply-parent-msg-body=orig;reply-parent-user-id=20;reply-parent-user-login=testuser;reply-parent-display-name=テスト :alice!alice@alice.tmi.twitch.tv PRIVMSG #satont :@テスト Kappa',
+    )
+    expect(localized.text).toBe('Kappa')
+    expect(localized.emotes[0]).toMatchObject({ name: 'Kappa', positions: [{ start: 0, end: 4 }] })
+
+    const doubled = normalize(
+      `@${replyTags} :lanoreeazy!lanoreeazy@lanoreeazy.tmi.twitch.tv PRIVMSG #satont :@infybtw @infybtw hello`,
+    )
+    expect(doubled.text).toBe('@infybtw hello')
+
+    // Leaves non-matching mentions, punctuated mentions, bare pings, and non-replies intact.
+    const preserved: Array<[string, string]> = [
+      [replyTags, '@other hello'],
+      [replyTags, '@infybtw2 hello'],
+      [replyTags, '@infybtw, hello'],
+      [replyTags, '@infybtw'],
+      [replyTags, '@infybtw   '],
+      ['id=n1;user-id=10', '@infybtw hello'],
+    ]
+    for (const [tags, body] of preserved) {
+      expect(
+        normalize(
+          `@${tags} :lanoreeazy!lanoreeazy@lanoreeazy.tmi.twitch.tv PRIVMSG #satont :${body}`,
+        ).text,
+      ).toBe(body)
+    }
+
+    // Highlighting still triggers via reply.parentAuthor when highlightReplies is on,
+    // and respects highlightReplies: false once the injected @mention is stripped.
+    const account: Account = {
+      id: 'twitch:20',
+      platform: 'twitch',
+      platformUserId: '20',
+      username: 'infybtw',
+      displayName: 'InfyBtw',
+      scopes: [],
+      createdAt: 0,
+      updatedAt: 0,
+    }
+    const replyToMe = normalize(
+      `@${replyTags} :lanoreeazy!lanoreeazy@lanoreeazy.tmi.twitch.tv PRIVMSG #satont :@infybtw 1) test`,
+    )
+    expect(replyToMe.text).toBe('1) test')
+    expect(
+      (await compileMessageRules(DEFAULT_CHAT_RULES, [account])).classify(replyToMe).mention,
+    ).toBe(true)
+    expect(
+      (
+        await compileMessageRules({ ...DEFAULT_CHAT_RULES, highlightReplies: false }, [account])
+      ).classify(replyToMe).mention,
+    ).toBe(false)
   })
 
   test.each(['msg_automod_held', 'msg_rejected'])(

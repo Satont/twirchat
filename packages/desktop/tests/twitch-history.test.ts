@@ -61,8 +61,8 @@ test('history uses Twitch IRC metadata, canonical IDs, badges, emotes and replie
   const parsed = parseTwitchHistoryLine(
     raw(
       'a',
-      '😀 Kappa',
-      'emotes=25:2-6;reply-parent-msg-id=parent;reply-parent-user-id=9;reply-parent-user-login=bob;reply-parent-msg-body=hello;reply-thread-parent-msg-id=root;',
+      '@bob 😀 Kappa',
+      'emotes=25:7-11;reply-parent-msg-id=parent;reply-parent-user-id=9;reply-parent-user-login=bob;reply-parent-msg-body=hello;reply-thread-parent-msg-id=root;',
     ),
     'channel',
     parseTwitchBadgeCatalog({ badges: { 'broadcaster/1': 'https://badge/image' } }),
