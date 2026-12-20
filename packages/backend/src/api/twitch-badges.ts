@@ -11,6 +11,7 @@ import { TWITCH_HELIX_BASE } from '@twirchat/shared/constants'
 import { logger } from '@twirchat/shared/logger'
 import type { z } from 'zod'
 
+import { sharedCacheStore } from '../cache/store.ts'
 import { fetchTwitchHelixWithAppToken } from './app-credentials.ts'
 import { createStaleCache } from './stale-cache.ts'
 import { helixBadgesSchema, mergeHelixBadges } from './twitch-badge-data'
@@ -46,11 +47,18 @@ async function fetchHelixBadges(url: string): Promise<HelixBadges> {
 const countVersions = (badges: HelixBadges) =>
   badges.data.reduce((total, set) => total + set.versions.length, 0)
 
+const parseHelixBadges = (value: unknown): HelixBadges | undefined => {
+  const parsed = helixBadgesSchema.safeParse(value)
+  return parsed.success ? parsed.data : undefined
+}
+
 const globalBadges = createStaleCache({
   name: 'twitch-global-badges',
   ttlMs: 60 * 60 * 1000,
   retryMs: 60 * 1000,
   maxEntries: 1,
+  store: sharedCacheStore,
+  parse: parseHelixBadges,
   async load() {
     const badges = await fetchHelixBadges(`${TWITCH_HELIX_BASE}/chat/badges/global`)
     log.info('Global badges fetched', { count: countVersions(badges) })
@@ -63,6 +71,8 @@ const channelBadges = createStaleCache({
   ttlMs: 10 * 60 * 1000,
   retryMs: 60 * 1000,
   maxEntries: 1024,
+  store: sharedCacheStore,
+  parse: parseHelixBadges,
   async load(login) {
     // An all-digit login is still a login here, so skip resolveTwitchUserId's user-id shortcut.
     const broadcasterId = (await resolveTwitchUserIdsByLogin([login])).get(login)

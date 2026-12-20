@@ -4,6 +4,7 @@ import { sql } from 'bun'
 
 import { handleTwitchBadges } from './api/twitch-badges.ts'
 import { createTwitchHistoryService } from './api/twitch-history.ts'
+import { closeSharedCacheStore } from './cache/store.ts'
 import { config, memeAlertsOAuthCredentials } from './config.ts'
 import { ClientStore } from './db/index.ts'
 import { runMigrations } from './db/migrations.ts'
@@ -144,6 +145,7 @@ async function shutdown(signal: NodeJS.Signals): Promise<void> {
   }, SHUTDOWN_TIMEOUT_MS).unref()
 
   youtubeChatRelay.stop()
+  closeSharedCacheStore()
   await server
     .stop(true)
     .catch((error: unknown) => log.error('Server shutdown failed', { error: String(error) }))

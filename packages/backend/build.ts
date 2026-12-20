@@ -32,17 +32,7 @@ const result = await Bun.build({
     outfile: '.out/backend',
     trim: {
       locales: ['en'],
-      remove: [
-        'sqlite',
-        'bundler',
-        'http3',
-        'bun-info',
-        'temporal',
-        'profiler',
-        'redis',
-        's3',
-        'image',
-      ],
+      remove: ['sqlite', 'bundler', 'http3', 'bun-info', 'temporal', 'profiler', 's3', 'image'],
     },
   },
   entrypoints: ['./src/index.ts'],

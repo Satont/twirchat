@@ -2,6 +2,7 @@ import { z } from 'zod'
 
 import { parseTwitchHistoryProviders } from './api/twitch-history'
 import { memeAlertsRedirectUri, type DonationOAuthCredentials } from './auth/donations'
+import { isValidRedisUrl } from './cache/store'
 
 const optionalValue = z
   .string()
@@ -26,6 +27,14 @@ const envSchema = z.object({
       }
     }),
   DATABASE_URL: z.string().min(1, 'DATABASE_URL is required'),
+  REDIS_URL: optionalValue.pipe(
+    z
+      .string()
+      .refine(isValidRedisUrl, {
+        message: 'REDIS_URL must be a valid redis://, rediss://, valkey://, or valkeys:// URL',
+      })
+      .optional(),
+  ),
   KICK_CLIENT_ID: z.string().min(1, 'KICK_CLIENT_ID is required'),
   KICK_CLIENT_SECRET: z.string().min(1, 'KICK_CLIENT_SECRET is required'),
   KICK_REDIRECT_URI: z.string().url().default('http://localhost:3000/auth/kick/callback'),

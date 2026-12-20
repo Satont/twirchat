@@ -243,6 +243,21 @@ test('HTTP routes preserve auth boundary and do not forward client headers', asy
   expect(calls.at(-1)?.headers.get('authorization')).toBeNull()
   expect(calls.at(-1)?.headers.get('cookie')).toBeNull()
   expect(calls.at(-1)?.headers.get('x-client-secret')).toBeNull()
+  const largeEndpoint =
+    'http://localhost/api/provider-metadata?url=' +
+    encodeURIComponent('https://api.frankerfacez.com/v1/room/large_catalog')
+  const refusedGzip = await routes['/api/provider-metadata'].GET(
+    new Request(largeEndpoint, {
+      headers: { 'accept-encoding': 'gzip;q=0', 'x-client-secret': 'secret' },
+    }),
+  )
+  expect(refusedGzip.headers.get('content-encoding')).toBeNull()
+  const acceptedGzip = await routes['/api/provider-metadata'].GET(
+    new Request(largeEndpoint, {
+      headers: { 'accept-encoding': 'br, gzip;q=0.8', 'x-client-secret': 'secret' },
+    }),
+  )
+  expect(acceptedGzip.headers.get('content-encoding')).toBe('gzip')
   expect(
     (
       await routes['/proxy/provider-image'].GET(
