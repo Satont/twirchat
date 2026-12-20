@@ -522,12 +522,24 @@ async function runLiveTitlebarVerification(outputDir: string) {
       'window enters maximized mode',
     )
     await until(
-      () => findNode(getTree(), 'window-control-maximize')?.ariaLabel === 'Restore',
-      'maximize button switches label to Restore',
+      () => findNode(getTree(), 'window-control-restore') !== null,
+      'maximize button switches to restore state',
     )
     const maxInspect = await waitForWindow(mainTitle, process.pid)
     assert.equal(maxInspect.zoomed, true, 'Win32 IsZoomed should be true while maximized')
     await Bun.sleep(350)
+    const maxClose = boundsOf('window-control-close')
+    const maxCornerHit = await hitTestWindow(
+      maxInspect.hwnd,
+      (maxClose.bounds.x + maxClose.bounds.width / 2) * maxInspect.scaleFactor,
+      1,
+    )
+    hitTests.maximizedTopRightClose = maxCornerHit
+    assert.equal(
+      maxCornerHit.name,
+      'HTCLOSE',
+      `Maximized top-right edge (y=1) should return HTCLOSE for Fitts law, got ${maxCornerHit.name}`,
+    )
     const maxDrag = boundsOf('window-titlebar-drag')
     const maxShot = await captureAndVerifyScreenshot({
       hwnd: maxInspect.hwnd,
@@ -547,8 +559,8 @@ async function runLiveTitlebarVerification(outputDir: string) {
       'window restores to windowed mode',
     )
     await until(
-      () => findNode(getTree(), 'window-control-maximize')?.ariaLabel === 'Maximize',
-      'restore button switches label back to Maximize',
+      () => findNode(getTree(), 'window-control-maximize') !== null,
+      'restore button switches back to maximize state',
     )
 
     const secondaryTitle = 'TwirChat — Popout QA'
@@ -583,8 +595,44 @@ async function runLiveTitlebarVerification(outputDir: string) {
                     }}
                   >
                     <WindowTitleBar title={secondaryTitle} />
-                    <div style={{ flexGrow: 1, padding: 16 }}>
-                      <text style={{ color: darkTheme.text }}>Secondary chat window content</text>
+                    <div
+                      style={{
+                        flexGrow: 1,
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 10,
+                        padding: 16,
+                      }}
+                    >
+                      <div
+                        style={{
+                          padding: 12,
+                          borderRadius: 8,
+                          backgroundColor: darkTheme.surface,
+                          borderWidth: 1,
+                          borderColor: darkTheme.border,
+                        }}
+                      >
+                        <text style={{ color: darkTheme.accent.primary, fontWeight: 700 }}>
+                          Satont:
+                        </text>
+                        <text style={{ color: darkTheme.text }}>
+                          Secondary chat window content rendered via DirectX
+                        </text>
+                      </div>
+                      <div
+                        style={{
+                          padding: 12,
+                          borderRadius: 8,
+                          backgroundColor: darkTheme.surface2,
+                          borderWidth: 1,
+                          borderColor: darkTheme.accent.primary,
+                        }}
+                      >
+                        <text style={{ color: darkTheme.successText }}>
+                          WindowTitleBar + native WindowControlArea verified
+                        </text>
+                      </div>
                     </div>
                   </div>
                 </ThemeContext.Provider>

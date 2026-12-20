@@ -216,7 +216,7 @@ export function WindowsWindowControls({
         onActivate={minimize}
       />
       <WindowCaptionButton
-        testId="window-control-maximize"
+        testId={maximized ? 'window-control-restore' : 'window-control-maximize'}
         area="max"
         icon={maximized ? 'windowRestore' : 'windowMaximize'}
         label={maximized ? t('app.window.restore') : t('app.window.maximize')}
