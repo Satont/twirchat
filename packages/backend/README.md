@@ -50,13 +50,14 @@ ngrok http 3000
 
 ## Scripts
 
-| Script       | Command                            | Description                                |
-| ------------ | ---------------------------------- | ------------------------------------------ |
-| `dev`        | `bun --watch src/index.ts`         | Start with file-watching (auto-restart)    |
-| `start`      | `bun src/index.ts`                 | Start without watching (production-like)   |
-| `build:prod` | typechecks + `bun build --compile` | Compile to single binary in `.out/backend` |
-| `typecheck`  | `bun check --no-script`            | Type-check with Bun                        |
-| `test`       | `bun test --isolate tests/`        | Run tests with isolated module state       |
+| Script       | Command                           | Description                                  |
+| ------------ | --------------------------------- | -------------------------------------------- |
+| `dev`        | `bun --watch src/index.ts`        | Start with file-watching (auto-restart)      |
+| `start`      | `bun src/index.ts`                | Start without watching (production-like)     |
+| `build:prod` | typechecks + AOT `build.ts`       | Compile trimmed AOT binary in `.out/backend` |
+| `typecheck`  | `bun check --no-script`           | Type-check with Bun                          |
+| `test`       | `bun test --isolate tests/`       | Run tests with isolated module state         |
+| `test:aot`   | `bun test --aot --isolate tests/` | Run tests compiled ahead of time             |
 
 ## HTTP endpoints
 

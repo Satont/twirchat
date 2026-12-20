@@ -8,8 +8,9 @@
     "start": "bun src/index.ts",
     "typecheck": "bun check --no-script",
     "test": "bun test --isolate tests/",
+    "test:aot": "bun test --aot --isolate tests/",
     "build": "bun run build:prod",
-    "build:prod": "bun run typecheck && bun build --compile --minify --sourcemap src/index.ts --outfile=.out/backend"
+    "build:prod": "bun run typecheck && bun build.ts"
   },
   "dependencies": {
     "@twirchat/shared": "workspace:*",
