@@ -7,7 +7,7 @@ import {
   obsActiveSources,
   ObsRemoteSession,
 } from '../src/services/obs-remote'
-import type { ObsRemoteSnapshot } from '../src/services/obs-remote'
+import type { ObsAudioMeterLevels, ObsRemoteSnapshot } from '../src/services/obs-remote'
 
 const requestSchema = z.object({
   op: z.number(),
@@ -39,7 +39,10 @@ function fixture({
     ['Desktop', true],
   ])
   let pendingScreenshot = false
+  let activeSocket: Bun.ServerWebSocket | undefined
   let snapshot: ObsRemoteSnapshot = createObsRemoteSnapshot()
+  let snapshotCount = 0
+  const meterUpdates: ObsAudioMeterLevels[] = []
   const output = {
     outputActive: false,
     outputPaused: false,
@@ -116,6 +119,7 @@ function fixture({
     },
     websocket: {
       open(socket) {
+        activeSocket = socket
         if (holdHello) return
         socket.send(JSON.stringify({ op: 0, d: { obsWebSocketVersion: '5.6.0', rpcVersion: 1 } }))
       },
@@ -176,9 +180,17 @@ function fixture({
       },
     },
   })
-  const session = new ObsRemoteSession(`ws://127.0.0.1:${server.port}`, '', (next) => {
-    snapshot = next
-  })
+  const session = new ObsRemoteSession(
+    `ws://127.0.0.1:${server.port}`,
+    '',
+    (next) => {
+      snapshot = next
+      snapshotCount++
+    },
+    (levels) => {
+      meterUpdates.push(levels)
+    },
+  )
   cleanups.push(async () => {
     await session.dispose()
     await server.stop(true)
@@ -187,7 +199,20 @@ function fixture({
     session,
     requests,
     mutes,
+    meterUpdates,
     snapshot: () => snapshot,
+    snapshotCount: () => snapshotCount,
+    emitMeters: (inputs: { inputName: string; inputLevelsMul: number[][] }[]) => {
+      activeSocket?.send(
+        JSON.stringify({
+          op: 5,
+          d: { eventType: 'InputVolumeMeters', eventIntent: 1 << 16, eventData: { inputs } },
+        }),
+      )
+    },
+    closeSocket: () => {
+      activeSocket?.close()
+    },
     holdScreenshot: () => {
       pendingScreenshot = true
     },
@@ -320,4 +345,65 @@ test('dispose cancels a connection awaiting the OBS hello handshake', async () =
   await obs.session.dispose()
   await connecting
   expect(obs.snapshot().connected).toBe(false)
+})
+
+test('volume meters stream at 50ms cadence without republishing snapshots and coalesce bursts', async () => {
+  const obs = fixture()
+  await obs.session.connect()
+  await obs.session.setMetering(true)
+  const snapshotsBefore = obs.snapshotCount()
+
+  obs.emitMeters([{ inputName: 'Microphone', inputLevelsMul: [[0.1, 0.2, 0.2]] }])
+  await Bun.sleep(50)
+  obs.emitMeters([{ inputName: 'Microphone', inputLevelsMul: [[0.2, 0.4, 0.4]] }])
+  await Bun.sleep(50)
+  obs.emitMeters([{ inputName: 'Microphone', inputLevelsMul: [[0.3, 0.6, 0.6]] }])
+  await Bun.sleep(30)
+
+  expect(obs.snapshotCount()).toBe(snapshotsBefore)
+  expect(obs.meterUpdates.map((levels) => levels.get('Microphone'))).toEqual([[0.2], [0.4], [0.6]])
+
+  // Burst faster than 16ms delivers the latest trailing sample without dropping it.
+  const countBeforeBurst = obs.meterUpdates.length
+  obs.emitMeters([{ inputName: 'Microphone', inputLevelsMul: [[0.1, 0.7, 0.7]] }])
+  obs.emitMeters([{ inputName: 'Microphone', inputLevelsMul: [[0.1, 0.85, 0.85]] }])
+  await Bun.sleep(40)
+  expect(obs.meterUpdates.length).toBeGreaterThan(countBeforeBurst)
+  expect(obs.meterUpdates.at(-1)?.get('Microphone')).toEqual([0.85])
+
+  // Identical or sub-noise-floor packets do not emit redundant updates.
+  const countBeforeSilent = obs.meterUpdates.length
+  obs.emitMeters([{ inputName: 'Microphone', inputLevelsMul: [[0, 0.00001, 0.00001]] }])
+  await Bun.sleep(30)
+  expect(obs.meterUpdates.length).toBe(countBeforeSilent + 1)
+  expect(obs.meterUpdates.at(-1)?.size).toBe(0)
+  obs.emitMeters([{ inputName: 'Microphone', inputLevelsMul: [[0, 0.00002, 0.00002]] }])
+  await Bun.sleep(30)
+  expect(obs.meterUpdates.length).toBe(countBeforeSilent + 1)
+})
+
+test('disabling metering or closing the socket clears meter levels', async () => {
+  const obs = fixture()
+  await obs.session.connect()
+  await obs.session.setMetering(true)
+  obs.emitMeters([{ inputName: 'Microphone', inputLevelsMul: [[0.2, 0.5, 0.5]] }])
+  await Bun.sleep(30)
+  expect(obs.meterUpdates.at(-1)?.get('Microphone')).toEqual([0.5])
+
+  await obs.session.setMetering(false)
+  expect(obs.meterUpdates.at(-1)?.size).toBe(0)
+
+  const afterDisable = obs.meterUpdates.length
+  obs.emitMeters([{ inputName: 'Microphone', inputLevelsMul: [[0.2, 0.7, 0.7]] }])
+  await Bun.sleep(30)
+  expect(obs.meterUpdates.length).toBe(afterDisable)
+
+  await obs.session.setMetering(true)
+  obs.emitMeters([{ inputName: 'Microphone', inputLevelsMul: [[0.2, 0.6, 0.6]] }])
+  await Bun.sleep(30)
+  expect(obs.meterUpdates.at(-1)?.get('Microphone')).toEqual([0.6])
+
+  obs.closeSocket()
+  await Bun.sleep(30)
+  expect(obs.meterUpdates.at(-1)?.size).toBe(0)
 })

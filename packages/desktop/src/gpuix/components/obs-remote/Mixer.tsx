@@ -1,62 +1,133 @@
+import { motion } from '@gpuix/react'
 import { useState } from 'react'
 
 import type { ObsAudioInput, ObsRemoteCommand } from '../../../services/obs-remote'
 import { useT } from '../../hooks/use-translation'
+import { useStoreSelector } from '../../state/use-store'
 import { useTheme } from '../../theme/context'
 import { ActionButton, FormInput } from '../ui/Forms/Form'
 import { Text } from '../ui/Texts/Text'
 import { Section } from './Controls'
 import { Fader } from './Fader'
+import {
+  IDLE_METER_READING,
+  METER_GREEN_RATIO,
+  METER_YELLOW_RATIO,
+  meterRatioToWidth,
+  meterTransitionForDirection,
+  type MeterReading,
+  type ObsMeterStore,
+} from './meter-store'
 
 const CHANNEL_WIDTH = 270
 const CHANNEL_PADDING = 10
+const CHANNEL_METER_WIDTH = CHANNEL_WIDTH - 2 * CHANNEL_PADDING
+const MIX_METER_WIDTH = 180
+const METER_CHANNELS: readonly [0, 1] = [0, 1]
 
 interface MixerProps {
   inputs: ObsAudioInput[]
+  meters: ObsMeterStore
   panicActive: boolean
   run: (command: ObsRemoteCommand) => void
   disabled: boolean
 }
 
-function Meter({ levels, muted = false }: { levels: number[]; muted?: boolean }) {
+function Meter({ reading, width }: { reading: MeterReading; width: number }) {
   const theme = useTheme()
+  const greenWidth = Math.round(width * METER_GREEN_RATIO)
+  const yellowWidth = Math.round(width * METER_YELLOW_RATIO)
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 3, width: '100%' }}>
-      {[0, 1].map((channel) => {
-        const level = muted ? 0 : (levels[channel] ?? levels[0] ?? 0)
-        const db = level > 0 ? 20 * Math.log10(level) : -60
-        return (
-          <div
-            key={channel}
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 3, width }}>
+      {METER_CHANNELS.map((channel) => (
+        <div
+          key={channel}
+          style={{
+            height: 7,
+            width,
+            backgroundColor: theme.border,
+            borderRadius: 2,
+            overflow: 'hidden',
+          }}
+        >
+          <motion.div
+            initial={false}
+            animate={{ width: meterRatioToWidth(reading.ratios[channel], width) }}
+            transition={meterTransitionForDirection(reading.directions[channel])}
             style={{
               height: 7,
-              width: '100%',
-              backgroundColor: theme.border,
-              borderRadius: 2,
               overflow: 'hidden',
             }}
           >
             <div
               style={{
+                display: 'flex',
+                flexDirection: 'row',
+                width,
                 height: 7,
-                width: `${Math.max(0, Math.min(100, ((db + 60) / 60) * 100))}%`,
-                backgroundColor: db >= -9 ? '#ef4444' : db >= -20 ? '#eab308' : '#22c55e',
               }}
-            />
-          </div>
-        )
-      })}
+            >
+              <div
+                style={{
+                  width: greenWidth,
+                  height: 7,
+                  backgroundColor: '#22c55e',
+                  flexShrink: 0,
+                }}
+              />
+              <div
+                style={{
+                  width: yellowWidth,
+                  height: 7,
+                  backgroundColor: '#eab308',
+                  flexShrink: 0,
+                }}
+              />
+              <div
+                style={{
+                  flexGrow: 1,
+                  height: 7,
+                  backgroundColor: '#ef4444',
+                }}
+              />
+            </div>
+          </motion.div>
+        </div>
+      ))}
     </div>
   )
 }
 
+function ChannelMeter({
+  meters,
+  name,
+  width,
+}: {
+  meters: ObsMeterStore
+  name: string
+  width: number
+}) {
+  const reading = useStoreSelector(
+    meters.store,
+    (state) => state.channels.get(name) ?? IDLE_METER_READING,
+  )
+  return <Meter reading={reading} width={width} />
+}
+
+function EstimatedMixMeter({ meters, width }: { meters: ObsMeterStore; width: number }) {
+  const reading = useStoreSelector(meters.store, (state) => state.mix)
+  return <Meter reading={reading} width={width} />
+}
+
 function Channel({
   input,
+  meters,
   run,
   hide,
   disabled,
 }: {
   input: ObsAudioInput
+  meters: ObsMeterStore
   run: MixerProps['run']
   hide: () => void
   disabled: boolean
@@ -82,7 +153,7 @@ function Channel({
       <Text style={{ fontSize: 10, color: theme.text2 }}>
         {`${input.global ? t('obsRemote.mixer.global') : input.active ? t('obsRemote.mixer.active') : t('obsRemote.mixer.inactive')} · ${input.monitoring === 'OBS_MONITORING_TYPE_MONITOR_ONLY' ? t('obsRemote.mixer.monitorOnly') : input.monitoring === 'OBS_MONITORING_TYPE_MONITOR_AND_OUTPUT' ? t('obsRemote.mixer.monitorAndOutput') : t('obsRemote.mixer.output')}`}
       </Text>
-      <Meter levels={input.levels} muted={input.muted} />
+      <ChannelMeter meters={meters} name={input.name} width={CHANNEL_METER_WIDTH} />
       <div style={{ display: 'flex', flexDirection: 'row', alignItems: 'center', gap: 5 }}>
         <div style={{ width: 86, flexShrink: 0 }}>
           <FormInput
@@ -159,20 +230,10 @@ function Channel({
   )
 }
 
-export function Mixer({ inputs, panicActive, run, disabled }: MixerProps) {
+export function Mixer({ inputs, meters, panicActive, run, disabled }: MixerProps) {
   const theme = useTheme()
   const { t } = useT()
   const [hidden, setHidden] = useState<string[]>([])
-  const mix = [0, 1].map((channel) =>
-    Math.sqrt(
-      inputs.reduce((sum, input) => {
-        if (input.muted || !input.active || input.monitoring === 'OBS_MONITORING_TYPE_MONITOR_ONLY')
-          return sum
-        const level = input.levels[channel] ?? input.levels[0] ?? 0
-        return sum + level * level
-      }, 0),
-    ),
-  )
   return (
     <Section
       title={t('obsRemote.mixer.title')}
@@ -196,9 +257,7 @@ export function Mixer({ inputs, panicActive, run, disabled }: MixerProps) {
     >
       <div style={{ display: 'flex', flexDirection: 'row', alignItems: 'center', gap: 12 }}>
         <Text style={{ color: theme.text2, fontSize: 11 }}>{t('obsRemote.mixer.estimated')}</Text>
-        <div style={{ width: 180 }}>
-          <Meter levels={mix} />
-        </div>
+        <EstimatedMixMeter meters={meters} width={MIX_METER_WIDTH} />
         <Text style={{ color: theme.text2, fontSize: 10 }}>{t('obsRemote.mixer.scale')}</Text>
       </div>
       <div style={{ display: 'flex', flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
@@ -208,6 +267,7 @@ export function Mixer({ inputs, panicActive, run, disabled }: MixerProps) {
             <Channel
               key={input.name}
               input={input}
+              meters={meters}
               disabled={disabled}
               run={run}
               hide={() =>
