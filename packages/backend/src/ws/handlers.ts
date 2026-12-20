@@ -3,6 +3,7 @@ import { logger } from '@twirchat/shared/logger'
 import type { ServerWebSocket } from 'bun'
 
 import { startKickOAuth } from '../auth/kick.ts'
+import { sharedCacheStore } from '../cache/store.ts'
 import { config } from '../config.ts'
 import { ClientStore } from '../db/index.ts'
 import { AccountStore } from '../db/index.ts'
@@ -32,8 +33,10 @@ export const donationShareRelay = createDonationShareRelay({
   },
 })
 
-export const sevenTVCache = new SevenTVCache()
-setInterval(() => sevenTVCache.cleanup(), CATALOG_TTL_MS)
+export const sevenTVCache = new SevenTVCache(sharedCacheStore)
+if (!sevenTVCache.usesExternalStore) {
+  setInterval(() => sevenTVCache.cleanup(), CATALOG_TTL_MS)
+}
 
 export const sevenTVEventClient = new SevenTVEventClient()
 export const sevenTVManager = new SevenTVSubscriptionManager(

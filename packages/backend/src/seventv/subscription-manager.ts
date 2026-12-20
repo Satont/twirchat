@@ -3,7 +3,12 @@ import { logger } from '@twirchat/shared/logger'
 import { isTwitchUserId } from '@twirchat/shared/twitch-identity'
 
 import { resolveTwitchUserId } from '../api/twitch-users.ts'
-import type { CachedEmoteSet, SevenTVCache } from './cache'
+import {
+  extractEmoteSetMeta,
+  type CachedEmoteSet,
+  type EmoteSetMeta,
+  type SevenTVCache,
+} from './cache'
 import { sevenTVChannelKey, type SevenTVChannelKey } from './channel-key'
 import { getEmoteSetById, getUserByConnection, type SevenTVGraphQLEmoteSet } from './client'
 import {
@@ -20,6 +25,7 @@ const emoteSetEvents: readonly SevenTVEvent['type'][] = ['emote_set.update', 'em
 const userEvents: readonly SevenTVEvent['type'][] = ['user.update']
 const BACKFILL_CONCURRENCY = 3
 const BACKFILL_REQUEST_TIMEOUT_MS = 10_000
+
 interface SubscriptionRequest {
   platform: Platform
   channelId: string
@@ -31,9 +37,12 @@ interface ChannelSubscription {
   readonly platform: Platform
   readonly channelId: string
   clients: Set<string>
-  emoteSet: CachedEmoteSet
+  meta: EmoteSetMeta
+  /** Only retained in-process when SevenTVCache runs without an external store. */
+  localEmoteSet: CachedEmoteSet | undefined
   switchRequest: { readonly target: string; readonly controller: AbortController } | undefined
   revision: number
+  snapshotVersion: number
 }
 
 interface JoinLookups {
@@ -48,6 +57,7 @@ export class SevenTVSubscriptionManager {
   private channels = new Map<SevenTVChannelKey, ChannelSubscription>()
   private emoteSetSubscriptions = new Map<string, Set<ChannelSubscription>>()
   private userSubscriptions = new Map<string, Set<ChannelSubscription>>()
+  private channelWrites = new Map<SevenTVChannelKey, Promise<void>>()
 
   private backfillController: AbortController | undefined
   private backfillRunning = false
@@ -68,6 +78,30 @@ export class SevenTVSubscriptionManager {
       this.backfillController?.abort()
       this.backfillController = undefined
     }
+  }
+
+  private enqueueChannelWrite(channelKey: SevenTVChannelKey, task: () => Promise<void>): void {
+    const previous = this.channelWrites.get(channelKey) ?? Promise.resolve()
+    const next = previous
+      .then(task)
+      .catch((error: unknown) => {
+        log.warn('7TV Redis cache write failed', { channelKey, error: String(error) })
+      })
+      .finally(() => {
+        if (this.channelWrites.get(channelKey) === next) {
+          this.channelWrites.delete(channelKey)
+        }
+      })
+    this.channelWrites.set(channelKey, next)
+  }
+
+  private async awaitChannelWrites(channelKey: SevenTVChannelKey): Promise<void> {
+    const pending = this.channelWrites.get(channelKey)
+    if (pending) await pending
+  }
+
+  async flushPendingWrites(): Promise<void> {
+    await Promise.all(this.channelWrites.values())
   }
 
   private startBackfill(): void {
@@ -109,9 +143,9 @@ export class SevenTVSubscriptionManager {
         const fetched = await this.fetchEmoteSet(
           channel.key,
           {
-            platform: channel.platform,
             channelId: channel.channelId,
-            platformUserId: channel.emoteSet.platformUserId,
+            platform: channel.platform,
+            platformUserId: channel.meta.platformUserId,
           },
           budget,
         )
@@ -152,7 +186,7 @@ export class SevenTVSubscriptionManager {
         reservations.set(key, reservation)
         pending.set(key, reservation)
       }
-      return { key, subscription: { platform, channelId, platformUserId }, reservation }
+      return { key, reservation, subscription: { channelId, platform, platformUserId } }
     })
     try {
       for (const previous of superseded) previous.abort()
@@ -186,16 +220,35 @@ export class SevenTVSubscriptionManager {
     signal: AbortSignal,
   ): Promise<void> {
     if (!isCurrent()) return
-    const { platform, channelId } = subscription
     log.info('Subscribing client to channel', {
       channelKey,
       clientSecret: clientSecret.slice(0, 8),
     })
+    if (this.cache.usesExternalStore) {
+      await this.subscribeChannelWithStore(
+        clientSecret,
+        channelKey,
+        subscription,
+        isCurrent,
+        signal,
+      )
+      return
+    }
+    await this.subscribeChannelInMemory(clientSecret, channelKey, subscription, isCurrent, signal)
+  }
 
+  private async subscribeChannelInMemory(
+    clientSecret: string,
+    channelKey: SevenTVChannelKey,
+    subscription: SubscriptionRequest,
+    isCurrent: () => boolean,
+    signal: AbortSignal,
+  ): Promise<void> {
+    const { platform, channelId } = subscription
     const active = this.channels.get(channelKey)
     if (active?.clients.has(clientSecret)) return
     if (active && (active.switchRequest || !this.cache.isExpired(channelKey))) {
-      this.attachClient(clientSecret, active)
+      this.attachClientInMemory(clientSecret, active)
       return
     }
     const cached = this.cache.get(channelKey)
@@ -206,11 +259,11 @@ export class SevenTVSubscriptionManager {
       this.joinLookups.set(channelKey, cohort)
       const baseline = active ?? cohort.retired
       const revision = baseline?.revision
-      const snapshot = baseline?.emoteSet
+      const snapshot = baseline?.localEmoteSet
       const newerRetiredSnapshot = () => {
         const retired = cohort.retired
-        if (retired && (retired.emoteSet !== snapshot || retired.revision !== revision))
-          return retired.emoteSet
+        if (retired && (retired.localEmoteSet !== snapshot || retired.revision !== revision))
+          return retired.localEmoteSet
         return undefined
       }
       try {
@@ -226,7 +279,7 @@ export class SevenTVSubscriptionManager {
           ) {
             this.publishSnapshot(current, fetched)
           }
-          this.attachClient(clientSecret, current)
+          this.attachClientInMemory(clientSecret, current)
           return
         }
         const latest = this.cache.get(channelKey)
@@ -234,7 +287,7 @@ export class SevenTVSubscriptionManager {
           newerRetiredSnapshot() ??
           (latest && latest !== cached && !this.cache.isExpired(channelKey)
             ? latest
-            : (fetched ?? latest ?? baseline?.emoteSet))
+            : (fetched ?? latest ?? baseline?.localEmoteSet))
         // A fresh channel with no set does not consume a user subscription slot.
         if (emoteSet === fetched && fetched?.id === null && !cached && !active) return
         if (fetched && emoteSet === fetched) this.cache.set(channelKey, fetched)
@@ -242,7 +295,7 @@ export class SevenTVSubscriptionManager {
         if (!isCurrent()) return
         const current = this.channels.get(channelKey)
         if (current) {
-          this.attachClient(clientSecret, current)
+          this.attachClientInMemory(clientSecret, current)
           return
         }
         log.error('Failed to fetch emote set', { channelId, channelKey, error: String(error) })
@@ -250,7 +303,13 @@ export class SevenTVSubscriptionManager {
         emoteSet = newerRetiredSnapshot() ?? latest
         if (!latest || this.cache.isExpired(channelKey)) {
           const fallback = emoteSet ?? cached
-          if (fallback) this.sendEmoteSetToClient(clientSecret, platform, channelId, fallback)
+          if (fallback)
+            this.sendEmotesToClient(
+              clientSecret,
+              platform,
+              channelId,
+              Array.from(fallback.emotes.values()),
+            )
           return
         }
       } finally {
@@ -263,19 +322,179 @@ export class SevenTVSubscriptionManager {
     }
     const retired = this.joinLookups.get(channelKey)?.retired
     const channel: ChannelSubscription = {
-      key: channelKey,
-      platform,
       channelId,
       clients: new Set(),
-      emoteSet,
+      key: channelKey,
+      localEmoteSet: emoteSet,
+      meta: extractEmoteSetMeta(emoteSet),
+      platform,
+      revision: retired?.localEmoteSet === emoteSet ? retired.revision : 0,
+      snapshotVersion: retired?.localEmoteSet === emoteSet ? retired.snapshotVersion : 0,
       switchRequest: undefined,
-      revision: retired?.emoteSet === emoteSet ? retired.revision : 0,
     }
     this.channels.set(channelKey, channel)
     if (emoteSet.id !== null)
       this.retain(this.emoteSetSubscriptions, emoteSet.id, channel, emoteSetEvents)
     if (emoteSet.userId) this.retain(this.userSubscriptions, emoteSet.userId, channel, userEvents)
-    this.attachClient(clientSecret, channel)
+    this.attachClientInMemory(clientSecret, channel)
+  }
+
+  private async subscribeChannelWithStore(
+    clientSecret: string,
+    channelKey: SevenTVChannelKey,
+    subscription: SubscriptionRequest,
+    isCurrent: () => boolean,
+    signal: AbortSignal,
+  ): Promise<void> {
+    const { platform, channelId } = subscription
+    const active = this.channels.get(channelKey)
+    if (active?.clients.has(clientSecret)) return
+    if (active?.switchRequest) {
+      await this.attachClientFromStore(clientSecret, active)
+      return
+    }
+
+    await this.awaitChannelWrites(channelKey)
+    if (!isCurrent()) return
+    const loaded = await this.cache.loadMeta(channelKey)
+    if (!isCurrent()) return
+
+    const activeAfterLoad = this.channels.get(channelKey)
+    if (activeAfterLoad?.clients.has(clientSecret)) return
+    if (activeAfterLoad && (activeAfterLoad.switchRequest || (loaded && !loaded.expired))) {
+      await this.attachClientFromStore(clientSecret, activeAfterLoad)
+      return
+    }
+
+    let meta: EmoteSetMeta | undefined = loaded?.meta
+    let initialEmotes: SevenTVEmote[] | undefined
+    let shouldPersist: CachedEmoteSet | undefined
+    let matchedRetired: ChannelSubscription | undefined
+
+    if (!loaded || loaded.expired) {
+      const cohort: JoinLookups = this.joinLookups.get(channelKey) ?? { pending: 0 }
+      cohort.pending++
+      this.joinLookups.set(channelKey, cohort)
+      const baseline = activeAfterLoad ?? cohort.retired
+      const revision = baseline?.revision
+      const snapshotVersion = baseline?.snapshotVersion
+      const newerRetired = () => {
+        const retired = cohort.retired
+        if (
+          retired &&
+          (retired.snapshotVersion !== snapshotVersion || retired.revision !== revision)
+        ) {
+          return retired
+        }
+        return undefined
+      }
+      try {
+        const fetched = await this.fetchEmoteSet(channelKey, subscription, signal)
+        if (!isCurrent()) return
+        const current = this.channels.get(channelKey)
+        if (current) {
+          if (
+            fetched &&
+            current === activeAfterLoad &&
+            current.revision === revision &&
+            !current.switchRequest
+          ) {
+            this.publishSnapshot(current, fetched)
+            await this.attachClientFromStore(
+              clientSecret,
+              current,
+              Array.from(fetched.emotes.values()),
+            )
+            await this.awaitChannelWrites(channelKey)
+          } else {
+            await this.attachClientFromStore(clientSecret, current)
+          }
+          return
+        }
+        const retiredNow = newerRetired()
+        const latest = retiredNow ? undefined : await this.cache.loadMeta(channelKey)
+        if (!isCurrent()) return
+        const currentAfterLatest = this.channels.get(channelKey)
+        if (currentAfterLatest) {
+          await this.attachClientFromStore(clientSecret, currentAfterLatest)
+          return
+        }
+        if (retiredNow) {
+          meta = retiredNow.meta
+          matchedRetired = retiredNow
+        } else if (latest && !latest.expired) {
+          meta = latest.meta
+        } else if (fetched) {
+          // A fresh channel with no set does not consume a user subscription slot.
+          if (fetched.id === null && !loaded && !activeAfterLoad) return
+          meta = extractEmoteSetMeta(fetched)
+          initialEmotes = Array.from(fetched.emotes.values())
+          shouldPersist = fetched
+        } else {
+          meta = latest?.meta ?? baseline?.meta
+        }
+      } catch (error) {
+        if (!isCurrent()) return
+        const current = this.channels.get(channelKey)
+        if (current) {
+          await this.attachClientFromStore(clientSecret, current)
+          return
+        }
+        log.error('Failed to fetch emote set', { channelId, channelKey, error: String(error) })
+        const retiredNow = newerRetired()
+        const latest = await this.cache.loadMeta(channelKey)
+        if (!isCurrent()) return
+        const currentAfterLatest = this.channels.get(channelKey)
+        if (currentAfterLatest) {
+          await this.attachClientFromStore(clientSecret, currentAfterLatest)
+          return
+        }
+        meta = retiredNow?.meta ?? latest?.meta
+        if (!latest || latest.expired) {
+          const fallbackMeta = meta ?? loaded?.meta
+          if (fallbackMeta) {
+            const fallbackEmotes =
+              fallbackMeta.id === null ? [] : await this.cache.loadEmotes(channelKey)
+            if (isCurrent() && fallbackEmotes !== null) {
+              this.sendEmotesToClient(clientSecret, platform, channelId, fallbackEmotes)
+            }
+          }
+          return
+        }
+      } finally {
+        if (--cohort.pending === 0) this.joinLookups.delete(channelKey)
+      }
+    }
+
+    if (!meta) {
+      log.error('No emote set found after fetch', { channelKey })
+      return
+    }
+
+    if (shouldPersist) {
+      const snapshotToSave = shouldPersist
+      this.enqueueChannelWrite(channelKey, () =>
+        this.cache.saveSnapshot(channelKey, snapshotToSave),
+      )
+    }
+
+    const retired = matchedRetired ?? this.joinLookups.get(channelKey)?.retired
+    const channel: ChannelSubscription = {
+      channelId,
+      clients: new Set(),
+      key: channelKey,
+      localEmoteSet: undefined,
+      meta,
+      platform,
+      revision: retired ? retired.revision : 0,
+      snapshotVersion: retired ? retired.snapshotVersion : 0,
+      switchRequest: undefined,
+    }
+    this.channels.set(channelKey, channel)
+    if (meta.id !== null) this.retain(this.emoteSetSubscriptions, meta.id, channel, emoteSetEvents)
+    if (meta.userId) this.retain(this.userSubscriptions, meta.userId, channel, userEvents)
+    await this.attachClientFromStore(clientSecret, channel, initialEmotes)
+    if (shouldPersist) await this.awaitChannelWrites(channelKey)
   }
 
   unsubscribeClient(clientSecret: string, platform: Platform, channelId: string): void {
@@ -306,8 +525,8 @@ export class SevenTVSubscriptionManager {
       this.detachClient(clientSecret, channel)
   }
 
-  private attachClient(client: string, channel: ChannelSubscription): void {
-    if (channel.clients.has(client)) return
+  private registerClientOnChannel(client: string, channel: ChannelSubscription): boolean {
+    if (channel.clients.has(client)) return false
     channel.clients.add(client)
     let subscriptions = this.clientSubscriptions.get(client)
     if (!subscriptions) {
@@ -315,7 +534,68 @@ export class SevenTVSubscriptionManager {
       this.clientSubscriptions.set(client, subscriptions)
     }
     subscriptions.add(channel)
-    this.sendEmoteSetToClient(client, channel.platform, channel.channelId, channel.emoteSet)
+    return true
+  }
+
+  private attachClientInMemory(client: string, channel: ChannelSubscription): void {
+    if (!this.registerClientOnChannel(client, channel)) return
+    const emotes = channel.localEmoteSet ? Array.from(channel.localEmoteSet.emotes.values()) : []
+    this.sendEmotesToClient(client, channel.platform, channel.channelId, emotes)
+  }
+
+  private async attachClientFromStore(
+    client: string,
+    channel: ChannelSubscription,
+    initialEmotes?: SevenTVEmote[],
+  ): Promise<void> {
+    if (!this.registerClientOnChannel(client, channel)) return
+    if (initialEmotes !== undefined) {
+      this.sendEmotesToClient(client, channel.platform, channel.channelId, initialEmotes)
+      return
+    }
+    if (channel.meta.id === null) {
+      this.sendEmotesToClient(client, channel.platform, channel.channelId, [])
+      return
+    }
+
+    const pendingWrite = this.channelWrites.get(channel.key)
+    if (pendingWrite) await pendingWrite
+    if (!channel.clients.has(client) || this.channels.get(channel.key) !== channel) return
+
+    const emotes = await this.cache.loadEmotes(channel.key)
+    if (!channel.clients.has(client) || this.channels.get(channel.key) !== channel) return
+    if (emotes !== null) {
+      this.sendEmotesToClient(client, channel.platform, channel.channelId, emotes)
+      return
+    }
+
+    // Redis temporarily unavailable: fail open by fetching directly from 7TV for this client.
+    try {
+      const fetched = await this.fetchEmoteSet(
+        channel.key,
+        {
+          channelId: channel.channelId,
+          platform: channel.platform,
+          platformUserId: channel.meta.platformUserId,
+        },
+        AbortSignal.timeout(BACKFILL_REQUEST_TIMEOUT_MS),
+      )
+      if (!channel.clients.has(client) || this.channels.get(channel.key) !== channel) return
+      if (fetched) {
+        this.enqueueChannelWrite(channel.key, () => this.cache.saveSnapshot(channel.key, fetched))
+        this.sendEmotesToClient(
+          client,
+          channel.platform,
+          channel.channelId,
+          Array.from(fetched.emotes.values()),
+        )
+      }
+    } catch (error) {
+      log.warn('7TV Redis fallback fetch failed', {
+        channelKey: channel.key,
+        error: String(error),
+      })
+    }
   }
 
   private detachClient(client: string, channel: ChannelSubscription): void {
@@ -329,10 +609,10 @@ export class SevenTVSubscriptionManager {
     this.channels.delete(channel.key)
     const request = channel.switchRequest
     channel.switchRequest = undefined
-    if (channel.emoteSet.id !== null)
-      this.release(this.emoteSetSubscriptions, channel.emoteSet.id, channel, emoteSetEvents)
-    if (channel.emoteSet.userId)
-      this.release(this.userSubscriptions, channel.emoteSet.userId, channel, userEvents)
+    if (channel.meta.id !== null)
+      this.release(this.emoteSetSubscriptions, channel.meta.id, channel, emoteSetEvents)
+    if (channel.meta.userId)
+      this.release(this.userSubscriptions, channel.meta.userId, channel, userEvents)
     request?.controller.abort()
   }
 
@@ -376,8 +656,8 @@ export class SevenTVSubscriptionManager {
     }
 
     return this.createSnapshot(emoteSet, {
-      userId: user.id,
       platformUserId: sevenTVPlatformId,
+      userId: user.id,
     })
   }
 
@@ -402,8 +682,8 @@ export class SevenTVSubscriptionManager {
     return {
       emotes,
       ...(emoteSet ? { id: emoteSet.id, name: emoteSet.name } : { id: null, name: null }),
-      userId,
       platformUserId,
+      userId,
     }
   }
 
@@ -415,7 +695,7 @@ export class SevenTVSubscriptionManager {
     const emoteSet = await getEmoteSetById(id, signal)
     signal.throwIfAborted()
     if (!emoteSet) throw new Error(`Emote set ${id} not found on 7TV`)
-    return this.createSnapshot(emoteSet, channel.emoteSet)
+    return this.createSnapshot(emoteSet, channel.meta)
   }
 
   private retain(
@@ -501,7 +781,11 @@ export class SevenTVSubscriptionManager {
         for (const channel of emoteSetSub) {
           const { platform, channelId } = channel
           channel.revision++
-          channel.emoteSet.emotes.set(emote.alias, { ...emote })
+          if (channel.localEmoteSet) {
+            channel.localEmoteSet.emotes.set(emote.alias, { ...emote })
+          } else if (this.cache.usesExternalStore) {
+            this.enqueueChannelWrite(channel.key, () => this.cache.upsertEmote(channel.key, emote))
+          }
 
           this.broadcastToChannel(channel, {
             channelId,
@@ -536,7 +820,13 @@ export class SevenTVSubscriptionManager {
         for (const channel of emoteSetSub) {
           const { platform, channelId } = channel
           channel.revision++
-          removeSetEmote(channel.emoteSet.emotes, emote.id)
+          if (channel.localEmoteSet) {
+            removeSetEmote(channel.localEmoteSet.emotes, emote.id)
+          } else if (this.cache.usesExternalStore) {
+            this.enqueueChannelWrite(channel.key, () =>
+              this.cache.removeEmote(channel.key, emote.id),
+            )
+          }
 
           this.broadcastToChannel(channel, {
             channelId,
@@ -569,10 +859,15 @@ export class SevenTVSubscriptionManager {
         })
 
         for (const channel of emoteSetSub) {
-          if (channel.emoteSet.id !== body.id) continue
+          if (channel.meta.id === null || channel.meta.id !== body.id) continue
           const { platform, channelId } = channel
           channel.revision++
-          channel.emoteSet.name = newName
+          channel.meta = { ...channel.meta, name: newName }
+          if (channel.localEmoteSet && channel.localEmoteSet.id !== null) {
+            channel.localEmoteSet.name = newName
+          } else if (this.cache.usesExternalStore) {
+            this.enqueueChannelWrite(channel.key, () => this.cache.renameSet(channel.key, newName))
+          }
 
           this.broadcastToChannel(channel, {
             action: 'set_renamed',
@@ -599,9 +894,21 @@ export class SevenTVSubscriptionManager {
         for (const channel of emoteSetSub) {
           const { platform, channelId } = channel
           channel.revision++
-          const emoteForMessage =
-            updateSetEmote(channel.emoteSet.emotes, newValue.id, { alias: newValue.name }) ??
-            createSevenTvEmoteFromEventValue(newValue)
+          const fallbackEmote = createSevenTvEmoteFromEventValue(newValue)
+          let emoteForMessage: SevenTVEmote
+          if (channel.localEmoteSet) {
+            emoteForMessage =
+              updateSetEmote(channel.localEmoteSet.emotes, newValue.id, { alias: newValue.name }) ??
+              fallbackEmote
+          } else {
+            emoteForMessage = fallbackEmote
+            if (this.cache.usesExternalStore) {
+              this.enqueueChannelWrite(channel.key, async () => {
+                await this.cache.renameEmote(channel.key, newValue.id, newValue.name, fallbackEmote)
+              })
+            }
+          }
+
           this.broadcastToChannel(channel, {
             alias: newValue.name,
             channelId,
@@ -635,7 +942,7 @@ export class SevenTVSubscriptionManager {
     for (const channel of emoteSetSub) {
       const { platform, channelId } = channel
       channel.revision++
-      const setName = channel.emoteSet.name
+      const setName = channel.meta.name
       if (setName === null) continue
 
       this.broadcastToChannel(channel, {
@@ -659,7 +966,7 @@ export class SevenTVSubscriptionManager {
     const previous = channel.switchRequest
     if (previous?.target === id || this.channels.get(channel.key) !== channel) return
     const request =
-      channel.emoteSet.id === id ? undefined : { target: id, controller: new AbortController() }
+      channel.meta.id === id ? undefined : { controller: new AbortController(), target: id }
     channel.revision++
     channel.switchRequest = request
     previous?.controller.abort()
@@ -691,15 +998,23 @@ export class SevenTVSubscriptionManager {
 
   private publishSnapshot(channel: ChannelSubscription, emoteSet: CachedEmoteSet): void {
     this.replaceSnapshot(channel, emoteSet)
+    const emotes = Array.from(emoteSet.emotes.values())
     for (const client of channel.clients)
-      this.sendEmoteSetToClient(client, channel.platform, channel.channelId, emoteSet)
+      this.sendEmotesToClient(client, channel.platform, channel.channelId, emotes)
   }
 
   private replaceSnapshot(channel: ChannelSubscription, emoteSet: CachedEmoteSet): void {
-    const previous = channel.emoteSet
+    const previous = channel.meta
     channel.revision++
-    channel.emoteSet = emoteSet
-    this.cache.set(channel.key, emoteSet)
+    channel.snapshotVersion++
+    channel.meta = extractEmoteSetMeta(emoteSet)
+    if (this.cache.usesExternalStore) {
+      channel.localEmoteSet = undefined
+      this.enqueueChannelWrite(channel.key, () => this.cache.saveSnapshot(channel.key, emoteSet))
+    } else {
+      channel.localEmoteSet = emoteSet
+      this.cache.set(channel.key, emoteSet)
+    }
     if (previous.id !== emoteSet.id) {
       if (previous.id !== null)
         this.release(this.emoteSetSubscriptions, previous.id, channel, emoteSetEvents)
@@ -713,15 +1028,15 @@ export class SevenTVSubscriptionManager {
     }
   }
 
-  private sendEmoteSetToClient(
+  private sendEmotesToClient(
     clientSecret: string,
     platform: Platform,
     channelId: string,
-    emoteSet: Pick<CachedEmoteSet, 'emotes'>,
+    emotes: SevenTVEmote[],
   ): void {
     this.sendToClient(clientSecret, {
       channelId,
-      emotes: Array.from(emoteSet.emotes.values()),
+      emotes,
       platform,
       type: 'seventv_emote_set',
     })

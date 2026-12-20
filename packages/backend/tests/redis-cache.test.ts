@@ -8,11 +8,23 @@ import { isValidRedisUrl, type CacheStore } from '../src/cache/store'
 function createFakeStore(now: () => number = Date.now): CacheStore & {
   bytesMap: Map<string, { value: Uint8Array<ArrayBuffer>; expiresAt: number }>
   jsonMap: Map<string, { value: string; expiresAt: number }>
+  hashMap: Map<string, { fields: Map<string, string>; expiresAt: number }>
 } {
   const bytesMap = new Map<string, { value: Uint8Array<ArrayBuffer>; expiresAt: number }>()
   const jsonMap = new Map<string, { value: string; expiresAt: number }>()
+  const hashMap = new Map<string, { fields: Map<string, string>; expiresAt: number }>()
+  const liveHash = (key: string) => {
+    const entry = hashMap.get(key)
+    if (!entry) return undefined
+    if (entry.expiresAt <= now()) {
+      hashMap.delete(key)
+      return undefined
+    }
+    return entry
+  }
   return {
     bytesMap,
+    hashMap,
     jsonMap,
     async getBytes(key) {
       const entry = bytesMap.get(key)
@@ -43,9 +55,52 @@ function createFakeStore(now: () => number = Date.now): CacheStore & {
     async setJson(key, value, ttlMs) {
       jsonMap.set(key, { expiresAt: now() + ttlMs, value: JSON.stringify(value) })
     },
-    async delete(key) {
-      bytesMap.delete(key)
-      jsonMap.delete(key)
+    async hget(key, field) {
+      return liveHash(key)?.fields.get(field) ?? null
+    },
+    async hset(key, fields, ttlMs) {
+      const entries = Object.entries(fields)
+      if (entries.length === 0) return
+      const existing = liveHash(key) ?? {
+        expiresAt: Number.POSITIVE_INFINITY,
+        fields: new Map<string, string>(),
+      }
+      for (const [field, value] of entries) existing.fields.set(field, value)
+      if (ttlMs !== undefined) existing.expiresAt = now() + ttlMs
+      hashMap.set(key, existing)
+    },
+    async hdel(key, ...fields) {
+      const entry = liveHash(key)
+      if (!entry) return
+      for (const field of fields) entry.fields.delete(field)
+      if (entry.fields.size === 0) hashMap.delete(key)
+    },
+    async hgetall(key) {
+      const entry = liveHash(key)
+      if (!entry || entry.fields.size === 0) return null
+      return Object.fromEntries(entry.fields)
+    },
+    async hvals(key) {
+      const entry = liveHash(key)
+      return entry ? Array.from(entry.fields.values()) : []
+    },
+    async replaceHash(key, fields, ttlMs) {
+      const entries = Object.entries(fields)
+      if (entries.length === 0) {
+        hashMap.delete(key)
+        return
+      }
+      hashMap.set(key, {
+        expiresAt: now() + ttlMs,
+        fields: new Map(entries),
+      })
+    },
+    async delete(...keys) {
+      for (const key of keys) {
+        bytesMap.delete(key)
+        jsonMap.delete(key)
+        hashMap.delete(key)
+      }
     },
     close() {},
   }
@@ -259,6 +314,18 @@ describe('Redis cache store integration', () => {
       async getJson() {
         return null
       },
+      async hdel() {},
+      async hget() {
+        return null
+      },
+      async hgetall() {
+        return null
+      },
+      async hset() {},
+      async hvals() {
+        return null
+      },
+      async replaceHash() {},
       async setBytes() {},
       async setJson() {},
     }
