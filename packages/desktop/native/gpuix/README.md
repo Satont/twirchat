@@ -303,6 +303,10 @@ extra frames.
 - `getWindowBounds(): { x, y, width, height, mode } | null`: last observed geometry,
   null before initialization. Width/height are client content pixels. Mode is
   `windowed`, `maximized`, or `fullscreen`. Reads never round-trip to the UI thread.
+- `getWindowPlacement(): { x, y, width, height, mode, displayUuid? } | null`: cached
+  restorable placement from GPUI `window_bounds()` (normal restore rectangle on Windows
+  even while maximized, fullscreen, or minimized) plus the current display UUID when the
+  platform exposes a non-nil display identity. Reads never round-trip to the UI thread.
 - `getImageAnimationStats(): { fullDraws, animationOnlyPresents, slotUploads, liveSlots,
   fallbacks } | null`: cached counters for completed full draws, actual animation-only
   presentations, stable-slot uploads, live animated sources and draw fallbacks. The getter
@@ -346,9 +350,12 @@ remove windows. Windows without a tray retain ordinary close behavior. X11 uses 
 unmap/map requests. Wayland unmaps the xdg surface and repeats its configure handshake before
 presenting again, retaining the title, app ID, size limits, and maximized/fullscreen request.
 
-Initial `WindowOptions` additionally accepts finite `x`/`y` coordinates and
-`kind: 'normal' | 'floating' | 'popup'`. Window-manager policy still governs actual
-placement and stacking. `floating` maps to GPUI's floating window kind, and does not
+Initial `WindowOptions` additionally accepts finite `x`/`y` coordinates, `maximized`,
+`displayUuid`, and `kind: 'normal' | 'floating' | 'popup'`. Window-manager policy still
+governs actual placement and stacking. When `displayUuid` matches a connected display (or
+when global `x`/`y` land on a connected display on Windows/Linux), GPUI receives that
+`display_id` so multi-monitor placement restores on the saved monitor instead of falling
+back to the primary display. `floating` maps to GPUI's floating window kind, and does not
 promise an always-on-top policy across other applications.
 
 macOS renderers share one embedded application and platform pump, with separate

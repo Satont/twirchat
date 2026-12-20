@@ -6,7 +6,10 @@ export interface NativeWindowBounds {
   width: number
   height: number
   mode: 'windowed' | 'maximized' | 'fullscreen'
+  displayUuid?: string
 }
+
+const DISPLAY_UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu
 
 export type DesktopWindowDescriptor = {
   id: string
@@ -34,7 +37,7 @@ function isFiniteNumber(value: unknown): value is number {
 }
 export function validateWindowBounds(value: unknown): NativeWindowBounds | undefined {
   if (!isRecord(value)) return undefined
-  const { x, y, width, height, mode } = value
+  const { x, y, width, height, mode, displayUuid } = value
   if (
     !isFiniteNumber(x) ||
     !isFiniteNumber(y) ||
@@ -49,7 +52,13 @@ export function validateWindowBounds(value: unknown): NativeWindowBounds | undef
     (mode !== 'windowed' && mode !== 'maximized' && mode !== 'fullscreen')
   )
     return undefined
-  return { x, y, width, height, mode }
+  const validatedDisplayUuid =
+    typeof displayUuid === 'string' && DISPLAY_UUID_PATTERN.test(displayUuid)
+      ? displayUuid
+      : undefined
+  return validatedDisplayUuid
+    ? { x, y, width, height, mode, displayUuid: validatedDisplayUuid }
+    : { x, y, width, height, mode }
 }
 
 /** Restore only known window kinds. Transient windows never reopen on startup. */

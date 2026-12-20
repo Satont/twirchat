@@ -37,6 +37,7 @@ export interface NativeWindowControls {
   setHotkeyPlan(json: string): void
   getPaintedElementBounds(elementId: number): NativePaintedElementBounds | null
   getWindowBounds(): NativeWindowBounds | null
+  getWindowPlacement(): NativeWindowBounds | null
   getWindowCapabilities(): { position: boolean; clickThrough: boolean }
   setWindowBounds(bounds: Partial<NativeWindowBounds>): Promise<void>
   setClickThrough(enabled: boolean): Promise<void>
@@ -51,6 +52,8 @@ export interface NativeWindowControls {
 export type NativeWindowOptions = WindowOptions & {
   x?: number
   y?: number
+  maximized?: boolean
+  displayUuid?: string
   kind?: 'normal' | 'floating' | 'popup'
 }
 const nativeControlMethods: (keyof NativeWindowControls)[] = [
@@ -65,6 +68,7 @@ const nativeControlMethods: (keyof NativeWindowControls)[] = [
   'setHotkeyPlan',
   'getPaintedElementBounds',
   'getWindowBounds',
+  'getWindowPlacement',
   'getWindowCapabilities',
   'setWindowBounds',
   'setClickThrough',

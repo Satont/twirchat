@@ -348,7 +348,15 @@ export class DesktopWindowManager {
         kind: descriptor.kind === 'main' || descriptor.kind === 'chat' ? 'normal' : 'floating',
         titlebarTransparent: usesTransparentNativeTitlebar(),
         focus: process.env.GPUIX_BACKGROUND !== '1',
-        ...(bounds ? { x: bounds.x, y: bounds.y } : {}),
+        ...(bounds
+          ? {
+              x: bounds.x,
+              y: bounds.y,
+              ...(bounds.displayUuid ? { displayUuid: bounds.displayUuid } : {}),
+              ...(bounds.mode === 'maximized' ? { maximized: true } : {}),
+              ...(bounds.mode === 'fullscreen' ? { fullscreen: true } : {}),
+            }
+          : {}),
       }
       initializeManagedRenderer(renderer, options)
       registerBundledFonts(renderer)
@@ -368,7 +376,7 @@ export class DesktopWindowManager {
       this.mounted.set(descriptor.id, window)
       this.session.add(descriptor, {
         isWindowOpen: () => renderer!.isWindowOpen(),
-        getWindowBounds: () => renderer!.getWindowBounds(),
+        getWindowBounds: () => renderer!.getWindowPlacement(),
         closeWindow: () => renderer!.closeWindow(),
         dispose: () => {
           window!.loop?.stop()
@@ -401,8 +409,6 @@ export class DesktopWindowManager {
       window.loop = this.uiRuntime.startLoop(renderer, () => this.session.closed(descriptor.id))
       window.stopHotkeyPlan = this.uiRuntime.observeHotkeys(renderer, descriptor.id)
       this.render(window)
-      if (bounds?.mode && bounds.mode !== 'windowed')
-        await renderer.setWindowBounds({ mode: bounds.mode })
       if (descriptor.kind === 'overlay' && descriptor.clickThrough) {
         if (!renderer.getWindowCapabilities().clickThrough) {
           descriptor.clickThrough = false

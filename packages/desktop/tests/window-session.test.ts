@@ -90,6 +90,13 @@ describe('saved desktop window validation', () => {
     ])
       expect(validateWindowBounds(value)).toBeUndefined()
     expect(validateWindowBounds({ ...bounds(), token: 'secret' })).not.toHaveProperty('token')
+    const displayUuid = '123e4567-e89b-12d3-a456-426614174000'
+    expect(validateWindowBounds({ ...bounds(), displayUuid })).toEqual({
+      ...bounds(),
+      displayUuid,
+    })
+    expect(validateWindowBounds({ ...bounds(), displayUuid: 'not-a-uuid' })).toEqual(bounds())
+    expect(validateWindowBounds({ ...bounds(), displayUuid: 42 })).toEqual(bounds())
   })
   test('restores only supported persisted kinds, removes duplicates and enforces the limit', () => {
     const input = {
