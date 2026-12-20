@@ -10,6 +10,8 @@
     "qa:native": "bun scripts/qa-gui.ts --timeout 45 -- bun scripts/qa-native.tsx",
     "qa:settings": "bun scripts/qa-gui.ts --timeout 45 -- bun scripts/qa-settings.tsx",
     "qa:windows": "bun scripts/qa-gui.ts --dbus --timeout 60 -- bun scripts/qa-windows.tsx",
+    "qa:windows-chrome": "bun scripts/qa-gui.ts --keep --display-width 1200 --display-height 800 --timeout 45 -- bun scripts/qa-windows-chrome-preview.tsx",
+    "qa:windows-render": "bun scripts/qa-windows-render.tsx",
     "qa:app": "bun scripts/qa-gui.ts --dbus --timeout 45 -- bun scripts/qa-app.tsx",
     "qa:changelog": "bun scripts/qa-gui.ts --timeout 45 -- bun scripts/qa-changelog.tsx",
     "qa:chat": "bun scripts/qa-gui.ts --dbus --display-width 1800 --display-height 1500 --timeout 45 -- bun scripts/qa-chat-behavior.tsx",

@@ -4,6 +4,7 @@ import type { AppSettings } from '@twirchat/shared/types'
 
 import { t } from '../i18n'
 import { setLanguage } from '../i18n/language'
+import { usesTransparentNativeTitlebar } from '../services/window-chrome'
 import type { DesktopWindowDescriptor } from '../services/window-session'
 import type { ChildWindowRequest } from './child-window'
 import { ChatImageWindow } from './components/ChatImagePreview'
@@ -14,6 +15,7 @@ import type { NativeWindowOptions } from './native-window'
 import { settingsStore } from './state/app'
 import { DesktopWindowsContext } from './state/desktop-windows'
 import type { DesktopWindows } from './state/desktop-windows'
+import { WindowModeProvider } from './state/window-mode'
 
 function noopAsync(): Promise<void> {
   return Promise.resolve()
@@ -119,6 +121,7 @@ export async function runChildWindow(request: ChildWindowRequest): Promise<void>
     minWidth: 320,
     minHeight: 240,
     kind: 'normal',
+    titlebarTransparent: usesTransparentNativeTitlebar(),
     focus: process.env.GPUIX_BACKGROUND !== '1',
   }
 
@@ -153,7 +156,9 @@ export async function runChildWindow(request: ChildWindowRequest): Promise<void>
 
   root.render(
     <DesktopWindowsContext.Provider value={controls}>
-      <TooltipProvider>{<ChatImageWindow src={request.src} />}</TooltipProvider>
+      <WindowModeProvider>
+        <TooltipProvider>{<ChatImageWindow src={request.src} />}</TooltipProvider>
+      </WindowModeProvider>
     </DesktopWindowsContext.Provider>,
   )
 

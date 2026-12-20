@@ -1,0 +1,194 @@
+diff --git a/packages/native/src/retained_tree.rs b/packages/native/src/retained_tree.rs
+index 0000000..1111111 100644
+--- a/packages/native/src/retained_tree.rs
++++ b/packages/native/src/retained_tree.rs
+@@ -43,6 +43,7 @@ pub struct RetainedElement {
+     /// Take keyboard focus the first time this element gets a focus handle.
+     /// Without it an `<input>` is dead until the user clicks it.
+     pub auto_focus: bool,
++    pub window_control_area: Option<gpui::WindowControlArea>,
+     /// Last mutation applied to this element or one of its descendants.
+     pub subtree_revision: u64,
+     /// Like `subtree_revision`, but only moved by changes that can alter layout:
+@@ -99,6 +100,7 @@ impl RetainedElement {
+             parent: None,
+             extras: None,
+             auto_focus: false,
++            window_control_area: None,
+             subtree_revision: revision,
+             layout_revision: revision,
+             search_revision: revision,
+@@ -348,6 +350,22 @@ impl RetainedTree {
+         }
+     }
+ 
++    pub fn set_window_control_area(&mut self, id: u64, area: Option<gpui::WindowControlArea>) {
++        let changed = if let Some(element) = self.elements.get_mut(&id) {
++            if element.window_control_area != area {
++                element.window_control_area = area;
++                true
++            } else {
++                false
++            }
++        } else {
++            false
++        };
++        if changed {
++            self.mark_render_changed(id);
++        }
++    }
++
+     pub fn create_element(&mut self, id: u64, element_type: String) {
+         self.anchored_count += usize::from(element_type == "anchored");
+         self.geometry_refinement_ids.remove(&id);
+@@ -1766,4 +1782,27 @@ mod focus_metadata_tests {
+         tree.set_event_listener(1, "blur".into(), true);
+         assert_eq!(tree.focus_revision(), None);
+     }
++
++    #[test]
++    fn window_control_areas_invalidate_on_change_and_clear_on_destroy() {
++        let mut tree = RetainedTree::new();
++        tree.create_element(1, "div".into());
++        tree.take_invalidation();
++
++        tree.set_window_control_area(1, Some(gpui::WindowControlArea::Drag));
++        assert_eq!(
++            tree.elements.get(&1).and_then(|el| el.window_control_area),
++            Some(gpui::WindowControlArea::Drag)
++        );
++        assert_eq!(tree.take_invalidation(), super::Invalidation::Full);
++
++        tree.set_window_control_area(1, Some(gpui::WindowControlArea::Drag));
++        assert_eq!(tree.take_invalidation(), super::Invalidation::None);
++
++        tree.set_window_control_area(1, Some(gpui::WindowControlArea::Close));
++        assert_eq!(tree.take_invalidation(), super::Invalidation::Full);
++
++        tree.destroy_element(1);
++        assert!(!tree.elements.contains_key(&1));
++    }
+ }
+diff --git a/packages/native/src/renderer.rs b/packages/native/src/renderer.rs
+index 0000000..1111111 100644
+--- a/packages/native/src/renderer.rs
++++ b/packages/native/src/renderer.rs
+@@ -122,6 +122,19 @@ fn raw_element_id(id: f64) -> std::result::Result<u64, String> {
+ pub(crate) fn to_element_id(id: f64) -> Result<u64> {
+     raw_element_id(id).map_err(Error::from_reason)
+ }
++
++fn parse_window_control_area(
++    area: Option<&str>,
++) -> std::result::Result<Option<gpui::WindowControlArea>, String> {
++    match area {
++        None => Ok(None),
++        Some("drag") => Ok(Some(gpui::WindowControlArea::Drag)),
++        Some("min") => Ok(Some(gpui::WindowControlArea::Min)),
++        Some("max") => Ok(Some(gpui::WindowControlArea::Max)),
++        Some("close") => Ok(Some(gpui::WindowControlArea::Close)),
++        Some(other) => Err(format!("Unknown window control area: {other}")),
++    }
++}
+ 
+ /// The platform GPUI runs on when the Node thread pumps it. A terminal window
+ /// needs no AppKit, but it uses the same embedded shape: `tick()` pumps it and
+@@ -1382,12 +1395,27 @@ fn install_window_lifecycle(
+             })
+             .detach();
+             cx.observe_window_bounds(window, move |view, window, _| {
+-                let previous_scale = observer_state.lock().scale_factor;
++                let (previous_scale, previous_mode) = {
++                    let state = observer_state.lock();
++                    (
++                        state.scale_factor,
++                        state.bounds.as_ref().map(|bounds| bounds.mode.clone()),
++                    )
++                };
+                 capture_native_window(window, &observer_state);
+-                let scale = observer_state.lock().scale_factor;
++                let (scale, mode) = {
++                    let state = observer_state.lock();
++                    (
++                        state.scale_factor,
++                        state.bounds.as_ref().map(|bounds| bounds.mode.clone()),
++                    )
++                };
+                 if scale != previous_scale {
+                     emit_event_full(&view.event_callback, 0, "windowScaleChange", |_| {});
+                 }
++                if mode != previous_mode {
++                    emit_event_full(&view.event_callback, 0, "windowBoundsChange", |_| {});
++                }
+             })
+             .detach();
+             cx.weak_entity()
+@@ -2693,6 +2721,28 @@ impl GpuixRenderer {
+         }
+         clipboard_images::set_handler(&state.image_paste_handlers, id, callback)
+     }
++
++    #[napi]
++    pub fn set_window_control_area(
++        &self,
++        element_id: f64,
++        area: Option<String>,
++    ) -> Result<()> {
++        let id = to_element_id(element_id)?;
++        let parsed = parse_window_control_area(area.as_deref()).map_err(Error::from_reason)?;
++        if !self.is_window_open() {
++            return Ok(());
++        }
++        let kind = {
++            let mut tree = self.tree.lock().unwrap();
++            tree.set_window_control_area(id, parsed);
++            tree.take_invalidation()
++        };
++        if kind != Invalidation::None {
++            self.request_invalidation(kind)?;
++        }
++        Ok(())
++    }
+ 
+     #[napi(ts_return_type = "Promise<boolean>")]
+     pub fn insert_text_in_editor<'env>(
+@@ -7803,6 +7853,12 @@ pub(crate) fn build_host_container(
+             };
+         }
+     }
++    if let Some(area) = element.window_control_area {
++        el = el.window_control_area(area);
++        if area != gpui::WindowControlArea::Drag {
++            el = el.occlude();
++        }
++    }
+ 
+     // ── Overflow: scroll ─────────────────────────────────────────────
+     // overflow_scroll() requires StatefulInteractiveElement (only on Stateful<Div>),
+@@ -11310,4 +11366,26 @@ mod window_lifecycle_tests {
+         }
+         assert!(native_text_action("eval").is_err());
+     }
++
++    #[test]
++    fn window_control_areas_validate_known_names() {
++        assert_eq!(parse_window_control_area(None).expect("none"), None);
++        assert_eq!(
++            parse_window_control_area(Some("drag")).expect("drag"),
++            Some(gpui::WindowControlArea::Drag)
++        );
++        assert_eq!(
++            parse_window_control_area(Some("min")).expect("min"),
++            Some(gpui::WindowControlArea::Min)
++        );
++        assert_eq!(
++            parse_window_control_area(Some("max")).expect("max"),
++            Some(gpui::WindowControlArea::Max)
++        );
++        assert_eq!(
++            parse_window_control_area(Some("close")).expect("close"),
++            Some(gpui::WindowControlArea::Close)
++        );
++        assert!(parse_window_control_area(Some("unknown")).is_err());
++    }
+ }

@@ -59,6 +59,10 @@ export const ruApp = {
   'app.watched.dragPane': 'Перетащите, чтобы переместить эту панель чата',
 
   'app.window.backToChat': 'Вернуться в чат',
+  'app.window.minimize': 'Свернуть',
+  'app.window.maximize': 'Развернуть',
+  'app.window.restore': 'Восстановить',
+  'app.window.close': 'Закрыть',
 
   'app.platforms.title': 'Платформы',
   'app.platforms.subtitle': 'Управление аккаунтами стриминговых платформ',

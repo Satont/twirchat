@@ -55,6 +55,10 @@ export const app = {
   'app.watched.dragPane': 'Drag to move this chat pane',
 
   'app.window.backToChat': 'Back to chat',
+  'app.window.minimize': 'Minimize',
+  'app.window.maximize': 'Maximize',
+  'app.window.restore': 'Restore',
+  'app.window.close': 'Close',
 
   'app.platforms.title': 'Platforms',
   'app.platforms.subtitle': 'Manage your streaming accounts',

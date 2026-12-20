@@ -5,6 +5,18 @@ pins GPUIX and its GPUI submodule to full Git revisions and verifies the `cosmic
 source archive and each local patch by SHA-256. Build caches live outside the repository.
 No upstream commits, publishing, or downloaded native binaries are part of this build.
 
+Native version `0.11.0-twirchat.31` exposes native window control areas
+(`setWindowControlArea(elementId, 'drag' | 'min' | 'max' | 'close' | null)`) stored
+directly on `RetainedElement` (zero extra per-element map lookup) and emits
+`windowBoundsChange` on element 0 whenever a window transitions between `windowed`,
+`maximized`, and `fullscreen`. Non-drag control buttons automatically occlude
+underlying hitboxes, GPUI's window-control hit test evaluates the live platform
+cursor position in reverse paint order so Windows `WM_NCHITTEST` resolves
+`HTCAPTION`, `HTMINBUTTON`, `HTMAXBUTTON`, and `HTCLOSE` accurately on first entry
+and respects modal backdrops, and `gpui_windows` `zoom()` now toggles between
+`SW_MAXIMIZE` and `SW_NORMAL` so restoring a maximized window works programmatically
+and via keyboard.
+
 Native version `0.11.0-twirchat.30` fixes selection hit testing and wash geometry for
 RTL, bidirectional, and multi-byte UTF-8 text. `range_rects` and text hit testing now
 derive visual clusters directly from GPUI's shaped `WrappedLineLayout` glyphs sorted by

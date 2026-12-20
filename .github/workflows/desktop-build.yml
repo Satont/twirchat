@@ -312,6 +312,14 @@ jobs:
           if ($description -cne 'TwirChat') {
             throw "Expected twirchat.exe FileDescription to be 'TwirChat', found '$description'."
           }
+      - name: Verify Windows custom titlebar and DirectX rendering
+        if: runner.os == 'Windows'
+        working-directory: packages/desktop
+        shell: pwsh
+        run: |
+          $outDir = Join-Path $env:RUNNER_TEMP 'windows-render-qa'
+          $exePath = (Resolve-Path 'bin/twirchat.exe').Path
+          bun scripts/qa-windows-render.tsx --output $outDir --executable $exePath
       - name: Verify Linux glibc baseline
         if: runner.os == 'Linux'
         run: |
@@ -400,6 +408,15 @@ jobs:
           path: |
             ${{ runner.temp }}/distribution-qa
             ${{ runner.temp }}/linux-update-qa
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Preserve Windows render QA screenshots and report
+        if: always() && runner.os == 'Windows'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-render-qa-${{ matrix.runtime }}
+          overwrite: true
+          path: ${{ runner.temp }}/windows-render-qa
           if-no-files-found: ignore
           retention-days: 7
       - name: Preserve installers and feeds

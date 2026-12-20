@@ -41,6 +41,7 @@ function controls(): NativeWindowControls {
       return true
     },
     setImagePasteHandler() {},
+    setWindowControlArea() {},
     async insertTextInEditor() {
       return true
     },
