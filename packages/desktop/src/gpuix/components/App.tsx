@@ -88,6 +88,12 @@ import { Modal } from './ui/Modals/Modal'
 import { Text } from './ui/Texts/Text'
 import { UpdateChangelogModal } from './update-changelog'
 import { WatchedView } from './WatchedView'
+import {
+  useWindowsCustomChrome,
+  WINDOWS_HEADER_CONTROL_HEIGHT,
+  WindowDragRegion,
+  WindowsWindowControls,
+} from './WindowTitleBar'
 
 /** Transient top-center toast (port of ChatNotice.vue). */
 export function ChatNotice() {
@@ -348,6 +354,7 @@ export function App() {
   const windows = useDesktopWindows()
   const scope = useWindowScope()
   const presentation = useWindowPresentation()
+  const windowsChrome = useWindowsCustomChrome()
   // Runs during the first render — before the first layout — so text that
   // names Inter/Manrope never falls back. Idempotent across hot remounts.
   registerBundledFonts(useGpuixRequired())
@@ -613,22 +620,66 @@ export function App() {
                   borderColor: theme.border,
                 }}
               >
-                <ChannelTabBar
-                  leading={<AppNavigation onSearchAll={() => setShowAllChatSearch(true)} />}
-                  tabs={
-                    activeTab === 'chat' && presentation.tabVisibility !== 'off'
-                      ? {
-                          watchedChannels: visibleTabs,
-                          activeTabId: activeWatchedTab,
-                          watchedLiveStatuses,
-                          tabChannelNames,
-                          onSelectTab: selectWatchedTab,
-                          onAddChannel: () => setShowAddModal(true),
-                          onRemoveChannel: (id) => void onRemoveChannel(id),
-                        }
-                      : undefined
-                  }
-                />
+                <div
+                  style={{
+                    display: 'flex',
+                    flexDirection: 'row',
+                    alignItems: 'flex-start',
+                    width: '100%',
+                    minWidth: 0,
+                  }}
+                >
+                  <div style={{ flexGrow: 1, minWidth: 0 }}>
+                    <ChannelTabBar
+                      flushRight={windowsChrome}
+                      leading={<AppNavigation onSearchAll={() => setShowAllChatSearch(true)} />}
+                      tabs={
+                        activeTab === 'chat' && presentation.tabVisibility !== 'off'
+                          ? {
+                              watchedChannels: visibleTabs,
+                              activeTabId: activeWatchedTab,
+                              watchedLiveStatuses,
+                              tabChannelNames,
+                              onSelectTab: selectWatchedTab,
+                              onAddChannel: () => setShowAddModal(true),
+                              onRemoveChannel: (id) => void onRemoveChannel(id),
+                            }
+                          : undefined
+                      }
+                      trailing={
+                        windowsChrome ? (
+                          <WindowDragRegion
+                            testId="window-titlebar-drag"
+                            style={{
+                              flexGrow: 1,
+                              minWidth: 48,
+                              height: 30,
+                              alignSelf: 'stretch',
+                            }}
+                          />
+                        ) : null
+                      }
+                    />
+                  </div>
+                  {windowsChrome ? (
+                    <div
+                      style={{
+                        display: 'flex',
+                        flexDirection: 'row',
+                        flexShrink: 0,
+                        alignSelf: 'flex-start',
+                        alignItems: 'stretch',
+                        height: WINDOWS_HEADER_CONTROL_HEIGHT,
+                      }}
+                    >
+                      <WindowDragRegion
+                        testId="window-titlebar-drag-spacer"
+                        style={{ width: 16, height: WINDOWS_HEADER_CONTROL_HEIGHT }}
+                      />
+                      <WindowsWindowControls height={WINDOWS_HEADER_CONTROL_HEIGHT} />
+                    </div>
+                  ) : null}
+                </div>
                 <NewYearGarland />
               </div>
 

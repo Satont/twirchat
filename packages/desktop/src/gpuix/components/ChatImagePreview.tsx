@@ -22,6 +22,7 @@ import { resolveTheme, ThemeContext, useTheme } from '../theme/context'
 import { ActionButton } from './ui/Forms/Form'
 import { ImageLoadingContext } from './ui/Images/RemoteImage'
 import { Text } from './ui/Texts/Text'
+import { WindowTitleBar } from './WindowTitleBar'
 
 const MAX_LINKS_PER_MESSAGE = 2
 // Every preview renders into the same slot so rows keep a stable height no
@@ -354,14 +355,24 @@ export function ChatImageWindow({ src }: { src: string }) {
           width: '100%',
           height: '100%',
           backgroundColor: theme.bg,
-          padding: 12,
-          gap: 8,
         }}
       >
-        <img src={src} objectFit="contain" style={{ width: '100%', flexGrow: 1, minHeight: 0 }} />
-        <ActionButton onClick={close} style={{ alignSelf: 'flex-end' }}>
-          {t('common.close')}
-        </ActionButton>
+        <WindowTitleBar title={t('chat.imagePreview.title')} />
+        <div
+          style={{
+            display: 'flex',
+            flexDirection: 'column',
+            flexGrow: 1,
+            minHeight: 0,
+            padding: 12,
+            gap: 8,
+          }}
+        >
+          <img src={src} objectFit="contain" style={{ width: '100%', flexGrow: 1, minHeight: 0 }} />
+          <ActionButton onClick={close} style={{ alignSelf: 'flex-end' }}>
+            {t('common.close')}
+          </ActionButton>
+        </div>
       </div>
     </ThemeContext.Provider>
   )

@@ -12,6 +12,7 @@ import type { ReactNode } from 'react'
 
 import { t } from '../i18n'
 import { registerWindowsNotificationHandler } from '../services/system-integration'
+import { usesTransparentNativeTitlebar } from '../services/window-chrome'
 import {
   createWindowSessionController,
   MAX_DESKTOP_WINDOWS,
@@ -43,6 +44,7 @@ import {
 } from './state/selection'
 import { createSystemTray } from './state/system-tray'
 import { updateWindowActivity, clearWindowActivity } from './state/window-activity'
+import { WindowModeProvider } from './state/window-mode'
 import { WindowScaleProvider } from './state/window-scale'
 import { WindowScopeContext } from './state/window-scope'
 import { registerWindowVisibility, updateWindowVisibility } from './state/window-visibility'
@@ -95,7 +97,9 @@ const currentUiRuntime: WindowUiRuntime = {
           <WindowScopeContext.Provider value={context.descriptor.id}>
             <DesktopWindowsContext.Provider value={context}>
               <WindowScaleProvider>
-                <TooltipProvider delayDuration={300}>{content}</TooltipProvider>
+                <WindowModeProvider>
+                  <TooltipProvider delayDuration={300}>{content}</TooltipProvider>
+                </WindowModeProvider>
               </WindowScaleProvider>
             </DesktopWindowsContext.Provider>
           </WindowScopeContext.Provider>
@@ -342,6 +346,7 @@ export class DesktopWindowManager {
         minWidth: 320,
         minHeight: 240,
         kind: descriptor.kind === 'main' || descriptor.kind === 'chat' ? 'normal' : 'floating',
+        titlebarTransparent: usesTransparentNativeTitlebar(),
         focus: process.env.GPUIX_BACKGROUND !== '1',
         ...(bounds ? { x: bounds.x, y: bounds.y } : {}),
       }

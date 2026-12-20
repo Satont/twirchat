@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "version": "0.11.0-twirchat.30",
+  "version": "0.11.0-twirchat.31",
   "repository": "https://github.com/remorses/gpuix.git",
   "revision": "2e31b47ff6432ceebe70e7fc7b0f51a76d7d30cf",
   "gpuiRevision": "f77e5cfe9dad04288566f00c66ecf3c58d6f84b3",
@@ -245,6 +245,16 @@
       "path": "patches/gpuix-bidi-selection.patch",
       "root": "gpuix",
       "sha256": "0785d7ab1cf2ab76690311a8ec7a595000033360738d74babfca2366c81c86f8"
+    },
+    {
+      "path": "patches/gpui-window-control-hit-test.patch",
+      "root": "gpui",
+      "sha256": "75edea3991479a811e3982c2e4a078d9d53056f9670a249c193bf843799d4eef"
+    },
+    {
+      "path": "patches/gpuix-window-control-areas.patch",
+      "root": "gpuix",
+      "sha256": "0f5143623bd47d228c11754fcaee9d282c6e2159cc556db7331b54543580cefa"
     }
   ],
   "cosmicText": {

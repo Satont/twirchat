@@ -1,0 +1,26 @@
+diff --git a/crates/gpui/src/window.rs b/crates/gpui/src/window.rs
+index 0000000..1111111 100644
+--- a/crates/gpui/src/window.rs
++++ b/crates/gpui/src/window.rs
+@@ -1804,8 +1804,19 @@ impl Window {
+             Box::new(move || {
+                 handle
+                     .update(&mut cx, |_, window, _cx| {
+-                        for (area, hitbox) in &window.rendered_frame.window_control_hitboxes {
+-                            if window.mouse_hit_test.ids.contains(&hitbox.id) {
++                        if window.rendered_frame.window_control_hitboxes.is_empty() {
++                            return None;
++                        }
++                        let hit_test = window
++                            .rendered_frame
++                            .hit_test(window.platform_window.mouse_position());
++                        for (area, hitbox) in window
++                            .rendered_frame
++                            .window_control_hitboxes
++                            .iter()
++                            .rev()
++                        {
++                            if hit_test.ids.contains(&hitbox.id) {
+                                 return Some(*area);
+                             }
+                         }

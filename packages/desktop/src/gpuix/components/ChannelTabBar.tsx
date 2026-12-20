@@ -65,7 +65,17 @@ interface ChannelTabsProps {
   onRemoveChannel: (id: string) => void
 }
 
-export function ChannelTabBar({ leading, tabs }: { leading?: ReactNode; tabs?: ChannelTabsProps }) {
+export function ChannelTabBar({
+  leading,
+  tabs,
+  trailing,
+  flushRight = false,
+}: {
+  leading?: ReactNode
+  tabs?: ChannelTabsProps
+  trailing?: ReactNode
+  flushRight?: boolean
+}) {
   const barElement = useRef<number | null>(null)
 
   return (
@@ -84,13 +94,14 @@ export function ChannelTabBar({ leading, tabs }: { leading?: ReactNode; tabs?: C
         gap: 2,
         paddingTop: 6,
         paddingLeft: 8,
-        paddingRight: 8,
+        paddingRight: flushRight ? 0 : 8,
         flexShrink: 0,
         userSelect: 'none',
       }}
     >
       {leading}
       {tabs ? <ChannelTabs {...tabs} barElement={barElement} /> : null}
+      {trailing}
     </div>
   )
 }

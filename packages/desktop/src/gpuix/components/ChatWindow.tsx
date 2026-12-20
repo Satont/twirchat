@@ -42,6 +42,7 @@ import { ActionButton } from './ui/Forms/Form'
 import { Modal } from './ui/Modals/Modal'
 import { UserCardDialog } from './UserCardDialog'
 import { WatchedView } from './WatchedView'
+import { WindowTitleBar } from './WindowTitleBar'
 
 export function ChatWindow({
   descriptor,
@@ -158,6 +159,7 @@ export function ChatWindow({
                 position: 'relative',
               }}
             >
+              <WindowTitleBar title={descriptor.title} />
               {page !== 'chat' ? (
                 <div style={{ padding: 8 }}>
                   <ActionButton onClick={() => goToPage('chat')}>
@@ -165,17 +167,27 @@ export function ChatWindow({
                   </ActionButton>
                 </div>
               ) : null}
-              {page === 'settings' ? (
-                <SettingsPanel />
-              ) : descriptor.kind === 'user' ? (
-                <UserCardDialog target={descriptor.target} standalone onClose={closeUserCard} />
-              ) : (
-                <WatchedView
-                  tabId={descriptor.tabId}
-                  onGoToPlatforms={() => goToPage('accounts')}
-                />
-              )}
-              {page === 'chat' && descriptor.kind !== 'user' ? <NewYearSnow /> : null}
+              <div
+                style={{
+                  flexGrow: 1,
+                  minHeight: 0,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  position: 'relative',
+                }}
+              >
+                {page === 'settings' ? (
+                  <SettingsPanel />
+                ) : descriptor.kind === 'user' ? (
+                  <UserCardDialog target={descriptor.target} standalone onClose={closeUserCard} />
+                ) : (
+                  <WatchedView
+                    tabId={descriptor.tabId}
+                    onGoToPlatforms={() => goToPage('accounts')}
+                  />
+                )}
+                {page === 'chat' && descriptor.kind !== 'user' ? <NewYearSnow /> : null}
+              </div>
               {search ? <SearchAllChatsDialog onClose={() => setSearch(false)} /> : null}
               {page === 'accounts' ? (
                 <Modal width={980} onClose={() => setPage('chat')}>

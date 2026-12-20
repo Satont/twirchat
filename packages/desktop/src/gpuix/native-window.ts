@@ -11,6 +11,8 @@ export type NativeImagePaste =
   | { paths: string[] }
   | { error: string }
 
+export type NativeWindowControlArea = 'drag' | 'min' | 'max' | 'close'
+
 export type NativeTextAction =
   | 'undo'
   | 'redo'
@@ -43,6 +45,7 @@ export interface NativeWindowControls {
     elementId: number,
     callback: ((paste: NativeImagePaste) => void) | null,
   ): void
+  setWindowControlArea(elementId: number, area: NativeWindowControlArea | null): void
   insertTextInEditor(elementId: number, text: string): Promise<boolean>
 }
 export type NativeWindowOptions = WindowOptions & {
@@ -67,6 +70,7 @@ const nativeControlMethods: (keyof NativeWindowControls)[] = [
   'setClickThrough',
   'runTextInputAction',
   'setImagePasteHandler',
+  'setWindowControlArea',
   'insertTextInEditor',
 ]
 

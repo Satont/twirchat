@@ -15,7 +15,7 @@ The desktop runs GPUIX (React + GPUI) and the local runtime in one Bun process. 
 
 ## Development and verification
 
-Use the [desktop manifest](package.json) for script definitions and the Bun version requirement. Run scripts from this package or with `bun run --cwd packages/desktop <script>` from the root. `bun run dev` builds the pinned native runtime and starts development HMR; `bun run start` builds it and runs the desktop in production mode. Use `bun run typecheck`, `bun run test`, and the root checks in [AGENTS.md](../../AGENTS.md). See the [release guide](../../docs/releasing.md) for packaging.
+Use the [desktop manifest](package.json) for script definitions and the Bun version requirement. Run scripts from this package or with `bun run --cwd packages/desktop <script>` from the root. `bun run dev` builds the pinned native runtime and starts development HMR; `bun run start` builds it and runs the desktop in production mode. Use `bun run typecheck`, `bun run test`, and the root checks in [AGENTS.md](../../AGENTS.md). See the [release guide](../../docs/releasing.md) for packaging and [Windows render QA](../../docs/windows-render-qa.md) for verifying Windows custom titlebar and DirectX rendering.
 
 **Agents must run native GUI tests only through `bun run qa:gui` or `bun run qa:native`.** For example, from this package after `bun run build:native`:
 
