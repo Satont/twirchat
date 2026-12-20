@@ -1,0 +1,100 @@
+# Ephemeral in-namespace Redis cache for provider relay metadata/images, Twitch badges,
+# and Twitch emote catalogs. Persistence is disabled (`--save "" --appendonly no`) and
+# `allkeys-lru` bounds memory at 192 MiB.
+apiVersion: v1
+kind: Service
+metadata:
+  name: twirchat-redis
+  labels:
+    app.kubernetes.io/name: twirchat-redis
+spec:
+  selector:
+    app.kubernetes.io/name: twirchat-redis
+  ports:
+    - name: redis
+      port: 6379
+      targetPort: redis
+      protocol: TCP
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: twirchat-redis
+  labels:
+    app.kubernetes.io/name: twirchat-redis
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: twirchat-redis
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: twirchat-redis
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      priorityClassName: platform-default
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999
+        runAsGroup: 999
+        fsGroup: 999
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: redis
+          image: redis:8-alpine@sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2
+          imagePullPolicy: IfNotPresent
+          command:
+            - redis-server
+            - --save
+            - ''
+            - --appendonly
+            - 'no'
+            - --maxmemory
+            - 192mb
+            - --maxmemory-policy
+            - allkeys-lru
+            - --dir
+            - /tmp
+          ports:
+            - name: redis
+              containerPort: 6379
+              protocol: TCP
+          readinessProbe:
+            exec:
+              command: ['redis-cli', 'ping']
+            initialDelaySeconds: 2
+            periodSeconds: 10
+            timeoutSeconds: 2
+            failureThreshold: 3
+          livenessProbe:
+            exec:
+              command: ['redis-cli', 'ping']
+            initialDelaySeconds: 10
+            periodSeconds: 20
+            timeoutSeconds: 2
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 25m
+              memory: 64Mi
+            limits:
+              cpu: 250m
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ['ALL']
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            medium: Memory
+            sizeLimit: 16Mi

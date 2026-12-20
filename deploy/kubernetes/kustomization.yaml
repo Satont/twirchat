@@ -12,6 +12,7 @@ labels:
 
 resources:
   - namespace.yaml
+  - redis.yaml
   - service.yaml
   - deployment.yaml
   - ingress.yaml
