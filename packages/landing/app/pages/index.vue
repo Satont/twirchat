@@ -5,8 +5,15 @@ useHead({
   title: 'TwirChat — Native Desktop Chat for Twitch, Kick, VK Video Live & YouTube',
 })
 
-const { activeThemePreset, heroDownloadHref, heroDownloadLabel, selectTheme, selectedThemeId } =
-  useHomePage()
+const {
+  activeThemePreset,
+  heroDownloadHref,
+  heroDownloadLabel,
+  selectDensityMode,
+  selectTheme,
+  selectedDensityMode,
+  selectedThemeId,
+} = useHomePage()
 </script>
 
 <template>
@@ -20,6 +27,7 @@ const { activeThemePreset, heroDownloadHref, heroDownloadLabel, selectTheme, sel
       <UserCardsSection />
       <ObsSection />
       <BotsSection />
+      <ChatDensitySection :selected-mode="selectedDensityMode" @select="selectDensityMode" />
       <ThemesSection
         :active-theme-preset="activeThemePreset"
         :selected-theme-id="selectedThemeId"
