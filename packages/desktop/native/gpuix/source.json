@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "version": "0.11.0-twirchat.31",
+  "version": "0.11.0-twirchat.32",
   "repository": "https://github.com/remorses/gpuix.git",
   "revision": "2e31b47ff6432ceebe70e7fc7b0f51a76d7d30cf",
   "gpuiRevision": "f77e5cfe9dad04288566f00c66ecf3c58d6f84b3",
@@ -255,6 +255,16 @@
       "path": "patches/gpuix-window-control-areas.patch",
       "root": "gpuix",
       "sha256": "3e692faa69252c95dac981b69345b45f6f61c903f52de37c6ee7bba99c14c862"
+    },
+    {
+      "path": "patches/gpui-windows-display-tracking.patch",
+      "root": "gpui",
+      "sha256": "a691343dbefa01c2a0f6331f4d9f2f59cd619aeab0b657cca1df3886ac668807"
+    },
+    {
+      "path": "patches/gpuix-window-placement.patch",
+      "root": "gpuix",
+      "sha256": "32d12cb7c71a7ad28e46f73aa9049928514a8fdb411f29dbb3d0fb8c89ead8ef"
     }
   ],
   "cosmicText": {

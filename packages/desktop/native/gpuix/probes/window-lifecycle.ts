@@ -18,6 +18,9 @@ interface Bounds {
   height: number
   mode: string
 }
+interface Placement extends Bounds {
+  displayUuid?: string
+}
 interface Renderer {
   init(options: object): void
   getTwirNativeApiVersion(): number
@@ -25,6 +28,7 @@ interface Renderer {
   isWindowOpen(): boolean
   isWindowActive(): boolean
   getWindowBounds(): Bounds | null
+  getWindowPlacement(): Placement | null
   getWindowCapabilities(): { position: boolean; clickThrough: boolean }
   setWindowBounds(bounds: Partial<Bounds>): Promise<void>
   setClickThrough(enabled: boolean): Promise<void>
@@ -60,6 +64,7 @@ function isRenderer(value: unknown): value is Renderer {
       'isWindowOpen',
       'isWindowActive',
       'getWindowBounds',
+      'getWindowPlacement',
       'getWindowCapabilities',
       'setWindowBounds',
       'setClickThrough',
@@ -331,6 +336,7 @@ try {
   assert.equal(a.isWindowActive(), false)
   assert.equal(b.isWindowActive(), false)
   assert.equal(a.getWindowBounds(), null)
+  assert.equal(a.getWindowPlacement(), null)
   a.init({ title: 'TwirChat native probe A', width: 420, height: 260, x: 10, y: 20, focus: false })
   b.init({
     title: 'TwirChat native probe B',
@@ -393,11 +399,18 @@ try {
     if (process.env.TWIRCHAT_QA_COMPOSITOR === 'xvfb') {
       const boundsA = a.getWindowBounds()
       const boundsB = b.getWindowBounds()
-      assert(boundsA && boundsB)
+      const placementA = a.getWindowPlacement()
+      assert(boundsA && boundsB && placementA)
       const { mode: modeA, ...cachedA } = boundsA
       const { mode: modeB, ...cachedB } = boundsB
       assert.equal(modeA, 'windowed')
       assert.equal(modeB, 'windowed')
+      assert.equal(placementA.mode, 'windowed')
+      assert.deepEqual(
+        { x: placementA.x, y: placementA.y, width: placementA.width, height: placementA.height },
+        cachedA,
+        'A placement matches observed windowed bounds',
+      )
       assert.deepEqual(
         cachedA,
         getNativeQaWindowGeometry('TwirChat native probe A'),

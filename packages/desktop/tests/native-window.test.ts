@@ -32,6 +32,9 @@ function controls(): NativeWindowControls {
     getWindowBounds() {
       return null
     },
+    getWindowPlacement() {
+      return null
+    },
     getWindowCapabilities() {
       return { position: true, clickThrough: true }
     },
