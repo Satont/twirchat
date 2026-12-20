@@ -27,6 +27,5 @@ const { activeThemePreset, heroDownloadHref, heroDownloadLabel, selectTheme, sel
       />
       <DownloadSection />
     </main>
-    <SiteFooter />
   </div>
 </template>
