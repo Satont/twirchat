@@ -9,6 +9,15 @@ on:
         description: Existing stable tag to publish or retry, e.g. v1.0.0
         required: true
         type: string
+      mode:
+        description: Release scope (auto skips desktop when only backend/deploy changed since the latest desktop release)
+        required: false
+        type: choice
+        default: auto
+        options:
+          - auto
+          - full
+          - backend-only
 
 permissions:
   actions: read
@@ -27,29 +36,44 @@ jobs:
       tag: ${{ steps.version.outputs.tag }}
       version: ${{ steps.version.outputs.version }}
       sha: ${{ steps.version.outputs.sha }}
+      previous_desktop_tag: ${{ steps.version.outputs.previous_desktop_tag }}
+      build_desktop: ${{ steps.version.outputs.build_desktop }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
           fetch-depth: 0
+          fetch-tags: true
           persist-credentials: false
       - id: version
         env:
           RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+          RELEASE_MODE: ${{ github.event_name == 'workflow_dispatch' && inputs.mode || 'auto' }}
           GH_TOKEN: ${{ github.token }}
         run: |
           echo "$RELEASE_TAG" | grep -Eq '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$' || { echo 'Stable vX.Y.Z tag required'; exit 1; }
           sha="$(git rev-parse "refs/tags/$RELEASE_TAG^{commit}")"
           test "$sha" = "$(git rev-parse HEAD)"
           git merge-base --is-ancestor "$sha" origin/main
-          latest="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq 'first(.[] | select(.draft == false and .prerelease == false)) | .tag_name // ""')"
-          if test -n "$latest"; then
-            test "$latest" != "$RELEASE_TAG" || { echo 'This version is already published; publish a new patch tag instead'; exit 1; }
-            test "$(printf '%s\n%s\n' "$latest" "$RELEASE_TAG" | sort -V | tail -n 1)" = "$RELEASE_TAG" || { echo 'Release version must be newer than the current stable release'; exit 1; }
+          latest_desktop="$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" | jq -r '[.[][] | select(.draft == false and .prerelease == false) | .tag_name] | first // ""')"
+          if test -n "$latest_desktop"; then
+            test "$latest_desktop" != "$RELEASE_TAG" || { echo 'This version is already published; publish a new patch tag instead'; exit 1; }
+            test "$(printf '%s\n%s\n' "$latest_desktop" "$RELEASE_TAG" | sort -V | tail -n 1)" = "$RELEASE_TAG" || { echo 'Release version must be newer than the current stable release'; exit 1; }
           fi
+          highest_tag="$(git tag -l 'v*' | grep -E '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$' | sort -V | tail -n 1)"
+          test "$highest_tag" = "$RELEASE_TAG" || { echo "Release tag $RELEASE_TAG is older than existing stable tag $highest_tag"; exit 1; }
+          scope="$(bash .github/scripts/classify-release-scope.sh "$RELEASE_MODE" "$latest_desktop" "$sha")"
+          if test "$scope" = backend-only; then
+            build_desktop=false
+          else
+            build_desktop=true
+          fi
+          echo "Release $RELEASE_TAG ($sha): mode=$RELEASE_MODE, scope=$scope, previous_desktop_tag=${latest_desktop:-none}"
           echo "tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
           echo "version=${RELEASE_TAG#v}" >> "$GITHUB_OUTPUT"
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "previous_desktop_tag=$latest_desktop" >> "$GITHUB_OUTPUT"
+          echo "build_desktop=$build_desktop" >> "$GITHUB_OUTPUT"
 
   validation:
     needs: version
@@ -59,6 +83,7 @@ jobs:
 
   desktop:
     needs: version
+    if: needs.version.outputs.build_desktop == 'true'
     uses: ./.github/workflows/desktop-build.yml
     with:
       ref: ${{ needs.version.outputs.sha }}
@@ -86,6 +111,7 @@ jobs:
   assets-preflight:
     name: Validate complete release assets
     needs: [version, desktop]
+    if: needs.version.outputs.build_desktop == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -108,6 +134,12 @@ jobs:
 
   backend:
     needs: [version, validation, desktop, assets-preflight]
+    if: >-
+      !cancelled() &&
+      needs.version.result == 'success' &&
+      needs.validation.result == 'success' &&
+      (needs.version.outputs.build_desktop != 'true' ||
+        (needs.desktop.result == 'success' && needs.assets-preflight.result == 'success'))
     permissions:
       contents: read
       packages: write
@@ -120,6 +152,7 @@ jobs:
   publish:
     name: Publish complete release
     needs: [version, validation, desktop, assets-preflight, backend]
+    if: needs.version.outputs.build_desktop == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -129,6 +162,7 @@ jobs:
       RELEASE_TAG: ${{ needs.version.outputs.tag }}
       RELEASE_VERSION: ${{ needs.version.outputs.version }}
       RELEASE_SHA: ${{ needs.version.outputs.sha }}
+      PREVIOUS_DESKTOP_TAG: ${{ needs.version.outputs.previous_desktop_tag }}
       BACKEND_DIGEST: ${{ needs.backend.outputs.digest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -168,9 +202,13 @@ jobs:
               printf '\nUnsigned macOS builds are not notarized; unsigned Windows builds may show SmartScreen warnings.\n\n'
               printf 'Use the installer for your architecture. SHA256SUMS covers every attached package and update feed.\n'
             } > "$RUNNER_TEMP/release-notes.md"
+            notes_start_args=()
+            if test -n "$PREVIOUS_DESKTOP_TAG"; then
+              notes_start_args=(--notes-start-tag "$PREVIOUS_DESKTOP_TAG")
+            fi
             gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag \
               --target "$RELEASE_SHA" --draft --title "TwirChat $RELEASE_TAG" \
-              --generate-notes --notes-file "$RUNNER_TEMP/release-notes.md"
+              --generate-notes "${notes_start_args[@]}" --notes-file "$RUNNER_TEMP/release-notes.md"
           fi
       - name: Upload every architecture before making the release public
         shell: bash
@@ -180,6 +218,11 @@ jobs:
 
   deploy:
     needs: [version, backend, publish]
+    if: >-
+      !cancelled() &&
+      needs.version.result == 'success' &&
+      needs.backend.result == 'success' &&
+      (needs.version.outputs.build_desktop != 'true' || needs.publish.result == 'success')
     permissions:
       contents: write
     uses: ./.github/workflows/backend-deploy.yml

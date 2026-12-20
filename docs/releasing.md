@@ -63,10 +63,26 @@ versions always come from the release tag, rather than these local defaults.
    ```
 
 4. Watch the `Release` workflow. It verifies the version/tag and requires the tagged commit to
-   belong to `main`, runs validation, and builds all desktop and backend artifacts.
-5. Publication happens after the required builds succeed. The publisher creates a draft release,
-   uploads the installer packages, update feeds and `SHA256SUMS`, then publishes it. Backend
-   images are published at `ghcr.io/satont/twirchat/backend:1.0.0` and `:latest`.
+   belong to `main`, runs validation, and determines the release scope by comparing the tagged
+   commit against the latest published desktop GitHub Release:
+   - **Full release** (default whenever anything outside the backend/deploy allowlist changed,
+     including `packages/desktop`, `packages/shared`, lockfiles, or release tooling): builds all
+     desktop and backend artifacts, publishes the GitHub Release, and deploys the backend.
+   - **Backend-only release** (automatic when every changed file since the latest desktop GitHub
+     Release is inside `packages/backend/`, `deploy/`, `docker/`, `docker-compose.yml`,
+     `.dockerignore`, `.env.production.example`, `.github/workflows/backend-*.yml`, or `docs/`
+     alongside a backend/deploy change): skips desktop builds and GitHub Release publication,
+     publishes `ghcr.io/satont/twirchat/backend:<version>` and `:latest`, and deploys the backend
+     through `backend-deploy.yml`. Leaving GitHub Releases untouched keeps `/releases/latest`,
+     the Linux installer script, and Velopack delta feeds pointed at the latest desktop release.
+   - Manual `workflow_dispatch` accepts an optional `mode` input (`auto`, `full`, or
+     `backend-only`) to force a full desktop rebuild (for example after rotating OAuth secrets) or
+     force a backend-only deployment when unreleased desktop commits are already on `main`.
+5. For full releases, publication happens after the required builds succeed. The publisher creates
+   a draft release (generating notes starting from the previous desktop GitHub Release), uploads
+   the installer packages, update feeds and `SHA256SUMS`, then publishes it. Backend images are
+   published at `ghcr.io/satont/twirchat/backend:<version>` and `:latest`, and `backend-deploy.yml`
+   updates the `production` branch and triggers Argo CD sync.
 
 Use the next unused version for later releases. Never move a published version tag to a different
 commit. A failed workflow can be retried for the same unchanged tag; investigate the failed job

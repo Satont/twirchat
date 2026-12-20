@@ -45,6 +45,8 @@ jobs:
       - run: bun run --cwd packages/shared check:youtube
       - name: Verify release asset integrity checks
         run: bash .github/scripts/test-release-assets.sh
+      - name: Verify release scope classification
+        run: bash .github/scripts/test-release-scope.sh
       - name: Validate production Compose configuration
         shell: bash
         run: |
