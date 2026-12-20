@@ -27,17 +27,23 @@ const upstream = Bun.serve({
     }
     if (path.endsWith('/large'))
       return new Response(new Uint8Array(50), { headers: { 'Content-Type': 'image/png' } })
-    if (path.endsWith('/chunked'))
+    if (path.endsWith('/chunked')) {
+      let sent = 0
       return new Response(
         new ReadableStream({
-          start(controller) {
-            controller.enqueue(new Uint8Array(20))
-            controller.enqueue(new Uint8Array(20))
-            controller.close()
+          async pull(controller) {
+            await Bun.sleep(1)
+            if (sent < 2) {
+              sent++
+              controller.enqueue(new Uint8Array(20))
+            } else {
+              controller.close()
+            }
           },
         }),
         { headers: { 'Content-Type': 'image/png' } },
       )
+    }
     if (path.endsWith('/redirect')) return Response.redirect('http://127.0.0.1:1/private', 302)
     if (path.endsWith('/badtype')) return new Response('<html/>')
     if (path.endsWith('/missing')) return new Response('missing', { status: 404 })
@@ -45,6 +51,18 @@ const upstream = Bun.serve({
     if (path.endsWith('.gif'))
       return new Response(new Uint8Array([71, 73, 70, 56, 57, 97]), {
         headers: { 'Content-Type': 'image/gif' },
+      })
+    if (path.endsWith('/large_catalog'))
+      return Response.json({
+        items: Array.from({ length: 120 }, (_, index) => ({
+          id: `badge-${index}`,
+          title: 'TwirChat Badge',
+          url: `https://cdn.example.com/badges/${index}.webp`,
+        })),
+      })
+    if (path.endsWith('/html_catalog'))
+      return new Response('<html><body>error</body></html>', {
+        headers: { 'Content-Type': 'text/html' },
       })
     if (/\/(?:emote|animated|static|badge|emoticon)\//.test(path))
       return new Response('image-bytes', { headers: { 'Content-Type': 'image/webp' } })
@@ -58,20 +76,20 @@ afterAll(async () => {
   await upstream.stop(true)
 })
 
-test('image relay preserves exact GIF/FFZ paths, bytes and content type; coalesces in-flight fetches without caching image bodies', async () => {
+test('image relay streams exact GIF/FFZ paths, bytes and content type without caching image bodies', async () => {
   const relay = createProviderRelay({ fetch: fetchUpstream })
   const source = 'https://cdn.7tv.app/emote/01GBFAYKGR000FWWN7MDZZ8XQN/4x.gif'
   const before = calls.length
-  const [first, second] = await Promise.all([relay.image(source), relay.image(source)])
+  const first = await relay.image(source)
   expect(first.headers.get('content-type')).toBe('image/gif')
   expect(first.headers.get('cache-control')).toBe('public, max-age=86400')
   expect(first.headers.get('access-control-allow-origin')).toBe('*')
   expect(await first.bytes()).toEqual(new Uint8Array([71, 73, 70, 56, 57, 97]))
-  expect(await second.text()).toBe('GIF89a')
   expect(calls.length - before).toBe(1)
   expect(await (await relay.image(source)).text()).toBe('GIF89a')
   expect(calls.length - before).toBe(2)
-  await relay.image('https://cdn.frankerfacez.com/animated/123/4')
+  const ffz = await relay.image('https://cdn.frankerfacez.com/animated/123/4')
+  await ffz.arrayBuffer()
   expect(calls.at(-1)?.path).toBe('/animated/123/4')
   expect(calls.at(-1)?.headers.get('x-client-secret')).toBeNull()
   expect(calls.at(-1)?.headers.get('authorization')).toBeNull()
@@ -97,13 +115,17 @@ test('relay rejects arbitrary hosts, credentials, ports, schemes, unsupported AP
   expect(calls.at(-1)?.path).toBe('/emote/1/redirect')
 })
 
-test('relay bounds streamed responses, rejects non-images and expires negative cache', async () => {
+test('relay bounds streamed responses, rejects non-images and HTML metadata, and expires negative cache', async () => {
   let now = 0
   const relay = createProviderRelay({ fetch: fetchUpstream, imageBytes: 32, now: () => now })
   await expect(relay.image('https://cdn.7tv.app/emote/1/large')).rejects.toThrow('too large')
-  await expect(relay.image('https://cdn.7tv.app/emote/1/chunked')).rejects.toThrow('too large')
+  const chunked = await relay.image('https://cdn.7tv.app/emote/1/chunked')
+  await expect(chunked.bytes()).rejects.toThrow('too large')
   await expect(relay.image('https://cdn.7tv.app/emote/1/badtype')).rejects.toThrow(
     'unsupported image',
+  )
+  await expect(relay.metadata('https://api.frankerfacez.com/v1/room/html_catalog')).rejects.toThrow(
+    'invalid JSON',
   )
   const missing = 'https://cdn.7tv.app/emote/1/missing'
   const before = calls.length
@@ -115,16 +137,32 @@ test('relay bounds streamed responses, rejects non-images and expires negative c
   expect(calls.length - before).toBe(2)
 })
 
-test('metadata cache byte budget evicts oldest data and pending capacity remains bounded', async () => {
-  const relay = createProviderRelay({ fetch: fetchUpstream, maxBytes: 60, maxEntries: 2 })
+test('metadata cache gzips large catalogs, serves gzip when accepted, coalesces in-flight, and enforces byte budget', async () => {
+  const relay = createProviderRelay({ fetch: fetchUpstream })
+  const bigUrl = 'https://api.frankerfacez.com/v1/room/large_catalog'
+  const startCalls = calls.length
+  const [plain, gzipped] = await Promise.all([
+    relay.metadata(bigUrl),
+    relay.metadata(bigUrl, undefined, { acceptGzip: true }),
+  ])
+  expect(calls.length - startCalls).toBe(1)
+  expect(plain.headers.get('content-encoding')).toBeNull()
+  expect(gzipped.headers.get('content-encoding')).toBe('gzip')
+  expect(gzipped.headers.get('vary')).toBe('Accept-Encoding')
+  const plainBytes = new Uint8Array(await plain.arrayBuffer())
+  const gzippedBytes = new Uint8Array(await gzipped.arrayBuffer())
+  expect(gzippedBytes.byteLength).toBeLessThan(plainBytes.byteLength / 2)
+  expect(Bun.gunzipSync(gzippedBytes)).toEqual(plainBytes)
+
+  const budgeted = createProviderRelay({ fetch: fetchUpstream, maxBytes: 60, maxEntries: 2 })
   const firstCatalog = 'https://api.frankerfacez.com/v1/room/alpha'
   const secondCatalog = 'https://api.frankerfacez.com/v1/room/beta'
   const before = calls.length
-  await relay.metadata(firstCatalog)
-  await relay.metadata(firstCatalog)
+  await budgeted.metadata(firstCatalog)
+  await budgeted.metadata(firstCatalog)
   expect(calls.length - before).toBe(1)
-  await relay.metadata(secondCatalog)
-  await relay.metadata(firstCatalog)
+  await budgeted.metadata(secondCatalog)
+  await budgeted.metadata(firstCatalog)
   expect(calls.length - before).toBe(3)
   const limited = createProviderRelay({ fetch: fetchUpstream, maxPending: 1, timeoutMs: 15 })
   const slow = limited.image('https://cdn.7tv.app/emote/1/slow')
@@ -241,9 +279,10 @@ test('relay bounds active upstream work and recovers slots after queued timeouts
     },
   })
   await Promise.all(
-    Array.from({ length: 5 }, (_, index) =>
-      relay.image('https://cdn.7tv.app/emote/' + index + '/slow'),
-    ),
+    Array.from({ length: 5 }, async (_, index) => {
+      const response = await relay.image('https://cdn.7tv.app/emote/' + index + '/slow')
+      await response.arrayBuffer()
+    }),
   )
   expect(peak).toBe(2)
   const short = createProviderRelay({ fetch: fetchUpstream, maxConcurrent: 1, timeoutMs: 15 })
@@ -252,5 +291,7 @@ test('relay bounds active upstream work and recovers slots after queued timeouts
     short.image('https://cdn.7tv.app/emote/2/slow'),
   ])
   expect(results.every((result) => result.status === 'rejected')).toBe(true)
-  expect((await short.image('https://cdn.7tv.app/emote/3/fast')).status).toBe(200)
+  const fast = await short.image('https://cdn.7tv.app/emote/3/fast')
+  expect(fast.status).toBe(200)
+  await fast.arrayBuffer()
 })
