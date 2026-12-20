@@ -151,34 +151,38 @@ public static class TwirWin32Qa
         uint dpi = GetDpiForWindow(hWnd);
         if (dpi == 0) dpi = 96;
 
+        var winRectMap = new Dictionary<string, int>
+        {
+            { "left", winRect.Left },
+            { "top", winRect.Top },
+            { "right", winRect.Right },
+            { "bottom", winRect.Bottom },
+            { "width", winRect.Right - winRect.Left },
+            { "height", winRect.Bottom - winRect.Top },
+        };
+        var clientOriginMap = new Dictionary<string, int>
+        {
+            { "x", clientOrigin.X },
+            { "y", clientOrigin.Y },
+        };
+        var clientSizeMap = new Dictionary<string, int>
+        {
+            { "width", clientRect.Right - clientRect.Left },
+            { "height", clientRect.Bottom - clientRect.Top },
+        };
+
         return new Dictionary<string, object>
         {
-            ["hwnd"] = hWnd.ToInt64(),
-            ["dpi"] = (int)dpi,
-            ["scaleFactor"] = dpi / 96.0,
-            ["zoomed"] = IsZoomed(hWnd),
-            ["iconic"] = IsIconic(hWnd),
-            ["windowRect"] = new Dictionary<string, int>
-            {
-                ["left"] = winRect.Left,
-                ["top"] = winRect.Top,
-                ["right"] = winRect.Right,
-                ["bottom"] = winRect.Bottom,
-                ["width"] = winRect.Right - winRect.Left,
-                ["height"] = winRect.Bottom - winRect.Top,
-            },
-            ["clientScreenOrigin"] = new Dictionary<string, int>
-            {
-                ["x"] = clientOrigin.X,
-                ["y"] = clientOrigin.Y,
-            },
-            ["clientSize"] = new Dictionary<string, int>
-            {
-                ["width"] = clientRect.Right - clientRect.Left,
-                ["height"] = clientRect.Bottom - clientRect.Top,
-            },
-            ["topInset"] = clientOrigin.Y - winRect.Top,
-            ["leftInset"] = clientOrigin.X - winRect.Left,
+            { "hwnd", hWnd.ToInt64() },
+            { "dpi", (int)dpi },
+            { "scaleFactor", dpi / 96.0 },
+            { "zoomed", IsZoomed(hWnd) },
+            { "iconic", IsIconic(hWnd) },
+            { "windowRect", winRectMap },
+            { "clientScreenOrigin", clientOriginMap },
+            { "clientSize", clientSizeMap },
+            { "topInset", clientOrigin.Y - winRect.Top },
+            { "leftInset", clientOrigin.X - winRect.Left },
         };
     }
 
@@ -216,12 +220,12 @@ public static class TwirWin32Qa
         int code = SendMessageW(hWnd, WM_NCHITTEST, IntPtr.Zero, new IntPtr(lparamValue)).ToInt32();
         return new Dictionary<string, object>
         {
-            ["code"] = code,
-            ["name"] = HitTestName(code),
-            ["clientX"] = clientX,
-            ["clientY"] = clientY,
-            ["screenX"] = pt.X,
-            ["screenY"] = pt.Y,
+            { "code", code },
+            { "name", HitTestName(code) },
+            { "clientX", clientX },
+            { "clientY", clientY },
+            { "screenX", pt.X },
+            { "screenY", pt.Y },
         };
     }
 
@@ -285,14 +289,14 @@ public static class TwirWin32Qa
 
         return new Dictionary<string, object>
         {
-            ["path"] = outputPath,
-            ["width"] = width,
-            ["height"] = height,
-            ["clientOffsetX"] = clientOrigin.X - winRect.Left,
-            ["clientOffsetY"] = clientOrigin.Y - winRect.Top,
-            ["clientWidth"] = clientRect.Right - clientRect.Left,
-            ["clientHeight"] = clientRect.Bottom - clientRect.Top,
-            ["method"] = method,
+            { "path", outputPath },
+            { "width", width },
+            { "height", height },
+            { "clientOffsetX", clientOrigin.X - winRect.Left },
+            { "clientOffsetY", clientOrigin.Y - winRect.Top },
+            { "clientWidth", clientRect.Right - clientRect.Left },
+            { "clientHeight", clientRect.Bottom - clientRect.Top },
+            { "method", method },
         };
     }
 
