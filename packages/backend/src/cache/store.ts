@@ -48,21 +48,33 @@ export function createRedisCacheStore(url: string, options: RedisCacheOptions = 
     })
   }
 
+  let closed = false
   client.onconnect = () => {
     log.info('Connected to Redis cache')
   }
   client.onclose = (error) => {
-    if (error) warn('close', error)
+    if (!closed && error) warn('close', error)
   }
-  client.connect().catch((error: unknown) => {
-    warn('connect', error)
-  })
+  let initialConnect: Promise<void> | null = client
+    .connect()
+    .catch((error: unknown) => {
+      warn('connect', error)
+    })
+    .finally(() => {
+      initialConnect = null
+    })
+
+  const waitIfConnecting = async (): Promise<boolean> => {
+    if (initialConnect) await initialConnect
+    return client.connected
+  }
 
   const fullKey = (key: string) => `${prefix}${key}`
 
   return {
     async getBytes(key: string): Promise<Uint8Array<ArrayBuffer> | null> {
       try {
+        if (!(await waitIfConnecting())) return null
         return await client.get(fullKey(key), { buffer: true })
       } catch (error) {
         warn('getBytes', error)
@@ -71,6 +83,7 @@ export function createRedisCacheStore(url: string, options: RedisCacheOptions = 
     },
     async setBytes(key: string, value: Uint8Array<ArrayBuffer>, ttlMs: number): Promise<void> {
       try {
+        if (!(await waitIfConnecting())) return
         await client.set(fullKey(key), value, 'PX', Math.max(1, Math.round(ttlMs)))
       } catch (error) {
         warn('setBytes', error)
@@ -78,6 +91,7 @@ export function createRedisCacheStore(url: string, options: RedisCacheOptions = 
     },
     async getJson<T>(key: string, parse: (value: unknown) => T | undefined): Promise<T | null> {
       try {
+        if (!(await waitIfConnecting())) return null
         const raw = await client.get(fullKey(key))
         if (raw === null) return null
         const parsed = parse(JSON.parse(raw))
@@ -89,12 +103,14 @@ export function createRedisCacheStore(url: string, options: RedisCacheOptions = 
     },
     async setJson(key: string, value: unknown, ttlMs: number): Promise<void> {
       try {
+        if (!(await waitIfConnecting())) return
         await client.set(fullKey(key), JSON.stringify(value), 'PX', Math.max(1, Math.round(ttlMs)))
       } catch (error) {
         warn('setJson', error)
       }
     },
     close() {
+      closed = true
       client.close()
     },
   }
