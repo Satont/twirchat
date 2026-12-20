@@ -249,12 +249,12 @@
     {
       "path": "patches/gpui-window-control-hit-test.patch",
       "root": "gpui",
-      "sha256": "75edea3991479a811e3982c2e4a078d9d53056f9670a249c193bf843799d4eef"
+      "sha256": "01968a0cf11114212604891c137cb0f9af671c65d6bda9825d1dd60ab9e5d582"
     },
     {
       "path": "patches/gpuix-window-control-areas.patch",
       "root": "gpuix",
-      "sha256": "0f5143623bd47d228c11754fcaee9d282c6e2159cc556db7331b54543580cefa"
+      "sha256": "3e692faa69252c95dac981b69345b45f6f61c903f52de37c6ee7bba99c14c862"
     }
   ],
   "cosmicText": {

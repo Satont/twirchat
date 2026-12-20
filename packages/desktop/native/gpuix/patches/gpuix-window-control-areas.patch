@@ -2,52 +2,46 @@ diff --git a/packages/native/src/retained_tree.rs b/packages/native/src/retained
 index 0000000..1111111 100644
 --- a/packages/native/src/retained_tree.rs
 +++ b/packages/native/src/retained_tree.rs
-@@ -258,6 +258,7 @@ impl Invalidation {
- pub struct RetainedTree {
-     pub elements: ElementMap,
-     pub motion_ids: HashSet<u64>,
-+    pub window_control_areas: rustc_hash::FxHashMap<u64, gpui::WindowControlArea>,
-     pub(crate) geometry_refinement_ids: HashSet<u64>,
-     /// Elements that `needs_focus`, in id order. Kept as mutations arrive so the
-     /// metadata sync visits these few instead of every retained element:
-@@ -287,6 +288,7 @@ impl RetainedTree {
-         Self {
-             elements: ElementMap::default(),
-             motion_ids: HashSet::new(),
-+            window_control_areas: rustc_hash::FxHashMap::default(),
-             geometry_refinement_ids: HashSet::new(),
-             focusable_ids: Default::default(),
-             focus_revision: Some(0),
-@@ -348,6 +350,20 @@ impl RetainedTree {
+@@ -43,6 +43,7 @@ pub struct RetainedElement {
+     /// Take keyboard focus the first time this element gets a focus handle.
+     /// Without it an `<input>` is dead until the user clicks it.
+     pub auto_focus: bool,
++    pub window_control_area: Option<gpui::WindowControlArea>,
+     /// Last mutation applied to this element or one of its descendants.
+     pub subtree_revision: u64,
+     /// Like `subtree_revision`, but only moved by changes that can alter layout:
+@@ -99,6 +100,7 @@ impl RetainedElement {
+             parent: None,
+             extras: None,
+             auto_focus: false,
++            window_control_area: None,
+             subtree_revision: revision,
+             layout_revision: revision,
+             search_revision: revision,
+@@ -348,6 +350,22 @@ impl RetainedTree {
          }
      }
  
 +    pub fn set_window_control_area(&mut self, id: u64, area: Option<gpui::WindowControlArea>) {
-+        let changed = match area {
-+            Some(area) => self.window_control_areas.insert(id, area) != Some(area),
-+            None => self.window_control_areas.remove(&id).is_some(),
++        let changed = if let Some(element) = self.elements.get_mut(&id) {
++            if element.window_control_area != area {
++                element.window_control_area = area;
++                true
++            } else {
++                false
++            }
++        } else {
++            false
 +        };
 +        if changed {
-+            if self.elements.contains_key(&id) {
-+                self.mark_render_changed(id);
-+            } else {
-+                self.invalidation = Invalidation::Full;
-+            }
++            self.mark_render_changed(id);
 +        }
 +    }
 +
      pub fn create_element(&mut self, id: u64, element_type: String) {
          self.anchored_count += usize::from(element_type == "anchored");
          self.geometry_refinement_ids.remove(&id);
-@@ -458,6 +474,7 @@ impl RetainedTree {
-     fn destroy_element_recursive(&mut self, id: u64, destroyed: &mut Vec<u64>) {
-         if let Some(element) = self.elements.remove(&id) {
-             self.motion_ids.remove(&id);
-+            self.window_control_areas.remove(&id);
-             self.geometry_refinement_ids.remove(&id);
-             self.focusable_ids.remove(&id);
-             self.anchored_count -= usize::from(element.element_type == "anchored");
-@@ -1766,4 +1783,27 @@ mod focus_metadata_tests {
+@@ -1766,4 +1782,27 @@ mod focus_metadata_tests {
          tree.set_event_listener(1, "blur".into(), true);
          assert_eq!(tree.focus_revision(), None);
      }
@@ -60,7 +54,7 @@ index 0000000..1111111 100644
 +
 +        tree.set_window_control_area(1, Some(gpui::WindowControlArea::Drag));
 +        assert_eq!(
-+            tree.window_control_areas.get(&1).copied(),
++            tree.elements.get(&1).and_then(|el| el.window_control_area),
 +            Some(gpui::WindowControlArea::Drag)
 +        );
 +        assert_eq!(tree.take_invalidation(), super::Invalidation::Full);
@@ -72,7 +66,7 @@ index 0000000..1111111 100644
 +        assert_eq!(tree.take_invalidation(), super::Invalidation::Full);
 +
 +        tree.destroy_element(1);
-+        assert!(!tree.window_control_areas.contains_key(&1));
++        assert!(!tree.elements.contains_key(&1));
 +    }
  }
 diff --git a/packages/native/src/renderer.rs b/packages/native/src/renderer.rs
@@ -158,22 +152,20 @@ index 0000000..1111111 100644
  
      #[napi(ts_return_type = "Promise<boolean>")]
      pub fn insert_text_in_editor<'env>(
-@@ -7803,6 +7853,14 @@ pub(crate) fn build_host_container(
+@@ -7803,6 +7853,12 @@ pub(crate) fn build_host_container(
              };
          }
      }
-+    if !ctx.tree.window_control_areas.is_empty() {
-+        if let Some(&area) = ctx.tree.window_control_areas.get(&element.id) {
-+            el = el.window_control_area(area);
-+            if area != gpui::WindowControlArea::Drag {
-+                el = el.occlude();
-+            }
++    if let Some(area) = element.window_control_area {
++        el = el.window_control_area(area);
++        if area != gpui::WindowControlArea::Drag {
++            el = el.occlude();
 +        }
 +    }
  
      // ── Overflow: scroll ─────────────────────────────────────────────
      // overflow_scroll() requires StatefulInteractiveElement (only on Stateful<Div>),
-@@ -11310,4 +11368,26 @@ mod window_lifecycle_tests {
+@@ -11310,4 +11366,26 @@ mod window_lifecycle_tests {
          }
          assert!(native_text_action("eval").is_err());
      }
