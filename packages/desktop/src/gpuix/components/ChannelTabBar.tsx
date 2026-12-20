@@ -521,9 +521,21 @@ function ChannelTabs({
         )
       })}
       <div>
-        <Tooltip delayDuration={200}>
+        <Tooltip delayDuration={200} disableHoverableContent>
           <TooltipTrigger asChild>{toolbar('tab-add', '', onAddChannel)}</TooltipTrigger>
-          <TooltipContent side="right" style={{ padding: 6, borderRadius: 6 }}>
+          <TooltipContent
+            testId="tab-add-tooltip"
+            side="bottom"
+            sideOffset={6}
+            style={{
+              backgroundColor: theme.popover,
+              borderWidth: 1,
+              borderColor: theme.dialogBorder,
+              borderRadius: 6,
+              padding: 6,
+              pointerEvents: 'none',
+            }}
+          >
             <Text style={{ fontSize: 12, color: theme.text }}>{t('app.addChannel.title')}</Text>
           </TooltipContent>
         </Tooltip>
