@@ -26,7 +26,7 @@ function getTooltip(cell: ComparisonCell): string {
       />
 
       <div
-        class="mt-12 overflow-x-auto rounded-2xl border border-white/10 bg-surface shadow-[0_24px_70px_-28px_rgba(0,0,0,0.85)]"
+        class="reveal-item reveal-d3 mt-12 overflow-x-auto rounded-2xl border border-white/10 bg-surface shadow-[0_24px_70px_-28px_rgba(0,0,0,0.85)]"
       >
         <table class="w-full min-w-[680px] border-collapse text-left">
           <thead>
@@ -69,11 +69,7 @@ function getTooltip(cell: ComparisonCell): string {
           </thead>
 
           <tbody class="divide-y divide-white/6 text-xs">
-            <tr
-              v-for="(row, rowIndex) in COMPARISON_ROWS"
-              :key="row.title"
-              class="transition-colors hover:bg-white/[0.02]"
-            >
+            <tr v-for="(row, rowIndex) in COMPARISON_ROWS" :key="row.title">
               <th scope="row" class="px-5 py-3.5 text-left">
                 <div class="text-[13px] font-semibold text-white">{{ row.title }}</div>
                 <div class="mt-0.5 text-[11px] font-normal text-ink-muted">

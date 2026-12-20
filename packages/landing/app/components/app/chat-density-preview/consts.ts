@@ -102,7 +102,7 @@ export const DENSITY_MESSAGES: Array<Omit<DensityMessage, 'uid'>> = [
     avatarText: '#78350f',
     author: 'Satont',
     authorColor: '#fcd34d',
-    text: 'Zero jitter when messages arrive at 5,000 msg/s.',
+    text: 'Stays smooth even when chat is flying fast.',
   },
   {
     platform: 'twitch',

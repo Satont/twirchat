@@ -29,10 +29,9 @@ function activeArchOption(target: DownloadTarget): DownloadArchOption | null {
 
       <div class="mt-12 grid grid-cols-1 gap-5 lg:grid-cols-3">
         <Card
-          v-for="target in DOWNLOAD_TARGETS"
+          v-for="(target, idx) in DOWNLOAD_TARGETS"
           :key="target.id"
-          variant="interactive"
-          class="flex flex-col justify-between"
+          :class="['reveal-item flex flex-col justify-between', `reveal-d${idx + 3}`]"
         >
           <div>
             <div class="flex items-center justify-between gap-3">

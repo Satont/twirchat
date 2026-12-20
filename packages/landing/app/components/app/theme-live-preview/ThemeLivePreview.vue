@@ -169,7 +169,11 @@ defineProps<Props>()
               <span>@{{ msg.replyTo.author }}</span>
             </span>
             <span>{{ msg.text }}</span>
-            <span v-if="msg.link" class="font-medium" :style="{ color: preset.colors.accent }">
+            <span
+              v-if="msg.link"
+              class="font-medium underline underline-offset-2"
+              :style="{ color: preset.colors.accent }"
+            >
               {{ msg.link }}
             </span>
           </p>

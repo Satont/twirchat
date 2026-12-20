@@ -6,7 +6,7 @@ import { Radio, SlidersHorizontal, Zap } from 'lucide-vue-next'
   <section id="obs" class="border-b border-white/8 bg-surface/30 py-20 lg:py-28">
     <div class="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
       <div class="grid grid-cols-1 items-stretch gap-10 lg:grid-cols-12 lg:gap-12">
-        <div class="order-2 lg:order-1 lg:col-span-7">
+        <div class="reveal-item reveal-d3 order-2 lg:order-1 lg:col-span-7">
           <ObsRemotePreview />
         </div>
 
@@ -18,7 +18,7 @@ import { Radio, SlidersHorizontal, Zap } from 'lucide-vue-next'
 
           <div class="grid flex-1 grid-rows-3 gap-3.5">
             <div
-              class="flex flex-col justify-center rounded-2xl border border-white/8 bg-surface p-5 transition hover:border-brand/40"
+              class="reveal-item reveal-d3 flex flex-col justify-center rounded-2xl border border-white/8 bg-surface p-5"
             >
               <div class="flex items-center gap-2.5">
                 <span
@@ -35,7 +35,7 @@ import { Radio, SlidersHorizontal, Zap } from 'lucide-vue-next'
             </div>
 
             <div
-              class="flex flex-col justify-center rounded-2xl border border-white/8 bg-surface p-5 transition hover:border-brand/40"
+              class="reveal-item reveal-d4 flex flex-col justify-center rounded-2xl border border-white/8 bg-surface p-5"
             >
               <div class="flex items-center gap-2.5">
                 <span
@@ -55,7 +55,7 @@ import { Radio, SlidersHorizontal, Zap } from 'lucide-vue-next'
             </div>
 
             <div
-              class="flex flex-col justify-center rounded-2xl border border-white/8 bg-surface p-5 transition hover:border-brand/40"
+              class="reveal-item reveal-d5 flex flex-col justify-center rounded-2xl border border-white/8 bg-surface p-5"
             >
               <div class="flex items-center gap-2.5">
                 <span

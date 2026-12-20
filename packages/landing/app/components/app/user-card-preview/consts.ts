@@ -15,7 +15,7 @@ export const BG_MESSAGES: PreviewChatMessage[] = [
     fg: '#3b0764',
     author: 'alexue4',
     color: '#c4b5fd',
-    text: 'Good evening! Shipping the new GPUIX update tonight.',
+    text: 'Good evening! Shipping the new update tonight.',
   },
   {
     initial: 'I',
@@ -53,7 +53,7 @@ export const BG_MESSAGES: PreviewChatMessage[] = [
 
 export const HISTORY_MESSAGES: HistoryMessage[] = [
   { time: '20:42:48', text: 'Checking the user card layout against desktop now.' },
-  { time: '20:42:00', text: 'All 4 tabs match the native GPUIX client.' },
+  { time: '20:42:00', text: 'All 4 tabs stay right at hand while moderating.' },
   { time: '20:40:14', text: 'Testing Kick + Twitch combined feeds in one pane.' },
   { time: '20:36:52', text: 'Pushed the latest TwirChat build to GitHub releases!' },
 ]

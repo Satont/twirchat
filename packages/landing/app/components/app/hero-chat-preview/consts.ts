@@ -20,7 +20,7 @@ export const MY_CHANNELS_SCRIPT: FeedTemplate[] = [
     avatarText: '#3b0764',
     author: 'alexue4',
     authorColor: '#c4b5fd',
-    text: 'Tonight we’re shipping the new native GPUIX update.',
+    text: 'Tonight we’re shipping the new TwirChat update.',
   },
   {
     kind: 'message',

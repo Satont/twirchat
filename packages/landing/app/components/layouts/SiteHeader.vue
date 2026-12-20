@@ -19,31 +19,31 @@ import { Download } from 'lucide-vue-next'
         <nav class="hidden items-center gap-1 md:flex" aria-label="Primary">
           <NuxtLink
             to="/#workspaces"
-            class="rounded-lg px-3 py-1.5 text-sm font-medium text-ink-muted transition hover:bg-white/6 hover:text-white"
+            class="rounded-lg px-3 py-1.5 text-sm font-medium text-ink-muted underline decoration-white/25 underline-offset-4 transition hover:bg-white/6 hover:text-white hover:decoration-white"
           >
             Workspaces
           </NuxtLink>
           <NuxtLink
             to="/#user-cards"
-            class="rounded-lg px-3 py-1.5 text-sm font-medium text-ink-muted transition hover:bg-white/6 hover:text-white"
+            class="rounded-lg px-3 py-1.5 text-sm font-medium text-ink-muted underline decoration-white/25 underline-offset-4 transition hover:bg-white/6 hover:text-white hover:decoration-white"
           >
             User Cards
           </NuxtLink>
           <NuxtLink
             to="/#obs"
-            class="rounded-lg px-3 py-1.5 text-sm font-medium text-ink-muted transition hover:bg-white/6 hover:text-white"
+            class="rounded-lg px-3 py-1.5 text-sm font-medium text-ink-muted underline decoration-white/25 underline-offset-4 transition hover:bg-white/6 hover:text-white hover:decoration-white"
           >
             OBS Remote
           </NuxtLink>
           <NuxtLink
             to="/#themes"
-            class="rounded-lg px-3 py-1.5 text-sm font-medium text-ink-muted transition hover:bg-white/6 hover:text-white"
+            class="rounded-lg px-3 py-1.5 text-sm font-medium text-ink-muted underline decoration-white/25 underline-offset-4 transition hover:bg-white/6 hover:text-white hover:decoration-white"
           >
             Themes
           </NuxtLink>
           <NuxtLink
             to="/#download"
-            class="rounded-lg px-3 py-1.5 text-sm font-medium text-ink-muted transition hover:bg-white/6 hover:text-white"
+            class="rounded-lg px-3 py-1.5 text-sm font-medium text-ink-muted underline decoration-white/25 underline-offset-4 transition hover:bg-white/6 hover:text-white hover:decoration-white"
           >
             Download
           </NuxtLink>

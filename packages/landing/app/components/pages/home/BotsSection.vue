@@ -14,9 +14,12 @@ import { BOT_INTEGRATIONS } from '@/data/landing'
 
           <div class="grid flex-1 grid-cols-1 gap-3 sm:grid-cols-2">
             <div
-              v-for="bot in BOT_INTEGRATIONS"
+              v-for="(bot, idx) in BOT_INTEGRATIONS"
               :key="bot.id"
-              class="flex items-start justify-between gap-3 rounded-2xl border border-white/8 bg-surface p-4 transition hover:border-brand/40"
+              :class="[
+                'reveal-item flex items-start justify-between gap-3 rounded-2xl border border-white/8 bg-surface p-4',
+                `reveal-d${Math.min(idx + 2, 6)}`,
+              ]"
             >
               <div class="min-w-0">
                 <div class="flex items-center gap-2">
@@ -31,7 +34,7 @@ import { BOT_INTEGRATIONS } from '@/data/landing'
             </div>
           </div>
         </div>
-        <div class="lg:col-span-6">
+        <div class="reveal-item reveal-d3 lg:col-span-6">
           <BotAutocompletePreview />
         </div>
       </div>

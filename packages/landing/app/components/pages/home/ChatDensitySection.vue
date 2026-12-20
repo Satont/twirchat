@@ -28,11 +28,12 @@ function onSelect(mode: ChatDensityMode): void {
 
           <div class="grid flex-1 grid-rows-2 gap-3.5">
             <button
-              v-for="option in DENSITY_MODES"
+              v-for="(option, idx) in DENSITY_MODES"
               :key="option.id"
               type="button"
               :class="[
-                'flex h-full w-full cursor-pointer flex-col justify-center rounded-2xl border p-5 text-left transition-colors duration-150',
+                'reveal-item flex h-full w-full cursor-pointer flex-col justify-center rounded-2xl border p-5 text-left transition-colors duration-150',
+                `reveal-d${idx + 3}`,
                 selectedMode === option.id
                   ? 'border-brand bg-surface-elevated shadow-[0_0_0_1px_rgba(93,88,245,0.35)]'
                   : 'border-white/8 bg-surface hover:border-white/18 hover:bg-surface-elevated/70',
@@ -70,7 +71,7 @@ function onSelect(mode: ChatDensityMode): void {
           </div>
         </div>
 
-        <div class="lg:col-span-7">
+        <div class="reveal-item reveal-d3 lg:col-span-7">
           <ChatDensityPreview :mode="selectedMode" />
         </div>
       </div>

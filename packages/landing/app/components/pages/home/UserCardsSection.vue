@@ -14,7 +14,7 @@ import { Columns2, Users } from 'lucide-vue-next'
 
           <div class="grid flex-1 grid-rows-2 gap-3.5">
             <div
-              class="flex flex-col justify-center rounded-2xl border border-white/8 bg-surface p-5 transition hover:border-brand/40"
+              class="reveal-item reveal-d3 flex flex-col justify-center rounded-2xl border border-white/8 bg-surface p-5"
             >
               <div class="flex items-center gap-2.5">
                 <span
@@ -33,7 +33,7 @@ import { Columns2, Users } from 'lucide-vue-next'
             </div>
 
             <div
-              class="flex flex-col justify-center rounded-2xl border border-white/8 bg-surface p-5 transition hover:border-brand/40"
+              class="reveal-item reveal-d4 flex flex-col justify-center rounded-2xl border border-white/8 bg-surface p-5"
             >
               <div class="flex items-center gap-2.5">
                 <span
@@ -51,7 +51,7 @@ import { Columns2, Users } from 'lucide-vue-next'
           </div>
         </div>
 
-        <div class="lg:col-span-7">
+        <div class="reveal-item reveal-d3 lg:col-span-7">
           <UserCardPreview />
         </div>
       </div>

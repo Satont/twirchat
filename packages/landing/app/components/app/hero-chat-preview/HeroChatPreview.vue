@@ -251,7 +251,7 @@ async function runDemoLoop(gen: number): Promise<void> {
   }> = [
     {
       tab: ActiveTab.MyChannels,
-      text: 'Shipping the GPUIX update next!',
+      text: 'Shipping the new update tonight!',
       emoteId: 'catwow',
     },
     {
@@ -748,9 +748,11 @@ onUnmounted(() => {
                       <ChatUserAvatar :name="part.text" size-class="h-4 w-4" />
                       <span>{{ part.text }}</span>
                     </span>
-                    <span v-else-if="part.kind === 'link'" class="text-[#a78bfa]">{{
-                      part.text
-                    }}</span>
+                    <span
+                      v-else-if="part.kind === 'link'"
+                      class="text-[#a78bfa] underline underline-offset-2"
+                      >{{ part.text }}</span
+                    >
                     <img
                       v-else-if="part.kind === 'emote' && part.emote"
                       :src="emoteSrc(part.emote)"

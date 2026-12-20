@@ -1,5 +1,8 @@
 <script setup lang="ts">
+import { useSectionReveal } from '@/composables/app/useSectionReveal'
 import { useHomePage } from '@/composables/pages/home/useHomePage'
+
+useSectionReveal()
 
 useHead({
   title: 'TwirChat — Native Desktop Chat for Twitch, Kick, VK Video Live & YouTube',

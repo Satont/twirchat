@@ -25,7 +25,7 @@ function onSelect(id: string): void {
       />
 
       <div class="mt-10 grid grid-cols-1 items-stretch gap-6 lg:grid-cols-12">
-        <div class="lg:col-span-8">
+        <div class="reveal-item reveal-d3 lg:col-span-8">
           <div
             class="aspect-[16/10] overflow-hidden rounded-2xl border border-white/10 bg-[#0D0D12] p-2"
           >
@@ -35,11 +35,12 @@ function onSelect(id: string): void {
 
         <div class="grid grid-rows-6 gap-2.5 lg:col-span-4">
           <button
-            v-for="preset in THEME_PRESETS"
+            v-for="(preset, idx) in THEME_PRESETS"
             :key="preset.id"
             type="button"
             :class="[
-              'flex h-full w-full cursor-pointer items-center rounded-2xl border px-4 py-3 text-left transition-colors duration-150',
+              'reveal-item flex h-full w-full cursor-pointer items-center rounded-2xl border px-4 py-3 text-left transition-colors duration-150',
+              `reveal-d${Math.min(idx + 1, 6)}`,
               selectedThemeId === preset.id
                 ? 'border-brand bg-surface-elevated shadow-[0_0_0_1px_rgba(93,88,245,0.35)]'
                 : 'border-white/8 bg-surface hover:border-white/18 hover:bg-surface-elevated/70',

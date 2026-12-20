@@ -38,7 +38,7 @@ export const LEFT_SCRIPT: SplitChatMessageTemplate[] = [
     avatarText: '#3b0764',
     author: 'alexue4',
     authorColor: '#c4b5fd',
-    text: 'Good evening! Shipping the new GPUIX workspace update tonight.',
+    text: 'Good evening! Shipping the new workspace update tonight.',
   },
   {
     initial: 'I',
