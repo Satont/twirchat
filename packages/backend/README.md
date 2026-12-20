@@ -94,13 +94,15 @@ limited to the specific existing 7TV, FFZ and BTTV API paths used by the desktop
 Client credentials and cookies are never forwarded, redirects are rejected, and
 arbitrary GraphQL queries are not accepted.
 
-The shared metadata FIFO cache holds at most 512 entries / 16 MiB, with coalesced
-in-flight requests, eight concurrent upstream requests, 128 pending requests and a
-ten-second deadline including queue time. Individual image/metadata responses are capped
-while streaming at 20 MiB / 8 MiB. Image bodies are not cached in server memory (responses
-still send `Cache-Control: public, max-age=86400` for client and edge caches). Successful
-catalog/cosmetics TTLs are five minutes / one minute; 404s cache for 30 seconds. Presence
-is never cached and is still sent only when the desktop user has opted in.
+The shared metadata FIFO cache holds at most 512 entries / 16 MiB (gzip-compressed for
+payloads ≥ 1 KiB and served compressed when clients accept gzip), with coalesced
+in-flight metadata requests, eight concurrent upstream requests, 128 pending requests and
+a ten-second deadline including queue time. Images stream directly through a 20 MiB byte
+guard without buffering or caching bodies in server memory (responses still send
+`Cache-Control: public, max-age=86400` for client and edge caches). Metadata responses are
+capped at 8 MiB. Successful catalog/cosmetics TTLs are five minutes / one minute; 404s
+cache for 30 seconds. Presence is never cached and is still sent only when the desktop
+user has opted in.
 
 Deploy the backend routes together with the updated desktop. Users download provider
 content from their configured TwirChat backend; only that backend needs upstream

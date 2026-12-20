@@ -27,6 +27,7 @@ const result = await Bun.build({
     // binary and makes Zod v4 use its plain validator loop, which AOT compiles to
     // native code instead of interpreting generated functions.
     disallowCodeGenerationFromStrings: 'strict',
+    execArgv: ['--smol'],
     functionSource: false,
     outfile: '.out/backend',
     trim: {

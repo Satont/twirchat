@@ -18,7 +18,8 @@ export class ProviderRelayError extends Error {
 interface CachedResponse {
   key: string
   version: number
-  bytes: Buffer
+  bytes: Uint8Array<ArrayBuffer>
+  gzipped: boolean
   contentType: string
   status: number
   expires: number
@@ -37,6 +38,10 @@ interface ProviderRelayOptions {
   maxConcurrent?: number
   maxPending?: number
 }
+interface MetadataRequestOptions {
+  acceptGzip?: boolean
+}
+const GZIP_THRESHOLD_BYTES = 1024
 const identifier = z.string().regex(/^[A-Za-z0-9_-]{1,100}$/)
 const cosmeticsSchema = z.strictObject({
   query: z.union([
@@ -53,14 +58,79 @@ const presenceSchema = z.strictObject({
   data: z.strictObject({ id: identifier, platform: z.enum(['TWITCH', 'KICK']) }),
 })
 
+function looksLikeJsonDocument(data: Uint8Array, contentType: string): boolean {
+  if (/^\s*text\/html\b/i.test(contentType)) return false
+  let start = 0
+  if (data.length >= 3 && data[0] === 0xef && data[1] === 0xbb && data[2] === 0xbf) start = 3
+  while (start < data.length) {
+    const byte = data[start]
+    if (byte !== 0x20 && byte !== 0x09 && byte !== 0x0a && byte !== 0x0d) break
+    start++
+  }
+  if (start >= data.length) return false
+  const first = data[start]
+  if (first !== 0x7b && first !== 0x5b) return false
+  let end = data.length - 1
+  while (end >= start) {
+    const byte = data[end]
+    if (byte !== 0x20 && byte !== 0x09 && byte !== 0x0a && byte !== 0x0d) break
+    end--
+  }
+  return first === 0x7b ? data[end] === 0x7d : data[end] === 0x5d
+}
+
+function createLimitedImageStream(
+  body: ReadableStream<Uint8Array>,
+  limit: number,
+  onDone: () => void,
+): ReadableStream<Uint8Array> {
+  const reader = body.getReader()
+  let size = 0
+  let finished = false
+  const finish = () => {
+    if (finished) return
+    finished = true
+    reader.releaseLock()
+    onDone()
+  }
+  return new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      try {
+        const chunk = await reader.read()
+        if (chunk.done) {
+          finish()
+          controller.close()
+          return
+        }
+        size += chunk.value.byteLength
+        if (size > limit) {
+          await reader.cancel().catch(() => {})
+          finish()
+          controller.error(new ProviderRelayError('Provider response is too large.', 413))
+          return
+        }
+        controller.enqueue(chunk.value)
+      } catch (error) {
+        await reader.cancel().catch(() => {})
+        finish()
+        controller.error(error)
+      }
+    },
+    async cancel(reason) {
+      await reader.cancel(reason).catch(() => {})
+      finish()
+    },
+  })
+}
+
 export async function readRelayBody(
   request: Pick<Request, 'body' | 'headers'>,
   limit: number,
-): Promise<Buffer> {
+): Promise<Uint8Array<ArrayBuffer>> {
   if (Number(request.headers.get('content-length')) > limit)
     throw new ProviderRelayError('Provider request is too large.', 413)
   const reader = request.body?.getReader()
-  if (!reader) return Buffer.alloc(0)
+  if (!reader) return new Uint8Array(0)
   const chunks: Uint8Array[] = []
   let size = 0
   try {
@@ -73,7 +143,13 @@ export async function readRelayBody(
       if (size > limit) throw new ProviderRelayError('Provider response is too large.', 413)
       chunks.push(chunk.value)
     }
-    return Buffer.concat(chunks, size)
+    const result = new Uint8Array(size)
+    let offset = 0
+    for (const chunk of chunks) {
+      result.set(chunk, offset)
+      offset += chunk.byteLength
+    }
+    return result
   } finally {
     await reader.cancel().catch(() => {})
     reader.releaseLock()
@@ -94,6 +170,7 @@ export function createProviderRelay(options: ProviderRelayOptions = {}) {
   let bytes = 0
   let version = 0
   let active = 0
+  let pendingImages = 0
 
   const remember = (entry: CachedResponse) => {
     if (entry.bytes.byteLength > maxBytes) return
@@ -142,17 +219,17 @@ export function createProviderRelay(options: ProviderRelayOptions = {}) {
     if (next) next.start()
     else active--
   }
-  const request = (
+  const requestMetadata = (
     key: string,
     url: string,
-    kind: 'image' | 'catalog' | 'cosmetics' | 'presence',
+    kind: 'catalog' | 'cosmetics' | 'presence',
     body?: string,
   ): Promise<CachedResponse> => {
     const existing = cache.get(key)
     if (existing && existing.expires > now()) return Promise.resolve(existing)
     const inflight = pending.get(key)
     if (inflight) return inflight
-    if (pending.size >= maxPending)
+    if (pending.size + pendingImages >= maxPending)
       return Promise.reject(new ProviderRelayError('Provider relay is busy.', 503))
     const signal = AbortSignal.timeout(options.timeoutMs ?? 10_000)
     const task = (async () => {
@@ -163,7 +240,7 @@ export function createProviderRelay(options: ProviderRelayOptions = {}) {
           redirect: 'error',
           headers:
             body === undefined
-              ? { Accept: kind === 'image' ? 'image/avif,image/webp,image/*' : 'application/json' }
+              ? { Accept: 'application/json' }
               : { Accept: 'application/json', 'Content-Type': 'application/json' },
           ...(body === undefined ? {} : { body }),
           signal,
@@ -172,34 +249,33 @@ export function createProviderRelay(options: ProviderRelayOptions = {}) {
           await upstream.body?.cancel()
           throw new ProviderRelayError('Provider returned HTTP ' + upstream.status + '.', 502)
         }
-        const limit =
-          kind === 'image'
-            ? (options.imageBytes ?? 20 * 1024 * 1024)
-            : (options.metadataBytes ?? 8 * 1024 * 1024)
+        const limit = options.metadataBytes ?? 8 * 1024 * 1024
         const contentType = upstream.headers.get('content-type') ?? ''
-        if (upstream.ok && kind === 'image' && !/^image\//i.test(contentType)) {
-          await upstream.body?.cancel()
-          throw new ProviderRelayError('Provider returned an unsupported image.', 502)
-        }
-        let data: Buffer
+        let data: Uint8Array<ArrayBuffer>
         if (upstream.status === 404) {
           await upstream.body?.cancel()
-          data = Buffer.alloc(0)
+          data = new Uint8Array(0)
         } else {
           data = await readRelayBody(upstream, limit)
         }
-        if (kind !== 'image' && upstream.ok && data.length) {
-          try {
-            JSON.parse(data.toString('utf8'))
-          } catch {
-            throw new ProviderRelayError('Provider returned invalid JSON.', 502)
+        if (upstream.ok && data.length && !looksLikeJsonDocument(data, contentType)) {
+          throw new ProviderRelayError('Provider returned invalid JSON.', 502)
+        }
+        const shouldCache = kind !== 'presence'
+        let storedBytes = data
+        let gzipped = false
+        if (shouldCache && upstream.ok && data.byteLength >= GZIP_THRESHOLD_BYTES) {
+          const compressed = Bun.gzipSync(data)
+          if (compressed.byteLength < data.byteLength) {
+            storedBytes = compressed
+            gzipped = true
           }
         }
-        const shouldCache = kind !== 'presence' && (kind !== 'image' || upstream.status === 404)
         const result: CachedResponse = {
           key,
           version: ++version,
-          bytes: data,
+          bytes: storedBytes,
+          gzipped,
           status: upstream.status,
           contentType: upstream.status === 404 ? 'text/plain; charset=utf-8' : contentType,
           expires:
@@ -217,34 +293,140 @@ export function createProviderRelay(options: ProviderRelayOptions = {}) {
     pending.set(key, task)
     return task
   }
-  const response = (entry: CachedResponse, image = false): Response =>
-    new Response(entry.status === 204 ? null : entry.bytes, {
-      status: entry.status,
-      headers: {
-        'Content-Type': entry.contentType || 'application/json',
-        'Cache-Control':
-          entry.status === 404
-            ? 'public, max-age=30'
-            : image
-              ? 'public, max-age=86400'
-              : 'private, max-age=60',
-        'Access-Control-Allow-Origin': '*',
-        'X-Content-Type-Options': 'nosniff',
-        'X-Proxy-By': 'twirchat',
-      },
-    })
+  const response = (entry: CachedResponse, requestOptions?: MetadataRequestOptions): Response => {
+    const acceptGzip = requestOptions?.acceptGzip === true
+    const headers: Record<string, string> = {
+      'Content-Type': entry.contentType || 'application/json',
+      'Cache-Control': entry.status === 404 ? 'public, max-age=30' : 'private, max-age=60',
+      'Access-Control-Allow-Origin': '*',
+      'X-Content-Type-Options': 'nosniff',
+      'X-Proxy-By': 'twirchat',
+    }
+    if (entry.gzipped) {
+      headers.Vary = 'Accept-Encoding'
+      if (acceptGzip) headers['Content-Encoding'] = 'gzip'
+    }
+    const payload =
+      entry.status === 204
+        ? null
+        : entry.gzipped && !acceptGzip
+          ? Bun.gunzipSync(entry.bytes)
+          : entry.bytes
+    return new Response(payload, { status: entry.status, headers })
+  }
   return {
     async image(source: string): Promise<Response> {
       const target = providerImageSource(source)
       if (!target) throw new ProviderRelayError('Unsupported provider image URL.')
-      return response(await request(target.href, target.href, 'image'), true)
+      const key = target.href
+      const existing = cache.get(key)
+      if (existing && existing.expires > now()) {
+        return new Response(null, {
+          status: existing.status,
+          headers: {
+            'Content-Type': existing.contentType,
+            'Cache-Control': 'public, max-age=30',
+            'Access-Control-Allow-Origin': '*',
+            'X-Content-Type-Options': 'nosniff',
+            'X-Proxy-By': 'twirchat',
+          },
+        })
+      }
+      if (pending.size + pendingImages >= maxPending)
+        throw new ProviderRelayError('Provider relay is busy.', 503)
+      pendingImages++
+      let acquired = false
+      let slotReleased = false
+      const releaseImageSlot = () => {
+        if (slotReleased) return
+        slotReleased = true
+        pendingImages--
+        if (acquired) release()
+      }
+      const signal = AbortSignal.timeout(options.timeoutMs ?? 10_000)
+      try {
+        await acquire(signal)
+        acquired = true
+        const upstream = await fetcher(key, {
+          method: 'GET',
+          redirect: 'error',
+          headers: { Accept: 'image/avif,image/webp,image/*' },
+          signal,
+        })
+        if (upstream.status === 404) {
+          await upstream.body?.cancel()
+          remember({
+            key,
+            version: ++version,
+            bytes: new Uint8Array(0),
+            gzipped: false,
+            status: 404,
+            contentType: 'text/plain; charset=utf-8',
+            expires: now() + 30_000,
+          })
+          releaseImageSlot()
+          return new Response(null, {
+            status: 404,
+            headers: {
+              'Content-Type': 'text/plain; charset=utf-8',
+              'Cache-Control': 'public, max-age=30',
+              'Access-Control-Allow-Origin': '*',
+              'X-Content-Type-Options': 'nosniff',
+              'X-Proxy-By': 'twirchat',
+            },
+          })
+        }
+        if (!upstream.ok) {
+          await upstream.body?.cancel()
+          throw new ProviderRelayError('Provider returned HTTP ' + upstream.status + '.', 502)
+        }
+        const limit = options.imageBytes ?? 20 * 1024 * 1024
+        const contentLength = Number(upstream.headers.get('content-length'))
+        if (contentLength > limit) {
+          await upstream.body?.cancel()
+          throw new ProviderRelayError('Provider response is too large.', 413)
+        }
+        const contentType = upstream.headers.get('content-type') ?? ''
+        if (!/^image\//i.test(contentType)) {
+          await upstream.body?.cancel()
+          throw new ProviderRelayError('Provider returned an unsupported image.', 502)
+        }
+        const headers: Record<string, string> = {
+          'Content-Type': contentType,
+          'Cache-Control': 'public, max-age=86400',
+          'Access-Control-Allow-Origin': '*',
+          'X-Content-Type-Options': 'nosniff',
+          'X-Proxy-By': 'twirchat',
+        }
+        const rawLength = upstream.headers.get('content-length')
+        if (rawLength && /^\d+$/.test(rawLength)) headers['Content-Length'] = rawLength
+        if (!upstream.body) {
+          releaseImageSlot()
+          return new Response(null, { status: upstream.status, headers })
+        }
+        return new Response(createLimitedImageStream(upstream.body, limit, releaseImageSlot), {
+          status: upstream.status,
+          headers,
+        })
+      } catch (error) {
+        releaseImageSlot()
+        if (signal.aborted) throw new ProviderRelayError('Provider request timed out.', 504)
+        throw error
+      }
     },
-    async metadata(source: string, body?: unknown): Promise<Response> {
+    async metadata(
+      source: string,
+      body?: unknown,
+      requestOptions?: MetadataRequestOptions,
+    ): Promise<Response> {
       const target = providerMetadataTarget(source)
       if (!target) throw new ProviderRelayError('Unsupported provider metadata URL.')
       if (target.kind === 'catalog') {
         if (body !== undefined) throw new ProviderRelayError('Catalog requests must use GET.')
-        return response(await request(target.url.href, target.url.href, 'catalog'))
+        return response(
+          await requestMetadata(target.url.href, target.url.href, 'catalog'),
+          requestOptions,
+        )
       }
       const parsed =
         target.kind === 'cosmetics'
@@ -253,7 +435,13 @@ export function createProviderRelay(options: ProviderRelayOptions = {}) {
       if (!parsed.success) throw new ProviderRelayError('Invalid provider request.')
       const serialized = JSON.stringify(parsed.data)
       return response(
-        await request(target.url.href + ':' + serialized, target.url.href, target.kind, serialized),
+        await requestMetadata(
+          target.url.href + ':' + serialized,
+          target.url.href,
+          target.kind,
+          serialized,
+        ),
+        requestOptions,
       )
     },
   }

@@ -28,12 +28,13 @@ export function createProviderProxyRoutes(
       if (request.method === 'POST') {
         const bytes = await readRelayBody(request, 8192)
         try {
-          body = JSON.parse(bytes.toString('utf8'))
+          body = JSON.parse(new TextDecoder().decode(bytes))
         } catch {
           throw new ProviderRelayError('Provider request must be valid JSON.')
         }
       }
-      return await service.metadata(source, body)
+      const acceptGzip = /\bgzip\b/i.test(request.headers.get('accept-encoding') ?? '')
+      return await service.metadata(source, body, { acceptGzip })
     } catch (error) {
       return failure(error)
     }
