@@ -1,6 +1,11 @@
 # Shared Let's Encrypt certificate + Traefik v3 IngressRoutes for `chat.twir.app`.
 # HTTP (`web` :80) and HTTPS (`websecure` :443) are split into separate IngressRoutes
 # because Traefik v3 treats any IngressRoute with `spec.tls` as HTTPS-only.
+#
+# Routing split on `chat.twir.app` (preserves all existing desktop API/WS/OAuth/webhook URLs):
+#   - `/ws`                                             -> `twirchat-backend:3000` (no compression)
+#   - `/api`, `/auth`, `/webhook`, `/proxy`, `/health`  -> `twirchat-backend:3000`
+#   - everything else (`/`, `/_nuxt/*`, `/images/*`)    -> `twirchat-landing:8080`
 apiVersion: cert-manager.io/v1
 kind: Certificate
 metadata:
@@ -30,6 +35,20 @@ spec:
 apiVersion: traefik.io/v1alpha1
 kind: Middleware
 metadata:
+  name: twirchat-landing-security-headers
+spec:
+  headers:
+    stsSeconds: 31536000
+    stsIncludeSubdomains: true
+    stsPreload: true
+    frameDeny: true
+    contentTypeNosniff: true
+    referrerPolicy: strict-origin-when-cross-origin
+    contentSecurityPolicy: "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none';"
+---
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
   name: twirchat-compress
 spec:
   compress: {}
@@ -43,9 +62,18 @@ spec:
     - web
   routes:
     - kind: Rule
-      match: 'Host(`chat.twir.app`) && PathPrefix(`/ws`)'
+      match: 'Host(`chat.twir.app`) && (Path(`/ws`) || PathPrefix(`/ws/`))'
       priority: 20
       middlewares:
+        - name: twirchat-security-headers
+      services:
+        - name: twirchat-backend
+          port: 3000
+    - kind: Rule
+      match: 'Host(`chat.twir.app`) && (Path(`/api`) || PathPrefix(`/api/`) || Path(`/auth`) || PathPrefix(`/auth/`) || Path(`/webhook`) || PathPrefix(`/webhook/`) || Path(`/proxy`) || PathPrefix(`/proxy/`) || Path(`/health`))'
+      priority: 15
+      middlewares:
+        - name: twirchat-compress
         - name: twirchat-security-headers
       services:
         - name: twirchat-backend
@@ -55,10 +83,10 @@ spec:
       priority: 10
       middlewares:
         - name: twirchat-compress
-        - name: twirchat-security-headers
+        - name: twirchat-landing-security-headers
       services:
-        - name: twirchat-backend
-          port: 3000
+        - name: twirchat-landing
+          port: 8080
 ---
 apiVersion: traefik.io/v1alpha1
 kind: IngressRoute
@@ -71,9 +99,18 @@ spec:
     secretName: chat-twir-app-tls
   routes:
     - kind: Rule
-      match: 'Host(`chat.twir.app`) && PathPrefix(`/ws`)'
+      match: 'Host(`chat.twir.app`) && (Path(`/ws`) || PathPrefix(`/ws/`))'
       priority: 20
       middlewares:
+        - name: twirchat-security-headers
+      services:
+        - name: twirchat-backend
+          port: 3000
+    - kind: Rule
+      match: 'Host(`chat.twir.app`) && (Path(`/api`) || PathPrefix(`/api/`) || Path(`/auth`) || PathPrefix(`/auth/`) || Path(`/webhook`) || PathPrefix(`/webhook/`) || Path(`/proxy`) || PathPrefix(`/proxy/`) || Path(`/health`))'
+      priority: 15
+      middlewares:
+        - name: twirchat-compress
         - name: twirchat-security-headers
       services:
         - name: twirchat-backend
@@ -83,7 +120,7 @@ spec:
       priority: 10
       middlewares:
         - name: twirchat-compress
-        - name: twirchat-security-headers
+        - name: twirchat-landing-security-headers
       services:
-        - name: twirchat-backend
-          port: 3000
+        - name: twirchat-landing
+          port: 8080
