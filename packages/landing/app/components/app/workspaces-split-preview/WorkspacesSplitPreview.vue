@@ -205,12 +205,21 @@ function stopAnimations(): void {
   activeTypingPane.value = null
 }
 
+function nextBackgroundTemplate(side: PaneSide): SplitChatMessageTemplate | null {
+  const script = side === PaneSide.Left ? LEFT_SCRIPT : RIGHT_SCRIPT
+  const activeAuthor = (side === PaneSide.Left ? leftAccount.value : rightAccount.value).slice(1)
+  const pool = script.filter((item) => item.author !== activeAuthor)
+  if (pool.length === 0) return null
+  const idx = side === PaneSide.Left ? leftScriptIndex++ : rightScriptIndex++
+  return pool[idx % pool.length] ?? null
+}
+
 function startAnimations(): void {
   if (disposed || leftTimer !== null) return
   const gen = runGeneration
   leftTimer = setInterval(() => {
     if (paused.value || openPicker.value !== null) return
-    const tpl = LEFT_SCRIPT[leftScriptIndex++ % LEFT_SCRIPT.length]
+    const tpl = nextBackgroundTemplate(PaneSide.Left)
     if (tpl) pushMessage(PaneSide.Left, makeMsg(PaneSide.Left, tpl))
   }, 2400)
 
@@ -218,7 +227,7 @@ function startAnimations(): void {
     if (disposed || gen !== runGeneration) return
     rightTimer = setInterval(() => {
       if (paused.value || openPicker.value !== null) return
-      const tpl = RIGHT_SCRIPT[rightScriptIndex++ % RIGHT_SCRIPT.length]
+      const tpl = nextBackgroundTemplate(PaneSide.Right)
       if (tpl) pushMessage(PaneSide.Right, makeMsg(PaneSide.Right, tpl))
     }, 3150)
   }, 1100)
