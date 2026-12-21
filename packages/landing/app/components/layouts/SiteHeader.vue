@@ -1,7 +1,3 @@
-<script setup lang="ts">
-import { Download } from 'lucide-vue-next'
-</script>
-
 <template>
   <header class="sticky top-0 z-50 border-b border-white/8 bg-canvas/75 backdrop-blur-md">
     <div
@@ -41,20 +37,7 @@ import { Download } from 'lucide-vue-next'
           >
             Themes
           </NuxtLink>
-          <NuxtLink
-            to="/#download"
-            class="rounded-lg px-3 py-1.5 text-sm font-medium text-ink-muted underline decoration-white/25 underline-offset-4 transition hover:bg-white/6 hover:text-white hover:decoration-white"
-          >
-            Download
-          </NuxtLink>
         </nav>
-      </div>
-
-      <div class="flex items-center gap-2">
-        <Button href="#download" variant="primary" size="sm">
-          <Download class="h-3.5 w-3.5" />
-          <span>Download</span>
-        </Button>
       </div>
     </div>
   </header>

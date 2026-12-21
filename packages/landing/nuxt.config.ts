@@ -35,6 +35,8 @@ export default defineNuxtConfig({
         },
       ],
       link: [
+        { rel: 'icon', type: 'image/vnd.microsoft.icon', href: '/favicon.ico', sizes: '64x64' },
+        { rel: 'icon', type: 'image/svg+xml', href: '/twir.svg' },
         { rel: 'preconnect', href: 'https://fonts.googleapis.com' },
         { rel: 'preconnect', href: 'https://fonts.gstatic.com', crossorigin: '' },
         {

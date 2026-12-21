@@ -187,11 +187,11 @@ async function sendComposer(tab: ActiveTab, gen: number): Promise<boolean> {
   const sent = materialize({
     kind: 'message',
     platform: tab === ActiveTab.Kick ? PlatformKind.Kick : PlatformKind.Twitch,
-    initial: 'I',
-    avatarBg: tab === ActiveTab.Kick ? '#bbf7d0' : '#c4b5fd',
-    avatarText: tab === ActiveTab.Kick ? '#052e16' : '#2e1065',
-    author: 'infybtw',
-    authorColor: tab === ActiveTab.Kick ? '#53fc18' : '#a78bfa',
+    initial: 'S',
+    avatarBg: tab === ActiveTab.Kick ? '#bae6fd' : '#99f6e4',
+    avatarText: tab === ActiveTab.Kick ? '#0c4a6e' : '#134e4a',
+    author: 'Satont',
+    authorColor: tab === ActiveTab.Kick ? '#7dd3fc' : '#5eead4',
     parts,
   })
 
