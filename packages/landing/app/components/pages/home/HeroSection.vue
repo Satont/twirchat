@@ -1,10 +1,14 @@
 <script setup lang="ts">
-import { ArrowUpRight, Download } from 'lucide-vue-next'
+import { ArrowUpRight, Download, Loader2 } from 'lucide-vue-next'
+
+import { useDownloadCooldown } from '@/composables/app/useDownloadCooldown'
 
 defineProps<{
   downloadHref: string
   downloadLabel: string
 }>()
+
+const { isCoolingDown, handleDownloadClick } = useDownloadCooldown()
 </script>
 
 <template>
@@ -29,9 +33,16 @@ defineProps<{
             <PlatformStrip />
           </div>
           <div class="reveal-item reveal-d5 mt-9 flex flex-col items-start gap-2.5">
-            <Button :href="downloadHref" variant="primary" size="lg">
-              <Download class="h-4 w-4" />
-              <span>{{ downloadLabel }}</span>
+            <Button
+              :href="downloadHref"
+              :disabled="isCoolingDown('hero')"
+              variant="primary"
+              size="lg"
+              @click="handleDownloadClick($event, 'hero', downloadHref)"
+            >
+              <Loader2 v-if="isCoolingDown('hero')" class="h-4 w-4 animate-spin" />
+              <Download v-else class="h-4 w-4" />
+              <span>{{ isCoolingDown('hero') ? 'Downloading...' : downloadLabel }}</span>
             </Button>
             <a
               href="#download"

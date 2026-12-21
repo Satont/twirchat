@@ -17,7 +17,14 @@ const classes = computed(() => [
   BUTTON_BASE_CLASSES,
   BUTTON_VARIANT_CLASSES[props.variant],
   BUTTON_SIZE_CLASSES[props.size],
+  props.disabled ? 'pointer-events-none opacity-60' : '',
 ])
+
+function onAnchorClick(event: MouseEvent): void {
+  if (props.disabled) {
+    event.preventDefault()
+  }
+}
 </script>
 
 <template>
@@ -26,7 +33,10 @@ const classes = computed(() => [
     :href="href"
     :target="target"
     :rel="target === '_blank' ? 'noopener noreferrer' : undefined"
+    :aria-disabled="disabled || undefined"
+    :tabindex="disabled ? -1 : undefined"
     :class="classes"
+    @click="onAnchorClick"
   >
     <slot />
   </a>

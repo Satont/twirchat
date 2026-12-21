@@ -2,6 +2,8 @@ import { fileURLToPath } from 'node:url'
 
 import tailwindcss from '@tailwindcss/vite'
 
+const baseURL = (process.env.NUXT_APP_BASE_URL ?? '/').replace(/\/?$/, '/')
+
 export default defineNuxtConfig({
   compatibilityDate: '2025-05-15',
   devtools: { enabled: false },
@@ -35,6 +37,13 @@ export default defineNuxtConfig({
         },
       ],
       link: [
+        {
+          rel: 'icon',
+          type: 'image/vnd.microsoft.icon',
+          href: `${baseURL}favicon.ico`,
+          sizes: '64x64',
+        },
+        { rel: 'icon', type: 'image/svg+xml', href: `${baseURL}twir.svg` },
         { rel: 'preconnect', href: 'https://fonts.googleapis.com' },
         { rel: 'preconnect', href: 'https://fonts.gstatic.com', crossorigin: '' },
         {

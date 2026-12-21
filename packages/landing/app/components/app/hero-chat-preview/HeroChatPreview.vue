@@ -42,10 +42,10 @@ function formatClock(totalSeconds: number): string {
 let nextUid = 1
 let clockSec = BASE_SECONDS
 
-function materialize(template: FeedTemplate): ChatFeedItem {
+function materialize(template: FeedTemplate, timeOverride?: string): ChatFeedItem {
   const uid = nextUid++
-  const time = formatClock(clockSec)
-  clockSec += 4
+  const time = timeOverride ?? formatClock(clockSec)
+  if (!timeOverride) clockSec += 4
 
   if (template.kind === 'automod') {
     return { ...template, uid, time, decision: 'pending' }
@@ -56,6 +56,8 @@ function materialize(template: FeedTemplate): ChatFeedItem {
 const windowRef = ref<HTMLElement | null>(null)
 const tabMyChannelsRef = ref<HTMLElement | null>(null)
 const tabKickRef = ref<HTMLElement | null>(null)
+const kickTargetBtnRef = ref<HTMLElement | null>(null)
+const twitchTargetBtnRef = ref<HTMLElement | null>(null)
 const smileBtnRef = ref<HTMLElement | null>(null)
 const emoteTileRefs = ref<Record<string, HTMLElement | null>>({})
 
@@ -82,6 +84,8 @@ const myChannelsItems = ref<ChatFeedItem[]>(
 const kickItems = ref<ChatFeedItem[]>(KICK_SCRIPT.slice(0, 6).map((t) => materialize(t)))
 
 const paused = ref(false)
+const sendToKick = ref(true)
+const sendToTwitch = ref(true)
 const composerText = ref('')
 const composerEmote = ref<EmoteDef | null>(null)
 const isTyping = ref(false)
@@ -174,34 +178,91 @@ async function typeLine(text: string, gen: number): Promise<boolean> {
   return typeNext(0)
 }
 
+const MENTION_PATTERN = /(@[A-Za-z0-9_]+)/g
+
+function parseTextWithMentions(text: string): MessagePart[] {
+  return text
+    .split(MENTION_PATTERN)
+    .filter((segment) => segment.length > 0)
+    .map((segment) =>
+      segment.startsWith('@') ? { text: segment, kind: 'mention' } : { text: segment },
+    )
+}
+
+function createSentMessage(
+  platform: PlatformKind.Kick | PlatformKind.Twitch,
+  parts: MessagePart[],
+  timeOverride?: string,
+): ChatFeedItem {
+  const isKick = platform === PlatformKind.Kick
+  return materialize(
+    {
+      kind: 'message',
+      platform,
+      initial: 'S',
+      avatarBg: isKick ? '#bae6fd' : '#99f6e4',
+      avatarText: isKick ? '#0c4a6e' : '#134e4a',
+      author: 'Satont',
+      authorColor: isKick ? '#7dd3fc' : '#5eead4',
+      parts,
+    },
+    timeOverride,
+  )
+}
+
+function getComposerTargets(tab: ActiveTab): Array<PlatformKind.Kick | PlatformKind.Twitch> {
+  if (tab === ActiveTab.Kick) return [PlatformKind.Kick]
+  const targets: Array<PlatformKind.Kick | PlatformKind.Twitch> = []
+  if (sendToTwitch.value) targets.push(PlatformKind.Twitch)
+  if (sendToKick.value) targets.push(PlatformKind.Kick)
+  return targets.length > 0 ? targets : [PlatformKind.Twitch]
+}
+
 async function sendComposer(tab: ActiveTab, gen: number): Promise<boolean> {
-  const parts: MessagePart[] = []
-  if (composerText.value) {
-    parts.push({ text: composerEmote.value ? `${composerText.value} ` : composerText.value })
-  }
+  const parts: MessagePart[] = composerText.value
+    ? parseTextWithMentions(composerEmote.value ? `${composerText.value} ` : composerText.value)
+    : []
   if (composerEmote.value) {
     parts.push({ text: composerEmote.value.name, kind: 'emote', emote: composerEmote.value })
   }
   if (parts.length === 0) return true
 
-  const sent = materialize({
-    kind: 'message',
-    platform: tab === ActiveTab.Kick ? PlatformKind.Kick : PlatformKind.Twitch,
-    initial: 'I',
-    avatarBg: tab === ActiveTab.Kick ? '#bbf7d0' : '#c4b5fd',
-    avatarText: tab === ActiveTab.Kick ? '#052e16' : '#2e1065',
-    author: 'infybtw',
-    authorColor: tab === ActiveTab.Kick ? '#53fc18' : '#a78bfa',
-    parts,
-  })
-
-  appendToTab(tab, sent)
+  const sentTime = formatClock(clockSec)
+  clockSec += 4
+  for (const platform of getComposerTargets(tab)) {
+    appendToTab(tab, createSentMessage(platform, parts, sentTime))
+  }
   composerText.value = ''
   composerEmote.value = null
   isTyping.value = false
   sendPulse.value = true
   if (!(await waitMs(280, gen))) return false
   sendPulse.value = false
+  return true
+}
+
+function togglePlatformTarget(platform: PlatformKind.Kick | PlatformKind.Twitch): void {
+  if (platform === PlatformKind.Kick) {
+    if (sendToKick.value && !sendToTwitch.value) return
+    sendToKick.value = !sendToKick.value
+  } else {
+    if (sendToTwitch.value && !sendToKick.value) return
+    sendToTwitch.value = !sendToTwitch.value
+  }
+}
+
+async function toggleTargetWithCursor(
+  platform: PlatformKind.Kick | PlatformKind.Twitch,
+  gen: number,
+): Promise<boolean> {
+  const targetEl =
+    platform === PlatformKind.Kick ? kickTargetBtnRef.value : twitchTargetBtnRef.value
+  moveCursorTo(targetEl)
+  if (!(await waitMs(650, gen))) return false
+  if (!(await clickCursor(gen))) return false
+  togglePlatformTarget(platform)
+  if (!(await waitMs(420, gen))) return false
+  cursorVisible.value = false
   return true
 }
 
@@ -248,11 +309,19 @@ async function runDemoLoop(gen: number): Promise<void> {
     tab: ActiveTab
     text: string
     emoteId: string | null
+    targets?: { kick: boolean; twitch: boolean }
   }> = [
     {
       tab: ActiveTab.MyChannels,
       text: 'Shipping the new update tonight!',
       emoteId: 'catwow',
+      targets: { kick: true, twitch: true },
+    },
+    {
+      tab: ActiveTab.MyChannels,
+      text: 'Thanks for the tip @Lanxre — awesome!',
+      emoteId: 'peeposhake',
+      targets: { kick: false, twitch: true },
     },
     {
       tab: ActiveTab.Kick,
@@ -263,11 +332,6 @@ async function runDemoLoop(gen: number): Promise<void> {
       tab: ActiveTab.Kick,
       text: 'Zero frame drops on Kick, lets gooo',
       emoteId: 'popcat',
-    },
-    {
-      tab: ActiveTab.MyChannels,
-      text: 'Thanks for the tip @Lanxre — awesome!',
-      emoteId: 'peeposhake',
     },
   ]
 
@@ -283,6 +347,17 @@ async function runDemoLoop(gen: number): Promise<void> {
     if (activeTab.value !== step.tab) {
       if (!(await switchTabWithCursor(step.tab, gen))) return
       if (!(await waitMs(600, gen))) return
+    }
+
+    if (step.targets) {
+      if (sendToKick.value !== step.targets.kick) {
+        if (!(await toggleTargetWithCursor(PlatformKind.Kick, gen))) return
+        if (!(await waitMs(320, gen))) return
+      }
+      if (sendToTwitch.value !== step.targets.twitch) {
+        if (!(await toggleTargetWithCursor(PlatformKind.Twitch, gen))) return
+        if (!(await waitMs(320, gen))) return
+      }
     }
 
     if (!(await typeLine(step.text, gen))) return
@@ -860,32 +935,44 @@ onUnmounted(() => {
             </svg>
           </span>
           <template v-else>
-            <span
-              class="inline-flex h-7 w-6 items-center justify-center rounded-[5px] bg-[#53fc18]/[0.16]"
+            <button
+              ref="kickTargetBtnRef"
+              type="button"
+              :aria-pressed="sendToKick"
+              aria-label="Toggle Kick target"
+              :class="[
+                'inline-flex h-7 w-6 cursor-pointer items-center justify-center rounded-[5px] transition',
+                sendToKick
+                  ? 'bg-[#53fc18]/[0.16] text-[#53fc18]'
+                  : 'bg-transparent text-[#9896a8]/40 opacity-55 hover:bg-white/5',
+              ]"
+              @click="togglePlatformTarget(PlatformKind.Kick)"
             >
-              <svg
-                class="h-3.5 w-3.5 shrink-0 text-[#53fc18]"
-                viewBox="0 0 24 24"
-                fill="currentColor"
-              >
+              <svg class="h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="currentColor">
                 <path
                   d="M1.333 0h8v5.333H12V2.667h2.667V0h8v8H20v2.667h-2.667v2.666H20V16h2.667v8h-8v-2.667H12v-2.666H9.333V24h-8Z"
                 />
               </svg>
-            </span>
-            <span
-              class="inline-flex h-7 w-6 items-center justify-center rounded-[5px] bg-[#9146ff]/[0.16]"
+            </button>
+            <button
+              ref="twitchTargetBtnRef"
+              type="button"
+              :aria-pressed="sendToTwitch"
+              aria-label="Toggle Twitch target"
+              :class="[
+                'inline-flex h-7 w-6 cursor-pointer items-center justify-center rounded-[5px] transition',
+                sendToTwitch
+                  ? 'bg-[#9146ff]/[0.16] text-[#9146ff]'
+                  : 'bg-transparent text-[#9896a8]/40 opacity-55 hover:bg-white/5',
+              ]"
+              @click="togglePlatformTarget(PlatformKind.Twitch)"
             >
-              <svg
-                class="h-3.5 w-3.5 shrink-0 text-[#9146ff]"
-                viewBox="0 0 24 24"
-                fill="currentColor"
-              >
+              <svg class="h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="currentColor">
                 <path
                   d="M11.571 4.714h1.715v5.143H11.57zm4.715 0H18v5.143h-1.714zM6 0L1.714 4.286v15.428h5.143V24l4.286-4.286h3.428L22.286 12V0zm14.571 11.143l-3.428 3.428h-3.429l-3 3v-3H6.857V1.714h13.714Z"
                 />
               </svg>
-            </span>
+            </button>
           </template>
         </div>
 

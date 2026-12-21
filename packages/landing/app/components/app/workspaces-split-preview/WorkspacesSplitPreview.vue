@@ -205,12 +205,21 @@ function stopAnimations(): void {
   activeTypingPane.value = null
 }
 
+function nextBackgroundTemplate(side: PaneSide): SplitChatMessageTemplate | null {
+  const script = side === PaneSide.Left ? LEFT_SCRIPT : RIGHT_SCRIPT
+  const activeAuthor = (side === PaneSide.Left ? leftAccount.value : rightAccount.value).slice(1)
+  const pool = script.filter((item) => item.author !== activeAuthor)
+  if (pool.length === 0) return null
+  const idx = side === PaneSide.Left ? leftScriptIndex++ : rightScriptIndex++
+  return pool[idx % pool.length] ?? null
+}
+
 function startAnimations(): void {
   if (disposed || leftTimer !== null) return
   const gen = runGeneration
   leftTimer = setInterval(() => {
     if (paused.value || openPicker.value !== null) return
-    const tpl = LEFT_SCRIPT[leftScriptIndex++ % LEFT_SCRIPT.length]
+    const tpl = nextBackgroundTemplate(PaneSide.Left)
     if (tpl) pushMessage(PaneSide.Left, makeMsg(PaneSide.Left, tpl))
   }, 2400)
 
@@ -218,7 +227,7 @@ function startAnimations(): void {
     if (disposed || gen !== runGeneration) return
     rightTimer = setInterval(() => {
       if (paused.value || openPicker.value !== null) return
-      const tpl = RIGHT_SCRIPT[rightScriptIndex++ % RIGHT_SCRIPT.length]
+      const tpl = nextBackgroundTemplate(PaneSide.Right)
       if (tpl) pushMessage(PaneSide.Right, makeMsg(PaneSide.Right, tpl))
     }, 3150)
   }, 1100)
@@ -457,7 +466,7 @@ onUnmounted(() => {
           </TransitionGroup>
         </div>
         <div
-          class="flex min-h-[38px] shrink-0 items-center gap-1.5 border-t border-[#2f2d39] bg-[#17161c] px-1.5 py-1"
+          class="flex min-h-[38px] shrink-0 items-end gap-1.5 border-t border-[#2f2d39] bg-[#17161c] px-1.5 py-1"
         >
           <div class="flex shrink-0 items-center border-r border-[#2f2d39] pr-[5px]">
             <span
@@ -491,16 +500,17 @@ onUnmounted(() => {
             </span>
           </div>
 
-          <div class="min-w-0 flex-1 overflow-hidden text-[12px] whitespace-nowrap">
-            <template v-if="side === PaneSide.Left ? leftDraft : rightDraft">
-              <span class="text-[#ecebf1]">{{
-                side === PaneSide.Left ? leftDraft : rightDraft
-              }}</span>
+          <div class="flex min-h-7 min-w-0 flex-1 items-center py-1 text-[12px] leading-[1.35]">
+            <p
+              v-if="side === PaneSide.Left ? leftDraft : rightDraft"
+              class="min-w-0 break-words text-[#ecebf1]"
+            >
+              <span>{{ side === PaneSide.Left ? leftDraft : rightDraft }}</span>
               <span
                 class="split-caret ml-0.5 inline-block h-3 w-[1.5px] align-middle"
                 :class="side === PaneSide.Right ? 'bg-[#53fc18]' : 'bg-[#a78bfa]'"
               />
-            </template>
+            </p>
             <span v-else class="truncate text-[#9896a8]/60">
               Send as {{ side === PaneSide.Left ? leftAccount : rightAccount }}...
             </span>

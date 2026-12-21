@@ -37,9 +37,9 @@ export const COMPARISON_ROWS: ComparisonRow[] = [
     title: 'Unified multi-platform feed',
     description: 'Combine channels across platforms & send to multiple targets',
     twirchat: { status: 'yes', label: 'All 4 platforms + multi-send' },
-    chatterino7: { status: 'partial', label: 'Twitch & Kick MultiChannel' },
-    chatterinoPlus: { status: 'partial', label: 'Twitch & Kick MultiChannel' },
-    leafyrino: { status: 'partial', label: 'Twitch & Kick MultiChannel' },
+    chatterino7: { status: 'yes', label: 'Twitch & Kick MultiChannel' },
+    chatterinoPlus: { status: 'yes', label: 'Twitch & Kick MultiChannel' },
+    leafyrino: { status: 'yes', label: 'Twitch & Kick MultiChannel' },
   },
   {
     title: 'Third-party emotes',

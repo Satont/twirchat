@@ -46,6 +46,15 @@ const filteredCommands = computed<BotCommandItem[]>(() => {
   return matches.length > 0 ? matches : COMMANDS
 })
 
+const MENTION_PATTERN = /(@[A-Za-z0-9_]+)/g
+
+function parseMentionSegments(text: string): Array<{ text: string; isMention: boolean }> {
+  return text
+    .split(MENTION_PATTERN)
+    .filter((segment) => segment.length > 0)
+    .map((segment) => ({ text: segment, isMention: segment.startsWith('@') }))
+}
+
 function appendMessage(msg: Omit<BotChatMessage, 'uid' | 'time'>): void {
   const next = [
     ...messages.value,
@@ -277,7 +286,18 @@ onUnmounted(() => {
               </span>
               <span class="font-mono text-[10px] text-[#7b788b]">{{ msg.time }}</span>
             </div>
-            <p class="mt-0.5 text-[12px] leading-snug text-[#ecebf1]">{{ msg.text }}</p>
+            <p class="mt-0.5 text-[12px] leading-snug text-[#ecebf1]">
+              <template v-for="(segment, idx) in parseMentionSegments(msg.text)" :key="idx">
+                <span
+                  v-if="segment.isMention"
+                  class="inline-flex items-center gap-1 rounded-full border border-white/12 bg-white/[0.06] py-0 pr-2 pl-0.5 align-middle text-[11.5px] font-medium text-[#86efac]"
+                >
+                  <ChatUserAvatar :name="segment.text" size-class="h-4 w-4" />
+                  <span>{{ segment.text }}</span>
+                </span>
+                <template v-else>{{ segment.text }}</template>
+              </template>
+            </p>
           </div>
         </div>
       </TransitionGroup>
