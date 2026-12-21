@@ -1,11 +1,13 @@
 <script setup lang="ts">
-import { Download } from 'lucide-vue-next'
+import { Download, Loader2 } from 'lucide-vue-next'
 import { ref } from 'vue'
 
+import { useDownloadCooldown } from '@/composables/app/useDownloadCooldown'
 import { DOWNLOAD_TARGETS } from '@/data/landing'
 import type { DownloadArchOption, DownloadTarget } from '@/data/landing'
 
 const selectedMacArch = ref<'arm64' | 'x64'>('arm64')
+const { isCoolingDown, handleDownloadClick } = useDownloadCooldown()
 
 function selectMacArch(id: 'arm64' | 'x64'): void {
   selectedMacArch.value = id
@@ -115,11 +117,24 @@ function activeArchOption(target: DownloadTarget): DownloadArchOption | null {
           <div class="mt-6">
             <Button
               :href="activeArchOption(target)?.href ?? target.href"
+              :disabled="isCoolingDown(target.id)"
               variant="primary"
               class="w-full"
+              @click="
+                handleDownloadClick(
+                  $event,
+                  target.id,
+                  activeArchOption(target)?.href ?? target.href,
+                )
+              "
             >
-              <Download class="h-4 w-4 shrink-0" />
-              <span>{{ activeArchOption(target)?.ctaLabel ?? target.ctaLabel }}</span>
+              <Loader2 v-if="isCoolingDown(target.id)" class="h-4 w-4 shrink-0 animate-spin" />
+              <Download v-else class="h-4 w-4 shrink-0" />
+              <span>{{
+                isCoolingDown(target.id)
+                  ? 'Starting download...'
+                  : (activeArchOption(target)?.ctaLabel ?? target.ctaLabel)
+              }}</span>
             </Button>
           </div>
         </Card>
