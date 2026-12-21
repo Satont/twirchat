@@ -219,6 +219,7 @@ function ChannelTabs({
         gap: 4,
         borderRadius: 4,
         cursor: 'pointer',
+        pointerEvents: 'auto',
         hover: { backgroundColor: theme.fillHover },
       }}
     >
@@ -553,6 +554,7 @@ function ChannelTabs({
             textOverflow: 'ellipsis',
             whiteSpace: 'nowrap',
             cursor: 'pointer',
+            pointerEvents: 'auto',
           }}
         >
           {state.error}
@@ -722,6 +724,7 @@ function Tab({
         paddingLeft: 9,
         paddingRight: 9,
         cursor: 'pointer',
+        pointerEvents: 'auto',
         borderTopLeftRadius: 6,
         borderTopRightRadius: 6,
         borderBottomWidth: 2,
