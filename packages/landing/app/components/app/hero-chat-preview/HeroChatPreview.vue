@@ -174,11 +174,21 @@ async function typeLine(text: string, gen: number): Promise<boolean> {
   return typeNext(0)
 }
 
+const MENTION_PATTERN = /(@[A-Za-z0-9_]+)/g
+
+function parseTextWithMentions(text: string): MessagePart[] {
+  return text
+    .split(MENTION_PATTERN)
+    .filter((segment) => segment.length > 0)
+    .map((segment) =>
+      segment.startsWith('@') ? { text: segment, kind: 'mention' } : { text: segment },
+    )
+}
+
 async function sendComposer(tab: ActiveTab, gen: number): Promise<boolean> {
-  const parts: MessagePart[] = []
-  if (composerText.value) {
-    parts.push({ text: composerEmote.value ? `${composerText.value} ` : composerText.value })
-  }
+  const parts: MessagePart[] = composerText.value
+    ? parseTextWithMentions(composerEmote.value ? `${composerText.value} ` : composerText.value)
+    : []
   if (composerEmote.value) {
     parts.push({ text: composerEmote.value.name, kind: 'emote', emote: composerEmote.value })
   }
