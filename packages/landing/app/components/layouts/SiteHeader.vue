@@ -1,21 +1,33 @@
 <script setup lang="ts">
-import { Menu, X } from 'lucide-vue-next'
-import { onMounted, onUnmounted, ref } from 'vue'
+import {
+  Bot,
+  Columns2,
+  Contact,
+  LayoutList,
+  Menu,
+  Palette,
+  Radio,
+  Scale,
+  SlidersHorizontal,
+  X,
+} from 'lucide-vue-next'
+import { onMounted, onUnmounted, ref, type Component } from 'vue'
 
 interface NavLink {
   to: string
   label: string
+  icon: Component
 }
 
 const NAV_LINKS: NavLink[] = [
-  { to: '/#workspaces', label: 'Workspaces' },
-  { to: '/#user-cards', label: 'User Cards' },
-  { to: '/#obs', label: 'OBS Remote' },
-  { to: '/#bots', label: 'Bots' },
-  { to: '/#chat-density', label: 'Layouts' },
-  { to: '/#chat-appearance', label: 'Appearance' },
-  { to: '/#themes', label: 'Themes' },
-  { to: '/#compare', label: 'Compare' },
+  { to: '/#workspaces', label: 'Workspaces', icon: Columns2 },
+  { to: '/#user-cards', label: 'User Cards', icon: Contact },
+  { to: '/#obs', label: 'OBS Remote', icon: Radio },
+  { to: '/#bots', label: 'Bots', icon: Bot },
+  { to: '/#chat-density', label: 'Layouts', icon: LayoutList },
+  { to: '/#chat-appearance', label: 'Appearance', icon: SlidersHorizontal },
+  { to: '/#themes', label: 'Themes', icon: Palette },
+  { to: '/#compare', label: 'Compare', icon: Scale },
 ]
 
 const mobileMenuOpen = ref(false)
@@ -56,21 +68,22 @@ onUnmounted(() => {
           <span class="text-lg font-semibold tracking-tight text-white">TwirChat</span>
         </NuxtLink>
 
-        <nav class="hidden items-center gap-0.5 md:flex lg:gap-1" aria-label="Primary">
+        <nav class="hidden items-center gap-1 lg:flex" aria-label="Primary">
           <NuxtLink
             v-for="item in NAV_LINKS"
             :key="item.to"
             :to="item.to"
-            class="rounded-lg px-2 py-1.5 text-xs font-medium whitespace-nowrap text-ink-muted transition hover:bg-white/6 hover:text-white lg:px-3 lg:text-sm"
+            class="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-sm font-medium whitespace-nowrap text-ink-muted transition hover:bg-white/6 hover:text-white"
           >
-            {{ item.label }}
+            <component :is="item.icon" class="h-3.5 w-3.5 shrink-0 opacity-75" aria-hidden="true" />
+            <span>{{ item.label }}</span>
           </NuxtLink>
         </nav>
       </div>
 
       <button
         type="button"
-        class="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg border border-white/10 bg-white/[0.04] text-ink-secondary transition hover:bg-white/10 hover:text-white focus-visible:ring-2 focus-visible:ring-brand focus-visible:outline-none md:hidden"
+        class="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg border border-white/10 bg-white/[0.04] text-ink-secondary transition hover:bg-white/10 hover:text-white focus-visible:ring-2 focus-visible:ring-brand focus-visible:outline-none lg:hidden"
         :aria-expanded="mobileMenuOpen"
         aria-controls="mobile-nav"
         :aria-label="mobileMenuOpen ? 'Close navigation menu' : 'Open navigation menu'"
@@ -86,17 +99,18 @@ onUnmounted(() => {
         v-if="mobileMenuOpen"
         id="mobile-nav"
         aria-label="Mobile navigation"
-        class="border-t border-white/8 bg-canvas/95 px-4 py-3 backdrop-blur-md md:hidden"
+        class="border-t border-white/8 bg-canvas/95 px-4 py-3 backdrop-blur-md lg:hidden"
       >
-        <div class="grid grid-cols-2 gap-1">
+        <div class="flex flex-col gap-1">
           <NuxtLink
             v-for="item in NAV_LINKS"
             :key="item.to"
             :to="item.to"
-            class="rounded-lg px-3 py-2 text-sm font-medium text-ink-muted transition hover:bg-white/6 hover:text-white"
+            class="flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-medium text-ink-muted transition hover:bg-white/6 hover:text-white"
             @click="closeMobileMenu"
           >
-            {{ item.label }}
+            <component :is="item.icon" class="h-4 w-4 shrink-0 opacity-75" aria-hidden="true" />
+            <span>{{ item.label }}</span>
           </NuxtLink>
         </div>
       </nav>
