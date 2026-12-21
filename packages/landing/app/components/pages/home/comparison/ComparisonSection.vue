@@ -92,12 +92,7 @@ function getTooltip(cell: ComparisonCell): string {
                     v-if="getCell(row, client.id).status === 'yes'"
                     tabindex="0"
                     :aria-label="getTooltip(getCell(row, client.id))"
-                    :class="[
-                      'inline-flex h-6 w-6 cursor-default items-center justify-center rounded-full border transition-transform group-hover:scale-110',
-                      client.highlighted
-                        ? 'border-success/35 bg-success/20 text-success'
-                        : 'border-white/12 bg-white/8 text-ink-secondary',
-                    ]"
+                    class="inline-flex h-6 w-6 cursor-default items-center justify-center rounded-full border border-success/35 bg-success/20 text-success transition-transform group-hover:scale-110"
                   >
                     <Check class="h-3.5 w-3.5" />
                   </span>
