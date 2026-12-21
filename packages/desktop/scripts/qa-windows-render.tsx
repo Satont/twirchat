@@ -563,6 +563,129 @@ async function runLiveTitlebarVerification(outputDir: string) {
       'restore button switches back to maximize state',
     )
 
+    // Verify narrow/small window dragging across Row 1 gap, wrapped Row 2 area under caption
+    // buttons, and interactive header controls staying HTCLIENT.
+    await renderer.setWindowBounds({ width: 360, height: 540 })
+    await until(
+      () => Math.round(boundsOf('app-header').bounds.width) <= 370,
+      'window resizes to narrow width',
+    )
+    await Bun.sleep(350)
+    const narrowInfo = await waitForWindow(mainTitle, process.pid)
+    const narrowScale = narrowInfo.scaleFactor
+    const narrowHeader = boundsOf('app-header').bounds
+    const narrowNav = boundsOf('app-navigation').bounds
+    const narrowNavChat = boundsOf('nav-chat').bounds
+    const narrowTabHome = boundsOf('tab-home').bounds
+    const narrowTab1 = boundsOf('tab-qa-twitch-1').bounds
+    const narrowTabAdd = boundsOf('tab-add').bounds
+    const narrowSpacer = boundsOf('window-titlebar-drag-spacer').bounds
+    const narrowMin = boundsOf('window-control-minimize').bounds
+    const narrowMax = boundsOf('window-control-maximize').bounds
+    const narrowClose = boundsOf('window-control-close').bounds
+
+    assert.ok(
+      narrowHeader.height > narrowMin.height + 16,
+      `Narrow window header should wrap onto multiple rows (height=${narrowHeader.height})`,
+    )
+    assert.ok(
+      narrowTabHome.y >= narrowNav.y + narrowNav.height - 4,
+      'Home tab should wrap below Row 1 at 360px width',
+    )
+    assert.ok(
+      narrowSpacer.x > narrowNav.x + narrowNav.width + 8,
+      'Narrow window top bar should leave an empty gap between nav and drag spacer',
+    )
+
+    const narrowHitTargets = [
+      {
+        label: 'narrowRow1Gap',
+        x: (narrowNav.x + narrowNav.width + narrowSpacer.x) / 2,
+        y: Math.max(narrowMin.height * 0.6, 12),
+        expected: 'HTCAPTION',
+      },
+      {
+        label: 'narrowSpacer',
+        x: narrowSpacer.x + narrowSpacer.width / 2,
+        y: Math.max(narrowSpacer.height * 0.6, 12),
+        expected: 'HTCAPTION',
+      },
+      {
+        label: 'narrowRow2UnderControls',
+        x: narrowMax.x + narrowMax.width / 2,
+        y: (narrowMin.height + narrowHeader.height) / 2,
+        expected: 'HTCAPTION',
+      },
+      {
+        label: 'narrowNavChat',
+        x: narrowNavChat.x + narrowNavChat.width / 2,
+        y: Math.max(narrowNavChat.y + narrowNavChat.height * 0.6, 12),
+        expected: 'HTCLIENT',
+      },
+      {
+        label: 'narrowTabHome',
+        x: narrowTabHome.x + narrowTabHome.width / 2,
+        y: narrowTabHome.y + narrowTabHome.height / 2,
+        expected: 'HTCLIENT',
+      },
+      {
+        label: 'narrowTab1',
+        x: narrowTab1.x + narrowTab1.width / 2,
+        y: narrowTab1.y + narrowTab1.height / 2,
+        expected: 'HTCLIENT',
+      },
+      {
+        label: 'narrowTabAdd',
+        x: narrowTabAdd.x + narrowTabAdd.width / 2,
+        y: narrowTabAdd.y + narrowTabAdd.height / 2,
+        expected: 'HTCLIENT',
+      },
+      {
+        label: 'narrowMinimize',
+        x: narrowMin.x + narrowMin.width / 2,
+        y: Math.max(narrowMin.y + narrowMin.height * 0.6, 12),
+        expected: 'HTMINBUTTON',
+      },
+      {
+        label: 'narrowMaximize',
+        x: narrowMax.x + narrowMax.width / 2,
+        y: Math.max(narrowMax.y + narrowMax.height * 0.6, 12),
+        expected: 'HTMAXBUTTON',
+      },
+      {
+        label: 'narrowClose',
+        x: narrowClose.x + narrowClose.width / 2,
+        y: Math.max(narrowClose.y + narrowClose.height * 0.6, 12),
+        expected: 'HTCLOSE',
+      },
+    ]
+    for (const target of narrowHitTargets) {
+      const cx = target.x * narrowScale
+      const cy = target.y * narrowScale
+      const hit = await hitTestWindow(narrowInfo.hwnd, cx, cy)
+      hitTests[target.label] = hit
+      assert.equal(
+        hit.name,
+        target.expected,
+        `WM_NCHITTEST for ${target.label} at (${Math.round(cx)},${Math.round(cy)}): expected ${target.expected}, got ${hit.name} (${hit.code})`,
+      )
+    }
+
+    const narrowShot = await captureAndVerifyScreenshot({
+      hwnd: narrowInfo.hwnd,
+      outputPath: join(outputDir, 'windows-main-narrow.png'),
+      expectedTopBarHex: darkTheme.navBg,
+      topBarClientRect: {
+        x: Math.round((narrowNav.x + narrowNav.width + 4) * narrowScale),
+        y: Math.round(10 * narrowScale),
+        width: Math.max(
+          12,
+          Math.round((narrowMin.x - (narrowNav.x + narrowNav.width) - 8) * narrowScale),
+        ),
+        height: Math.max(8, Math.round((narrowMin.height - 14) * narrowScale)),
+      },
+    })
+
     const secondaryTitle = 'TwirChat — Popout QA'
     const secondary = nativeWindow(createRenderer())
     initializeManagedRenderer(secondary, {
@@ -662,6 +785,7 @@ async function runLiveTitlebarVerification(outputDir: string) {
           mainDark: darkShot,
           mainLight: lightShot,
           mainMaximized: maxShot,
+          mainNarrow: narrowShot,
           secondaryDark: secondaryShot,
         },
       }
