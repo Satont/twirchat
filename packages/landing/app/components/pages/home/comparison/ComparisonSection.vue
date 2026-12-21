@@ -78,7 +78,7 @@ function getTooltip(cell: ComparisonCell): string {
               </th>
 
               <td
-                v-for="client in COMPARISON_CLIENTS"
+                v-for="(client, clientIndex) in COMPARISON_CLIENTS"
                 :key="client.id"
                 :class="[
                   'px-4 py-3.5 text-center',
@@ -123,7 +123,10 @@ function getTooltip(cell: ComparisonCell): string {
                   <span
                     role="tooltip"
                     :class="[
-                      'pointer-events-none absolute left-1/2 z-20 -translate-x-1/2 rounded-lg border border-white/12 bg-[#141319] px-2.5 py-1 text-[11px] font-medium whitespace-nowrap text-white opacity-0 shadow-lg transition-opacity duration-150 group-focus-within:opacity-100 group-hover:opacity-100',
+                      'invisible pointer-events-none absolute z-20 rounded-lg border border-white/12 bg-[#141319] px-2.5 py-1 text-[11px] font-medium whitespace-nowrap text-white opacity-0 shadow-lg transition-opacity duration-150 group-focus-within:visible group-focus-within:opacity-100 group-hover:visible group-hover:opacity-100',
+                      clientIndex === COMPARISON_CLIENTS.length - 1
+                        ? 'right-0'
+                        : 'left-1/2 -translate-x-1/2',
                       rowIndex === 0 ? 'top-full mt-2' : 'bottom-full mb-2',
                     ]"
                   >
