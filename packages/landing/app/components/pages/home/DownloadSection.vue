@@ -132,7 +132,7 @@ function activeArchOption(target: DownloadTarget): DownloadArchOption | null {
               <Download v-else class="h-4 w-4 shrink-0" />
               <span>{{
                 isCoolingDown(target.id)
-                  ? 'Starting download...'
+                  ? 'Downloading...'
                   : (activeArchOption(target)?.ctaLabel ?? target.ctaLabel)
               }}</span>
             </Button>

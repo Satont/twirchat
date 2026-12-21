@@ -42,7 +42,7 @@ const { isCoolingDown, handleDownloadClick } = useDownloadCooldown()
             >
               <Loader2 v-if="isCoolingDown('hero')" class="h-4 w-4 animate-spin" />
               <Download v-else class="h-4 w-4" />
-              <span>{{ isCoolingDown('hero') ? 'Starting download...' : downloadLabel }}</span>
+              <span>{{ isCoolingDown('hero') ? 'Downloading...' : downloadLabel }}</span>
             </Button>
             <a
               href="#download"
