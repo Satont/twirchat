@@ -611,7 +611,7 @@ export function App() {
                 selectionColor: withAlpha(theme.accent.primary, 0.35),
               }}
             >
-              <div
+              <WindowDragRegion
                 testId="app-header"
                 style={{
                   flexShrink: 0,
@@ -648,11 +648,11 @@ export function App() {
                       }
                       trailing={
                         windowsChrome ? (
-                          <WindowDragRegion
+                          <div
                             testId="window-titlebar-drag"
                             style={{
                               flexGrow: 1,
-                              minWidth: 48,
+                              minWidth: 0,
                               height: 30,
                               alignSelf: 'stretch',
                             }}
@@ -672,16 +672,16 @@ export function App() {
                         height: WINDOWS_HEADER_CONTROL_HEIGHT,
                       }}
                     >
-                      <WindowDragRegion
+                      <div
                         testId="window-titlebar-drag-spacer"
-                        style={{ width: 16, height: WINDOWS_HEADER_CONTROL_HEIGHT }}
+                        style={{ width: 24, height: WINDOWS_HEADER_CONTROL_HEIGHT }}
                       />
                       <WindowsWindowControls height={WINDOWS_HEADER_CONTROL_HEIGHT} />
                     </div>
                   ) : null}
                 </div>
                 <NewYearGarland />
-              </div>
+              </WindowDragRegion>
 
               <div
                 style={{

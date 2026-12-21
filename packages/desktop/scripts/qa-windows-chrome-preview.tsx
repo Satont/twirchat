@@ -22,8 +22,13 @@ const { WindowScaleProvider } = await import('../src/gpuix/state/window-scale')
 const { WindowScopeContext } = await import('../src/gpuix/state/window-scope')
 const { App } = await import('../src/gpuix/components/App')
 const { WindowTitleBar } = await import('../src/gpuix/components/WindowTitleBar')
-const { settingsStore, watchedChannelsStore, tabChannelIdsStore } =
-  await import('../src/gpuix/state/app')
+const {
+  activeTabStore,
+  activeWatchedTabStore,
+  settingsStore,
+  watchedChannelsStore,
+  tabChannelIdsStore,
+} = await import('../src/gpuix/state/app')
 const { darkTheme } = await import('../src/gpuix/theme')
 const { ThemeContext } = await import('../src/gpuix/theme/context')
 const { getDesktopBackend } = await import('../src/gpuix/backend/server')
@@ -182,12 +187,17 @@ try {
   const narrowMin = boundsOf('window-control-minimize').bounds
   const narrowClose = boundsOf('window-control-close').bounds
   const narrowHeader = boundsOf('app-header').bounds
+  const narrowAdd = boundsOf('tab-add').bounds
   assert.equal(
     Math.round(narrowClose.y),
     0,
     'Caption buttons stay pinned to top-right when tabs wrap',
   )
   assert.ok(narrowHeader.height > 44, 'Tabs wrap cleanly onto multiple rows in narrow window')
+  assert.ok(
+    narrowHeader.height <= narrowAdd.y + narrowAdd.height + 12,
+    'Trailing drag filler must not create a phantom empty row below wrapped tabs',
+  )
   for (const channel of channels) {
     const tabBounds = boundsOf(`tab-${channel.id}`).bounds
     const overlapsControls =
@@ -198,6 +208,65 @@ try {
     assert.equal(overlapsControls, false, `Tab ${channel.id} must not overlap caption buttons`)
   }
   const narrowShot = await captureGuiQaDisplay('windows-chrome-narrow-wrapped')
+
+  // Verify minimum-width window (320px) keeps controls clear and avoids phantom rows.
+  await renderer.setWindowBounds({ width: 320, height: 540 })
+  await until(() => Math.round(boundsOf('app-header').bounds.width) <= 330, 'min-width resized')
+  await Bun.sleep(250)
+  const minNav = boundsOf('app-navigation').bounds
+  const minSpacer = boundsOf('window-titlebar-drag-spacer').bounds
+  const minCtrl = boundsOf('window-control-minimize').bounds
+  assert.ok(
+    minNav.x + minNav.width <= minSpacer.x + 1,
+    'Navigation stays clear of drag spacer and caption controls at minimum width',
+  )
+  assert.ok(
+    minCtrl.x - (minNav.x + minNav.width) >= 24,
+    'Minimum-width top bar preserves a usable drag gap before caption controls',
+  )
+  const minWidthShot = await captureGuiQaDisplay('windows-chrome-min-width')
+
+  const minTab2 = boundsOf('tab-ch-2').bounds
+  renderer.simulateClick(minTab2.x + minTab2.width / 2, minTab2.y + minTab2.height / 2, 0)
+  await until(() => activeWatchedTabStore.get() === 'ch-2', 'narrow tab click still works')
+
+  const minSettingsNav = boundsOf('nav-settings').bounds
+  renderer.simulateClick(
+    minSettingsNav.x + minSettingsNav.width / 2,
+    minSettingsNav.y + minSettingsNav.height / 2,
+    0,
+  )
+  await until(() => activeTabStore.get() === 'settings', 'narrow nav click opens settings')
+  await Bun.sleep(200)
+  const settingsMinHeader = boundsOf('app-header').bounds
+  assert.ok(
+    settingsMinHeader.height <= 42,
+    `Header without tabs must stay single-row at 320px (got ${settingsMinHeader.height})`,
+  )
+
+  const minChatNav = boundsOf('nav-chat').bounds
+  renderer.simulateClick(
+    minChatNav.x + minChatNav.width / 2,
+    minChatNav.y + minChatNav.height / 2,
+    0,
+  )
+  await until(() => activeTabStore.get() === 'chat', 'narrow nav click returns to chat')
+
+  settingsStore.set({
+    ...DEFAULT_SETTINGS,
+    theme: 'dark',
+    themeMode: 'dark',
+    showObsRemoteButton: true,
+  })
+  await until(() => findNode(getTree(), 'nav-obs-remote') !== null, 'OBS nav button rendered')
+  await Bun.sleep(200)
+  const obsSearch = boundsOf('nav-search-all').bounds
+  const obsSpacer = boundsOf('window-titlebar-drag-spacer').bounds
+  assert.ok(
+    obsSearch.x + obsSearch.width <= obsSpacer.x + 1,
+    'Navigation with OBS button wraps cleanly without overlapping drag spacer at 320px',
+  )
+  settingsStore.set({ ...DEFAULT_SETTINGS, theme: 'dark', themeMode: 'dark' })
 
   // Render secondary window titlebar preview in the same window.
   await renderer.setWindowBounds({ width: 680, height: 460 })
@@ -239,7 +308,7 @@ try {
   console.log(
     JSON.stringify({
       ok: true,
-      screenshots: { darkShot, lightShot, narrowShot, secondaryShot },
+      screenshots: { darkShot, lightShot, narrowShot, minWidthShot, secondaryShot },
     }),
   )
 } finally {
