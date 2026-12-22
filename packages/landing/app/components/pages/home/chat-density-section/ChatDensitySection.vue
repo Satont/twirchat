@@ -22,7 +22,7 @@ function onSelect(mode: ChatDensityMode): void {
       <div class="grid grid-cols-1 items-stretch gap-10 lg:grid-cols-12 lg:gap-12">
         <div class="flex flex-col justify-between gap-6 lg:col-span-5">
           <SectionHeader
-            title="Standard & Compact Views"
+            title="Layouts"
             description="Switch instantly between spacious two-line messages and Chatterino-style single-line density. Pick the rhythm that fits your stream without restarting or losing scroll."
           />
 

@@ -1,14 +1,25 @@
 <script setup lang="ts">
 import { ArrowUpRight, Download, Loader2 } from 'lucide-vue-next'
 
+import { OS_OPTIONS } from '@/components/pages/home/consts'
 import { useDownloadCooldown } from '@/composables/app/useDownloadCooldown'
+import type { OsId } from '@/data/landing'
 
 defineProps<{
   downloadHref: string
   downloadLabel: string
+  selectedOs: OsId | null
+}>()
+
+const emit = defineEmits<{
+  selectOs: [os: OsId]
 }>()
 
 const { isCoolingDown, handleDownloadClick } = useDownloadCooldown()
+
+function onSelectOs(os: OsId): void {
+  emit('selectOs', os)
+}
 </script>
 
 <template>
@@ -22,7 +33,10 @@ const { isCoolingDown, handleDownloadClick } = useDownloadCooldown()
             class="mx-auto mt-6 max-w-2xl text-[72px] font-bold leading-[0.92] tracking-[0.04em] text-white min-[400px]:text-[96px] sm:text-[120px] lg:mx-0"
           >
             <span class="flex items-center gap-[0.2em]">
-              <span class="hero-title-word">Twir</span>
+              <span
+                class="hero-title-word [text-shadow:0_2px_0_rgba(0,0,0,0.85),0_10px_30px_rgba(0,0,0,0.6)]"
+                >Twir</span
+              >
               <span
                 class="hero-title-word hero-title-icon relative mb-10 inline-flex items-center justify-center"
               >
@@ -62,13 +76,34 @@ const { isCoolingDown, handleDownloadClick } = useDownloadCooldown()
                 <Download v-else class="h-4 w-4" />
                 <span>{{ isCoolingDown('hero') ? 'Downloading...' : downloadLabel }}</span>
               </Button>
-              <a
-                href="#download"
-                class="inline-flex items-center gap-1 self-center pr-0.5 text-xs font-medium text-ink-muted underline decoration-ink-muted/60 underline-offset-4 transition hover:text-white hover:decoration-white lg:self-end"
-              >
-                <span>All downloads</span>
-                <ArrowUpRight class="h-3.5 w-3.5" />
-              </a>
+              <div class="flex w-full items-start justify-between gap-3">
+                <div
+                  class="inline-flex items-center gap-2 rounded-lg border border-white/10 bg-white/5 p-1"
+                >
+                  <template v-for="(option, index) in OS_OPTIONS" :key="option.id">
+                    <Divider v-if="index > 0" />
+                    <button
+                      type="button"
+                      class="cursor-pointer rounded-md px-3 py-1.5 text-xs font-medium transition"
+                      :class="
+                        selectedOs === option.id
+                          ? 'bg-brand/25 text-white ring-1 ring-brand/60'
+                          : 'text-ink-muted hover:bg-white/6 hover:text-white'
+                      "
+                      @click="onSelectOs(option.id)"
+                    >
+                      {{ option.label }}
+                    </button>
+                  </template>
+                </div>
+                <a
+                  href="#download"
+                  class="inline-flex items-center gap-1 pt-0.5 pr-0.5 text-xs font-medium text-ink-muted underline decoration-ink-muted/60 underline-offset-4 transition hover:text-white hover:decoration-white"
+                >
+                  <span>All downloads</span>
+                  <ArrowUpRight class="h-3.5 w-3.5" />
+                </a>
+              </div>
             </div>
           </div>
         </div>

@@ -11,10 +11,27 @@ import { SlidersHorizontal, Sparkles } from 'lucide-vue-next'
         </div>
 
         <div class="order-1 flex flex-col justify-between gap-6 lg:order-2 lg:col-span-5">
-          <SectionHeader
-            title="Customizable chat appearance"
-            description="Keep the pane header minimal by default with secondary tools tucked into the ⋯ menu, or pin any button straight to the toolbar. Every display option previews live without restarting."
-          />
+          <div class="max-w-2xl">
+            <div class="flex items-center gap-4">
+              <h2
+                data-circuit-anchor
+                class="reveal-item reveal-d1 text-2xl font-bold tracking-tight text-white sm:text-3xl lg:text-4xl"
+              >
+                Appearance
+              </h2>
+              <span
+                aria-hidden="true"
+                class="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-[1.5px] border-[#625B78] bg-canvas"
+              >
+                <span class="h-1.5 w-1.5 rounded-full bg-[#8B5CF6]" />
+              </span>
+            </div>
+            <p class="reveal-item reveal-d2 mt-3 text-base leading-relaxed text-ink-muted">
+              Keep the pane header minimal by default with secondary tools tucked into the ⋯ menu,
+              or pin any button straight to the toolbar. Every display option previews live without
+              restarting.
+            </p>
+          </div>
 
           <div class="grid flex-1 grid-rows-2 gap-3.5">
             <div

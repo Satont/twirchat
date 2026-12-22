@@ -13,8 +13,10 @@ const {
   heroDownloadHref,
   heroDownloadLabel,
   selectDensityMode,
+  selectOs,
   selectTheme,
   selectedDensityMode,
+  selectedOs,
   selectedThemeId,
 } = useHomePage()
 </script>
@@ -23,20 +25,28 @@ const {
   <div class="min-h-screen bg-canvas text-white">
     <SiteHeader />
     <main>
-      <HeroSection :download-href="heroDownloadHref" :download-label="heroDownloadLabel" />
-      <MetricsSection />
-      <WorkspacesSection />
-      <UserCardsSection />
-      <ObsSection />
-      <BotsSection />
-      <ChatDensitySection :selected-mode="selectedDensityMode" @select="selectDensityMode" />
-      <ChatAppearanceSection />
-      <ThemesSection
-        :active-theme-preset="activeThemePreset"
-        :selected-theme-id="selectedThemeId"
-        @select="selectTheme"
+      <HeroSection
+        :download-href="heroDownloadHref"
+        :download-label="heroDownloadLabel"
+        :selected-os="selectedOs"
+        @select-os="selectOs"
       />
-      <ComparisonSection />
+      <MetricsSection />
+      <PeripheralCircuitNav>
+        <FeaturesSection />
+        <WorkspacesSection />
+        <UserCardsSection />
+        <ObsSection />
+        <BotsSection />
+        <ChatDensitySection :selected-mode="selectedDensityMode" @select="selectDensityMode" />
+        <ChatAppearanceSection />
+        <ThemesSection
+          :active-theme-preset="activeThemePreset"
+          :selected-theme-id="selectedThemeId"
+          @select="selectTheme"
+        />
+        <ComparisonSection />
+      </PeripheralCircuitNav>
       <DownloadSection />
     </main>
   </div>

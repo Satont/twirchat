@@ -8,7 +8,7 @@ import { BOT_INTEGRATIONS } from '@/data/landing'
       <div class="grid grid-cols-1 items-stretch gap-10 lg:grid-cols-12 lg:gap-12">
         <div class="flex flex-col justify-between gap-6 lg:col-span-6">
           <SectionHeader
-            title="Bot Integrations"
+            title="Bots"
             description="Autocomplete live channel commands from Twir, JeetBot, Fossabot, Nightbot, PotatBotat, and Supibot directly inside the composer — no need to memorize prefixes or command names."
           />
 
