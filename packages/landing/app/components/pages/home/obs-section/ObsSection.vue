@@ -3,7 +3,7 @@ import { Radio, SlidersHorizontal, Zap } from 'lucide-vue-next'
 </script>
 
 <template>
-  <section id="obs" class="border-b border-white/8 bg-surface/30 py-20 lg:py-28">
+  <section id="obs" class="bg-surface/30 py-20 lg:py-28">
     <div class="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
       <div class="grid grid-cols-1 items-stretch gap-10 lg:grid-cols-12 lg:gap-12">
         <div class="reveal-item reveal-d3 order-2 lg:order-1 lg:col-span-7">
@@ -11,10 +11,26 @@ import { Radio, SlidersHorizontal, Zap } from 'lucide-vue-next'
         </div>
 
         <div class="order-1 flex flex-col justify-between gap-6 lg:order-2 lg:col-span-5">
-          <SectionHeader
-            title="OBS Remote & Stream Controls"
-            description="Control OBS scenes, audio, and stream overlays directly over OBS WebSocket without installing extra plugins. Manage your broadcast and chat from one native window."
-          />
+          <div class="max-w-2xl">
+            <div class="flex items-center gap-4">
+              <h2
+                data-circuit-anchor
+                class="reveal-item reveal-d1 text-2xl font-bold tracking-tight text-white sm:text-3xl lg:text-4xl"
+              >
+                Broadcast
+              </h2>
+              <span
+                aria-hidden="true"
+                class="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-[1.5px] border-[#625B78] bg-canvas"
+              >
+                <span class="h-1.5 w-1.5 rounded-full bg-[#8B5CF6]" />
+              </span>
+            </div>
+            <p class="reveal-item reveal-d2 mt-3 text-base leading-relaxed text-ink-muted">
+              Control OBS scenes, audio, and stream overlays directly over OBS WebSocket without
+              installing extra plugins. Manage your broadcast and chat from one native window.
+            </p>
+          </div>
 
           <div class="grid flex-1 grid-rows-3 gap-3.5">
             <div

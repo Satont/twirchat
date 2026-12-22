@@ -36,7 +36,7 @@ const src = computed(() => {
     :title="meta.label"
     width="16"
     height="16"
-    class="h-4 w-4 shrink-0 rounded-[2px] object-contain"
+    class="h-4 w-4 shrink-0 rounded-sm object-contain"
     draggable="false"
   />
 </template>

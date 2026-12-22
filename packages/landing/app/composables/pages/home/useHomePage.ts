@@ -14,20 +14,22 @@ import type { OsId } from '@/data/landing'
 export function useHomePage() {
   const selectedThemeId = ref<string>(THEME_PRESETS[0]?.id ?? 'default-dark')
   const selectedDensityMode = ref<ChatDensityMode>('standard')
-  const detectedOs = ref<OsId | null>(null)
+  const selectedOs = ref<OsId | null>(null)
   const activeThemePreset = computed(() => findTheme(selectedThemeId.value))
-  const heroDownloadHref = computed(() => getDownloadHref(detectedOs.value))
-  const heroDownloadLabel = computed(() => getDownloadLabel(detectedOs.value))
+  const heroDownloadHref = computed(() => getDownloadHref(selectedOs.value))
+  const heroDownloadLabel = computed(() => getDownloadLabel(selectedOs.value))
   onMounted(() => {
-    detectedOs.value = detectClientOs()
+    selectedOs.value = detectClientOs()
   })
   return {
     activeThemePreset,
     heroDownloadHref,
     heroDownloadLabel,
     selectDensityMode: makeSelectDensityMode(selectedDensityMode),
+    selectOs: makeSelectOs(selectedOs),
     selectTheme: makeSelectTheme(selectedThemeId),
     selectedDensityMode,
+    selectedOs,
     selectedThemeId,
   }
 }
@@ -53,5 +55,11 @@ function makeSelectTheme(selectedThemeId: { value: string }) {
 function makeSelectDensityMode(selectedDensityMode: { value: ChatDensityMode }) {
   return (mode: ChatDensityMode): void => {
     selectedDensityMode.value = mode
+  }
+}
+
+function makeSelectOs(selectedOs: { value: OsId | null }) {
+  return (os: OsId): void => {
+    selectedOs.value = os
   }
 }

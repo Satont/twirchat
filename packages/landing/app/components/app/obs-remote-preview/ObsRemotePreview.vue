@@ -130,7 +130,7 @@ onUnmounted(() => {
       >
         <Globe class="h-4 w-4" />
         <span
-          class="absolute -top-0.5 -right-0.5 inline-flex h-[13px] min-w-[12px] items-center justify-center rounded-[7px] border border-[#121116] bg-[#25242d] px-0.5 text-[9px] leading-[11px] font-bold text-[#86efac]"
+          class="absolute -top-0.5 -right-0.5 inline-flex h-[13px] min-w-3 items-center justify-center rounded-[7px] border border-[#121116] bg-[#25242d] px-0.5 text-[9px] leading-[11px] font-bold text-[#86efac]"
         >
           4
         </span>
@@ -332,7 +332,7 @@ onUnmounted(() => {
             <div class="text-[11.5px] font-semibold text-[#ecebf1]">Desktop Audio</div>
             <div class="text-[9.5px] text-[#9896a8]">Global · Output</div>
             <div class="mt-1.5 space-y-[3px]">
-              <div class="h-[7px] w-full overflow-hidden rounded-[2px] bg-[#2f2d39]">
+              <div class="h-[7px] w-full overflow-hidden rounded-sm bg-[#2f2d39]">
                 <div
                   class="h-full transition-all duration-200"
                   :class="
@@ -345,7 +345,7 @@ onUnmounted(() => {
                   :style="{ width: `${desktopLevel}%` }"
                 />
               </div>
-              <div class="h-[7px] w-full overflow-hidden rounded-[2px] bg-[#2f2d39]">
+              <div class="h-[7px] w-full overflow-hidden rounded-sm bg-[#2f2d39]">
                 <div
                   class="h-full transition-all duration-200"
                   :class="
@@ -387,7 +387,7 @@ onUnmounted(() => {
             <div class="text-[11.5px] font-semibold text-[#ecebf1]">Microphone</div>
             <div class="text-[9.5px] text-[#9896a8]">Active · Output</div>
             <div class="mt-1.5 space-y-[3px]">
-              <div class="h-[7px] w-full overflow-hidden rounded-[2px] bg-[#2f2d39]">
+              <div class="h-[7px] w-full overflow-hidden rounded-sm bg-[#2f2d39]">
                 <div
                   class="h-full transition-all duration-200"
                   :class="
@@ -400,7 +400,7 @@ onUnmounted(() => {
                   :style="{ width: `${micLevel}%` }"
                 />
               </div>
-              <div class="h-[7px] w-full overflow-hidden rounded-[2px] bg-[#2f2d39]">
+              <div class="h-[7px] w-full overflow-hidden rounded-sm bg-[#2f2d39]">
                 <div
                   class="h-full transition-all duration-200"
                   :class="

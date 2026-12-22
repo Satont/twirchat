@@ -91,7 +91,7 @@ onUnmounted(stopFeed)
           >
             <Globe class="h-4 w-4" />
             <span
-              class="absolute -top-0.5 -right-0.5 inline-flex h-[13px] min-w-[12px] items-center justify-center rounded-[7px] border border-[#121116] bg-[#25242d] px-0.5 text-[9px] leading-[11px] font-bold text-[#86efac]"
+              class="absolute -top-0.5 -right-0.5 inline-flex h-[13px] min-w-3 items-center justify-center rounded-[7px] border border-[#121116] bg-[#25242d] px-0.5 text-[9px] leading-[11px] font-bold text-[#86efac]"
             >
               4
             </span>
@@ -108,7 +108,7 @@ onUnmounted(stopFeed)
         </span>
 
         <div
-          class="mt-1.5 flex items-center gap-[5px] rounded-t-[6px] border-b-2 border-[#a78bfa] bg-[#a78bfa]/10 px-[9px] pt-[5px] pb-[4px] text-xs font-medium text-[#a78bfa]"
+          class="mt-1.5 flex items-center gap-[5px] rounded-t-[6px] border-b-2 border-[#a78bfa] bg-[#a78bfa]/10 px-[9px] pt-[5px] pb-1 text-xs font-medium text-[#a78bfa]"
         >
           <Home class="h-[13px] w-[13px]" />
           <span>My channels</span>

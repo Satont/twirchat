@@ -68,7 +68,7 @@ defineProps<Props>()
         </span>
 
         <div
-          class="mt-1.5 hidden items-center gap-[5px] px-[9px] pt-[5px] pb-[4px] text-xs font-medium sm:flex"
+          class="mt-1.5 hidden items-center gap-[5px] px-[9px] pt-[5px] pb-1 text-xs font-medium sm:flex"
           :style="{ color: preset.colors.muted }"
         >
           <Home class="h-[13px] w-[13px]" />
@@ -76,7 +76,7 @@ defineProps<Props>()
         </div>
 
         <div
-          class="relative mt-1.5 flex items-center gap-[5px] rounded-t-[6px] border-b-2 px-[9px] pt-[5px] pb-[4px] text-xs font-medium transition-colors duration-200"
+          class="relative mt-1.5 flex items-center gap-[5px] rounded-t-[6px] border-b-2 px-[9px] pt-[5px] pb-1 text-xs font-medium transition-colors duration-200"
           :style="{
             backgroundColor: `${preset.colors.accent}1a`,
             borderColor: preset.colors.accent,
@@ -84,7 +84,7 @@ defineProps<Props>()
           }"
         >
           <span
-            class="absolute top-[3px] left-[2px] h-[5px] w-[5px] rounded-full"
+            class="absolute top-[3px] left-0.5 h-[5px] w-[5px] rounded-full"
             :style="{ backgroundColor: preset.colors.accent }"
           />
           <span>satont</span>

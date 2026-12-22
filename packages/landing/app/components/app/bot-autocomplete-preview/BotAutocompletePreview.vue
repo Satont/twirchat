@@ -216,7 +216,7 @@ onUnmounted(() => {
           >
             <Globe class="h-4 w-4" />
             <span
-              class="absolute -top-0.5 -right-0.5 inline-flex h-[13px] min-w-[12px] items-center justify-center rounded-[7px] border border-[#121116] bg-[#25242d] px-0.5 text-[9px] leading-[11px] font-bold text-[#86efac]"
+              class="absolute -top-0.5 -right-0.5 inline-flex h-[13px] min-w-3 items-center justify-center rounded-[7px] border border-[#121116] bg-[#25242d] px-0.5 text-[9px] leading-[11px] font-bold text-[#86efac]"
             >
               4
             </span>
@@ -233,16 +233,16 @@ onUnmounted(() => {
         </span>
 
         <div
-          class="mt-1.5 flex items-center gap-[5px] px-[9px] pt-[5px] pb-[4px] text-xs font-medium text-[#9896a8]"
+          class="mt-1.5 flex items-center gap-[5px] px-[9px] pt-[5px] pb-1 text-xs font-medium text-[#9896a8]"
         >
           <Home class="h-[13px] w-[13px]" />
           <span class="hidden sm:inline">My channels</span>
         </div>
 
         <div
-          class="relative mt-1.5 flex items-center gap-[5px] rounded-t-[6px] border-b-2 border-[#a78bfa] bg-[#a78bfa]/10 px-[9px] pt-[5px] pb-[4px] text-xs font-medium text-[#a78bfa]"
+          class="relative mt-1.5 flex items-center gap-[5px] rounded-t-[6px] border-b-2 border-[#a78bfa] bg-[#a78bfa]/10 px-[9px] pt-[5px] pb-1 text-xs font-medium text-[#a78bfa]"
         >
-          <span class="absolute top-[3px] left-[2px] h-[5px] w-[5px] rounded-full bg-[#a78bfa]" />
+          <span class="absolute top-[3px] left-0.5 h-[5px] w-[5px] rounded-full bg-[#a78bfa]" />
           <span>satont</span>
         </div>
 
@@ -312,7 +312,7 @@ onUnmounted(() => {
               :key="item.command"
               type="button"
               :class="[
-                'flex h-8 w-full cursor-pointer items-center gap-2 rounded-[4px] px-2 text-left transition-colors',
+                'flex h-8 w-full cursor-pointer items-center gap-2 rounded px-2 text-left transition-colors',
                 activeCommand === item.command ? 'bg-[#a78bfa]/15' : 'hover:bg-white/5',
               ]"
               @click="selectManualCommand(item)"
