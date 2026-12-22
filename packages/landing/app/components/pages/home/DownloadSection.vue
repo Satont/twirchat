@@ -21,7 +21,7 @@ function activeArchOption(target: DownloadTarget): DownloadArchOption | null {
 </script>
 
 <template>
-  <section id="download" class="twir-subtle-grid py-20 lg:py-28">
+  <section id="download" class="twir-subtle-grid border-t border-white/8 py-20 lg:py-28">
     <div class="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
       <SectionHeader
         title="Installation & Updates"

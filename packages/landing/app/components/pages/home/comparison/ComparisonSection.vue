@@ -17,7 +17,7 @@ function getTooltip(cell: ComparisonCell): string {
 </script>
 
 <template>
-  <section id="compare" class="border-b border-white/8 py-20 lg:py-28">
+  <section id="compare" class="py-20 lg:py-28">
     <div class="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
       <SectionHeader
         title="Why switch to TwirChat"

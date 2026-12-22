@@ -3,7 +3,7 @@ import { SlidersHorizontal, Sparkles } from 'lucide-vue-next'
 </script>
 
 <template>
-  <section id="chat-appearance" class="border-b border-white/8 py-20 lg:py-28">
+  <section id="chat-appearance" class="py-20 lg:py-28">
     <div class="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
       <div class="grid grid-cols-1 items-stretch gap-10 lg:grid-cols-12 lg:gap-12">
         <div class="reveal-item reveal-d3 order-2 lg:order-1 lg:col-span-7">

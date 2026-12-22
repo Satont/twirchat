@@ -15,42 +15,61 @@ const { isCoolingDown, handleDownloadClick } = useDownloadCooldown()
   <section class="twir-hero-glow relative overflow-hidden border-b border-white/8">
     <div class="mx-auto max-w-7xl px-4 py-16 sm:px-6 lg:px-8 lg:py-24">
       <div class="grid grid-cols-1 items-center gap-12 lg:grid-cols-12 lg:gap-10">
-        <div class="flex flex-col items-start text-left lg:col-span-7">
-          <div class="reveal-item reveal-d1 flex flex-wrap items-center gap-2.5">
-            <Badge variant="brand" dot>Desktop chat client</Badge>
-          </div>
+        <div
+          class="flex flex-col items-center text-center lg:col-span-7 lg:items-start lg:text-left"
+        >
           <h1
-            class="reveal-item reveal-d2 mt-6 max-w-2xl text-5xl font-bold tracking-tight text-white sm:text-6xl lg:text-[64px] lg:leading-[1.05]"
+            class="mx-auto mt-6 max-w-2xl text-[96px] font-bold leading-[0.92] tracking-[0.04em] text-white sm:text-[120px] lg:mx-0"
           >
-            TwirChat
+            <span class="flex items-center gap-[0.2em]">
+              <span class="hero-title-word">Twir</span>
+              <span
+                class="hero-title-word hero-title-icon relative mb-10 inline-flex items-center justify-center"
+              >
+                <span class="hero-wave hero-wave-far" />
+                <span class="hero-wave hero-wave-outer" />
+                <span class="hero-wave hero-wave-middle" />
+                <span class="hero-wave hero-wave-inner" />
+                <TwirLogo size-class="relative h-[0.82em] w-[0.82em]" />
+              </span>
+            </span>
+            <span
+              class="hero-title-word hero-title-chat block bg-linear-to-b from-white to-black bg-clip-text pl-[1.8em] text-transparent"
+            >
+              Chat
+            </span>
           </h1>
           <p
-            class="reveal-item reveal-d3 mt-5 max-w-xl text-base leading-relaxed text-ink-muted sm:text-lg"
+            class="mx-auto mt-5 max-w-xl text-lg leading-relaxed font-medium text-ink-muted sm:text-xl lg:mx-0 lg:pl-4"
           >
-            Fast desktop stream chat for Twitch, Kick, VK Video Live, and YouTube.
+            <span class="hero-line hero-line-1 block"
+              >A chat client designed for conversations</span
+            >
+            <span class="hero-line hero-line-2 block">on streams across popular platforms.</span>
           </p>
-          <div class="reveal-item reveal-d4 mt-7">
+          <div class="reveal-item reveal-d4 mt-7 flex w-fit max-w-full flex-col gap-9">
             <PlatformStrip />
-          </div>
-          <div class="reveal-item reveal-d5 mt-9 flex flex-col items-start gap-2.5">
-            <Button
-              :href="downloadHref"
-              :disabled="isCoolingDown('hero')"
-              variant="primary"
-              size="lg"
-              @click="handleDownloadClick($event, 'hero', downloadHref)"
-            >
-              <Loader2 v-if="isCoolingDown('hero')" class="h-4 w-4 animate-spin" />
-              <Download v-else class="h-4 w-4" />
-              <span>{{ isCoolingDown('hero') ? 'Downloading...' : downloadLabel }}</span>
-            </Button>
-            <a
-              href="#download"
-              class="inline-flex items-center gap-1 pl-0.5 text-xs font-medium text-ink-muted underline decoration-ink-muted/60 underline-offset-4 transition hover:text-white hover:decoration-white"
-            >
-              <span>All downloads</span>
-              <ArrowUpRight class="h-3.5 w-3.5" />
-            </a>
+            <div class="flex w-full flex-col items-center gap-2.5 lg:items-start">
+              <Button
+                :href="downloadHref"
+                :disabled="isCoolingDown('hero')"
+                variant="primary"
+                size="lg"
+                class="w-full"
+                @click="handleDownloadClick($event, 'hero', downloadHref)"
+              >
+                <Loader2 v-if="isCoolingDown('hero')" class="h-4 w-4 animate-spin" />
+                <Download v-else class="h-4 w-4" />
+                <span>{{ isCoolingDown('hero') ? 'Downloading...' : downloadLabel }}</span>
+              </Button>
+              <a
+                href="#download"
+                class="inline-flex items-center gap-1 self-center pr-0.5 text-xs font-medium text-ink-muted underline decoration-ink-muted/60 underline-offset-4 transition hover:text-white hover:decoration-white lg:self-end"
+              >
+                <span>All downloads</span>
+                <ArrowUpRight class="h-3.5 w-3.5" />
+              </a>
+            </div>
           </div>
         </div>
         <div class="reveal-item reveal-d4 lg:col-span-5">
@@ -60,3 +79,66 @@ const { isCoolingDown, handleDownloadClick } = useDownloadCooldown()
     </div>
   </section>
 </template>
+
+<style scoped>
+.hero-wave {
+  position: absolute;
+  border-radius: 9999px;
+  border: 3px solid rgb(132 75 255 / 0.35);
+  pointer-events: none;
+}
+
+.hero-wave-inner {
+  inset: -55%;
+  opacity: 0.42;
+}
+
+.hero-wave-middle {
+  inset: -130%;
+  opacity: 0.24;
+}
+
+.hero-wave-outer {
+  inset: -220%;
+  opacity: 0.12;
+}
+
+.hero-wave-far {
+  inset: -320%;
+  opacity: 0.08;
+}
+
+.hero-title-word,
+.hero-line {
+  opacity: 0;
+  animation: hero-fade-up 1.2s ease forwards;
+}
+
+.hero-title-icon {
+  animation-delay: 0.15s;
+}
+
+.hero-title-chat {
+  animation-delay: 0.7s;
+}
+
+.hero-line-1 {
+  animation-delay: 1.4s;
+}
+
+.hero-line-2 {
+  animation-delay: 1.9s;
+}
+
+@keyframes hero-fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+</style>
