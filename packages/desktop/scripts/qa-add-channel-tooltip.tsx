@@ -325,12 +325,12 @@ try {
     automationSchema.parse(JSON.parse(instance.getAutomationTree())),
   ).find((node) => node.children.some((child) => child.id === delayedTabId))
   assert(delayedContainer, 'the last tab has a measurable wrapper')
-  let missedReads = 0
+  let paintedReads = 0
   Object.defineProperty(instance, 'getPaintedElementBounds', {
     configurable: true,
     value: (id: number) => {
-      if (id === delayedContainer.id && missedReads < 2) {
-        missedReads++
+      if (id === delayedContainer.id) {
+        paintedReads++
         return null
       }
       return readPaintedBounds(id)
@@ -338,7 +338,7 @@ try {
   })
   extendWrappedTabs.set(true)
   await until(() => bounds('tab-home').width > compactHome.width, 'wrapped tabs expand')
-  assert.equal(missedReads, 2, 'row measurement recovered from a delayed paint snapshot')
+  assert.equal(paintedReads, 0, 'row measurement uses layout events instead of painted bounds')
   Object.defineProperty(instance, 'getPaintedElementBounds', {
     configurable: true,
     value: readPaintedBounds,

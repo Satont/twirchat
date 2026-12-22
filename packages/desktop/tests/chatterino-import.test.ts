@@ -84,6 +84,7 @@ describe('Chatterino color and theme conversion', () => {
         text: '#ffffff',
         muted: '#8c7f7f',
         accent: '#00aeef',
+        chatHeaderBackground: '#2e2e2e',
       },
     })
   })

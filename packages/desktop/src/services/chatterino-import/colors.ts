@@ -171,7 +171,7 @@ export function parseChatterinoThemeJson(
       ...(link ? { link } : {}),
       ...(tabBackground ? { tabBackground } : {}),
       ...(activeTabBackground ? { activeTabBackground } : {}),
-      ...(header && header !== surface ? { chatHeaderBackground: header } : {}),
+      ...(header ? { chatHeaderBackground: header } : {}),
       ...(input ? { chatInputBackground: input } : {}),
     },
     themeMode,

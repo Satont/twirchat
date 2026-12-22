@@ -11,6 +11,7 @@ import {
   parseBenchmarkArguments,
   parseDrmFdinfo,
   parseNvidiaGpuList,
+  parseNvidiaPmonHeader,
   parseNvidiaPmonLine,
   percentile,
   selectBenchmarkScenarios,
@@ -85,6 +86,23 @@ describe('process DRM resource metrics', () => {
     expect(parseNvidiaPmonLine('# gpu pid type sm mem enc dec jpg ofa fb ccpm command')).toBeNull()
     expect(parseNvidiaPmonLine('')).toBeNull()
     expect(parseNvidiaPmonLine('0 bad C+G 3 0 - - - - 83 0 bun')).toBeNull()
+    const legacyHeader = parseNvidiaPmonHeader('# gpu pid type sm mem enc dec fb ccpm command')
+    expect(legacyHeader).toEqual({ gpu: 0, pid: 1, type: 2, sm: 3, mem: 4, fb: 7 })
+    expect(
+      parseNvidiaPmonLine(
+        '    0    2561941   C+G      3      0      -      -     83      0    bun',
+        legacyHeader ?? undefined,
+      )?.fbBytes,
+    ).toBe(83 * 1024 ** 2)
+    expect(parseNvidiaPmonHeader('# gpu pid type sm mem enc dec jpg ofa fb ccpm command')).toEqual({
+      gpu: 0,
+      pid: 1,
+      type: 2,
+      sm: 3,
+      mem: 4,
+      fb: 9,
+    })
+    expect(parseNvidiaPmonHeader('# Idx # C/G % % % % % % MB MB name')).toBeNull()
     expect(normalizePciBusId('00000000:03:00.0')).toBe('0000:03:00.0')
     expect(normalizePciBusId('0000:47:00.0')).toBe('0000:47:00.0')
     expect([...parseNvidiaGpuList('0, 00000000:03:00.0\n1, 00000000:47:00.0\n')]).toEqual([

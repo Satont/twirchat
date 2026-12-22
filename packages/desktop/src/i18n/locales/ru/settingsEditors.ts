@@ -26,7 +26,7 @@ export const ruSettingsEditors = {
   'themeSettings.palette.chatInputBackground': 'Поле ввода',
   'themeSettings.palette.inherited': 'Из темы',
   'themeSettings.transparencyHint':
-    'Для фона можно указать #RRGGBBAA. Сохрани изменения и перезапусти TwirChat, чтобы включить прозрачность окна.',
+    'Для фона можно указать #RRGGBBAA. Сохраните изменения и перезапустите TwirChat, чтобы включить прозрачность окна.',
   'themeSettings.palette.color': '{label}: цвет',
   'themeSettings.palette.invalidHint': 'Введите шестнадцатеричный цвет',
   'themeSettings.mode.dark': 'Тёмная',

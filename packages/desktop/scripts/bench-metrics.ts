@@ -290,22 +290,63 @@ export interface NvidiaPmonRow {
   fbBytes: number
 }
 
+export interface NvidiaPmonColumns {
+  gpu: number
+  pid: number
+  type: number
+  sm: number
+  mem: number
+  fb: number
+}
+
+const DEFAULT_NVIDIA_PMON_COLUMNS: NvidiaPmonColumns = {
+  gpu: 0,
+  pid: 1,
+  type: 2,
+  sm: 3,
+  mem: 4,
+  fb: 9,
+}
+
 export interface NvidiaProcessSampler {
   devices: ReadonlyMap<number, string>
   finish(): Promise<NvidiaPmonRow[]>
   cancel(): Promise<void>
 }
 
-export function parseNvidiaPmonLine(line: string): NvidiaPmonRow | null {
+export function parseNvidiaPmonHeader(line: string): NvidiaPmonColumns | null {
+  const trimmed = line.trim()
+  if (!trimmed.startsWith('#')) return null
+  const names = trimmed
+    .slice(1)
+    .trim()
+    .split(/\s+/u)
+    .map((name) => name.toLowerCase())
+  const index = (name: string): number => names.indexOf(name)
+  const columns: NvidiaPmonColumns = {
+    gpu: index('gpu'),
+    pid: index('pid'),
+    type: index('type'),
+    sm: index('sm'),
+    mem: index('mem'),
+    fb: index('fb'),
+  }
+  return Object.values(columns).some((column) => column < 0) ? null : columns
+}
+
+export function parseNvidiaPmonLine(
+  line: string,
+  columns: NvidiaPmonColumns = DEFAULT_NVIDIA_PMON_COLUMNS,
+): NvidiaPmonRow | null {
   const trimmed = line.trim()
   if (!trimmed || trimmed.startsWith('#')) return null
-  const columns = trimmed.split(/\s+/u)
-  const gpu = columns[0]
-  const pid = columns[1]
-  const type = columns[2]
-  const sm = columns[3]
-  const mem = columns[4]
-  const fb = columns[9]
+  const fields = trimmed.split(/\s+/u)
+  const gpu = fields[columns.gpu]
+  const pid = fields[columns.pid]
+  const type = fields[columns.type]
+  const sm = fields[columns.sm]
+  const mem = fields[columns.mem]
+  const fb = fields[columns.fb]
   if (!gpu || !pid || !type || !sm || !mem || !fb) return null
   if (!/^\d+$/u.test(gpu) || !/^\d+$/u.test(pid) || !/^[CG+]+$/u.test(type)) return null
   const metric = (value: string): number | null => {
@@ -406,18 +447,28 @@ export async function startNvidiaProcessSampler(options: {
     devices,
     async finish() {
       finished = true
+      const wasRunning = child.exitCode === null
+      if (wasRunning) child.kill()
       const [stdout, stderr, code] = await Promise.all([
         new Response(child.stdout).text(),
         new Response(child.stderr).text(),
         child.exited,
       ])
-      if (code !== 0) {
+      if (code !== 0 && !wasRunning) {
         throw new Error(`nvidia-smi pmon failed (${code}): ${stderr.trim()}`)
       }
-      return stdout.split('\n').flatMap((line) => {
-        const row = parseNvidiaPmonLine(line)
-        return row && row.pid === options.pid ? [row] : []
-      })
+      let columns = DEFAULT_NVIDIA_PMON_COLUMNS
+      const rows: NvidiaPmonRow[] = []
+      for (const line of stdout.split('\n')) {
+        const header = parseNvidiaPmonHeader(line)
+        if (header) {
+          columns = header
+          continue
+        }
+        const row = parseNvidiaPmonLine(line, columns)
+        if (row && row.pid === options.pid) rows.push(row)
+      }
+      return rows
     },
     async cancel() {
       if (finished) {

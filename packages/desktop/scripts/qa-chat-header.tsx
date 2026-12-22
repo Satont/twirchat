@@ -357,6 +357,7 @@ try {
     () => find('chat-toggle-moderation-buttons') !== undefined,
     'moderation toggle appears in the menu',
   )
+  assert(painted('Скрыть кнопки модерации'), 'moderation menu action describes the current toggle')
   await click('panel-menu')
   settingsStore.set(settings)
   await until(() => find('chat-search-button') === undefined, 'pinning resets')

@@ -31,18 +31,15 @@ baseline 3, candidate 3. Every run completed and preserved at least 99% of the o
 | JS heap peak MiB | 116.24 (106.78–124.83) | 116.33 (107.86–118.66) | +0.07% |
 | Lag p95 ms | 15.05 (14.37–15.62) | 15.05 (14.83–15.28) | -0.01% |
 
-CPU 100% means one logical core. Raw results, samples and per-case logs:
-[baseline 1](baseline-prod-1/results.json), [baseline 2](baseline-prod-2/results.json),
-[baseline 3](baseline-prod-3/results.json), [candidate 1](candidate-prod-1/results.json),
-[candidate 2](candidate-prod-2/results.json), [candidate 3](candidate-prod-3/results.json).
+CPU 100% means one logical core. Raw results, samples and per-case logs were kept on the
+measurement host outside the repository.
 
 ## Development matrix
 
 All 15 default scenarios completed in development mode with 3 s warmup, 12 s measurement and 2 s
 drain. The standard chat benchmark mounts `ChatView` directly; it does not mount the tab bar or
 open the appearance dialog. Avatars and provider cosmetics remain disabled in the text-only
-compact workload. [Baseline results](baseline-matrix/results.json),
-[candidate results](candidate-matrix/results.json), [candidate report](candidate-matrix/report.md).
+compact workload.
 
 | Case | Rate (before → after) | CPU % | RSS median MiB | RSS peak MiB | JS heap peak MiB | Lag p95 ms |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -86,8 +83,7 @@ GPU values in these runs are NVML SM utilization, not DRM graphics-engine time, 
 directly comparable to the historical AMDGPU reports. NVML's integer 1 Hz samples report 0% for
 low GPU workloads; hardware rendering is still verified by the active NVIDIA Vulkan adapter and
 the ~83 MiB process VRAM allocation. `hardwareGpuCountersAvailable` is `true` for every case.
-[Baseline report](baseline-matrix/report.md) and [candidate report](candidate-matrix/report.md)
-record the NVML methodology in their generated output.
+The generated runner reports recorded the NVML methodology in their output.
 
 ## Provenance and verification
 
@@ -114,6 +110,12 @@ record the NVML methodology in their generated output.
 - The Codex review finding on incomplete painted-tab measurements is addressed by retrying
   unavailable bounds in `ChannelTabBar`; the CI `Detect changes` failure was fixed by keeping base
   branch history when fetching `origin/main`.
+- Later review fixes changed `ChannelTabBar` to use `onLayout` bounds, preserved opaque imported
+  header colors, clarified the moderation menu action label, fixed Russian copy, parsed
+  `nvidia-smi pmon` columns from its header and stopped `pmon` early on aborted runs, and removed
+  raw benchmark/screenshot dumps from the repository. These do not alter the measured ChatView
+  workload; focused `qa:chat-header`, `qa-tab-counts` and `qa:add-channel-tooltip` passed after
+  the fixes. The provenance above records the frozen benchmark state.
 
 ```sh
 bun run --cwd packages/desktop bench:chat

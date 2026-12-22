@@ -244,6 +244,7 @@ interface HeaderActionSpec {
   readonly active?: boolean
   readonly pressed?: boolean
   readonly title?: string
+  readonly label?: string
   readonly run: () => void
 }
 
@@ -252,9 +253,6 @@ interface HeaderAction {
   readonly icon: IconName
   readonly label: string
   readonly testId: string
-  readonly active?: boolean
-  readonly pressed?: boolean
-  readonly title: string
   readonly run: () => void
   readonly button: ReactNode
 }
@@ -1756,6 +1754,11 @@ export function ChatView({
           ? 'chat.tooltip.hideModerationButtons'
           : 'chat.tooltip.showModerationButtons',
       ),
+      label: t(
+        moderationButtonsVisible
+          ? 'chat.tooltip.hideModerationButtons'
+          : 'chat.tooltip.showModerationButtons',
+      ),
       run: toggleModerationButtons,
     },
     {
@@ -1776,11 +1779,8 @@ export function ChatView({
       return {
         id: spec.id,
         icon: meta.icon,
-        label: t(meta.labelKey),
+        label: spec.label ?? t(meta.labelKey),
         testId: meta.testId,
-        active: spec.active,
-        pressed: spec.pressed,
-        title,
         run: spec.run,
         button: (
           <HeaderButton

@@ -54,6 +54,8 @@ interface TabMenuItemOptions {
   autoFocus?: boolean
 }
 
+type LayoutEvent = Parameters<NonNullable<Props['onLayout']>>[0]
+
 interface ChannelTabsProps {
   watchedChannels: Array<Omit<ChatTabView, 'sourceChannelId'> & { sourceChannelId?: string }>
   activeTabId: string
@@ -143,7 +145,8 @@ function ChannelTabs({
     return result
   }, [layouts, chats, savedAccounts, activeAccounts])
   const elements = useRef(new Map<string, number>())
-  const homeElement = useRef<number | null>(null)
+  const rowCenters = useRef(new Map<string, number>())
+  const tabIds = useMemo(() => ['home', ...watchedChannels.map(({ id }) => id)], [watchedChannels])
   const [wrappedTabs, setWrappedTabs] = useState<ReadonlySet<string>>(() => new Set())
   const rowMeasurement = useRef<ReturnType<typeof setTimeout> | null>(null)
   useEffect(
@@ -151,37 +154,45 @@ function ChannelTabs({
       if (rowMeasurement.current !== null) clearTimeout(rowMeasurement.current)
       rowMeasurement.current = null
     },
-    [extendWrappedTabs],
+    [],
   )
-  const measureRows = () => {
-    if (rowMeasurement.current !== null) return
-    const readRows = (attempt: number) => {
-      rowMeasurement.current = null
-      const home = homeElement.current
-      if (home === null) return
-      const ordered = [['home', home] satisfies [string, number], ...elements.current]
-      const rows = new Map<string, number>()
-      for (const [id, element] of ordered) {
-        const bounds = native.getPaintedElementBounds(element)
-        if (!bounds) {
-          // A layout event can precede publication of the painted snapshot.
-          if (attempt < 8) rowMeasurement.current = setTimeout(() => readRows(attempt + 1), 16)
-          return
-        }
-        rows.set(id, Math.round(bounds.y + bounds.height / 2))
-      }
-      const lastRow = Math.max(...rows.values())
-      const wrapped = new Set<string>()
-      for (const [id, row] of rows) {
-        if (row + 1 < lastRow) wrapped.add(id)
-      }
-      setWrappedTabs((current) =>
-        current.size === wrapped.size && [...wrapped].every((id) => current.has(id))
-          ? current
-          : wrapped,
-      )
+  const updateWrappedRows = useCallback(() => {
+    const rows = new Map<string, number>()
+    let lastRow = Number.NEGATIVE_INFINITY
+    for (const id of tabIds) {
+      const center = rowCenters.current.get(id)
+      if (center === undefined) return
+      rows.set(id, center)
+      if (center > lastRow) lastRow = center
     }
-    rowMeasurement.current = setTimeout(() => readRows(0), 0)
+    const wrapped = new Set<string>()
+    for (const [id, row] of rows) {
+      if (row + 1 < lastRow) wrapped.add(id)
+    }
+    setWrappedTabs((current) =>
+      current.size === wrapped.size && [...wrapped].every((id) => current.has(id))
+        ? current
+        : wrapped,
+    )
+  }, [tabIds])
+  const scheduleRowUpdate = useCallback(() => {
+    if (rowMeasurement.current !== null) return
+    rowMeasurement.current = setTimeout(() => {
+      rowMeasurement.current = null
+      updateWrappedRows()
+    }, 0)
+  }, [updateWrappedRows])
+  useEffect(() => {
+    const active = new Set(tabIds)
+    for (const id of rowCenters.current.keys()) {
+      if (!active.has(id)) rowCenters.current.delete(id)
+    }
+    if (extendWrappedTabs) scheduleRowUpdate()
+  }, [extendWrappedTabs, scheduleRowUpdate, tabIds])
+  const recordRow = (id: string, event: LayoutEvent) => {
+    if (event.y === undefined || event.height === undefined) return
+    rowCenters.current.set(id, Math.round(event.y + event.height / 2))
+    if (extendWrappedTabs) scheduleRowUpdate()
   }
   const drag = useRef<{
     id: string
@@ -274,28 +285,11 @@ function ChannelTabs({
   )
   return (
     <>
-      {extendWrappedTabs ? (
-        <div
-          key={JSON.stringify(watchedChannels.map(({ id }) => id))}
-          onLayout={measureRows}
-          style={{
-            position: 'absolute',
-            top: 0,
-            right: 0,
-            bottom: 0,
-            left: 0,
-            pointerEvents: 'none',
-          }}
-        />
-      ) : null}
       <Tab
         testId="tab-home"
         compact={compact}
         grow={extendWrappedTabs && wrappedTabs.has('home')}
-        onLayout={extendWrappedTabs ? measureRows : undefined}
-        onElement={(id) => {
-          homeElement.current = id
-        }}
+        onLayout={(event) => recordRow('home', event)}
         label={t('app.tabs.home')}
         icon={
           <Icon name="home" size={13} color={activeTabId === 'home' ? theme.text : theme.text2} />
@@ -442,7 +436,7 @@ function ChannelTabs({
         return (
           <div
             key={channel.id}
-            onLayout={extendWrappedTabs ? measureRows : undefined}
+            onLayout={(event) => recordRow(channel.id, event)}
             ref={(element) => {
               if (element) elements.current.set(channel.id, element.id)
               else elements.current.delete(channel.id)
@@ -742,7 +736,6 @@ function Tab({
   compact,
   grow,
   onLayout,
-  onElement,
 }: {
   label: string
   icon?: ReactNode
@@ -757,7 +750,6 @@ function Tab({
   compact: boolean
   grow: boolean
   onLayout?: Props['onLayout']
-  onElement?: (id: number | null) => void
 }) {
   const theme = useTheme()
   const { t, tPlural } = useT()
@@ -781,13 +773,6 @@ function Tab({
       aria-description={description}
       onAuxClick={onAuxClick}
       onLayout={onLayout}
-      ref={
-        onElement
-          ? (element) => {
-              onElement(element?.id ?? null)
-            }
-          : undefined
-      }
       tabIndex={0}
       onClick={onClick}
       onKeyDown={(event) => {
