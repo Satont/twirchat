@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process'
-import { readFileSync, unlinkSync, writeFileSync } from 'node:fs'
+import { readFileSync, unlinkSync } from 'node:fs'
+import { writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -95,12 +96,21 @@ function stripChildWindowArgs(argv: readonly string[]): string[] {
   )
 }
 
-export function spawnChildWindow(request: ChildWindowRequest): void {
+function yieldToEventLoop(): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, 0)
+  })
+}
+
+export async function spawnChildWindow(request: ChildWindowRequest): Promise<void> {
+  await yieldToEventLoop()
+
   const requestPath = join(
     tmpdir(),
     `twirchat-child-window-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}.json`,
   )
-  writeFileSync(requestPath, JSON.stringify(request), { encoding: 'utf8', mode: 0o600 })
+  const payload = JSON.stringify(request)
+  await writeFile(requestPath, payload, { encoding: 'utf8', mode: 0o600 })
 
   const args = [...stripChildWindowArgs(process.argv.slice(1))]
   args.push(`${REQUEST_ARG}${requestPath}`)
