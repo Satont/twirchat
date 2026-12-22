@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "bun run --watch src/index.ts",
+    "dev": "bun scripts/ensure-postgres.ts && bun run --watch src/index.ts",
     "start": "bun src/index.ts",
     "typecheck": "bun check --no-script",
     "test": "bun test --isolate tests/",

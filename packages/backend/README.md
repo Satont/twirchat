@@ -14,22 +14,19 @@ Run these commands from `packages/backend`. For production, follow the
 [backend deployment guide](../../docs/releasing.md#deploy-the-backend).
 
 ```sh
-# 1. Start PostgreSQL
-docker compose up -d
-
-# 2. Copy the environment template and fill in the platform app credentials
+# 1. Copy the environment template and fill in the platform app credentials
 cp .env.example .env
 $EDITOR .env
 
-# 3. Install dependencies (from monorepo root or this directory)
+# 2. Install dependencies (from monorepo root or this directory)
 bun install
 
-# 4. Start the server in watch mode
+# 3. Start the server in watch mode (automatically starts local PostgreSQL via Docker Compose when needed)
 bun run dev
 ```
 
 The server starts on `http://localhost:3000` (or `PORT` from your `.env`).  
-Migrations run automatically on first startup — no manual setup needed.
+When `DATABASE_URL` points to local PostgreSQL on port `5432` and nothing is listening yet, `bun run dev` automatically runs `docker compose up -d --wait`. Migrations run automatically on first startup — no manual setup needed.
 
 ## Environment variables
 
@@ -50,14 +47,14 @@ ngrok http 3000
 
 ## Scripts
 
-| Script       | Command                           | Description                                  |
-| ------------ | --------------------------------- | -------------------------------------------- |
-| `dev`        | `bun --watch src/index.ts`        | Start with file-watching (auto-restart)      |
-| `start`      | `bun src/index.ts`                | Start without watching (production-like)     |
-| `build:prod` | typechecks + AOT `build.ts`       | Compile trimmed AOT binary in `.out/backend` |
-| `typecheck`  | `bun check --no-script`           | Type-check with Bun                          |
-| `test`       | `bun test --isolate tests/`       | Run tests with isolated module state         |
-| `test:aot`   | `bun test --aot --isolate tests/` | Run tests compiled ahead of time             |
+| Script       | Command                                                          | Description                                                   |
+| ------------ | ---------------------------------------------------------------- | ------------------------------------------------------------- |
+| `dev`        | `bun scripts/ensure-postgres.ts && bun run --watch src/index.ts` | Start local PostgreSQL (if needed) and run with file-watching |
+| `start`      | `bun src/index.ts`                                               | Start without watching (production-like)                      |
+| `build:prod` | typechecks + AOT `build.ts`                                      | Compile trimmed AOT binary in `.out/backend`                  |
+| `typecheck`  | `bun check --no-script`                                          | Type-check with Bun                                           |
+| `test`       | `bun test --isolate tests/`                                      | Run tests with isolated module state                          |
+| `test:aot`   | `bun test --aot --isolate tests/`                                | Run tests compiled ahead of time                              |
 
 ## HTTP endpoints
 
