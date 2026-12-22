@@ -309,6 +309,8 @@ export const APP_FONT_SIZE_DEFAULT = 14
 export const APP_FONT_SIZE_MIN = 11
 export const APP_FONT_SIZE_MAX = 20
 
+export type FeedSourceIndicator = 'channel' | 'platform' | 'hidden'
+
 export interface AppSettings {
   /** UI language; new installs start in English. */
   language: Language
@@ -339,6 +341,7 @@ export interface AppSettings {
   /** @deprecated Migrated to `mentionAvatarStyle`; kept so older saved settings still load cleanly. */
   showMentionAvatar?: boolean
   showChannelLabel: boolean
+  feedSourceIndicator?: FeedSourceIndicator
   /** Bottom border separating chat message rows. */
   showMessageBorders?: boolean
   showChatImagePreviews?: boolean

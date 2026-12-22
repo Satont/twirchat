@@ -27,6 +27,7 @@ const THEMES: ReadonlyArray<'modern' | 'compact'> = ['modern', 'compact']
 const session = process.env.TWIRCHAT_QA_SESSION_DIR ?? ''
 if (!session) throw new Error('Missing isolated GUI QA session directory.')
 
+const feedSourceIndicator = createStore<'channel' | 'platform' | 'hidden'>('channel')
 const chatTheme = createStore<'modern' | 'compact'>('modern')
 
 const ocean: WatchedChannel = {
@@ -87,6 +88,7 @@ let renderer: GpuixRenderer | undefined
 function Content() {
   const active = useGpuixRequired()
   const theme = useStore(chatTheme)
+  const indicator = useStore(feedSourceIndicator)
   React.useEffect(() => {
     assert(active instanceof NativeRenderer)
     renderer = active
@@ -107,6 +109,7 @@ function Content() {
         key: row.message.id,
         message: row.message,
         feedSource: row.source,
+        feedSourceIndicator: indicator,
         fontSize: 15,
         chatTheme: theme,
         showTimestamp: true,
@@ -261,6 +264,23 @@ try {
       `${theme} ${messageId}: feed chip and notice text share a line`,
     )
   }
+  const defaultWidth = bounds('chat-feed-source-ordinary').width
+  feedSourceIndicator.set('platform')
+  await until(
+    () => nodes().some((node) => node.testId === 'chat-feed-platform-ordinary'),
+    'platform icon only',
+  )
+  assert.ok(bounds('chat-feed-platform-ordinary').width < defaultWidth)
+  assert.ok(!nodes().some((node) => node.testId === 'chat-feed-source-ordinary'))
+  screenshots.platform = await captureGuiQaDisplay('feed-platform-indicator')
+
+  feedSourceIndicator.set('hidden')
+  await until(
+    () => !nodes().some((node) => node.testId?.startsWith('chat-feed-platform-')),
+    'hidden source indicators',
+  )
+  assert.ok(!nodes().some((node) => node.testId?.startsWith('chat-feed-source-')))
+
   await Bun.write(
     join(session, 'feed-membership-result.json'),
     JSON.stringify({ ok: true, screenshots, evidence }, null, 2),

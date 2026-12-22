@@ -1086,6 +1086,17 @@ export function ChatView({
       (moderationCapability?.channelId === watchedChannel?.id &&
         moderationCapability?.accountId === paneAccountId))
   const showModerationRail = canModerateInPane && settings?.showModerationRail !== false
+  const moderationButtonsVisible = baseSettings?.showModerationButtons !== false
+  const toggleModerationButtons = () => {
+    const current = settingsStore.get()
+    if (!current) return
+    const next = { ...current, showModerationButtons: current.showModerationButtons === false }
+    settingsStore.set(next)
+    void backend.api.saveSettings(next).catch((error) => {
+      if (settingsStore.get() === next) settingsStore.set(current)
+      showNotice('error', String(error))
+    })
+  }
   const activeModerationButtons = useMemo(() => {
     if (!canModerateInPane || settings?.showModerationButtons === false) return undefined
     const configured = settings?.moderationButtons ?? DEFAULT_MODERATION_BUTTONS
@@ -1840,6 +1851,24 @@ export function ChatView({
         >
           {pinnedHeaderActions.map((action) => action.button)}
 
+          {canModerateInPane && baseSettings ? (
+            <HeaderButton
+              testId="chat-toggle-moderation-buttons"
+              title={t(
+                moderationButtonsVisible
+                  ? 'chat.tooltip.hideModerationButtons'
+                  : 'chat.tooltip.showModerationButtons',
+              )}
+              active={moderationButtonsVisible}
+              onClick={toggleModerationButtons}
+            >
+              <Icon
+                name="ban"
+                size={14}
+                color={moderationButtonsVisible ? theme.accent.primary : theme.text2}
+              />
+            </HeaderButton>
+          ) : null}
           <HeaderButton
             testId="chat-pause-button"
             title={paused ? t('chat.tooltip.resume') : t('chat.tooltip.pause')}
@@ -2495,6 +2524,7 @@ export function ChatView({
                         feedChannels ? source?.channelSlug : getChannelSlugForMessage(message)
                       }
                       feedSource={source}
+                      feedSourceIndicator={settings?.feedSourceIndicator}
                       sourceAccountId={source && feedAccounts?.get(source.id)?.id}
                       alias={aliasMap.get(`${message.platform}:${message.author.id}`)}
                       showPlatformColorStripe={

@@ -12,6 +12,7 @@ import { Tooltip, TooltipContent, TooltipTrigger, useGpuix, type EventPayload } 
 import type { ModerationButtonConfig } from '@twirchat/shared/moderation-buttons'
 import type {
   Account,
+  FeedSourceIndicator,
   MentionAvatarStyle,
   NormalizedChatMessage,
   Platform,
@@ -551,6 +552,7 @@ export interface ChatMessageProps {
   message: NormalizedChatMessage
   channelSlug?: string
   feedSource?: WatchedChannel
+  feedSourceIndicator?: FeedSourceIndicator
   showPlatformColorStripe?: boolean
   showImagePreviews?: boolean
   showPlatformIcon?: boolean
@@ -736,37 +738,65 @@ const ChatMessageContent = memo(function ChatMessageContent(props: ChatMessagePr
   const fontSize = props.fontSize ?? DEFAULT_FONT_SIZE
   const borderBottomWidth = props.showMessageBorders !== false ? 1 : 0
   const source = props.feedSource
-  const sourceLabel = source ? (
-    <div
-      testId={`chat-feed-source-${message.id}`}
-      style={{
-        display: 'flex',
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 4,
-        maxWidth: 124,
-        minWidth: 0,
-        marginRight: props.chatTheme === 'compact' ? 6 : 0,
-        paddingLeft: 4,
-        paddingRight: 5,
-        borderRadius: 4,
-        backgroundColor: theme.fill,
-      }}
-    >
-      <PlatformIcon platform={source.platform} size={platformIconSize(fontSize)} />
-      <ChatText
-        style={{
-          fontSize: timestampSize(fontSize),
-          color: theme.text2,
-          overflow: 'hidden',
-          textOverflow: 'ellipsis',
-          whiteSpace: 'nowrap',
-        }}
-      >
-        {sanitizeDisplayText(source.displayName)}
-      </ChatText>
-    </div>
-  ) : null
+  const indicator = props.feedSourceIndicator ?? 'channel'
+  const sourceLabel =
+    source && indicator !== 'hidden' ? (
+      indicator === 'platform' ? (
+        <Tooltip delayDuration={350}>
+          <TooltipTrigger asChild>
+            <div
+              testId={`chat-feed-platform-${message.id}`}
+              aria-label={sanitizeDisplayText(source.displayName)}
+              style={{
+                display: 'flex',
+                flexShrink: 0,
+                marginRight: props.chatTheme === 'compact' ? 6 : 0,
+              }}
+            >
+              <PlatformIcon platform={source.platform} size={platformIconSize(fontSize)} />
+            </div>
+          </TooltipTrigger>
+          <TooltipContent
+            side="top"
+            style={{ backgroundColor: theme.popover, padding: 6, borderRadius: 4 }}
+          >
+            <Text style={{ color: theme.text, fontSize: 12 }}>
+              {sanitizeDisplayText(source.displayName)}
+            </Text>
+          </TooltipContent>
+        </Tooltip>
+      ) : (
+        <div
+          testId={`chat-feed-source-${message.id}`}
+          style={{
+            display: 'flex',
+            flexDirection: 'row',
+            alignItems: 'center',
+            gap: 4,
+            maxWidth: 124,
+            minWidth: 0,
+            marginRight: props.chatTheme === 'compact' ? 6 : 0,
+            paddingLeft: 4,
+            paddingRight: 5,
+            borderRadius: 4,
+            backgroundColor: theme.fill,
+          }}
+        >
+          <PlatformIcon platform={source.platform} size={platformIconSize(fontSize)} />
+          <ChatText
+            style={{
+              fontSize: timestampSize(fontSize),
+              color: theme.text2,
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            {sanitizeDisplayText(source.displayName)}
+          </ChatText>
+        </div>
+      )
+    ) : null
   const isSystem = message.type === 'system'
   const isAction = message.type === 'action'
   const twitchMetadata = message.platform === 'twitch' ? message.metadata : undefined

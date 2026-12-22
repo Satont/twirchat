@@ -49,6 +49,7 @@ const layout = {
 const values = new Map<string, unknown>()
 const layouts = new Map([['qa-tab', layout]])
 const events = createDesktopEvents()
+const savedModerationModes: Array<boolean | undefined> = []
 const backend = {
   events,
   api: {
@@ -70,7 +71,10 @@ const backend = {
       layouts.delete(tabId)
     },
     getChannelEmotes: async () => [],
-    getModerationCapabilities: async () => ({ canModerate: false }),
+    getModerationCapabilities: async () => ({ canModerate: true }),
+    saveSettings: async (next: AppSettings) => {
+      savedModerationModes.push(next.showModerationButtons)
+    },
     getSettings: async () => settingsStore.get(),
     getSavedAccounts: async () => [],
     getUserAliases: async () => [],
@@ -241,6 +245,7 @@ try {
       layoutTabId="qa-tab"
       layoutPanelId="pane"
       watchedChannel={channel}
+      moderationMode
       onSplitRight={() => {}}
       onChangeChannel={() => {}}
       onClosePanel={() => {}}
@@ -251,6 +256,13 @@ try {
   incoming('m2', 'выглядит круто', '91kamui')
   incoming('m3', 'го дальше', 'another')
   await until(() => painted('выглядит круто'), 'channel messages render')
+
+  await until(() => find('chat-toggle-moderation-buttons') !== undefined, 'moderation toggle')
+  await click('chat-toggle-moderation-buttons')
+  await until(() => settingsStore.get()?.showModerationButtons === false, 'buttons hidden')
+  await click('chat-toggle-moderation-buttons')
+  await until(() => settingsStore.get()?.showModerationButtons === true, 'buttons shown')
+  assert.deepEqual(savedModerationModes, [false, true], 'both visibility changes are saved')
 
   assert.equal(find('chat-header-title'), undefined, 'the header leaves naming to the tab bar')
   assert(painted('1.2K'))

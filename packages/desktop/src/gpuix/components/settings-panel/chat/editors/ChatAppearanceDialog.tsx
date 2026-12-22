@@ -24,6 +24,7 @@ import { useTheme } from '../../../../theme/context'
 import { formatChatAuthorName, PREVIEW_LOCALIZED_AUTHOR } from '../../../../username-display'
 import { Slider } from '../../../ui/Forms/Slider'
 import { Switch } from '../../../ui/Forms/Switch'
+import { ToggleGroup } from '../../../ui/Forms/ToggleGroup'
 import { Icon } from '../../../ui/Icons/Icon'
 import { Modal } from '../../../ui/Modals/Modal'
 import { FontPicker, FontPickerModal } from '../../../ui/Pickers/FontPicker'
@@ -75,7 +76,7 @@ export function ChatAppearanceDialog({
   }, [renderer])
 
   const patch = (partial: Partial<AppSettings>) => {
-    const next = { ...settings, ...partial }
+    const next = { ...(settingsStore.get() ?? settings), ...partial }
     settingsStore.set(next)
     void backend.api.saveSettings(next).catch((error) => {
       console.warn('[appearance] saveSettings failed:', error)
@@ -377,6 +378,33 @@ export function ChatAppearanceDialog({
                         />
                       </div>
                     ))}
+                    <div style={{ gap: 6, marginTop: 12 }}>
+                      <Text style={{ fontSize: 13, color: theme.text }}>
+                        {t('chat.appearance.feedSource')}
+                      </Text>
+                      <ToggleGroup
+                        label={t('chat.appearance.feedSource')}
+                        value={settings.feedSourceIndicator ?? 'channel'}
+                        options={[
+                          {
+                            value: 'channel',
+                            label: t('chat.appearance.feedSource.channel'),
+                            testId: 'feed-source-channel',
+                          },
+                          {
+                            value: 'platform',
+                            label: t('chat.appearance.feedSource.platform'),
+                            testId: 'feed-source-platform',
+                          },
+                          {
+                            value: 'hidden',
+                            label: t('chat.appearance.feedSource.hidden'),
+                            testId: 'feed-source-hidden',
+                          },
+                        ]}
+                        onChange={(feedSourceIndicator) => patch({ feedSourceIndicator })}
+                      />
+                    </div>
                   </div>
                 </div>
 
