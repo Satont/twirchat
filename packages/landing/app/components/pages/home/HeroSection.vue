@@ -19,7 +19,7 @@ const { isCoolingDown, handleDownloadClick } = useDownloadCooldown()
           class="flex flex-col items-center text-center lg:col-span-7 lg:items-start lg:text-left"
         >
           <h1
-            class="mx-auto mt-6 max-w-2xl text-[96px] font-bold leading-[0.92] tracking-[0.04em] text-white sm:text-[120px] lg:mx-0"
+            class="mx-auto mt-6 max-w-2xl text-[72px] font-bold leading-[0.92] tracking-[0.04em] text-white min-[400px]:text-[96px] sm:text-[120px] lg:mx-0"
           >
             <span class="flex items-center gap-[0.2em]">
               <span class="hero-title-word">Twir</span>
@@ -34,7 +34,7 @@ const { isCoolingDown, handleDownloadClick } = useDownloadCooldown()
               </span>
             </span>
             <span
-              class="hero-title-word hero-title-chat block bg-linear-to-b from-white to-black bg-clip-text pl-[1.8em] text-transparent"
+              class="hero-title-word hero-title-chat block bg-linear-to-b from-white to-black bg-clip-text pl-[0.9em] text-transparent min-[400px]:pl-[1.4em] sm:pl-[1.8em]"
             >
               Chat
             </span>
@@ -139,6 +139,15 @@ const { isCoolingDown, handleDownloadClick } = useDownloadCooldown()
   to {
     opacity: 1;
     transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hero-title-word,
+  .hero-line {
+    animation: none;
+    opacity: 1;
+    transform: none;
   }
 }
 </style>
