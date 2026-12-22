@@ -1,0 +1,177 @@
+name: Landing deploy
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'packages/landing/**'
+      - '.github/workflows/landing-build.yml'
+      - '.github/workflows/landing-deploy.yml'
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Source ref to build and deploy (defaults to main)
+        required: false
+        type: string
+        default: main
+      version:
+        description: Landing image tag (defaults to main-<short sha>)
+        required: false
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: landing-deploy
+  cancel-in-progress: false
+
+jobs:
+  version:
+    name: Resolve landing version
+    runs-on: ubuntu-24.04
+    outputs:
+      ref: ${{ steps.version.outputs.ref }}
+      sha: ${{ steps.version.outputs.sha }}
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+      - id: version
+        shell: bash
+        env:
+          INPUT_REF: ${{ inputs.ref || github.ref_name }}
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          sha="$(git rev-parse HEAD)"
+          short_sha="$(git rev-parse --short=12 HEAD)"
+          version="$INPUT_VERSION"
+          if [ -z "$version" ]; then
+            version="main-${short_sha}"
+          fi
+
+          echo "$version" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$' || {
+            echo "Invalid landing image tag: $version" >&2
+            exit 1
+          }
+
+          echo "ref=$INPUT_REF" >> "$GITHUB_OUTPUT"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  landing:
+    needs: version
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/landing-build.yml
+    with:
+      ref: ${{ needs.version.outputs.sha }}
+      version: ${{ needs.version.outputs.version }}
+      publish: true
+
+  deploy:
+    name: Update production landing image
+    needs: [version, landing]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout source manifests
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.version.outputs.sha }}
+          path: source
+          persist-credentials: false
+
+      - name: Checkout or initialize production branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          path: prod
+
+      - name: Update landing image tag on production branch
+        shell: bash
+        env:
+          LANDING_DEPLOY_VERSION: ${{ needs.version.outputs.version }}
+          SOURCE_SHA: ${{ needs.version.outputs.sha }}
+        run: |
+          cd prod
+          if git ls-remote --exit-code --heads origin production >/dev/null 2>&1; then
+            git fetch origin production
+            git checkout -B production origin/production
+          else
+            git checkout --orphan production
+            git rm -rf . >/dev/null 2>&1 || true
+          fi
+
+          backend_version=""
+          if [ -f deploy/kubernetes/kustomization.yaml ]; then
+            backend_version="$(python3 - <<'PY'
+          import pathlib, re
+          text = pathlib.Path('deploy/kubernetes/kustomization.yaml').read_text()
+          match = re.search(r"-\s+name:\s+ghcr\.io/satont/twirchat/backend\s*\n\s+newTag:\s+(\S+)", text)
+          print(match.group(1) if match else "")
+          PY
+            )"
+          fi
+
+          rm -rf deploy/kubernetes
+          mkdir -p deploy
+          cp -a ../source/deploy/kubernetes deploy/kubernetes
+
+          python3 - "$LANDING_DEPLOY_VERSION" "$backend_version" <<'PY'
+          import pathlib, re, sys
+          landing_version, backend_version = sys.argv[1], sys.argv[2]
+          path = pathlib.Path("deploy/kubernetes/kustomization.yaml")
+          text = path.read_text()
+
+          replacements = [("ghcr.io/satont/twirchat/landing", landing_version)]
+          if backend_version:
+              replacements.append(("ghcr.io/satont/twirchat/backend", backend_version))
+
+          for image, version in replacements:
+              text, count = re.subn(
+                  rf"(-\s+name:\s+{re.escape(image)}\s*\n\s+newTag:\s+)(\S+)",
+                  rf"\g<1>{version}",
+                  text,
+                  count=1,
+              )
+              if count != 1:
+                  raise SystemExit(f"Expected {image} image pin in kustomization.yaml")
+          path.write_text(text)
+          PY
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add deploy/kubernetes
+
+          if git diff --cached --quiet; then
+            echo "No changes to deploy/kubernetes on production branch"
+          else
+            git commit -m "chore(deploy): release landing ${LANDING_DEPLOY_VERSION}"
+            git push origin HEAD:refs/heads/production
+          fi
+
+      - name: Trigger Argo CD sync
+        shell: bash
+        env:
+          ARGOCD_SERVER: ${{ vars.ARGOCD_SERVER || 'https://argocd.twir.app' }}
+          ARGOCD_AUTH_TOKEN: ${{ secrets.ARGOCD_AUTH_TOKEN }}
+        run: |
+          if [ -z "$ARGOCD_AUTH_TOKEN" ]; then
+            echo "ARGOCD_AUTH_TOKEN is not set; Argo CD will auto-sync from production branch"
+            exit 0
+          fi
+          curl --fail --silent --show-error --max-time 30 \
+            -X POST \
+            -H "Authorization: Bearer ${ARGOCD_AUTH_TOKEN}" \
+            -H "Content-Type: application/json" \
+            -d '{"prune":true,"dryRun":false}' \
+            "${ARGOCD_SERVER}/api/v1/applications/twirchat/sync" >/dev/null
+          echo "Triggered Argo CD sync for application twirchat"
