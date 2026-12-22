@@ -334,6 +334,10 @@ export class DesktopWindowManager {
         })
       }
       const bounds = descriptor.bounds
+      const settings = settingsStore.get() ?? (await this.backend.api.getSettings())
+      const background =
+        settings.theme === 'custom' ? settings.customPalette?.background : undefined
+      const transparent = background?.length === 9 && !background.endsWith('ff')
       const options: NativeWindowOptions = {
         title: descriptor.title,
         appName: 'TwirChat',
@@ -347,6 +351,9 @@ export class DesktopWindowManager {
         minHeight: 240,
         kind: descriptor.kind === 'main' || descriptor.kind === 'chat' ? 'normal' : 'floating',
         titlebarTransparent: usesTransparentNativeTitlebar(),
+        ...(transparent && (descriptor.kind === 'main' || descriptor.kind === 'chat')
+          ? { windowBackground: 'transparent' }
+          : {}),
         focus: process.env.GPUIX_BACKGROUND !== '1',
         ...(bounds
           ? {

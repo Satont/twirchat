@@ -165,6 +165,12 @@ export const settings = {
   'settings.appearance.language': 'Language',
   'settings.appearance.languageHint': 'Interface language',
   'settings.appearance.showObsRemoteButton': 'Show OBS Remote button',
+  'settings.appearance.tabStyle': 'Tab style',
+  'settings.appearance.tabStyle.normal': 'Normal',
+  'settings.appearance.tabStyle.compact': 'Compact',
+  'settings.appearance.extendWrappedTabs': 'Extend wrapped tabs',
+  'settings.appearance.extendWrappedTabsHint':
+    'Fill the available width on rows before the last row of tabs.',
   'settings.appearance.theme': 'Theme',
   'settings.appearance.font': 'Font',
   'settings.appearance.fontFamily': 'Font family',

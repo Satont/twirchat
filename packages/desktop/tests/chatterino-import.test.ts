@@ -7,6 +7,8 @@ import type { Platform, WatchedChannel } from '@twirchat/shared/types'
 
 import { createChatterinoImportApi } from '../src/gpuix/backend/chatterino-import-api'
 import { userPreferencesApi } from '../src/gpuix/backend/user-preferences'
+import { validateHotkeyConfiguration } from '../src/gpuix/hotkey-bindings'
+import { mergeImportedHotkeys } from '../src/gpuix/state/chatterino-import'
 import {
   convertQtColorToCssHex,
   convertQtColorToOpaqueHex,
@@ -82,6 +84,7 @@ describe('Chatterino color and theme conversion', () => {
         text: '#ffffff',
         muted: '#8c7f7f',
         accent: '#00aeef',
+        chatHeaderBackground: '#2e2e2e',
       },
     })
   })
@@ -725,7 +728,7 @@ describe('Filesystem discovery and path resolution', () => {
 
     writeFileSync(
       join(settingsDir, 'settings.json'),
-      `\uFEFF${JSON.stringify({ appearance: { theme: { name: 'MyCustomTheme' } } })}`,
+      `\uFEFF${JSON.stringify({ appearance: { theme: { name: 'MyCustomTheme.json' } } })}`,
     )
     writeFileSync(
       join(themesDir, 'MyCustomTheme.json'),
@@ -733,8 +736,8 @@ describe('Filesystem discovery and path resolution', () => {
         metadata: { iconTheme: 'light' },
         colors: {
           accent: '#ff6600',
-          splits: { background: '#111111', header: { background: '#222222' } },
-          messages: { textColors: { regular: '#eeeeee', system: '#888888' } },
+          splits: { background: '#e6111111', header: { background: '#db222222' } },
+          messages: { textColors: { regular: '#eeeeee', system: '#888888', link: '#c6b695' } },
         },
       }),
     )
@@ -760,13 +763,58 @@ describe('Filesystem discovery and path resolution', () => {
 
     expect(parsed.appearance?.theme).toBe('custom')
     expect(parsed.appearance?.customPalette).toEqual({
-      background: '#111111',
+      background: '#111111e6',
       surface: '#222222',
       text: '#eeeeee',
       muted: '#888888',
       accent: '#ff6600',
+      link: '#c6b695',
+      chatHeaderBackground: '#222222db',
     })
   })
+})
+
+test('imports conflicting Leafyrino popup shortcuts disabled while keeping other bindings', () => {
+  const warnings: string[] = []
+  const data = parseChatterinoProfile({
+    sourcePath: 'Clipboard JSON',
+    settingsDir: '',
+    files: { settings: true, commands: false, windowLayout: false },
+    settingsJson: {
+      hotkeys: {
+        'close popup window': { category: 'popupWindow', action: 'delete', keySequence: 'Esc' },
+        'popup reject': { category: 'popupWindow', action: 'reject', keySequence: 'Esc' },
+        'popup accept': { category: 'popupWindow', action: 'accept', keySequence: 'Return' },
+      },
+    },
+  }).hotkeys
+  expect(data).toBeDefined()
+  if (!data) throw new Error('Hotkeys were not parsed')
+  const result = mergeImportedHotkeys(
+    { bindings: [], legacyNavigation: false },
+    data,
+    'replace',
+    warnings,
+  )
+  expect(validateHotkeyConfiguration(result).bindings).toMatchObject([
+    { name: 'close popup window', enabled: true },
+    { name: 'popup reject', enabled: false },
+    { name: 'popup accept', enabled: true },
+  ])
+  expect(warnings).toHaveLength(1)
+  expect(warnings[0]).toContain('popup reject')
+
+  const [existing] = result.bindings
+  if (!existing) throw new Error('First binding was not imported')
+  const mergedWarnings: string[] = []
+  const merged = mergeImportedHotkeys(
+    { bindings: [existing], legacyNavigation: false },
+    data,
+    'merge',
+    mergedWarnings,
+  )
+  expect(merged).toEqual(result)
+  expect(mergedWarnings).toEqual(warnings)
 })
 
 describe('Backend Chatterino import API end-to-end', () => {

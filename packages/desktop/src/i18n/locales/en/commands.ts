@@ -33,6 +33,8 @@ export const commands = {
   'commands.hotkey.chooseIndex': ', or an index starting at {index}',
   'commands.hotkey.tooMany': 'Save at most 512 shortcuts.',
   'commands.hotkey.invalidShortcut': 'Invalid shortcut name, category or key sequence.',
+  'commands.hotkey.importedDisabled':
+    'Imported “{name}” disabled because it conflicts with “{other}”.',
   'commands.hotkey.uniqueIds': 'Shortcut IDs must be unique.',
   'commands.hotkey.atLeastOneKey': 'Record or enter at least one key for this shortcut.',
   'commands.hotkey.maxFourChords': 'Use at most four chords in one key sequence.',

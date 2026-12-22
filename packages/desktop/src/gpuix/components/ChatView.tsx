@@ -241,6 +241,10 @@ interface HeaderActionSpec {
   readonly available: boolean
   /** Active colour, when the action reflects a toggled state. */
   readonly tint?: string
+  readonly active?: boolean
+  readonly pressed?: boolean
+  readonly title?: string
+  readonly label?: string
   readonly run: () => void
 }
 
@@ -1086,6 +1090,17 @@ export function ChatView({
       (moderationCapability?.channelId === watchedChannel?.id &&
         moderationCapability?.accountId === paneAccountId))
   const showModerationRail = canModerateInPane && settings?.showModerationRail !== false
+  const moderationButtonsVisible = baseSettings?.showModerationButtons !== false
+  const toggleModerationButtons = () => {
+    const current = settingsStore.get()
+    if (!current) return
+    const next = { ...current, showModerationButtons: current.showModerationButtons === false }
+    settingsStore.set(next)
+    void backend.api.saveSettings(next).catch((error) => {
+      if (settingsStore.get() === next) settingsStore.set(current)
+      showNotice('error', String(error))
+    })
+  }
   const activeModerationButtons = useMemo(() => {
     if (!canModerateInPane || settings?.showModerationButtons === false) return undefined
     const configured = settings?.moderationButtons ?? DEFAULT_MODERATION_BUTTONS
@@ -1729,6 +1744,24 @@ export function ChatView({
       run: () => setFiltersOpen((value) => !value),
     },
     {
+      id: 'moderation',
+      available: canModerateInPane && Boolean(baseSettings),
+      tint: moderationButtonsVisible ? theme.accent.primary : theme.text2,
+      active: moderationButtonsVisible,
+      pressed: moderationButtonsVisible,
+      title: t(
+        moderationButtonsVisible
+          ? 'chat.tooltip.hideModerationButtons'
+          : 'chat.tooltip.showModerationButtons',
+      ),
+      label: t(
+        moderationButtonsVisible
+          ? 'chat.tooltip.hideModerationButtons'
+          : 'chat.tooltip.showModerationButtons',
+      ),
+      run: toggleModerationButtons,
+    },
+    {
       id: 'search',
       available: true,
       tint: searchOpen ? theme.accent.primary : theme.text2,
@@ -1742,14 +1775,21 @@ export function ChatView({
     .filter((spec) => spec.available)
     .map((spec): HeaderAction => {
       const meta = CHAT_HEADER_ACTION_META[spec.id]
+      const title = spec.title ?? t(meta.tooltipKey)
       return {
         id: spec.id,
         icon: meta.icon,
-        label: t(meta.labelKey),
+        label: spec.label ?? t(meta.labelKey),
         testId: meta.testId,
         run: spec.run,
         button: (
-          <HeaderButton testId={meta.testId} title={t(meta.tooltipKey)} onClick={spec.run}>
+          <HeaderButton
+            testId={meta.testId}
+            title={title}
+            active={spec.active}
+            pressed={spec.pressed}
+            onClick={spec.run}
+          >
             <Icon name={meta.icon} size={14} color={spec.tint ?? theme.text2} />
           </HeaderButton>
         ),
@@ -1790,7 +1830,9 @@ export function ChatView({
         <ChatPaneHeader
           leading={headerLeading}
           background={
-            flash ? withAlpha(flash.color?.slice(0, 7) ?? theme.accent.primary, 0.22) : undefined
+            flash
+              ? withAlpha(flash.color?.slice(0, 7) ?? theme.accent.primary, 0.22)
+              : theme.chatHeaderBackground
           }
           stream={headerStream}
           hideViewerCount={hideViewerCount}
@@ -2495,6 +2537,7 @@ export function ChatView({
                         feedChannels ? source?.channelSlug : getChannelSlugForMessage(message)
                       }
                       feedSource={source}
+                      feedSourceIndicator={settings?.feedSourceIndicator}
                       sourceAccountId={source && feedAccounts?.get(source.id)?.id}
                       alias={aliasMap.get(`${message.platform}:${message.author.id}`)}
                       showPlatformColorStripe={

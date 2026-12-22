@@ -606,7 +606,7 @@ export function App() {
                 flexDirection: 'column',
                 width: '100%',
                 height: '100%',
-                backgroundColor: theme.bg,
+                backgroundColor: theme.windowBackground ?? theme.bg,
                 // Inherited by every text subtree (GPUI's default wash is blue).
                 selectionColor: withAlpha(theme.accent.primary, 0.35),
               }}
@@ -637,6 +637,8 @@ export function App() {
                         activeTab === 'chat' && presentation.tabVisibility !== 'off'
                           ? {
                               watchedChannels: visibleTabs,
+                              compact: settings?.tabStyle === 'compact',
+                              extendWrappedTabs: settings?.extendWrappedTabs === true,
                               activeTabId: activeWatchedTab,
                               watchedLiveStatuses,
                               tabChannelNames,

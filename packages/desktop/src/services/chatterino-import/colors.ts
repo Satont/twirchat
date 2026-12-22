@@ -123,10 +123,10 @@ export function parseChatterinoThemeJson(
   raw: unknown,
 ): { palette: CustomPalette; themeMode: ThemeMode } | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
-  const background = convertQtColorToOpaqueHex(
-    getNestedString(raw, ['colors', 'splits', 'background']) ??
-      getNestedString(raw, ['colors', 'messages', 'backgrounds', 'regular']),
-  )
+  const background =
+    convertQtColorToCssHex(getNestedString(raw, ['colors', 'splits', 'background'])) ??
+    convertQtColorToCssHex(getNestedString(raw, ['colors', 'window', 'background'])) ??
+    convertQtColorToCssHex(getNestedString(raw, ['colors', 'messages', 'backgrounds', 'regular']))
   const surface = convertQtColorToOpaqueHex(
     getNestedString(raw, ['colors', 'splits', 'header', 'background']) ??
       getNestedString(raw, ['colors', 'splits', 'input', 'background']) ??
@@ -146,8 +146,34 @@ export function parseChatterinoThemeJson(
   if (!background || !surface || !text || !muted || !accent) return null
   const iconTheme = getNestedString(raw, ['metadata', 'iconTheme'])?.toLowerCase()
   const themeMode: ThemeMode = iconTheme === 'dark' ? 'light' : 'dark'
+  const link = convertQtColorToOpaqueHex(
+    getNestedString(raw, ['colors', 'messages', 'textColors', 'link']),
+  )
+  const tabBackground = convertQtColorToCssHex(
+    getNestedString(raw, ['colors', 'tabs', 'regular', 'backgrounds', 'regular']),
+  )
+  const activeTabBackground = convertQtColorToCssHex(
+    getNestedString(raw, ['colors', 'tabs', 'selected', 'backgrounds', 'regular']),
+  )
+  const header = convertQtColorToCssHex(
+    getNestedString(raw, ['colors', 'splits', 'header', 'background']),
+  )
+  const input = convertQtColorToCssHex(
+    getNestedString(raw, ['colors', 'splits', 'input', 'background']),
+  )
   return {
-    palette: { background, surface, text, muted, accent },
+    palette: {
+      background,
+      surface,
+      text,
+      muted,
+      accent,
+      ...(link ? { link } : {}),
+      ...(tabBackground ? { tabBackground } : {}),
+      ...(activeTabBackground ? { activeTabBackground } : {}),
+      ...(header ? { chatHeaderBackground: header } : {}),
+      ...(input ? { chatInputBackground: input } : {}),
+    },
     themeMode,
   }
 }

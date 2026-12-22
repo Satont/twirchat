@@ -54,9 +54,13 @@ interface TabMenuItemOptions {
   autoFocus?: boolean
 }
 
+type LayoutEvent = Parameters<NonNullable<Props['onLayout']>>[0]
+
 interface ChannelTabsProps {
   watchedChannels: Array<Omit<ChatTabView, 'sourceChannelId'> & { sourceChannelId?: string }>
   activeTabId: string
+  compact?: boolean
+  extendWrappedTabs?: boolean
   watchedLiveStatuses: Map<string, WatchedLiveStatus>
   tabChannelNames?: Map<string, string[]>
   unread?: ReadonlyMap<string, TabUnread>
@@ -85,6 +89,7 @@ export function ChannelTabBar({
       }}
       testId="channel-tab-bar"
       style={{
+        position: 'relative',
         display: 'flex',
         flexDirection: 'row',
         flexWrap: 'wrap',
@@ -110,6 +115,8 @@ function ChannelTabs({
   barElement,
   watchedChannels,
   activeTabId,
+  compact = false,
+  extendWrappedTabs = false,
   watchedLiveStatuses,
   tabChannelNames,
   unread: suppliedUnread,
@@ -138,6 +145,55 @@ function ChannelTabs({
     return result
   }, [layouts, chats, savedAccounts, activeAccounts])
   const elements = useRef(new Map<string, number>())
+  const rowCenters = useRef(new Map<string, number>())
+  const tabIds = useMemo(() => ['home', ...watchedChannels.map(({ id }) => id)], [watchedChannels])
+  const [wrappedTabs, setWrappedTabs] = useState<ReadonlySet<string>>(() => new Set())
+  const rowMeasurement = useRef<ReturnType<typeof setTimeout> | null>(null)
+  useEffect(
+    () => () => {
+      if (rowMeasurement.current !== null) clearTimeout(rowMeasurement.current)
+      rowMeasurement.current = null
+    },
+    [],
+  )
+  const updateWrappedRows = useCallback(() => {
+    const rows = new Map<string, number>()
+    let lastRow = Number.NEGATIVE_INFINITY
+    for (const id of tabIds) {
+      const center = rowCenters.current.get(id)
+      if (center === undefined) return
+      rows.set(id, center)
+      if (center > lastRow) lastRow = center
+    }
+    const wrapped = new Set<string>()
+    for (const [id, row] of rows) {
+      if (row + 1 < lastRow) wrapped.add(id)
+    }
+    setWrappedTabs((current) =>
+      current.size === wrapped.size && [...wrapped].every((id) => current.has(id))
+        ? current
+        : wrapped,
+    )
+  }, [tabIds])
+  const scheduleRowUpdate = useCallback(() => {
+    if (rowMeasurement.current !== null) return
+    rowMeasurement.current = setTimeout(() => {
+      rowMeasurement.current = null
+      updateWrappedRows()
+    }, 0)
+  }, [updateWrappedRows])
+  useEffect(() => {
+    const active = new Set(tabIds)
+    for (const id of rowCenters.current.keys()) {
+      if (!active.has(id)) rowCenters.current.delete(id)
+    }
+    if (extendWrappedTabs) scheduleRowUpdate()
+  }, [extendWrappedTabs, scheduleRowUpdate, tabIds])
+  const recordRow = (id: string, event: LayoutEvent) => {
+    if (event.y === undefined || event.height === undefined) return
+    rowCenters.current.set(id, Math.round(event.y + event.height / 2))
+    if (extendWrappedTabs) scheduleRowUpdate()
+  }
   const drag = useRef<{
     id: string
     x: number
@@ -231,6 +287,9 @@ function ChannelTabs({
     <>
       <Tab
         testId="tab-home"
+        compact={compact}
+        grow={extendWrappedTabs && wrappedTabs.has('home')}
+        onLayout={(event) => recordRow('home', event)}
         label={t('app.tabs.home')}
         icon={
           <Icon name="home" size={13} color={activeTabId === 'home' ? theme.text : theme.text2} />
@@ -289,6 +348,7 @@ function ChannelTabs({
             <Text style={{ fontSize: 12, color: theme.text, whiteSpace: 'nowrap' }}>{text}</Text>
           </div>
         )
+        const grow = extendWrappedTabs && wrappedTabs.has(channel.id)
         const interaction: Pick<Props, 'onKeyDown' | 'onMouseDown' | 'onMouseMove' | 'onMouseUp'> =
           {
             onKeyDown: (event) => {
@@ -376,6 +436,7 @@ function ChannelTabs({
         return (
           <div
             key={channel.id}
+            onLayout={(event) => recordRow(channel.id, event)}
             ref={(element) => {
               if (element) elements.current.set(channel.id, element.id)
               else elements.current.delete(channel.id)
@@ -385,6 +446,7 @@ function ChannelTabs({
               display: 'flex',
               alignItems: 'center',
               flexShrink: 0,
+              flexGrow: grow ? 1 : 0,
               minWidth: 0,
               maxWidth: '100%',
             }}
@@ -404,6 +466,8 @@ function ChannelTabs({
             ) : null}
             <Tab
               testId={`tab-${channel.id}`}
+              compact={compact}
+              grow={grow}
               interaction={interaction}
               onAuxClick={onAuxClick}
               label={label}
@@ -669,6 +733,9 @@ function Tab({
   testId,
   interaction,
   onAuxClick,
+  compact,
+  grow,
+  onLayout,
 }: {
   label: string
   icon?: ReactNode
@@ -680,6 +747,9 @@ function Tab({
   testId: string
   interaction?: Pick<Props, 'onKeyDown' | 'onMouseDown' | 'onMouseMove' | 'onMouseUp'>
   onAuxClick?: Props['onAuxClick']
+  compact: boolean
+  grow: boolean
+  onLayout?: Props['onLayout']
 }) {
   const theme = useTheme()
   const { t, tPlural } = useT()
@@ -702,6 +772,7 @@ function Tab({
       aria-label={label}
       aria-description={description}
       onAuxClick={onAuxClick}
+      onLayout={onLayout}
       tabIndex={0}
       onClick={onClick}
       onKeyDown={(event) => {
@@ -719,17 +790,22 @@ function Tab({
         flexDirection: 'row',
         alignItems: 'center',
         gap: 5,
-        paddingTop: 5,
-        paddingBottom: 4,
-        paddingLeft: 9,
-        paddingRight: 9,
+        paddingTop: compact ? 3 : 5,
+        paddingBottom: compact ? 2 : 4,
+        paddingLeft: compact ? 6 : 9,
+        paddingRight: compact ? 6 : 9,
         cursor: 'pointer',
         pointerEvents: 'auto',
         borderTopLeftRadius: 6,
         borderTopRightRadius: 6,
         borderBottomWidth: 2,
         borderColor: active ? activeColor : 'transparent',
-        backgroundColor: active ? theme.accent.tint10 : hovered ? theme.fillHover : undefined,
+        backgroundColor: active
+          ? (theme.activeTabBackground ?? theme.accent.tint10)
+          : hovered
+            ? theme.fillHover
+            : theme.tabBackground,
+        flexGrow: grow ? 1 : 0,
         flexShrink: 0,
         minWidth: 0,
         maxWidth: '100%',

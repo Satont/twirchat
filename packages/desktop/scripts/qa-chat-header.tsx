@@ -49,6 +49,7 @@ const layout = {
 const values = new Map<string, unknown>()
 const layouts = new Map([['qa-tab', layout]])
 const events = createDesktopEvents()
+const savedModerationModes: Array<boolean | undefined> = []
 const backend = {
   events,
   api: {
@@ -70,7 +71,10 @@ const backend = {
       layouts.delete(tabId)
     },
     getChannelEmotes: async () => [],
-    getModerationCapabilities: async () => ({ canModerate: false }),
+    getModerationCapabilities: async () => ({ canModerate: true }),
+    saveSettings: async (next: AppSettings) => {
+      savedModerationModes.push(next.showModerationButtons)
+    },
     getSettings: async () => settingsStore.get(),
     getSavedAccounts: async () => [],
     getUserAliases: async () => [],
@@ -91,7 +95,12 @@ const backend = {
     openExternalUrl: async () => {},
   },
 }
-const settings: AppSettings = { ...DEFAULT_SETTINGS, language: 'ru', showAvatars: false }
+const settings: AppSettings = {
+  ...DEFAULT_SETTINGS,
+  language: 'ru',
+  showAvatars: false,
+  chatHeaderActions: ['moderation'],
+}
 settingsStore.set(settings)
 setLanguage(settings.language)
 const accounts: Account[] = [
@@ -241,6 +250,7 @@ try {
       layoutTabId="qa-tab"
       layoutPanelId="pane"
       watchedChannel={channel}
+      moderationMode
       onSplitRight={() => {}}
       onChangeChannel={() => {}}
       onClosePanel={() => {}}
@@ -251,6 +261,15 @@ try {
   incoming('m2', 'выглядит круто', '91kamui')
   incoming('m3', 'го дальше', 'another')
   await until(() => painted('выглядит круто'), 'channel messages render')
+
+  await until(() => find('chat-mod-buttons-m1') !== undefined, 'inline moderation buttons')
+  assert(find('chat-toggle-moderation-buttons'))
+  await click('chat-toggle-moderation-buttons')
+  await until(() => find('chat-mod-buttons-m1') === undefined, 'buttons hidden')
+  screenshots.push(await shot('chat-mod-buttons-hidden'))
+  await click('chat-toggle-moderation-buttons')
+  await until(() => find('chat-mod-buttons-m1') !== undefined, 'buttons shown')
+  assert.deepEqual(savedModerationModes, [false, true], 'both visibility changes are saved')
 
   assert.equal(find('chat-header-title'), undefined, 'the header leaves naming to the tab bar')
   assert(painted('1.2K'))
@@ -300,6 +319,7 @@ try {
   await click('settings-button')
   await until(() => find('appearance-header-action-search') !== undefined, 'appearance dialog')
   assert(painted('КНОПКИ ПАНЕЛИ'))
+  assert(find('appearance-header-action-moderation') !== undefined)
   assert(find('appearance-header-action-pause') === undefined)
   const scroll = find('appearance-scroll')
   assert.ok(scroll)
@@ -326,9 +346,22 @@ try {
   assert(find('chat-history-button') !== undefined)
   assert(find('chat-filters-button') !== undefined)
   assert.equal(find('settings-button'), undefined, 'unpinned settings stays in the menu')
+  assert.equal(
+    find('chat-toggle-moderation-buttons'),
+    undefined,
+    'unpinned moderation toggle stays in the menu',
+  )
   screenshots.push(await shot('chat-header-pinned'))
+  await click('panel-menu')
+  await until(
+    () => find('chat-toggle-moderation-buttons') !== undefined,
+    'moderation toggle appears in the menu',
+  )
+  assert(painted('Скрыть кнопки модерации'), 'moderation menu action describes the current toggle')
+  await click('panel-menu')
   settingsStore.set(settings)
   await until(() => find('chat-search-button') === undefined, 'pinning resets')
+  assert(find('chat-toggle-moderation-buttons') !== undefined, 'pinned moderation returns')
 
   mount(<ChatView isMain paneId="qa-tab:pane" layoutTabId="qa-tab" layoutPanelId="pane" />)
   await until(() => find('chat-header-channels') !== undefined, 'home header channel names')

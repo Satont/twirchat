@@ -233,13 +233,19 @@ for (const [index, scenario] of selected.entries()) {
     `[${index + 1}/${selected.length}] ${name}: ${result.achievedRate.toFixed(0)} msg/s, CPU ${result.cpuPercent.toFixed(1)}%, GPU ${gfx(result)?.toFixed(1) ?? 'n/a'}%, RSS peak ${(result.rssPeakBytes / 1024 ** 2).toFixed(1)} MiB, ${result.termination} (${(result.wallMs / 1000).toFixed(1)}s)`,
   )
 }
+const usesNvidiaNvml = results.some((result) =>
+  result.gpu.some((device) => device.driver === 'nvidia-nvml'),
+)
+const gpuMetricDescription = usesNvidiaNvml
+  ? 'GPU is NVML per-process SM utilization sampled at 1 Hz (integer percent), showing the busiest device; its PCI ID is in CSV. It is not DRM graphics-engine time and is not overall device utilization. NVIDIA hardware rendering is restricted to its Vulkan adapter; the VRAM column is process framebuffer memory reported by NVML. n/a means unavailable.'
+  : 'GPU is per-process DRM graphics-engine time (capacity-normalized), showing the busiest device; its PCI ID is in CSV. GPU is not overall device utilization. n/a means unavailable. DRM VRAM/GTT columns sum resident process allocations across devices; GTT is GPU-mapped system memory and may overlap RSS/shared buffers, so these columns must not be added to RSS as a physical-memory total.'
 const report = [
   '# TwirChat native chat resource benchmark',
   '',
   `CPU: ${cpus()[0]?.model ?? 'unknown'} (${cpus().length} logical CPUs). Linux ${release()}; Bun ${Bun.version}.`,
   `React mode: ${options.mode}, verified against the loaded React, JSX runtime and reconciler modules. This runs native application source, not a compiled release binary. Compare algorithm changes only within the same mode.`,
   `Source commit ${provenance.gitHead}; dirty tree SHA-256 ${provenance.dirtyHash}; runtime inputs SHA-256 ${provenance.sourceHash} (${provenance.sourceFiles} files). Input hashes are verified before and after every case.`,
-  `GPU clients: ${[...new Set(results.flatMap((result) => result.gpu.map((device) => `${device.driver} ${device.device}`)))].join(', ') || 'No DRM hardware counters available; GPU unavailable.'}`,
+  `GPU clients: ${[...new Set(results.flatMap((result) => result.gpu.map((device) => `${device.driver} ${device.device}`)))].join(', ') || 'No hardware GPU counters available; GPU unavailable.'}`,
   '',
   `Each scenario uses a fresh Bun process, private profile and isolated ${options.compositor} display, 1200×800 window. Channels hold 200 messages before warmup. Total message rate is distributed evenly across channels; only the specified panes are visible. Text-only compact chat; avatars and provider cosmetics disabled. No forced GC.`,
   ...(options.pluginSubscriber
@@ -253,7 +259,7 @@ const report = [
       ]
     : []),
   '',
-  `Warmup ${options.warmup}s; measurement ${options.duration}s; drain 2s. CPU 100% = one logical core. RAM is process RSS, including native allocations. GPU is per-process DRM graphics-engine time (capacity-normalized), showing the busiest device; its PCI ID is in CSV. GPU is not overall device utilization. n/a means unavailable. DRM VRAM/GTT columns sum resident process allocations across devices; GTT is GPU-mapped system memory and may overlap RSS/shared buffers, so these columns must not be added to RSS as a physical-memory total.`,
+  `Warmup ${options.warmup}s; measurement ${options.duration}s; drain 2s. CPU 100% = one logical core. RAM is process RSS, including native allocations. ${gpuMetricDescription}`,
   '',
   'This measures DesktopEvents → real batched stores, similarity path and native ChatView rendering. Process CPU also includes the in-process synthetic message generator and metrics sampler; the isolated display compositor is a separate process. It excludes platform network sockets, protocol parsing, provider enrichment and SQLite chat logging. The host is shared with normal work; clocks and scheduling are not isolated. A generator that falls behind skips excess work instead of accumulating unbounded catch-up; both offered and processed counts are retained in JSON/CSV. React commits are not presented as FPS.',
   '',
@@ -269,7 +275,9 @@ const report = [
   '',
   'Raw per-case JSON, 250ms samples and runtime logs are beside this report. Xvfb runs also include screenshots. Private profile/runtime/framebuffer files are removed after cases; all test processes and displays are closed.',
   '',
-  'GPU methodology: [Linux DRM usage statistics](https://docs.kernel.org/gpu/drm-usage-stats.html). DRM clients are deduplicated by PCI device/client ID; deprecated memory aliases are not added to resident counters.',
+  usesNvidiaNvml
+    ? 'GPU methodology: NVIDIA NVML per-process utilization via `nvidia-smi pmon` (1 Hz samples) and framebuffer memory. NVIDIA proprietary drivers do not expose per-process DRM fdinfo engine counters, so these GPU values are not directly comparable to DRM graphics-engine time.'
+    : 'GPU methodology: [Linux DRM usage statistics](https://docs.kernel.org/gpu/drm-usage-stats.html). DRM clients are deduplicated by PCI device/client ID; deprecated memory aliases are not added to resident counters.',
   '',
 ]
 await Bun.write(join(directory, 'report.md'), report.join('\n'))

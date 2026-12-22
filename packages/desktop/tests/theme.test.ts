@@ -108,6 +108,35 @@ test('custom palettes are immutable inputs and get legible controls on opposing 
   }
 })
 
+test('preserves background alpha separately from opaque foregrounds and updates optional colors', () => {
+  const persisted = partialAppSettingsSchema.parse({
+    theme: 'custom',
+    customPalette: {
+      ...DEFAULT_CUSTOM_PALETTE,
+      background: '#040404E6',
+      chatInputBackground: '#080808E6',
+      link: '#c6b695',
+    },
+  })
+  const theme = resolveTheme({ theme: 'custom', customPalette: persisted.customPalette })
+  expect(theme.bg).toBe('#040404')
+  expect(theme.windowBackground).toBe('#040404e6')
+  expect(theme.chatInputBackground).toBe('#080808e6')
+  expect(theme.link).toBe('#c6b695')
+  expect(theme.text).toMatch(/^#[a-f0-9]{6}$/u)
+  expect(
+    resolveTheme({
+      theme: 'custom',
+      customPalette: {
+        ...DEFAULT_CUSTOM_PALETTE,
+        background: '#040404e6',
+        chatInputBackground: '#22222280',
+        link: '#eeeeee',
+      },
+    }).chatInputBackground,
+  ).toBe('#22222280')
+})
+
 test('palette normalization and author-color contrast handle hexadecimal edge cases', () => {
   expect(normalizePaletteColor(' #f0B ')).toBe('#ff00bb')
   expect(normalizePaletteColor('ABC123')).toBe('#abc123')

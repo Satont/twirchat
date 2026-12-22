@@ -55,7 +55,7 @@ import type {
 import { z } from 'zod'
 
 import { t } from '../i18n'
-import { normalizePaletteColor } from '../shared/theme-palette'
+import { normalizePaletteBackground, normalizePaletteColor } from '../shared/theme-palette'
 import { MAX_FEED_SOURCES } from '../views/main/utils/layout-tree'
 
 export const platformSchema = z.toZod<Platform>()(
@@ -274,20 +274,30 @@ const timestampFormatSchema = z.union([
 const usernameDisplayModeSchema = z.toZod<UsernameDisplayMode>()(
   z.union([z.literal('localized-and-username'), z.literal('localized'), z.literal('username')]),
 )
-const paletteColorSchema = z.string().transform((input, ctx) => {
-  const color = normalizePaletteColor(input)
-  if (color) return color
-  ctx.addIssue({ code: 'custom', message: t('misc.persisted.paletteColor') })
-  return z.NEVER
-})
+function paletteColorSchema(normalize: (input: string) => string | null) {
+  return z.string().transform((input, ctx) => {
+    const color = normalize(input)
+    if (color) return color
+    ctx.addIssue({ code: 'custom', message: t('misc.persisted.paletteColor') })
+    return z.NEVER
+  })
+}
+const opaquePaletteColor = paletteColorSchema(normalizePaletteColor)
+const alphaPaletteColor = paletteColorSchema(normalizePaletteBackground)
 const customPaletteSchema = z.toZod<CustomPalette>()(
   z
     .object({
-      background: paletteColorSchema,
-      surface: paletteColorSchema,
-      text: paletteColorSchema,
-      muted: paletteColorSchema,
-      accent: paletteColorSchema,
+      background: alphaPaletteColor,
+      surface: opaquePaletteColor,
+      text: opaquePaletteColor,
+      muted: opaquePaletteColor,
+      accent: opaquePaletteColor,
+      link: opaquePaletteColor.optional(),
+      systemText: opaquePaletteColor.optional(),
+      tabBackground: alphaPaletteColor.optional(),
+      activeTabBackground: alphaPaletteColor.optional(),
+      chatHeaderBackground: alphaPaletteColor.optional(),
+      chatInputBackground: alphaPaletteColor.optional(),
     })
     .readonly(),
 )
@@ -371,6 +381,8 @@ export const appSettingsSchema = z.toZod<AppSettings>()(
     themeMode: themeModeSchema,
     customPalette: customPaletteSchema.optional(),
     chatTheme: z.union([z.literal('modern'), z.literal('compact')]),
+    tabStyle: z.enum(['normal', 'compact']).optional().catch(undefined),
+    extendWrappedTabs: z.boolean().optional().catch(undefined),
     fontFamily: fontFamilySchema,
     appFontSize: z.number().int().min(APP_FONT_SIZE_MIN).max(APP_FONT_SIZE_MAX).optional(),
     chatFontFamily: fontFamilySchema.optional(),
@@ -387,6 +399,7 @@ export const appSettingsSchema = z.toZod<AppSettings>()(
     mentionAvatarStyle: mentionAvatarStyleSchema.optional(),
     showMentionAvatar: z.boolean().optional(),
     showChannelLabel: z.boolean(),
+    feedSourceIndicator: z.enum(['channel', 'platform', 'hidden']).optional(),
     showMessageBorders: z.boolean().optional(),
     showChatImagePreviews: z.boolean().optional(),
     showModerationRail: z.boolean().optional(),

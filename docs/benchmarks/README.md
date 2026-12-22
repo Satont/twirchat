@@ -17,7 +17,10 @@ The runner requires x86-64 Linux, installed project dependencies, the desktop na
 `bun run --cwd packages/desktop build:native` if needed. The QA helper downloads a checksum-pinned
 Weston package into a private temporary cache and runs its headless GL backend. It does not install
 system packages or connect to the user's desktop. GUI tests must continue to use `qa:gui` or
-`qa:native`; `bench:chat` invokes `qa:gui` for every scenario.
+`qa:native`; `bench:chat` invokes `qa:gui` for every scenario. On NVIDIA, the isolated launcher also
+binds `nvidiactl`, `nvidia0` and `nvidia-modeset` so headless Weston can select the NVIDIA Vulkan
+adapter; no DRM display card or host display socket is exposed. The benchmark restricts Vulkan to
+the NVIDIA ICD on that path and uses NVML (`nvidia-smi pmon`) for per-process GPU statistics.
 
 By default the isolated launcher sets `NODE_ENV=development`, so this command measures
 development React and its reconciler. Compare algorithm changes in the same mode.
@@ -73,7 +76,11 @@ Xvfb on the original test host fell back to software rendering and was excluded 
 - RAM is process RSS, with median, peak, baseline and JS heap recorded separately.
 - GPU uses per-process DRM graphics-engine counters, deduplicated by device and client ID.
   The busiest device's graphics percentage and PCI ID are recorded. VRAM/GTT are separate DRM
-  resident allocation counters; GTT can overlap RSS and shared buffers.
+  resident allocation counters; GTT can overlap RSS and shared buffers. On NVIDIA proprietary
+  drivers, which do not expose DRM fdinfo engine counters, the runner falls back to NVML
+  per-process SM utilization sampled at 1 Hz by `nvidia-smi pmon`; its VRAM column is process
+  framebuffer memory. These NVML values confirm hardware rendering and are not directly
+  comparable to DRM graphics-engine time.
 - Event-loop lag, target/generated/processed counts and 250 ms resource samples are retained.
   A 2 GiB RSS limit stops a case gracefully and marks its shorter measurement as `rss-limit`.
 
@@ -84,6 +91,10 @@ and `generatorMissedMessages` alongside the target rate; a missed target does no
 absolute application throughput limit. The machine remains shared with the user's normal work.
 
 ## Saved baseline and next session
+
+[2026-12-22 chat appearance](2026-12-22-chat-appearance/report.md) records the NVIDIA NVML benchmark
+harness, full development matrix and three alternating production baseline/candidate repetitions
+for the chat appearance controls, Chatterino import fixes and moderation header action.
 
 [2026-12-20 Windows custom titlebar](2026-12-20-windows-titlebar/report.md) records the inline `RetainedElement.window_control_area` field, 6 alternating production baseline/candidate pairs, active `TWIRCHAT_WINDOW_CHROME=windows` production runs, the complete 15-scenario development matrix, and real Windows 2025 DirectX/Win32 QA.
 

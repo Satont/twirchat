@@ -16,6 +16,10 @@ const { GpuixRenderer: NativeRenderer } = await import('@gpuix/native')
 const { getDesktopBackend } = await import('../src/gpuix/backend/server')
 const { DesktopWindowManager } = await import('../src/gpuix/window-manager')
 const { nativeWindow } = await import('../src/gpuix/native-window')
+const { settingsStore } = await import('../src/gpuix/state/app')
+const { runChatterinoImport } = await import('../src/gpuix/state/chatterino-import')
+const { resolveTheme } = await import('../src/gpuix/theme')
+const { ThemeContext } = await import('../src/gpuix/theme/context')
 const { ChatMessage } = await import('../src/gpuix/components/ChatMessage')
 const { createStore } = await import('../src/state/create-store')
 const { useStore } = await import('../src/gpuix/state/use-store')
@@ -27,6 +31,7 @@ const THEMES: ReadonlyArray<'modern' | 'compact'> = ['modern', 'compact']
 const session = process.env.TWIRCHAT_QA_SESSION_DIR ?? ''
 if (!session) throw new Error('Missing isolated GUI QA session directory.')
 
+const feedSourceIndicator = createStore<'channel' | 'platform' | 'hidden'>('channel')
 const chatTheme = createStore<'modern' | 'compact'>('modern')
 
 const ocean: WatchedChannel = {
@@ -87,11 +92,13 @@ let renderer: GpuixRenderer | undefined
 function Content() {
   const active = useGpuixRequired()
   const theme = useStore(chatTheme)
+  const indicator = useStore(feedSourceIndicator)
+  const palette = resolveTheme(useStore(settingsStore))
   React.useEffect(() => {
     assert(active instanceof NativeRenderer)
     renderer = active
   }, [active])
-  return React.createElement(
+  const content = React.createElement(
     'div',
     {
       style: {
@@ -99,7 +106,7 @@ function Content() {
         flexDirection: 'column',
         width: '100%',
         height: '100%',
-        backgroundColor: '#16161c',
+        backgroundColor: palette.windowBackground ?? palette.bg,
       },
     },
     ...rows.map((row) =>
@@ -107,6 +114,7 @@ function Content() {
         key: row.message.id,
         message: row.message,
         feedSource: row.source,
+        feedSourceIndicator: indicator,
         fontSize: 15,
         chatTheme: theme,
         showTimestamp: true,
@@ -119,12 +127,17 @@ function Content() {
       }),
     ),
   )
+  return React.createElement(ThemeContext.Provider, { value: palette }, content)
 }
-const manager = new DesktopWindowManager(
-  getDesktopBackend(),
-  () => React.createElement(Content),
-  () => {},
-)
+const backend = getDesktopBackend()
+function createWindowManager() {
+  return new DesktopWindowManager(
+    backend,
+    () => React.createElement(Content),
+    () => {},
+  )
+}
+let manager = createWindowManager()
 function current(): GpuixRenderer {
   assert(renderer)
   return renderer
@@ -261,6 +274,58 @@ try {
       `${theme} ${messageId}: feed chip and notice text share a line`,
     )
   }
+  const defaultWidth = bounds('chat-feed-source-ordinary').width
+  feedSourceIndicator.set('platform')
+  await until(
+    () => nodes().some((node) => node.testId === 'chat-feed-platform-ordinary'),
+    'platform icon only',
+  )
+  assert.ok(bounds('chat-feed-platform-ordinary').width < defaultWidth)
+  assert.ok(!nodes().some((node) => node.testId === 'chat-feed-source-ordinary'))
+  screenshots.platform = await captureGuiQaDisplay('feed-platform-indicator')
+
+  feedSourceIndicator.set('hidden')
+  await until(
+    () => !nodes().some((node) => node.testId?.startsWith('chat-feed-platform-')),
+    'hidden source indicators',
+  )
+  assert.ok(!nodes().some((node) => node.testId?.startsWith('chat-feed-source-')))
+
+  feedSourceIndicator.set('channel')
+  await until(
+    () => nodes().some((node) => node.testId === 'chat-feed-source-ordinary'),
+    'source indicator restored',
+  )
+  screenshots.themeBefore = await captureGuiQaDisplay('theme-before-import')
+  const themeJson = {
+    metadata: { iconTheme: 'light' },
+    colors: {
+      accent: '#c6b695',
+      splits: { background: '#e6200d20', header: { background: '#db301830' } },
+      messages: { textColors: { regular: '#ffffff', system: '#b5a3b5', link: '#c6b695' } },
+    },
+  }
+  await runChatterinoImport(backend.api, {
+    source: { kind: 'json', json: JSON.stringify(themeJson), label: 'Theme QA' },
+    categories: ['appearance'],
+    mode: 'merge',
+  })
+  const applied = await backend.api.getSettings()
+  assert.equal(applied.customPalette?.background, '#200d20e6')
+  assert.equal(applied.customPalette?.chatHeaderBackground, '#301830db')
+  assert.equal(applied.customPalette?.link, '#c6b695')
+  await manager.quit()
+  renderer = undefined
+  manager = createWindowManager()
+  await manager.start()
+  await until(
+    () => Boolean(renderer?.getPaintedText().join('').includes('hello from the combined feed')),
+    'theme reapplied after reopening the window',
+  )
+  await nativeWindow(current()).setWindowBounds({ x: 20, y: 20, width: 760, height: 240 })
+  await Bun.sleep(200)
+  screenshots.themeAfter = await captureGuiQaDisplay('theme-after-import')
+
   await Bun.write(
     join(session, 'feed-membership-result.json'),
     JSON.stringify({ ok: true, screenshots, evidence }, null, 2),

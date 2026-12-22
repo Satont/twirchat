@@ -154,7 +154,7 @@ export function ChatWindow({
                 flexDirection: 'column',
                 width: '100%',
                 height: '100%',
-                backgroundColor: theme.bg,
+                backgroundColor: theme.windowBackground ?? theme.bg,
                 selectionColor: withAlpha(theme.accent.primary, 0.35),
                 position: 'relative',
               }}

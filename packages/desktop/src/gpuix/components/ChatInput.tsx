@@ -1768,7 +1768,14 @@ export function ChatInput(props: ChatInputProps) {
       ) : null}
 
       {/* Autocomplete + input row */}
-      <div style={{ position: 'relative', display: 'flex', flexDirection: 'column' }}>
+      <div
+        style={{
+          position: 'relative',
+          display: 'flex',
+          flexDirection: 'column',
+          backgroundColor: theme.chatInputBackground,
+        }}
+      >
         {autocompleteActive && composerSize.width > 0 ? (
           <AutocompletePopup
             suggestions={autocomplete.suggestions}

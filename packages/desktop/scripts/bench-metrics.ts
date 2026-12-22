@@ -281,6 +281,210 @@ export function gpuMeasurements(previous: DrmSnapshot, next: DrmSnapshot): GpuMe
   return [...devices.values()]
 }
 
+export interface NvidiaPmonRow {
+  gpuIndex: number
+  pid: number
+  type: string
+  smPercent: number
+  memPercent: number
+  fbBytes: number
+}
+
+export interface NvidiaPmonColumns {
+  gpu: number
+  pid: number
+  type: number
+  sm: number
+  mem: number
+  fb: number
+}
+
+const DEFAULT_NVIDIA_PMON_COLUMNS: NvidiaPmonColumns = {
+  gpu: 0,
+  pid: 1,
+  type: 2,
+  sm: 3,
+  mem: 4,
+  fb: 9,
+}
+
+export interface NvidiaProcessSampler {
+  devices: ReadonlyMap<number, string>
+  finish(): Promise<NvidiaPmonRow[]>
+  cancel(): Promise<void>
+}
+
+export function parseNvidiaPmonHeader(line: string): NvidiaPmonColumns | null {
+  const trimmed = line.trim()
+  if (!trimmed.startsWith('#')) return null
+  const names = trimmed
+    .slice(1)
+    .trim()
+    .split(/\s+/u)
+    .map((name) => name.toLowerCase())
+  const index = (name: string): number => names.indexOf(name)
+  const columns: NvidiaPmonColumns = {
+    gpu: index('gpu'),
+    pid: index('pid'),
+    type: index('type'),
+    sm: index('sm'),
+    mem: index('mem'),
+    fb: index('fb'),
+  }
+  return Object.values(columns).some((column) => column < 0) ? null : columns
+}
+
+export function parseNvidiaPmonLine(
+  line: string,
+  columns: NvidiaPmonColumns = DEFAULT_NVIDIA_PMON_COLUMNS,
+): NvidiaPmonRow | null {
+  const trimmed = line.trim()
+  if (!trimmed || trimmed.startsWith('#')) return null
+  const fields = trimmed.split(/\s+/u)
+  const gpu = fields[columns.gpu]
+  const pid = fields[columns.pid]
+  const type = fields[columns.type]
+  const sm = fields[columns.sm]
+  const mem = fields[columns.mem]
+  const fb = fields[columns.fb]
+  if (!gpu || !pid || !type || !sm || !mem || !fb) return null
+  if (!/^\d+$/u.test(gpu) || !/^\d+$/u.test(pid) || !/^[CG+]+$/u.test(type)) return null
+  const metric = (value: string): number | null => {
+    if (value === '-') return 0
+    return /^\d+$/u.test(value) ? Number(value) : null
+  }
+  const smPercent = metric(sm)
+  const memPercent = metric(mem)
+  const fbMiB = metric(fb)
+  if (smPercent === null || memPercent === null || fbMiB === null) return null
+  return {
+    gpuIndex: Number(gpu),
+    pid: Number(pid),
+    type,
+    smPercent,
+    memPercent,
+    fbBytes: fbMiB * 1024 ** 2,
+  }
+}
+
+export function normalizePciBusId(value: string): string {
+  const trimmed = value.trim()
+  const match = trimmed.match(/^([0-9a-fA-F]+):([0-9a-fA-F]{2}:[0-9a-fA-F]{2}\.[0-7])$/u)
+  if (!match) return trimmed
+  const domain = match[1] ?? ''
+  const rest = match[2] ?? ''
+  return `${domain.slice(-4).padStart(4, '0')}:${rest.toLowerCase()}`
+}
+
+export function parseNvidiaGpuList(text: string): Map<number, string> {
+  const devices = new Map<number, string>()
+  for (const line of text.split('\n')) {
+    const columns = line.split(',').map((column) => column.trim())
+    const indexText = columns[0]
+    const busId = columns[1]
+    if (!indexText || !busId || !/^\d+$/u.test(indexText)) continue
+    devices.set(Number(indexText), normalizePciBusId(busId))
+  }
+  return devices
+}
+
+export function hasDrmEngineCounters(snapshot: DrmSnapshot): boolean {
+  return [...snapshot.clients.values()].some((client) => Object.keys(client.engines).length > 0)
+}
+
+export function nvidiaGpuMeasurements(
+  rows: readonly NvidiaPmonRow[],
+  devices: ReadonlyMap<number, string>,
+): GpuMeasurement[] {
+  const grouped = new Map<number, NvidiaPmonRow[]>()
+  for (const row of rows) {
+    const group = grouped.get(row.gpuIndex)
+    if (group) group.push(row)
+    else grouped.set(row.gpuIndex, [row])
+  }
+  return [...grouped].map(([gpuIndex, entries]): GpuMeasurement => {
+    const smPercent =
+      entries.reduce((total, entry) => total + entry.smPercent, 0) / Math.max(1, entries.length)
+    const fbBytes = Math.max(...entries.map((entry) => entry.fbBytes))
+    const residentBytes: Record<string, number> = fbBytes > 0 ? { vram: fbBytes } : {}
+    return {
+      device: devices.get(gpuIndex) ?? `nvidia:${gpuIndex}`,
+      driver: 'nvidia-nvml',
+      engines: { gfx: smPercent },
+      residentBytes,
+    }
+  })
+}
+
+export async function startNvidiaProcessSampler(options: {
+  pid: number
+  durationSeconds: number
+}): Promise<NvidiaProcessSampler | null> {
+  const binary = Bun.which('nvidia-smi')
+  if (!binary) return null
+  const query = Bun.spawn([binary, '--query-gpu=index,pci.bus_id', '--format=csv,noheader'], {
+    stdout: 'pipe',
+    stderr: 'pipe',
+  })
+  const [queryOutput, queryError, queryCode] = await Promise.all([
+    new Response(query.stdout).text(),
+    new Response(query.stderr).text(),
+    query.exited,
+  ])
+  if (queryCode !== 0) {
+    throw new Error(`NVIDIA GPU query failed: ${queryError.trim() || `exit ${queryCode}`}`)
+  }
+  const devices = parseNvidiaGpuList(queryOutput)
+  if (!devices.size) return null
+  const count = Math.floor(options.durationSeconds) + 1
+  const child = Bun.spawn([binary, 'pmon', '-s', 'um', '-c', String(count), '-d', '1'], {
+    stdout: 'pipe',
+    stderr: 'pipe',
+    env: { ...process.env, LC_ALL: 'C', LANG: 'C' },
+  })
+  let finished = false
+  return {
+    devices,
+    async finish() {
+      finished = true
+      const wasRunning = child.exitCode === null
+      if (wasRunning) child.kill()
+      const [stdout, stderr, code] = await Promise.all([
+        new Response(child.stdout).text(),
+        new Response(child.stderr).text(),
+        child.exited,
+      ])
+      if (code !== 0 && !wasRunning) {
+        throw new Error(`nvidia-smi pmon failed (${code}): ${stderr.trim()}`)
+      }
+      let columns = DEFAULT_NVIDIA_PMON_COLUMNS
+      const rows: NvidiaPmonRow[] = []
+      for (const line of stdout.split('\n')) {
+        const header = parseNvidiaPmonHeader(line)
+        if (header) {
+          columns = header
+          continue
+        }
+        const row = parseNvidiaPmonLine(line, columns)
+        if (row && row.pid === options.pid) rows.push(row)
+      }
+      return rows
+    },
+    async cancel() {
+      if (finished) {
+        await child.exited
+        return
+      }
+      if (child.exitCode === null) child.kill()
+      await Promise.all([
+        child.exited,
+        new Response(child.stdout).text(),
+        new Response(child.stderr).text(),
+      ])
+    },
+  }
+}
+
 export function percentile(values: number[], fraction: number): number {
   if (!values.length) return 0
   const sorted = values.toSorted((a, b) => a - b)

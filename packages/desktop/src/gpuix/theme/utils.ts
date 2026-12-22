@@ -242,7 +242,8 @@ export const THEME_PRESETS: readonly ThemePresetDefinition[] = [
 ]
 
 function deriveTheme(palette: ThemePresetPalette): Theme {
-  const { background: bg, accent: baseAccent } = palette
+  const { background, accent: baseAccent } = palette
+  const bg = background.slice(0, 7)
   const neutral = contrastForeground(luminance(hexChannels(bg)))
   const isLight = neutral === BLACK
   const surface = readableOn(palette.surface, neutral)
@@ -292,6 +293,13 @@ function deriveTheme(palette: ThemePresetPalette): Theme {
   return {
     accent,
     bg,
+    windowBackground:
+      background.length === 9 && !background.endsWith('ff') ? background : undefined,
+    systemText: palette.systemText ? foreground(palette.systemText) : undefined,
+    tabBackground: palette.tabBackground,
+    activeTabBackground: palette.activeTabBackground,
+    chatHeaderBackground: palette.chatHeaderBackground,
+    chatInputBackground: palette.chatInputBackground,
     surface,
     surface2,
     border: mixHex(surface, neutral, 0.13),
@@ -305,7 +313,7 @@ function deriveTheme(palette: ThemePresetPalette): Theme {
     scrollbar: withAlpha(neutral, 0.14),
     divider: withAlpha(neutral, 0.06),
     rowHover: withAlpha(neutral, 0.035),
-    link: primary,
+    link: palette.link ? foreground(palette.link) : primary,
     dialog,
     dialogBorder: mixHex(dialog, neutral, 0.14),
     popover: dialog,
@@ -367,7 +375,13 @@ export function resolveTheme(settings: ThemeResolutionSettings | null): Theme {
     previous.surface === palette.surface &&
     previous.text === palette.text &&
     previous.muted === palette.muted &&
-    previous.accent === palette.accent
+    previous.accent === palette.accent &&
+    previous.link === palette.link &&
+    previous.systemText === palette.systemText &&
+    previous.tabBackground === palette.tabBackground &&
+    previous.activeTabBackground === palette.activeTabBackground &&
+    previous.chatHeaderBackground === palette.chatHeaderBackground &&
+    previous.chatInputBackground === palette.chatInputBackground
   ) {
     return lastCustomTheme.theme
   }

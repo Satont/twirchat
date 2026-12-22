@@ -254,6 +254,12 @@ export interface CustomPalette {
   readonly text: string
   readonly muted: string
   readonly accent: string
+  readonly link?: string
+  readonly systemText?: string
+  readonly tabBackground?: string
+  readonly activeTabBackground?: string
+  readonly chatHeaderBackground?: string
+  readonly chatInputBackground?: string
 }
 
 /** Supported UI languages. */
@@ -285,6 +291,7 @@ export type ChatHeaderAction =
   | 'activities'
   | 'whispers'
   | 'filters'
+  | 'moderation'
   | 'search'
   | 'chatters'
   | 'settings'
@@ -295,6 +302,7 @@ export const CHAT_HEADER_ACTIONS: [ChatHeaderAction, ...ChatHeaderAction[]] = [
   'activities',
   'whispers',
   'filters',
+  'moderation',
   'search',
   'chatters',
   'settings',
@@ -309,6 +317,8 @@ export const APP_FONT_SIZE_DEFAULT = 14
 export const APP_FONT_SIZE_MIN = 11
 export const APP_FONT_SIZE_MAX = 20
 
+export type FeedSourceIndicator = 'channel' | 'platform' | 'hidden'
+
 export interface AppSettings {
   /** UI language; new installs start in English. */
   language: Language
@@ -316,6 +326,8 @@ export interface AppSettings {
   themeMode: ThemeMode
   customPalette?: CustomPalette
   chatTheme: 'modern' | 'compact'
+  tabStyle?: 'normal' | 'compact'
+  extendWrappedTabs?: boolean
   fontFamily: FontFamilySetting
   /** Base font size (px) for the application UI; scales UI text proportionally around 14px. */
   appFontSize?: number
@@ -337,6 +349,7 @@ export interface AppSettings {
   /** @deprecated Migrated to `mentionAvatarStyle`; kept so older saved settings still load cleanly. */
   showMentionAvatar?: boolean
   showChannelLabel: boolean
+  feedSourceIndicator?: FeedSourceIndicator
   /** Bottom border separating chat message rows. */
   showMessageBorders?: boolean
   showChatImagePreviews?: boolean

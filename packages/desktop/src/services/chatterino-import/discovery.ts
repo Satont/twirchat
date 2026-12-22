@@ -300,7 +300,7 @@ async function readCustomThemeJson(
     return undefined
   }
 
-  const target = `${safeName.toLowerCase()}.json`
+  const target = `${safeName.toLowerCase().replace(/\.json$/u, '')}.json`
   const themeMatches = await Promise.all(
     ['Themes', 'themes'].map(async (dirName) => {
       const themesDir = join(rootDir, dirName)

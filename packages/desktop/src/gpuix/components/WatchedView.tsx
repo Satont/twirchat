@@ -735,7 +735,7 @@ function PanelView({ panel, tabId }: { panel: PanelNode; tabId: string }) {
         flexDirection: 'column',
         height: '100%',
         width: '100%',
-        backgroundColor: theme.bg,
+        backgroundColor: theme.windowBackground ? undefined : theme.bg,
         borderWidth: 1,
         borderColor: theme.border,
         overflow: 'hidden',

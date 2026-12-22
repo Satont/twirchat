@@ -3,6 +3,7 @@ const { assertGuiQaEnvironment } = await import('../src/services/gui-qa')
 assertGuiQaEnvironment()
 
 import assert from 'node:assert/strict'
+import { existsSync, readdirSync } from 'node:fs'
 import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 
@@ -20,12 +21,30 @@ import {
   benchmarkResultSchema,
   benchmarkReactModeSchema,
   gpuMeasurements,
+  hasDrmEngineCounters,
+  nvidiaGpuMeasurements,
   pluginSubscriberResultSchema,
   percentile,
   readDrmSnapshot,
+  startNvidiaProcessSampler,
   verifyBenchmarkReactMode,
+  type NvidiaProcessSampler,
   type ResourceSample,
 } from './bench-metrics'
+
+let nvidiaVulkanForced = false
+function configureNvidiaVulkanDriver(): void {
+  if (!existsSync('/dev/nvidiactl')) return
+  const directory = '/usr/share/vulkan/icd.d'
+  if (!existsSync(directory)) return
+  const icd = readdirSync(directory).find((name) => /^nvidia_icd.*\.json$/u.test(name))
+  if (!icd) return
+  const path = join(directory, icd)
+  process.env.VK_DRIVER_FILES = path
+  process.env.VK_ICD_FILENAMES = path
+  nvidiaVulkanForced = true
+}
+configureNvidiaVulkanDriver()
 
 const React = await import('react')
 const { useGpuixRequired } = await import('@gpuix/react')
@@ -261,6 +280,8 @@ async function startPluginSubscriber() {
   }
 }
 
+let nvidiaSampler: NvidiaProcessSampler | null = null
+
 try {
   await manager.start()
   await until(() => renderer !== undefined, 'native benchmark window')
@@ -291,6 +312,12 @@ try {
   const initialProcessed = processed()
   const baselineMemory = process.memoryUsage()
   const initialGpu = readDrmSnapshot()
+  if (!hasDrmEngineCounters(initialGpu) && existsSync('/dev/nvidiactl')) {
+    nvidiaSampler = await startNvidiaProcessSampler({
+      pid: process.pid,
+      durationSeconds: config.durationSeconds,
+    })
+  }
   let lastGpu = initialGpu
   const samples: ResourceSample[] = []
   const lags: number[] = []
@@ -332,12 +359,18 @@ try {
   const userTimingMeasureCount = performance.getEntriesByType('measure').length
   await Bun.sleep(2000)
   const pluginSubscriber = subscriber ? await subscriber.finish() : undefined
+  const nvidiaSamples = nvidiaSampler ? await nvidiaSampler.finish() : []
   const bounds = nativeWindow(renderer).getWindowBounds()
   assert.ok(bounds)
   assert.equal(bounds.width, 1200)
   assert.equal(bounds.height, 800)
   const requestedMessages = Math.floor((config.rate * wallMs) / 1000)
-  const gpu = gpuMeasurements(initialGpu, endGpu)
+  const drmGpu = gpuMeasurements(initialGpu, endGpu)
+  const gpu = drmGpu.length
+    ? drmGpu
+    : nvidiaSampler
+      ? nvidiaGpuMeasurements(nvidiaSamples, nvidiaSampler.devices)
+      : []
   const result = benchmarkResultSchema.parse({
     config,
     pluginSubscriber,
@@ -371,7 +404,11 @@ try {
     bunVersion: Bun.version,
     timestamp: new Date().toISOString(),
     compositor: process.env.TWIRCHAT_QA_COMPOSITOR,
-    hardwareGpuCountersAvailable: gpu.some((device) => typeof device.engines.gfx === 'number'),
+    hardwareGpuCountersAvailable: gpu.some((device) =>
+      device.driver === 'nvidia-nvml'
+        ? typeof device.engines.gfx === 'number' && (device.residentBytes.vram ?? 0) > 0
+        : typeof device.engines.gfx === 'number',
+    ),
     paintedTextVerified: true,
     provenance,
     termination,
@@ -379,7 +416,13 @@ try {
   if (
     config.rate > 0 &&
     termination === 'completed' &&
-    !result.gpu.some((device) => (device.engines.gfx ?? 0) > 0)
+    !result.gpu.some((device) =>
+      device.driver === 'nvidia-nvml'
+        ? nvidiaVulkanForced &&
+          typeof device.engines.gfx === 'number' &&
+          (device.residentBytes.vram ?? 0) > 0
+        : (device.engines.gfx ?? 0) > 0,
+    )
   )
     throw new Error(
       'No active per-process GPU graphics counter; refusing a software-rendered benchmark.',
@@ -400,6 +443,7 @@ try {
     }),
   )
 } finally {
+  if (nvidiaSampler) await nvidiaSampler.cancel()
   stopMessages()
   await manager.quit()
   await backend.shutdownPlugins?.()

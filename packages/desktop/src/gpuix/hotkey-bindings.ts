@@ -280,6 +280,12 @@ export function isHotkeyAction(value: string): value is HotkeyAction {
   return Object.values(HOTKEY_ACTIONS).some((actions) => actions.some((action) => action === value))
 }
 
+export function hotkeyBindingsConflict(binding: HotkeyBinding, other: HotkeyBinding): boolean {
+  if (!binding.enabled || !other.enabled || binding.category !== other.category) return false
+  const length = Math.min(binding.keys.length, other.keys.length)
+  return binding.keys.slice(0, length).every((key, index) => key === other.keys[index])
+}
+
 export function validateHotkeyBindings(value: unknown): HotkeyBinding[] {
   if (!Array.isArray(value) || value.length > 512) throw new Error(t('commands.hotkey.tooMany'))
   const ids = new Set<string>()
@@ -321,9 +327,7 @@ export function validateHotkeyBindings(value: unknown): HotkeyBinding[] {
     const binding = bindings[index]!
     if (!binding.enabled) continue
     for (const other of bindings.slice(index + 1)) {
-      if (!other.enabled || other.category !== binding.category) continue
-      const length = Math.min(binding.keys.length, other.keys.length)
-      if (binding.keys.slice(0, length).every((key, part) => key === other.keys[part]))
+      if (hotkeyBindingsConflict(binding, other))
         throw new Error(
           t('commands.hotkey.conflict', {
             name: binding.name || binding.action,
