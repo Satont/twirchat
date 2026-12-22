@@ -17,10 +17,10 @@ function onSelect(id: string): void {
 </script>
 
 <template>
-  <section id="themes" class="border-b border-white/8 bg-surface/30 py-20 lg:py-28">
+  <section id="themes" class="bg-surface/30 py-20 lg:py-28">
     <div class="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
       <SectionHeader
-        title="Appearance & Themes"
+        title="Themes"
         description="Built-in presets or your own 5-color palette. Try Default Dark, Dusk, Catppuccin, Everforest, Gruvbox, and Daybreak — or switch to Custom and watch colors preview live as you type."
       />
 

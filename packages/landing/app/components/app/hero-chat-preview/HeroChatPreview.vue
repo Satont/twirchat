@@ -454,7 +454,7 @@ onUnmounted(() => {
     @mouseleave="paused = false"
   >
     <div
-      class="pointer-events-none absolute -inset-4 -z-10 rounded-[24px] bg-gradient-to-b from-brand/25 via-brand-blue/10 to-transparent blur-2xl"
+      class="pointer-events-none absolute -inset-4 -z-10 rounded-3xl bg-gradient-to-b from-brand/25 via-brand-blue/10 to-transparent blur-2xl"
     />
     <div
       ref="windowRef"
@@ -503,7 +503,7 @@ onUnmounted(() => {
             >
               <Globe class="h-4 w-4" />
               <span
-                class="absolute -top-0.5 -right-0.5 inline-flex h-[13px] min-w-[12px] items-center justify-center rounded-[7px] border border-[#121116] bg-[#25242d] px-0.5 text-[9px] leading-[11px] font-bold text-[#86efac]"
+                class="absolute -top-0.5 -right-0.5 inline-flex h-[13px] min-w-3 items-center justify-center rounded-[7px] border border-[#121116] bg-[#25242d] px-0.5 text-[9px] leading-[11px] font-bold text-[#86efac]"
               >
                 4
               </span>
@@ -524,7 +524,7 @@ onUnmounted(() => {
             ref="tabMyChannelsRef"
             type="button"
             :class="[
-              'mt-1.5 flex cursor-pointer items-center gap-[5px] rounded-t-[6px] border-b-2 px-[9px] pt-[5px] pb-[4px] text-xs font-medium transition-colors',
+              'mt-1.5 flex cursor-pointer items-center gap-[5px] rounded-t-[6px] border-b-2 px-[9px] pt-[5px] pb-1 text-xs font-medium transition-colors',
               activeTab === ActiveTab.MyChannels
                 ? 'border-[#a78bfa] bg-[#a78bfa]/10 text-[#a78bfa]'
                 : 'border-transparent text-[#9896a8] hover:bg-white/[0.09] hover:text-[#ecebf1]',
@@ -538,14 +538,14 @@ onUnmounted(() => {
             ref="tabKickRef"
             type="button"
             :class="[
-              'relative mt-1.5 flex cursor-pointer items-center gap-[5px] rounded-t-[6px] border-b-2 px-[9px] pt-[5px] pb-[4px] text-xs font-medium transition-colors',
+              'relative mt-1.5 flex cursor-pointer items-center gap-[5px] rounded-t-[6px] border-b-2 px-[9px] pt-[5px] pb-1 text-xs font-medium transition-colors',
               activeTab === ActiveTab.Kick
                 ? 'border-[#53fc18] bg-[#53fc18]/10 text-[#53fc18]'
                 : 'border-transparent text-[#9896a8] hover:bg-white/[0.09] hover:text-[#ecebf1]',
             ]"
             @click="selectTabManual(ActiveTab.Kick)"
           >
-            <span class="absolute top-[3px] left-[2px] h-[5px] w-[5px] rounded-full bg-[#53fc18]" />
+            <span class="absolute top-[3px] left-0.5 h-[5px] w-[5px] rounded-full bg-[#53fc18]" />
             <span class="truncate">satont</span>
           </button>
 
@@ -695,7 +695,7 @@ onUnmounted(() => {
               class="flex items-start gap-2 bg-[#1c1b22] px-3 py-2"
             >
               <span
-                class="mt-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-[6px] bg-[#191919]"
+                class="mt-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-[#191919]"
               >
                 <svg
                   class="h-4 w-4 shrink-0"
@@ -861,25 +861,25 @@ onUnmounted(() => {
                 class="flex w-[50px] shrink-0 flex-col items-center gap-0.5 border-r border-[#2f2d39] p-2"
               >
                 <span
-                  class="inline-flex h-8 w-[34px] items-center justify-center rounded-[6px] bg-[#a78bfa]/15 text-[#a78bfa]"
+                  class="inline-flex h-8 w-[34px] items-center justify-center rounded-md bg-[#a78bfa]/15 text-[#a78bfa]"
                   title="Global"
                 >
                   <Globe class="h-4 w-4" />
                 </span>
                 <span
-                  class="inline-flex h-8 w-[34px] items-center justify-center rounded-[6px] font-mono text-[10px] font-bold text-[#d4d2df]"
+                  class="inline-flex h-8 w-[34px] items-center justify-center rounded-md font-mono text-[10px] font-bold text-[#d4d2df]"
                   title="7TV"
                 >
                   7v
                 </span>
                 <span
-                  class="inline-flex h-8 w-[34px] items-center justify-center rounded-[6px] font-mono text-[9px] font-bold text-[#9896a8]"
+                  class="inline-flex h-8 w-[34px] items-center justify-center rounded-md font-mono text-[9px] font-bold text-[#9896a8]"
                   title="FFZ"
                 >
                   FFZ
                 </span>
                 <span
-                  class="inline-flex h-8 w-[34px] items-center justify-center rounded-[6px] font-mono text-[9px] font-bold text-[#ef4444]/80"
+                  class="inline-flex h-8 w-[34px] items-center justify-center rounded-md font-mono text-[9px] font-bold text-[#ef4444]/80"
                   title="BTTV"
                 >
                   BT
@@ -896,7 +896,7 @@ onUnmounted(() => {
                     :key="emote.id"
                     :ref="(el) => setEmoteTileRef(emote.id, el)"
                     :class="[
-                      'flex h-11 items-center justify-center rounded-[6px] p-1 transition',
+                      'flex h-11 items-center justify-center rounded-md p-1 transition',
                       hoveredEmoteId === emote.id
                         ? 'scale-105 bg-[#a78bfa]/15'
                         : 'bg-[#a78bfa]/[0.06]',
@@ -1007,7 +1007,7 @@ onUnmounted(() => {
           <Smile class="h-4 w-4" />
         </button>
         <span
-          class="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-[6px] transition"
+          class="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md transition"
           :class="composerText || composerEmote ? 'text-[#a78bfa]' : 'text-[#9896a8] opacity-45'"
           aria-hidden="true"
         >

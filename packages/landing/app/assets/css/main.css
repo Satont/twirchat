@@ -103,3 +103,7 @@
     transition: none;
   }
 }
+
+[data-circuit-anchor][data-circuit-active] {
+  color: #8b5cf6;
+}

@@ -9,7 +9,7 @@ withDefaults(defineProps<SectionHeaderProps>(), {
 </script>
 
 <template>
-  <div :class="align === 'center' ? 'mx-auto max-w-2xl text-center' : 'max-w-2xl'">
+  <div>
     <div
       v-if="eyebrow"
       class="mb-3 inline-flex items-center gap-2 font-mono text-xs font-medium tracking-widest text-brand-soft uppercase"
@@ -18,7 +18,8 @@ withDefaults(defineProps<SectionHeaderProps>(), {
       <span>{{ eyebrow }}</span>
     </div>
     <h2
-      class="reveal-item reveal-d1 text-2xl font-bold tracking-tight text-white sm:text-3xl lg:text-4xl"
+      data-circuit-anchor
+      class="flex reveal-item reveal-d1 text-2xl font-bold tracking-tight text-white sm:text-3xl lg:text-4xl"
     >
       {{ title }}
     </h2>
