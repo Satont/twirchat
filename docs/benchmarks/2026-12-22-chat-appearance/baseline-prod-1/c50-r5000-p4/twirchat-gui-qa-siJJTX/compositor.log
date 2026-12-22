@@ -1,0 +1,39 @@
+{"level":"info","module":"gpuix-backend","msg":"Starting GPUIX backend...","ts":"2026-12-22T18:55:52.853Z"}
+{"level":"info","module":"db","msg":"Migrations applied","ts":"2026-12-22T18:55:52.857Z"}
+{"level":"info","module":"gpuix-backend","msg":"Database ready","ts":"2026-12-22T18:55:52.857Z"}
+{"level":"info","module":"client-secret","msg":"Generated new client secret","ts":"2026-12-22T18:55:52.857Z"}
+{"level":"info","module":"overlay-server","msg":"Resolved overlay runtime paths","ts":"2026-12-22T18:55:52.860Z","fontsDir":"/tmp/opencode/twirchat-baseline/packages/desktop/public/fonts","overlayDir":null}
+{"level":"info","module":"overlay-server","msg":"Server running on http://localhost:45823","ts":"2026-12-22T18:55:52.860Z"}
+{"level":"info","module":"overlay-server","msg":"OBS URL: http://localhost:45823/?bg=transparent","ts":"2026-12-22T18:55:52.860Z"}
+{"level":"info","module":"auth-server","msg":"OAuth server listening on port 45821","ts":"2026-12-22T18:55:52.864Z"}
+{"level":"info","module":"backend-connection","msg":"Connecting to backend","ts":"2026-12-22T18:55:52.867Z"}
+{"level":"info","module":"gpuix-backend","msg":"GPUIX backend ready","ts":"2026-12-22T18:55:52.868Z"}
+{"level":"info","module":"backend-connection","msg":"Disconnected. Reconnecting in 3000ms...","ts":"2026-12-22T18:55:53.819Z"}
+{"level":"info","module":"backend-connection","msg":"Connecting to backend","ts":"2026-12-22T18:55:56.819Z"}
+{"level":"info","module":"backend-connection","msg":"Disconnected. Reconnecting in 6000ms...","ts":"2026-12-22T18:55:56.820Z"}
+{"level":"info","module":"backend-connection","msg":"Connecting to backend","ts":"2026-12-22T18:56:02.842Z"}
+{"level":"info","module":"backend-connection","msg":"Disconnected. Reconnecting in 12000ms...","ts":"2026-12-22T18:56:02.843Z"}
+{"level":"info","module":"backend-connection","msg":"Connecting to backend","ts":"2026-12-22T18:56:14.850Z"}
+{"level":"info","module":"backend-connection","msg":"Disconnected. Reconnecting in 24000ms...","ts":"2026-12-22T18:56:14.852Z"}
+{"level":"warn","module":"backend-connection","msg":"Cannot send — not connected","ts":"2026-12-22T18:56:22.873Z"}
+{"ok":true,"channels":50,"target":5000,"panes":4,"cpu":115.94875817550063,"rate":4990.269651009748,"rssMiB":551.1484375,"gpu":[{"device":"0000:03:00.0","driver":"nvidia-nvml","engines":{"gfx":0},"residentBytes":{"vram":87031808}}],"termination":"completed"}
+adless' attempts EOTF mode SDR and colorimetry mode default.
+[21:55:52.395] Output 'headless' using color profile: stock sRGB color profile
+[21:55:52.395] Output 'headless' enabled with head(s) headless
+[21:55:52.395] Compositor capabilities:
+               arbitrary surface rotation: yes
+               screen capture uses y-flip: yes
+               cursor planes: no
+               arbitrary resolutions: no
+               view mask clipping: yes
+               explicit sync: yes
+               color operations: yes
+               color representation: yes
+               presentation clock: CLOCK_MONOTONIC_RAW, id 4
+               presentation clock resolution: 0.000000001 s
+[21:55:52.395] Loading module '/tmp/twirchat-weston-15.0.1-3/usr/lib/weston/kiosk-shell.so'
+{"level":"error","module":"backend-connection","msg":"WebSocket error","ts":"2026-12-22T18:55:53.818Z","event":"{\"isTrusted\":true}"}
+{"level":"error","module":"backend-connection","msg":"WebSocket error","ts":"2026-12-22T18:55:56.820Z","event":"{\"isTrusted\":true}"}
+{"level":"error","module":"backend-connection","msg":"WebSocket error","ts":"2026-12-22T18:56:02.843Z","event":"{\"isTrusted\":true}"}
+{"level":"error","module":"backend-connection","msg":"WebSocket error","ts":"2026-12-22T18:56:14.852Z","event":"{\"isTrusted\":true}"}
+[21:56:29.156] caught signal 15

@@ -1,0 +1,379 @@
+{
+  "config": {
+    "channels": 50,
+    "rate": 5000,
+    "panes": 4,
+    "warmupSeconds": 3,
+    "durationSeconds": 12
+  },
+  "reactMode": "development",
+  "userTimingMeasureCount": 73754,
+  "wallMs": 12008.565852,
+  "cpuPercent": 143.03886252278178,
+  "requestedMessages": 60042,
+  "generatedMessages": 59805,
+  "processedMessages": 59587,
+  "processedAfterDrain": 59805,
+  "achievedRate": 4962.04132403337,
+  "generatorMissedMessages": 237,
+  "rssBaselineBytes": 604827648,
+  "rssMedianBytes": 697737216,
+  "rssPeakBytes": 831164416,
+  "heapPeakBytes": 131398337,
+  "eventLoopLagP50Ms": 15.262485000001107,
+  "eventLoopLagP95Ms": 24.348159999999552,
+  "eventLoopLagMaxMs": 30.00665299999855,
+  "gpu": [
+    {
+      "device": "0000:03:00.0",
+      "driver": "nvidia-nvml",
+      "engines": {
+        "gfx": 0
+      },
+      "residentBytes": {
+        "vram": 87031808
+      }
+    }
+  ],
+  "samples": [
+    {
+      "elapsedMs": 265.0055680000005,
+      "rssBytes": 566640640,
+      "heapBytes": 46665246,
+      "processed": 1158,
+      "gpu": []
+    },
+    {
+      "elapsedMs": 525.0274420000005,
+      "rssBytes": 600289280,
+      "heapBytes": 46665246,
+      "processed": 2392,
+      "gpu": []
+    },
+    {
+      "elapsedMs": 788.2207260000005,
+      "rssBytes": 608727040,
+      "heapBytes": 59449263,
+      "processed": 3717,
+      "gpu": []
+    },
+    {
+      "elapsedMs": 1052.3199480000003,
+      "rssBytes": 588128256,
+      "heapBytes": 67444892,
+      "processed": 4990,
+      "gpu": []
+    },
+    {
+      "elapsedMs": 1310.1625869999998,
+      "rssBytes": 606146560,
+      "heapBytes": 67444892,
+      "processed": 6270,
+      "gpu": []
+    },
+    {
+      "elapsedMs": 1571.5978160000004,
+      "rssBytes": 625434624,
+      "heapBytes": 80071940,
+      "processed": 7601,
+      "gpu": []
+    },
+    {
+      "elapsedMs": 1844.1676160000006,
+      "rssBytes": 622862336,
+      "heapBytes": 93679691,
+      "processed": 8909,
+      "gpu": []
+    },
+    {
+      "elapsedMs": 2102.3070260000004,
+      "rssBytes": 631398400,
+      "heapBytes": 93679691,
+      "processed": 10228,
+      "gpu": []
+    },
+    {
+      "elapsedMs": 2365.3148250000004,
+      "rssBytes": 665436160,
+      "heapBytes": 93679691,
+      "processed": 11576,
+      "gpu": []
+    },
+    {
+      "elapsedMs": 2639.313279,
+      "rssBytes": 690065408,
+      "heapBytes": 106319340,
+      "processed": 12894,
+      "gpu": []
+    },
+    {
+      "elapsedMs": 2898.7574860000004,
+      "rssBytes": 662319104,
+      "heapBytes": 117219510,
+      "processed": 14209,
+      "gpu": []
+    },
+    {
+      "elapsedMs": 3158.1969930000005,
+      "rssBytes": 674537472,
+      "heapBytes": 117219510,
+      "processed": 15527,
+      "gpu": []
+    },
+    {
+      "elapsedMs": 3424.9815040000003,
+      "rssBytes": 697737216,
+      "heapBytes": 46823485,
+      "processed": 16898,
+      "gpu": []
+    },
+    {
+      "elapsedMs": 3695.939894,
+      "rssBytes": 634912768,
+      "heapBytes": 46823485,
+      "processed": 18150,
+      "gpu": []
+    },
+    {
+      "elapsedMs": 3946.695388000001,
+      "rssBytes": 624590848,
+      "heapBytes": 57498654,
+      "processed": 19468,
+      "gpu": []
+    },
+    {
+      "elapsedMs": 4208.288368,
+      "rssBytes": 632492032,
+      "heapBytes": 57498654,
+      "processed": 20750,
+      "gpu": []
+    },
+    {
+      "elapsedMs": 4470.291155,
+      "rssBytes": 637165568,
+      "heapBytes": 75381402,
+      "processed": 22057,
+      "gpu": []
+    },
+    {
+      "elapsedMs": 4731.453882000001,
+      "rssBytes": 639827968,
+      "heapBytes": 75381402,
+      "processed": 23355,
+      "gpu": []
+    },
+    {
+      "elapsedMs": 4997.444431000001,
+      "rssBytes": 649043968,
+      "heapBytes": 85153505,
+      "processed": 24703,
+      "gpu": []
+    },
+    {
+      "elapsedMs": 5254.742736000001,
+      "rssBytes": 656343040,
+      "heapBytes": 94259583,
+      "processed": 25997,
+      "gpu": []
+    },
+    {
+      "elapsedMs": 5518.235369000001,
+      "rssBytes": 689491968,
+      "heapBytes": 94259583,
+      "processed": 27278,
+      "gpu": []
+    },
+    {
+      "elapsedMs": 5786.505778,
+      "rssBytes": 717881344,
+      "heapBytes": 106197461,
+      "processed": 28594,
+      "gpu": []
+    },
+    {
+      "elapsedMs": 6042.169570999999,
+      "rssBytes": 715620352,
+      "heapBytes": 109239654,
+      "processed": 29910,
+      "gpu": []
+    },
+    {
+      "elapsedMs": 6301.100038,
+      "rssBytes": 727482368,
+      "heapBytes": 109239654,
+      "processed": 31208,
+      "gpu": []
+    },
+    {
+      "elapsedMs": 6567.166945,
+      "rssBytes": 772501504,
+      "heapBytes": 109239654,
+      "processed": 32542,
+      "gpu": []
+    },
+    {
+      "elapsedMs": 6846.511815000001,
+      "rssBytes": 777252864,
+      "heapBytes": 131398337,
+      "processed": 33868,
+      "gpu": []
+    },
+    {
+      "elapsedMs": 7096.888707000001,
+      "rssBytes": 770625536,
+      "heapBytes": 131398337,
+      "processed": 35113,
+      "gpu": []
+    },
+    {
+      "elapsedMs": 7356.837349,
+      "rssBytes": 783765504,
+      "heapBytes": 131398337,
+      "processed": 36514,
+      "gpu": []
+    },
+    {
+      "elapsedMs": 7613.902959,
+      "rssBytes": 799293440,
+      "heapBytes": 47173638,
+      "processed": 37747,
+      "gpu": []
+    },
+    {
+      "elapsedMs": 7881.0217600000005,
+      "rssBytes": 765165568,
+      "heapBytes": 55962900,
+      "processed": 39061,
+      "gpu": []
+    },
+    {
+      "elapsedMs": 8141.814493000001,
+      "rssBytes": 683200512,
+      "heapBytes": 55962900,
+      "processed": 40340,
+      "gpu": []
+    },
+    {
+      "elapsedMs": 8409.455462000002,
+      "rssBytes": 698249216,
+      "heapBytes": 66345204,
+      "processed": 41643,
+      "gpu": []
+    },
+    {
+      "elapsedMs": 8667.301522000002,
+      "rssBytes": 689651712,
+      "heapBytes": 72641250,
+      "processed": 42964,
+      "gpu": []
+    },
+    {
+      "elapsedMs": 8934.849868000001,
+      "rssBytes": 698904576,
+      "heapBytes": 81405891,
+      "processed": 44311,
+      "gpu": []
+    },
+    {
+      "elapsedMs": 9198.988706,
+      "rssBytes": 714776576,
+      "heapBytes": 81405891,
+      "processed": 45596,
+      "gpu": []
+    },
+    {
+      "elapsedMs": 9454.664626000002,
+      "rssBytes": 720211968,
+      "heapBytes": 91985408,
+      "processed": 46899,
+      "gpu": []
+    },
+    {
+      "elapsedMs": 9713.043338,
+      "rssBytes": 751939584,
+      "heapBytes": 91985408,
+      "processed": 48207,
+      "gpu": []
+    },
+    {
+      "elapsedMs": 9978.731545999999,
+      "rssBytes": 758648832,
+      "heapBytes": 105540211,
+      "processed": 49523,
+      "gpu": []
+    },
+    {
+      "elapsedMs": 10239.498967,
+      "rssBytes": 768372736,
+      "heapBytes": 105540211,
+      "processed": 50822,
+      "gpu": []
+    },
+    {
+      "elapsedMs": 10499.160778000001,
+      "rssBytes": 808620032,
+      "heapBytes": 105540211,
+      "processed": 52120,
+      "gpu": []
+    },
+    {
+      "elapsedMs": 10749.855848,
+      "rssBytes": 831164416,
+      "heapBytes": 46656755,
+      "processed": 53386,
+      "gpu": []
+    },
+    {
+      "elapsedMs": 11027.438198,
+      "rssBytes": 822661120,
+      "heapBytes": 51523067,
+      "processed": 54741,
+      "gpu": []
+    },
+    {
+      "elapsedMs": 11287.613705,
+      "rssBytes": 741285888,
+      "heapBytes": 51523067,
+      "processed": 55975,
+      "gpu": []
+    },
+    {
+      "elapsedMs": 11554.015768000001,
+      "rssBytes": 745328640,
+      "heapBytes": 67534343,
+      "processed": 57325,
+      "gpu": []
+    },
+    {
+      "elapsedMs": 11816.143805,
+      "rssBytes": 731357184,
+      "heapBytes": 67534343,
+      "processed": 58600,
+      "gpu": []
+    },
+    {
+      "elapsedMs": 12009.373234000002,
+      "rssBytes": 735145984,
+      "heapBytes": 76491047,
+      "processed": 59587,
+      "gpu": []
+    }
+  ],
+  "retainedMessages": 10000,
+  "nativeWindow": {
+    "width": 1200,
+    "height": 800
+  },
+  "bunVersion": "1.5.0",
+  "timestamp": "2026-12-22T18:46:48.419Z",
+  "compositor": "weston",
+  "hardwareGpuCountersAvailable": true,
+  "paintedTextVerified": true,
+  "provenance": {
+    "gitHead": "1263919c97a9ecd5ffafc48e29955de82bd66e6d",
+    "dirtyHash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "sourceHash": "85978000d40e6f5029b22145ade5a6b5edbc08c516ba21cc8f9f631e7bc730e7",
+    "sourceFiles": 856
+  },
+  "termination": "completed"
+}
