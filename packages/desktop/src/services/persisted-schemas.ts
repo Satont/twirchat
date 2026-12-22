@@ -371,6 +371,8 @@ export const appSettingsSchema = z.toZod<AppSettings>()(
     themeMode: themeModeSchema,
     customPalette: customPaletteSchema.optional(),
     chatTheme: z.union([z.literal('modern'), z.literal('compact')]),
+    tabStyle: z.enum(['normal', 'compact']).optional().catch(undefined),
+    extendWrappedTabs: z.boolean().optional().catch(undefined),
     fontFamily: fontFamilySchema,
     appFontSize: z.number().int().min(APP_FONT_SIZE_MIN).max(APP_FONT_SIZE_MAX).optional(),
     chatFontFamily: fontFamilySchema.optional(),

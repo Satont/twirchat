@@ -637,6 +637,8 @@ export function App() {
                         activeTab === 'chat' && presentation.tabVisibility !== 'off'
                           ? {
                               watchedChannels: visibleTabs,
+                              compact: settings?.tabStyle === 'compact',
+                              extendWrappedTabs: settings?.extendWrappedTabs === true,
                               activeTabId: activeWatchedTab,
                               watchedLiveStatuses,
                               tabChannelNames,

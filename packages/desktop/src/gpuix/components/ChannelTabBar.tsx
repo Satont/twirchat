@@ -57,6 +57,8 @@ interface TabMenuItemOptions {
 interface ChannelTabsProps {
   watchedChannels: Array<Omit<ChatTabView, 'sourceChannelId'> & { sourceChannelId?: string }>
   activeTabId: string
+  compact?: boolean
+  extendWrappedTabs?: boolean
   watchedLiveStatuses: Map<string, WatchedLiveStatus>
   tabChannelNames?: Map<string, string[]>
   unread?: ReadonlyMap<string, TabUnread>
@@ -85,6 +87,7 @@ export function ChannelTabBar({
       }}
       testId="channel-tab-bar"
       style={{
+        position: 'relative',
         display: 'flex',
         flexDirection: 'row',
         flexWrap: 'wrap',
@@ -110,6 +113,8 @@ function ChannelTabs({
   barElement,
   watchedChannels,
   activeTabId,
+  compact = false,
+  extendWrappedTabs = false,
   watchedLiveStatuses,
   tabChannelNames,
   unread: suppliedUnread,
@@ -138,6 +143,40 @@ function ChannelTabs({
     return result
   }, [layouts, chats, savedAccounts, activeAccounts])
   const elements = useRef(new Map<string, number>())
+  const homeElement = useRef<number | null>(null)
+  const [wrappedTabs, setWrappedTabs] = useState<ReadonlySet<string>>(() => new Set())
+  const rowMeasurement = useRef<ReturnType<typeof setTimeout> | null>(null)
+  useEffect(
+    () => () => {
+      if (rowMeasurement.current !== null) clearTimeout(rowMeasurement.current)
+      rowMeasurement.current = null
+    },
+    [extendWrappedTabs],
+  )
+  const measureRows = () => {
+    if (rowMeasurement.current !== null) return
+    rowMeasurement.current = setTimeout(() => {
+      rowMeasurement.current = null
+      const home = homeElement.current
+      if (home === null) return
+      const ordered = [['home', home] satisfies [string, number], ...elements.current]
+      const rows = new Map<string, number>()
+      for (const [id, element] of ordered) {
+        const bounds = native.getPaintedElementBounds(element)
+        if (bounds) rows.set(id, Math.round(bounds.y + bounds.height / 2))
+      }
+      const lastRow = Math.max(...rows.values())
+      const wrapped = new Set<string>()
+      for (const [id, row] of rows) {
+        if (row + 1 < lastRow) wrapped.add(id)
+      }
+      setWrappedTabs((current) =>
+        current.size === wrapped.size && [...wrapped].every((id) => current.has(id))
+          ? current
+          : wrapped,
+      )
+    }, 0)
+  }
   const drag = useRef<{
     id: string
     x: number
@@ -229,8 +268,28 @@ function ChannelTabs({
   )
   return (
     <>
+      {extendWrappedTabs ? (
+        <div
+          key={JSON.stringify(watchedChannels.map(({ id }) => id))}
+          onLayout={measureRows}
+          style={{
+            position: 'absolute',
+            top: 0,
+            right: 0,
+            bottom: 0,
+            left: 0,
+            pointerEvents: 'none',
+          }}
+        />
+      ) : null}
       <Tab
         testId="tab-home"
+        compact={compact}
+        grow={extendWrappedTabs && wrappedTabs.has('home')}
+        onLayout={extendWrappedTabs ? measureRows : undefined}
+        onElement={(id) => {
+          homeElement.current = id
+        }}
         label={t('app.tabs.home')}
         icon={
           <Icon name="home" size={13} color={activeTabId === 'home' ? theme.text : theme.text2} />
@@ -289,6 +348,7 @@ function ChannelTabs({
             <Text style={{ fontSize: 12, color: theme.text, whiteSpace: 'nowrap' }}>{text}</Text>
           </div>
         )
+        const grow = extendWrappedTabs && wrappedTabs.has(channel.id)
         const interaction: Pick<Props, 'onKeyDown' | 'onMouseDown' | 'onMouseMove' | 'onMouseUp'> =
           {
             onKeyDown: (event) => {
@@ -376,6 +436,7 @@ function ChannelTabs({
         return (
           <div
             key={channel.id}
+            onLayout={extendWrappedTabs ? measureRows : undefined}
             ref={(element) => {
               if (element) elements.current.set(channel.id, element.id)
               else elements.current.delete(channel.id)
@@ -385,6 +446,7 @@ function ChannelTabs({
               display: 'flex',
               alignItems: 'center',
               flexShrink: 0,
+              flexGrow: grow ? 1 : 0,
               minWidth: 0,
               maxWidth: '100%',
             }}
@@ -404,6 +466,8 @@ function ChannelTabs({
             ) : null}
             <Tab
               testId={`tab-${channel.id}`}
+              compact={compact}
+              grow={grow}
               interaction={interaction}
               onAuxClick={onAuxClick}
               label={label}
@@ -669,6 +733,10 @@ function Tab({
   testId,
   interaction,
   onAuxClick,
+  compact,
+  grow,
+  onLayout,
+  onElement,
 }: {
   label: string
   icon?: ReactNode
@@ -680,6 +748,10 @@ function Tab({
   testId: string
   interaction?: Pick<Props, 'onKeyDown' | 'onMouseDown' | 'onMouseMove' | 'onMouseUp'>
   onAuxClick?: Props['onAuxClick']
+  compact: boolean
+  grow: boolean
+  onLayout?: Props['onLayout']
+  onElement?: (id: number | null) => void
 }) {
   const theme = useTheme()
   const { t, tPlural } = useT()
@@ -702,6 +774,14 @@ function Tab({
       aria-label={label}
       aria-description={description}
       onAuxClick={onAuxClick}
+      onLayout={onLayout}
+      ref={
+        onElement
+          ? (element) => {
+              onElement(element?.id ?? null)
+            }
+          : undefined
+      }
       tabIndex={0}
       onClick={onClick}
       onKeyDown={(event) => {
@@ -719,10 +799,10 @@ function Tab({
         flexDirection: 'row',
         alignItems: 'center',
         gap: 5,
-        paddingTop: 5,
-        paddingBottom: 4,
-        paddingLeft: 9,
-        paddingRight: 9,
+        paddingTop: compact ? 3 : 5,
+        paddingBottom: compact ? 2 : 4,
+        paddingLeft: compact ? 6 : 9,
+        paddingRight: compact ? 6 : 9,
         cursor: 'pointer',
         pointerEvents: 'auto',
         borderTopLeftRadius: 6,
@@ -730,6 +810,7 @@ function Tab({
         borderBottomWidth: 2,
         borderColor: active ? activeColor : 'transparent',
         backgroundColor: active ? theme.accent.tint10 : hovered ? theme.fillHover : undefined,
+        flexGrow: grow ? 1 : 0,
         flexShrink: 0,
         minWidth: 0,
         maxWidth: '100%',

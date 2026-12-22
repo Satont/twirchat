@@ -170,6 +170,12 @@ export const ruSettings = {
   'settings.appearance.language': 'Язык',
   'settings.appearance.languageHint': 'Язык интерфейса',
   'settings.appearance.showObsRemoteButton': 'Показывать кнопку OBS Remote',
+  'settings.appearance.tabStyle': 'Стиль вкладок',
+  'settings.appearance.tabStyle.normal': 'Обычный',
+  'settings.appearance.tabStyle.compact': 'Компактный',
+  'settings.appearance.extendWrappedTabs': 'Растягивать перенесённые вкладки',
+  'settings.appearance.extendWrappedTabsHint':
+    'Заполнять свободную ширину в рядах вкладок перед последним рядом.',
   'settings.appearance.theme': 'Тема',
   'settings.appearance.font': 'Шрифт',
   'settings.appearance.fontFamily': 'Семейство шрифтов',

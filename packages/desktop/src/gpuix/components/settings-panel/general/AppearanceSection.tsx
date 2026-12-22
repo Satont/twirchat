@@ -267,6 +267,46 @@ export function AppearanceSection({
           }
         />
       </SettingsRow>
+      <SettingsRow inlineControl label={t('settings.appearance.tabStyle')}>
+        <SettingsRowControl>
+          <ToggleGroup
+            label={t('settings.appearance.tabStyle')}
+            value={local.tabStyle ?? 'normal'}
+            options={[
+              {
+                value: 'normal',
+                label: t('settings.appearance.tabStyle.normal'),
+                testId: 'tab-style-normal',
+              },
+              {
+                value: 'compact',
+                label: t('settings.appearance.tabStyle.compact'),
+                testId: 'tab-style-compact',
+              },
+            ]}
+            onChange={(value) =>
+              patch((draft) => {
+                draft.tabStyle = value
+              })
+            }
+          />
+        </SettingsRowControl>
+      </SettingsRow>
+      <SettingsRow
+        inlineControl
+        label={t('settings.appearance.extendWrappedTabs')}
+        hint={t('settings.appearance.extendWrappedTabsHint')}
+      >
+        <Switch
+          testId="extend-wrapped-tabs-switch"
+          checked={local.extendWrappedTabs === true}
+          onChange={(value) =>
+            patch((draft) => {
+              draft.extendWrappedTabs = value
+            })
+          }
+        />
+      </SettingsRow>
       <SettingsRow stacked label={t('settings.appearance.theme')}>
         <ThemeSettings
           value={local.theme}

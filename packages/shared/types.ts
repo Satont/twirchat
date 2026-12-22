@@ -316,6 +316,8 @@ export interface AppSettings {
   themeMode: ThemeMode
   customPalette?: CustomPalette
   chatTheme: 'modern' | 'compact'
+  tabStyle?: 'normal' | 'compact'
+  extendWrappedTabs?: boolean
   fontFamily: FontFamilySetting
   /** Base font size (px) for the application UI; scales UI text proportionally around 14px. */
   appFontSize?: number

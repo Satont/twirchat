@@ -57,6 +57,8 @@ export function appSectionFields(
         fontFamily: source.fontFamily,
         appFontSize: source.appFontSize,
         chatFontFamily: source.chatFontFamily,
+        tabStyle: source.tabStyle,
+        extendWrappedTabs: source.extendWrappedTabs,
         showObsRemoteButton: source.showObsRemoteButton,
       }
     case 'updates':

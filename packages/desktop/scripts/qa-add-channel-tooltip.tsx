@@ -77,6 +77,8 @@ const denseChannels: WatchedChannels = [
 ]
 
 const fixtureWidth = createStore(650)
+const compactTabs = createStore(false)
+const extendWrappedTabs = createStore(false)
 const fixtureChannels = createStore<WatchedChannels>(baseChannels)
 const liveTick = createStore(0)
 const addClicks = createStore(0)
@@ -89,6 +91,8 @@ function Content() {
   const active = useGpuixRequired()
   const width = useStore(fixtureWidth)
   const channels = useStore(fixtureChannels)
+  const compact = useStore(compactTabs)
+  const extend = useStore(extendWrappedTabs)
   const tick = useStore(liveTick)
   React.useEffect(() => {
     assert(active instanceof NativeRenderer)
@@ -118,6 +122,8 @@ function Content() {
         tabs={{
           watchedChannels: channels,
           activeTabId: 'home',
+          compact,
+          extendWrappedTabs: extend,
           watchedLiveStatuses: new Map([
             ['lanoreeazy', { isLive: true, viewerCount: 1200 + tick }],
             ['dapzer', { isLive: tick % 2 === 0, viewerCount: 450 + tick }],
@@ -303,6 +309,22 @@ try {
 
   const denseRows = new Set(denseChannels.map((channel) => bounds(`tab-${channel.id}`).y))
   assert(denseRows.size >= 3, 'dense tab bar wraps across at least three rows')
+
+  const normalHome = bounds('tab-home')
+  compactTabs.set(true)
+  await until(() => bounds('tab-home').width < normalHome.width, 'compact tabs are narrower')
+  const compactHome = bounds('tab-home')
+  const compactLast = bounds('tab-oceanofapathy')
+  screenshots.push(await captureGuiQaDisplay('compact-tabs'))
+
+  extendWrappedTabs.set(true)
+  await until(() => bounds('tab-home').width > compactHome.width, 'wrapped tabs expand')
+  assert.equal(bounds('tab-oceanofapathy').width, compactLast.width, 'last row keeps its width')
+  screenshots.push(await captureGuiQaDisplay('extended-wrapped-tabs'))
+
+  extendWrappedTabs.set(false)
+  compactTabs.set(false)
+  await until(() => bounds('tab-home').width === normalHome.width, 'normal tab width is restored')
 
   liveTimer = setInterval(() => {
     liveTick.modify((count) => count + 1)
