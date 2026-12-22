@@ -3,12 +3,12 @@ import { Columns2, Users } from 'lucide-vue-next'
 </script>
 
 <template>
-  <section id="user-cards" class="border-b border-white/8 py-20 lg:py-28">
+  <section id="user-cards" class="py-20 lg:py-28">
     <div class="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
       <div class="grid grid-cols-1 items-stretch gap-10 lg:grid-cols-12 lg:gap-12">
         <div class="flex flex-col justify-between gap-6 lg:col-span-5">
           <SectionHeader
-            title="User Cards & Chat History"
+            title="Profiles"
             description="Click any username to inspect their profile, moderation status, private notes, and full channel message history — without losing your place in chat."
           />
 

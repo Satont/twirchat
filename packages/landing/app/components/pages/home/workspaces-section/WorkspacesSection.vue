@@ -3,13 +3,13 @@ import { Search, Sparkles, Users } from 'lucide-vue-next'
 </script>
 
 <template>
-  <section id="workspaces" class="border-b border-white/8 py-20 lg:py-28">
+  <section id="workspaces" class="py-20 lg:py-28">
     <div class="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
       <div class="grid grid-cols-1 items-stretch gap-10 lg:grid-cols-12 lg:gap-12">
         <div class="flex flex-col justify-between gap-6 lg:col-span-5">
           <SectionHeader
-            title="Workspaces & Accounts"
-            description="Split panes with per-pane sender accounts. Read your connected Twitch, YouTube, Kick, and VK Video Live channels together in My channels, or arrange movable split panes and tabs."
+            title="Workspaces"
+            description="View your connected channels together in the My channels tab, or organize them into movable split panes and tabs with a separate sender account per pane."
           />
 
           <div class="grid flex-1 grid-rows-3 gap-3.5">
