@@ -459,7 +459,7 @@ export class DesktopWindowManager {
 
   async openImage(src: string): Promise<string> {
     const settings = settingsStore.get()
-    spawnChildWindow({
+    await spawnChildWindow({
       kind: 'image',
       src,
       settings: {
