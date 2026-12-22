@@ -1801,7 +1801,9 @@ export function ChatView({
         <ChatPaneHeader
           leading={headerLeading}
           background={
-            flash ? withAlpha(flash.color?.slice(0, 7) ?? theme.accent.primary, 0.22) : undefined
+            flash
+              ? withAlpha(flash.color?.slice(0, 7) ?? theme.accent.primary, 0.22)
+              : theme.chatHeaderBackground
           }
           stream={headerStream}
           hideViewerCount={hideViewerCount}
@@ -1860,6 +1862,7 @@ export function ChatView({
                   : 'chat.tooltip.showModerationButtons',
               )}
               active={moderationButtonsVisible}
+              pressed={moderationButtonsVisible}
               onClick={toggleModerationButtons}
             >
               <Icon

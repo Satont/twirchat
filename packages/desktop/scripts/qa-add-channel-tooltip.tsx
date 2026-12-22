@@ -311,14 +311,38 @@ try {
   assert(denseRows.size >= 3, 'dense tab bar wraps across at least three rows')
 
   const normalHome = bounds('tab-home')
+  screenshots.push(await captureGuiQaDisplay('normal-tabs'))
   compactTabs.set(true)
   await until(() => bounds('tab-home').width < normalHome.width, 'compact tabs are narrower')
   const compactHome = bounds('tab-home')
   const compactLast = bounds('tab-oceanofapathy')
   screenshots.push(await captureGuiQaDisplay('compact-tabs'))
 
+  const instance = current()
+  const readPaintedBounds = instance.getPaintedElementBounds.bind(instance)
+  const delayedTabId = idFor('tab-oceanofapathy')
+  const delayedContainer = flatten(
+    automationSchema.parse(JSON.parse(instance.getAutomationTree())),
+  ).find((node) => node.children.some((child) => child.id === delayedTabId))
+  assert(delayedContainer, 'the last tab has a measurable wrapper')
+  let missedReads = 0
+  Object.defineProperty(instance, 'getPaintedElementBounds', {
+    configurable: true,
+    value: (id: number) => {
+      if (id === delayedContainer.id && missedReads < 2) {
+        missedReads++
+        return null
+      }
+      return readPaintedBounds(id)
+    },
+  })
   extendWrappedTabs.set(true)
   await until(() => bounds('tab-home').width > compactHome.width, 'wrapped tabs expand')
+  assert.equal(missedReads, 2, 'row measurement recovered from a delayed paint snapshot')
+  Object.defineProperty(instance, 'getPaintedElementBounds', {
+    configurable: true,
+    value: readPaintedBounds,
+  })
   assert.equal(bounds('tab-oceanofapathy').width, compactLast.width, 'last row keeps its width')
   screenshots.push(await captureGuiQaDisplay('extended-wrapped-tabs'))
 

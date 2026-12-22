@@ -254,6 +254,12 @@ export interface CustomPalette {
   readonly text: string
   readonly muted: string
   readonly accent: string
+  readonly link?: string
+  readonly systemText?: string
+  readonly tabBackground?: string
+  readonly activeTabBackground?: string
+  readonly chatHeaderBackground?: string
+  readonly chatInputBackground?: string
 }
 
 /** Supported UI languages. */

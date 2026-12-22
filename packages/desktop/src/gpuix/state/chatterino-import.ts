@@ -1,4 +1,4 @@
-import { setLanguage } from '../../i18n'
+import { setLanguage, t } from '../../i18n'
 import type {
   ChatterinoImportMode,
   ChatterinoImportRequest,
@@ -13,6 +13,7 @@ import type { DesktopApi } from '../backend/api'
 import { validateCustomCommands, type CustomCommandDefinition } from '../commands'
 import {
   HOTKEY_ACTIONS,
+  hotkeyBindingsConflict,
   validateHotkeyConfiguration,
   type HotkeyAction,
   type HotkeyBinding,
@@ -307,14 +308,12 @@ async function applyNotificationsImport(
   })
 }
 
-async function applyHotkeysImport(
-  api: DesktopApi,
+export function mergeImportedHotkeys(
+  current: ReturnType<typeof validateHotkeyConfiguration>,
   incoming: ImportedHotkeysData,
   mode: ChatterinoImportMode,
   warnings: string[],
-): Promise<void> {
-  await actionBindingsPreferences.load(api)
-  const current = actionBindingsPreferences.store.get().value
+): ReturnType<typeof validateHotkeyConfiguration> {
   const nextBindings: HotkeyBinding[] = mode === 'replace' ? [] : [...current.bindings]
   const usedIds = new Set(nextBindings.map((item) => item.id))
   const seenCombos = new Set(
@@ -323,16 +322,10 @@ async function applyHotkeysImport(
 
   let skipped = 0
   for (const item of incoming.bindings) {
-    if (nextBindings.length >= 200) {
+    if (nextBindings.length >= 200 || !isValidActionForCategory(item.category, item.action)) {
       skipped++
       continue
     }
-    if (!isValidActionForCategory(item.category, item.action)) {
-      skipped++
-      continue
-    }
-    const comboKey = `${item.category}:${item.action}:${item.keys.join(',')}`
-    if (seenCombos.has(comboKey)) continue
 
     const candidate: HotkeyBinding = {
       id: nextUniqueId(item.id, new Set(usedIds)),
@@ -343,29 +336,54 @@ async function applyHotkeysImport(
       keys: [...item.keys],
       arguments: [...item.arguments],
     }
+    let validated: HotkeyBinding | undefined
     try {
-      validateHotkeyConfiguration({
+      validated = validateHotkeyConfiguration({
         bindings: [candidate],
         legacyNavigation: current.legacyNavigation,
-      })
-      usedIds.add(candidate.id)
-      seenCombos.add(comboKey)
-      nextBindings.push(candidate)
+      }).bindings[0]
     } catch {
       skipped++
+      continue
     }
+    if (!validated) {
+      skipped++
+      continue
+    }
+
+    const comboKey = `${validated.category}:${validated.action}:${validated.keys.join(',')}`
+    if (seenCombos.has(comboKey)) continue
+    const conflict = nextBindings.find((binding) => hotkeyBindingsConflict(binding, validated))
+    if (conflict) {
+      warnings.push(
+        t('commands.hotkey.importedDisabled', {
+          name: validated.name || validated.action,
+          other: conflict.name || conflict.action,
+        }),
+      )
+    }
+    usedIds.add(validated.id)
+    seenCombos.add(comboKey)
+    nextBindings.push(conflict ? { ...validated, enabled: false } : validated)
   }
 
   if (skipped > 0) {
     warnings.push(
-      `Skipped ${skipped} Chatterino hotkey binding(s) for actions not present in TwirChat.`,
+      `Skipped ${skipped} Chatterino hotkey binding(s) that were invalid or exceeded the import limit.`,
     )
   }
+  return { bindings: nextBindings, legacyNavigation: current.legacyNavigation }
+}
 
-  await actionBindingsPreferences.save(api, {
-    bindings: nextBindings,
-    legacyNavigation: current.legacyNavigation,
-  })
+async function applyHotkeysImport(
+  api: DesktopApi,
+  incoming: ImportedHotkeysData,
+  mode: ChatterinoImportMode,
+  warnings: string[],
+): Promise<void> {
+  await actionBindingsPreferences.load(api)
+  const current = actionBindingsPreferences.store.get().value
+  await actionBindingsPreferences.save(api, mergeImportedHotkeys(current, incoming, mode, warnings))
 }
 
 async function applyTabsImport(

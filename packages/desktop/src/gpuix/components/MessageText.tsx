@@ -97,7 +97,7 @@ export const MessageTokens = memo(function MessageTokens({
     [message, authorCatalog, renderPreferences],
   )
 
-  const baseColor = isSystem ? theme.text2 : (actionColor ?? theme.text)
+  const baseColor = isSystem ? (theme.systemText ?? theme.text2) : (actionColor ?? theme.text)
   const textOpacity = deleted ? 0.5 : 1
   const emoteSize = Math.round(fontSize * (isSystem ? SYSTEM_EMOTE_SCALE : EMOTE_SCALE))
   const lineHeight = Math.round(fontSize * 1.45)

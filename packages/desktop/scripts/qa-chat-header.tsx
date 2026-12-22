@@ -257,11 +257,13 @@ try {
   incoming('m3', 'го дальше', 'another')
   await until(() => painted('выглядит круто'), 'channel messages render')
 
-  await until(() => find('chat-toggle-moderation-buttons') !== undefined, 'moderation toggle')
+  await until(() => find('chat-mod-buttons-m1') !== undefined, 'inline moderation buttons')
+  assert(find('chat-toggle-moderation-buttons'))
   await click('chat-toggle-moderation-buttons')
-  await until(() => settingsStore.get()?.showModerationButtons === false, 'buttons hidden')
+  await until(() => find('chat-mod-buttons-m1') === undefined, 'buttons hidden')
+  screenshots.push(await shot('chat-mod-buttons-hidden'))
   await click('chat-toggle-moderation-buttons')
-  await until(() => settingsStore.get()?.showModerationButtons === true, 'buttons shown')
+  await until(() => find('chat-mod-buttons-m1') !== undefined, 'buttons shown')
   assert.deepEqual(savedModerationModes, [false, true], 'both visibility changes are saved')
 
   assert.equal(find('chat-header-title'), undefined, 'the header leaves naming to the tab bar')

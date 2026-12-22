@@ -21,6 +21,12 @@ export interface ThemeAccent {
 export interface Theme {
   accent: ThemeAccent
   bg: string
+  windowBackground?: string
+  systemText?: string
+  tabBackground?: string
+  activeTabBackground?: string
+  chatHeaderBackground?: string
+  chatInputBackground?: string
   surface: string
   surface2: string
   border: string

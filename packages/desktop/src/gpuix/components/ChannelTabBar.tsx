@@ -815,7 +815,11 @@ function Tab({
         borderTopRightRadius: 6,
         borderBottomWidth: 2,
         borderColor: active ? activeColor : 'transparent',
-        backgroundColor: active ? theme.accent.tint10 : hovered ? theme.fillHover : undefined,
+        backgroundColor: active
+          ? (theme.activeTabBackground ?? theme.accent.tint10)
+          : hovered
+            ? theme.fillHover
+            : theme.tabBackground,
         flexGrow: grow ? 1 : 0,
         flexShrink: 0,
         minWidth: 0,

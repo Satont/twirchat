@@ -260,18 +260,34 @@ export function HeaderButton({
   testId,
   title,
   active,
+  pressed,
 }: {
   children: ReactNode
   onClick?: () => void
   testId?: string
   title?: string
   active?: boolean
+  pressed?: boolean
 }) {
   const theme = useTheme()
   const [hovered, setHovered] = useState(false)
   const button = (
     <div
       testId={testId}
+      role={pressed === undefined ? undefined : 'button'}
+      aria-label={pressed === undefined ? undefined : title}
+      aria-pressed={pressed}
+      tabIndex={pressed === undefined ? undefined : 0}
+      onKeyDown={
+        pressed === undefined
+          ? undefined
+          : (event) => {
+              if (event.key !== 'enter' && event.key !== 'space') return
+              event.preventDefault()
+              event.stopPropagation()
+              onClick?.()
+            }
+      }
       onClick={onClick}
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}

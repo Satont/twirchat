@@ -87,7 +87,7 @@ export function TwitchChatNotice({
         ) : null}
         <ChatText
           style={{
-            color: theme.text2,
+            color: theme.systemText ?? theme.text2,
             fontSize: labelSize,
             flexGrow: 1,
             flexShrink: 1,

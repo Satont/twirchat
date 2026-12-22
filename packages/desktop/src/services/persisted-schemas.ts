@@ -55,7 +55,7 @@ import type {
 import { z } from 'zod'
 
 import { t } from '../i18n'
-import { normalizePaletteColor } from '../shared/theme-palette'
+import { normalizePaletteBackground, normalizePaletteColor } from '../shared/theme-palette'
 import { MAX_FEED_SOURCES } from '../views/main/utils/layout-tree'
 
 export const platformSchema = z.toZod<Platform>()(
@@ -274,20 +274,30 @@ const timestampFormatSchema = z.union([
 const usernameDisplayModeSchema = z.toZod<UsernameDisplayMode>()(
   z.union([z.literal('localized-and-username'), z.literal('localized'), z.literal('username')]),
 )
-const paletteColorSchema = z.string().transform((input, ctx) => {
-  const color = normalizePaletteColor(input)
-  if (color) return color
-  ctx.addIssue({ code: 'custom', message: t('misc.persisted.paletteColor') })
-  return z.NEVER
-})
+function paletteColorSchema(normalize: (input: string) => string | null) {
+  return z.string().transform((input, ctx) => {
+    const color = normalize(input)
+    if (color) return color
+    ctx.addIssue({ code: 'custom', message: t('misc.persisted.paletteColor') })
+    return z.NEVER
+  })
+}
+const opaquePaletteColor = paletteColorSchema(normalizePaletteColor)
+const alphaPaletteColor = paletteColorSchema(normalizePaletteBackground)
 const customPaletteSchema = z.toZod<CustomPalette>()(
   z
     .object({
-      background: paletteColorSchema,
-      surface: paletteColorSchema,
-      text: paletteColorSchema,
-      muted: paletteColorSchema,
-      accent: paletteColorSchema,
+      background: alphaPaletteColor,
+      surface: opaquePaletteColor,
+      text: opaquePaletteColor,
+      muted: opaquePaletteColor,
+      accent: opaquePaletteColor,
+      link: opaquePaletteColor.optional(),
+      systemText: opaquePaletteColor.optional(),
+      tabBackground: alphaPaletteColor.optional(),
+      activeTabBackground: alphaPaletteColor.optional(),
+      chatHeaderBackground: alphaPaletteColor.optional(),
+      chatInputBackground: alphaPaletteColor.optional(),
     })
     .readonly(),
 )

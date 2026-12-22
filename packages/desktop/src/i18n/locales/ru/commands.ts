@@ -39,6 +39,8 @@ export const ruCommands = {
   'commands.hotkey.tooMany': 'Сохраните не более 512 сочетаний клавиш.',
   'commands.hotkey.invalidShortcut':
     'Недопустимое имя сочетания, категория или последовательность клавиш.',
+  'commands.hotkey.importedDisabled':
+    'Хоткей «{name}» импортирован отключённым из-за конфликта с «{other}».',
   'commands.hotkey.uniqueIds': 'ID сочетаний клавиш должны быть уникальными.',
   'commands.hotkey.atLeastOneKey': 'Запишите или введите хотя бы одну клавишу для этого сочетания.',
   'commands.hotkey.maxFourChords':

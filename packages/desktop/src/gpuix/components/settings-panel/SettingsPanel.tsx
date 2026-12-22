@@ -4,6 +4,7 @@ import type { AppSettings, CustomPalette, HotkeySettings } from '@twirchat/share
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 
 import { setLanguage } from '../../../i18n'
+import { normalizePaletteField } from '../../../shared/theme-palette'
 import { useBackend } from '../../backend-context'
 import { focusPopupSearch } from '../../hooks/use-popup-hotkeys'
 import { useT } from '../../hooks/use-translation'
@@ -21,7 +22,7 @@ import { settingsStore } from '../../state/app'
 import { useOverlayClose } from '../../state/overlays'
 import { bindSettingsSession, syncSettingsSession } from '../../state/settings-session'
 import { useStore } from '../../state/use-store'
-import { DEFAULT_CUSTOM_PALETTE, normalizePaletteColor } from '../../theme'
+import { DEFAULT_CUSTOM_PALETTE } from '../../theme'
 import { useTheme } from '../../theme/context'
 import {
   SettingsDirtyReporterContext,
@@ -291,7 +292,10 @@ export function SettingsPanel() {
   }
 
   const editPalette = (key: keyof CustomPalette, value: string) => {
-    const color = normalizePaletteColor(value)
+    const color =
+      !value.trim() && !Object.hasOwn(DEFAULT_CUSTOM_PALETTE, key)
+        ? undefined
+        : normalizePaletteField(key, value)
     setPaletteInputs((inputs) => ({ ...inputs, [key]: { value, invalid: color === null } }))
     if (color === null || color === localRef.current.customPalette?.[key]) return
     patch((draft) => {

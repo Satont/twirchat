@@ -19,6 +19,15 @@ const PALETTE_FIELDS: readonly { key: keyof CustomPalette; labelKey: MessageKey 
   { key: 'accent', labelKey: 'themeSettings.palette.accent' },
 ]
 
+const OPTIONAL_PALETTE_FIELDS: typeof PALETTE_FIELDS = [
+  { key: 'link', labelKey: 'themeSettings.palette.link' },
+  { key: 'systemText', labelKey: 'themeSettings.palette.systemText' },
+  { key: 'tabBackground', labelKey: 'themeSettings.palette.tabBackground' },
+  { key: 'activeTabBackground', labelKey: 'themeSettings.palette.activeTabBackground' },
+  { key: 'chatHeaderBackground', labelKey: 'themeSettings.palette.chatHeaderBackground' },
+  { key: 'chatInputBackground', labelKey: 'themeSettings.palette.chatInputBackground' },
+]
+
 const PRESET_LABELS: Partial<Record<string, MessageKey>> = {
   dark: 'themeSettings.mode.dark',
   light: 'themeSettings.mode.light',
@@ -192,17 +201,20 @@ export function ThemeSettings({
             </ActionButton>
           </div>
           <div style={{ display: 'flex', flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-            {PALETTE_FIELDS.map(({ key, labelKey }) => (
+            {[...PALETTE_FIELDS, ...OPTIONAL_PALETTE_FIELDS].map(({ key, labelKey }) => (
               <PaletteField
                 key={key}
                 name={key}
                 label={t(labelKey)}
-                color={palette[key]}
+                color={palette[key] ?? ''}
                 input={inputs[key]}
                 onEdit={onEdit}
               />
             ))}
           </div>
+          <Text style={{ fontSize: 11, color: theme.text2 }}>
+            {t('themeSettings.transparencyHint')}
+          </Text>
           {invalid ? (
             <Text testId="theme-palette-error" style={{ fontSize: 12, color: theme.dangerText }}>
               {t('themeSettings.invalidColor')}
@@ -374,7 +386,7 @@ function PaletteField({
   const [focused, setFocused] = useState(false)
   const focus = useTextInputFocusTracking(setFocused)
   return (
-    <div style={{ width: 110, maxWidth: '100%' }}>
+    <div style={{ width: 138, maxWidth: '100%' }}>
       <FormField label={label}>
         <div style={{ display: 'flex', flexDirection: 'row', alignItems: 'center', gap: 5 }}>
           <div
@@ -396,6 +408,7 @@ function PaletteField({
             aria-description={input?.invalid ? t('themeSettings.palette.invalidHint') : undefined}
             tabIndex={0}
             value={input?.value ?? color}
+            placeholder={t('themeSettings.palette.inherited')}
             onChange={(event) => onEdit(name, event.value ?? '')}
             theme={{ caret: theme.accent.primary }}
             style={{
