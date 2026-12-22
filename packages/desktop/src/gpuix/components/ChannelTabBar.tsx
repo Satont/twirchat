@@ -155,7 +155,7 @@ function ChannelTabs({
   )
   const measureRows = () => {
     if (rowMeasurement.current !== null) return
-    rowMeasurement.current = setTimeout(() => {
+    const readRows = (attempt: number) => {
       rowMeasurement.current = null
       const home = homeElement.current
       if (home === null) return
@@ -163,7 +163,12 @@ function ChannelTabs({
       const rows = new Map<string, number>()
       for (const [id, element] of ordered) {
         const bounds = native.getPaintedElementBounds(element)
-        if (bounds) rows.set(id, Math.round(bounds.y + bounds.height / 2))
+        if (!bounds) {
+          // A layout event can precede publication of the painted snapshot.
+          if (attempt < 8) rowMeasurement.current = setTimeout(() => readRows(attempt + 1), 16)
+          return
+        }
+        rows.set(id, Math.round(bounds.y + bounds.height / 2))
       }
       const lastRow = Math.max(...rows.values())
       const wrapped = new Set<string>()
@@ -175,7 +180,8 @@ function ChannelTabs({
           ? current
           : wrapped,
       )
-    }, 0)
+    }
+    rowMeasurement.current = setTimeout(() => readRows(0), 0)
   }
   const drag = useRef<{
     id: string
