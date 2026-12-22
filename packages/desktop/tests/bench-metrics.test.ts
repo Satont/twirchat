@@ -5,8 +5,13 @@ import {
   benchmarkResultSchema,
   drmSnapshot,
   gpuMeasurements,
+  hasDrmEngineCounters,
+  normalizePciBusId,
+  nvidiaGpuMeasurements,
   parseBenchmarkArguments,
   parseDrmFdinfo,
+  parseNvidiaGpuList,
+  parseNvidiaPmonLine,
   percentile,
   selectBenchmarkScenarios,
   verifyBenchmarkReactMode,
@@ -59,6 +64,57 @@ describe('process DRM resource metrics', () => {
     ).toEqual({})
     expect(parseDrmFdinfo('pos: 0\nflags: 02')).toBeNull()
     expect(gpuMeasurements(drmSnapshot([], 1n), drmSnapshot([], 1n))).toEqual([])
+  })
+  test('parses NVIDIA pmon process rows and normalizes PCI bus IDs', () => {
+    const row = parseNvidiaPmonLine(
+      '    0    2561941   C+G      3      0      -      -      -      -     83      0    bun',
+    )
+    expect(row).toEqual({
+      gpuIndex: 0,
+      pid: 2561941,
+      type: 'C+G',
+      smPercent: 3,
+      memPercent: 0,
+      fbBytes: 83 * 1024 ** 2,
+    })
+    expect(
+      parseNvidiaPmonLine(
+        '    0    2561941   G      -      -      -      -      -      -      2      0    bun',
+      )?.smPercent,
+    ).toBe(0)
+    expect(parseNvidiaPmonLine('# gpu pid type sm mem enc dec jpg ofa fb ccpm command')).toBeNull()
+    expect(parseNvidiaPmonLine('')).toBeNull()
+    expect(parseNvidiaPmonLine('0 bad C+G 3 0 - - - - 83 0 bun')).toBeNull()
+    expect(normalizePciBusId('00000000:03:00.0')).toBe('0000:03:00.0')
+    expect(normalizePciBusId('0000:47:00.0')).toBe('0000:47:00.0')
+    expect([...parseNvidiaGpuList('0, 00000000:03:00.0\n1, 00000000:47:00.0\n')]).toEqual([
+      [0, '0000:03:00.0'],
+      [1, '0000:47:00.0'],
+    ])
+  })
+  test('aggregates NVIDIA NVML rows per device and treats idle samples as zero', () => {
+    const devices = new Map([[0, '0000:03:00.0']])
+    const device = nvidiaGpuMeasurements(
+      [
+        { gpuIndex: 0, pid: 1, type: 'C+G', smPercent: 3, memPercent: 0, fbBytes: 83 * 1024 ** 2 },
+        { gpuIndex: 0, pid: 1, type: 'C+G', smPercent: 0, memPercent: 0, fbBytes: 84 * 1024 ** 2 },
+      ],
+      devices,
+    )[0]
+    expect(device).toEqual({
+      device: '0000:03:00.0',
+      driver: 'nvidia-nvml',
+      engines: { gfx: 1.5 },
+      residentBytes: { vram: 84 * 1024 ** 2 },
+    })
+    expect(nvidiaGpuMeasurements([], devices)).toEqual([])
+  })
+  test('detects DRM engine counters without treating an empty snapshot as hardware counters', () => {
+    expect(hasDrmEngineCounters(drmSnapshot([], 0n))).toBe(false)
+    expect(hasDrmEngineCounters(drmSnapshot([info(100)], 0n))).toBe(true)
+    expect(
+      hasDrmEngineCounters(drmSnapshot([info(100).replace('drm-engine-gfx: 100 ns\n', '')], 0n)),
+    ).toBe(false)
   })
   test('nearest rank percentiles use real observations and handle short samples', () => {
     expect(percentile([4, 1, 3, 2], 0.5)).toBe(2)

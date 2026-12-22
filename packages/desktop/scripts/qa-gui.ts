@@ -166,6 +166,15 @@ export function sandboxArguments(
     /^renderD\d+$/u.test(entry),
   ))
     args.push('--dev-bind', join('/dev/dri', name), join('/dev/dri', name))
+  const nvidiaDevices = existsSync('/dev')
+    ? readdirSync('/dev')
+        .filter(
+          (entry) =>
+            entry === 'nvidiactl' || entry === 'nvidia-modeset' || /^nvidia\d+$/u.test(entry),
+        )
+        .toSorted()
+    : []
+  for (const name of nvidiaDevices) args.push('--dev-bind', join('/dev', name), join('/dev', name))
   for (const path of new Set(command)) {
     if (
       !path.startsWith('/') ||
