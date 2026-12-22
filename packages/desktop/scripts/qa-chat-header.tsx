@@ -95,7 +95,12 @@ const backend = {
     openExternalUrl: async () => {},
   },
 }
-const settings: AppSettings = { ...DEFAULT_SETTINGS, language: 'ru', showAvatars: false }
+const settings: AppSettings = {
+  ...DEFAULT_SETTINGS,
+  language: 'ru',
+  showAvatars: false,
+  chatHeaderActions: ['moderation'],
+}
 settingsStore.set(settings)
 setLanguage(settings.language)
 const accounts: Account[] = [
@@ -314,6 +319,7 @@ try {
   await click('settings-button')
   await until(() => find('appearance-header-action-search') !== undefined, 'appearance dialog')
   assert(painted('КНОПКИ ПАНЕЛИ'))
+  assert(find('appearance-header-action-moderation') !== undefined)
   assert(find('appearance-header-action-pause') === undefined)
   const scroll = find('appearance-scroll')
   assert.ok(scroll)
@@ -340,9 +346,21 @@ try {
   assert(find('chat-history-button') !== undefined)
   assert(find('chat-filters-button') !== undefined)
   assert.equal(find('settings-button'), undefined, 'unpinned settings stays in the menu')
+  assert.equal(
+    find('chat-toggle-moderation-buttons'),
+    undefined,
+    'unpinned moderation toggle stays in the menu',
+  )
   screenshots.push(await shot('chat-header-pinned'))
+  await click('panel-menu')
+  await until(
+    () => find('chat-toggle-moderation-buttons') !== undefined,
+    'moderation toggle appears in the menu',
+  )
+  await click('panel-menu')
   settingsStore.set(settings)
   await until(() => find('chat-search-button') === undefined, 'pinning resets')
+  assert(find('chat-toggle-moderation-buttons') !== undefined, 'pinned moderation returns')
 
   mount(<ChatView isMain paneId="qa-tab:pane" layoutTabId="qa-tab" layoutPanelId="pane" />)
   await until(() => find('chat-header-channels') !== undefined, 'home header channel names')

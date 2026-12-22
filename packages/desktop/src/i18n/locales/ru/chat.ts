@@ -25,6 +25,7 @@ export const ruChat = {
   'chat.menu.activities': 'Активности канала',
   'chat.menu.whispers': 'Шёпоты',
   'chat.menu.filters': 'Фильтры сообщений',
+  'chat.menu.moderationButtons': 'Кнопки модерации',
   'chat.menu.searchMessages': 'Поиск сообщений',
   'chat.menu.chatters': 'Зрители',
   'chat.menu.changeChannel': 'Сменить канал',

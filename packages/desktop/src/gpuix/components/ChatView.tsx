@@ -241,6 +241,9 @@ interface HeaderActionSpec {
   readonly available: boolean
   /** Active colour, when the action reflects a toggled state. */
   readonly tint?: string
+  readonly active?: boolean
+  readonly pressed?: boolean
+  readonly title?: string
   readonly run: () => void
 }
 
@@ -249,6 +252,9 @@ interface HeaderAction {
   readonly icon: IconName
   readonly label: string
   readonly testId: string
+  readonly active?: boolean
+  readonly pressed?: boolean
+  readonly title: string
   readonly run: () => void
   readonly button: ReactNode
 }
@@ -1740,6 +1746,19 @@ export function ChatView({
       run: () => setFiltersOpen((value) => !value),
     },
     {
+      id: 'moderation',
+      available: canModerateInPane && Boolean(baseSettings),
+      tint: moderationButtonsVisible ? theme.accent.primary : theme.text2,
+      active: moderationButtonsVisible,
+      pressed: moderationButtonsVisible,
+      title: t(
+        moderationButtonsVisible
+          ? 'chat.tooltip.hideModerationButtons'
+          : 'chat.tooltip.showModerationButtons',
+      ),
+      run: toggleModerationButtons,
+    },
+    {
       id: 'search',
       available: true,
       tint: searchOpen ? theme.accent.primary : theme.text2,
@@ -1753,14 +1772,24 @@ export function ChatView({
     .filter((spec) => spec.available)
     .map((spec): HeaderAction => {
       const meta = CHAT_HEADER_ACTION_META[spec.id]
+      const title = spec.title ?? t(meta.tooltipKey)
       return {
         id: spec.id,
         icon: meta.icon,
         label: t(meta.labelKey),
         testId: meta.testId,
+        active: spec.active,
+        pressed: spec.pressed,
+        title,
         run: spec.run,
         button: (
-          <HeaderButton testId={meta.testId} title={t(meta.tooltipKey)} onClick={spec.run}>
+          <HeaderButton
+            testId={meta.testId}
+            title={title}
+            active={spec.active}
+            pressed={spec.pressed}
+            onClick={spec.run}
+          >
             <Icon name={meta.icon} size={14} color={spec.tint ?? theme.text2} />
           </HeaderButton>
         ),
@@ -1853,25 +1882,6 @@ export function ChatView({
         >
           {pinnedHeaderActions.map((action) => action.button)}
 
-          {canModerateInPane && baseSettings ? (
-            <HeaderButton
-              testId="chat-toggle-moderation-buttons"
-              title={t(
-                moderationButtonsVisible
-                  ? 'chat.tooltip.hideModerationButtons'
-                  : 'chat.tooltip.showModerationButtons',
-              )}
-              active={moderationButtonsVisible}
-              pressed={moderationButtonsVisible}
-              onClick={toggleModerationButtons}
-            >
-              <Icon
-                name="ban"
-                size={14}
-                color={moderationButtonsVisible ? theme.accent.primary : theme.text2}
-              />
-            </HeaderButton>
-          ) : null}
           <HeaderButton
             testId="chat-pause-button"
             title={paused ? t('chat.tooltip.resume') : t('chat.tooltip.pause')}

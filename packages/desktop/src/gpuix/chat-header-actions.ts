@@ -41,6 +41,12 @@ export const CHAT_HEADER_ACTION_META: Record<ChatHeaderAction, ChatHeaderActionM
     icon: 'sliders',
     testId: 'chat-filters-button',
   },
+  moderation: {
+    labelKey: 'chat.menu.moderationButtons',
+    tooltipKey: 'chat.tooltip.hideModerationButtons',
+    icon: 'ban',
+    testId: 'chat-toggle-moderation-buttons',
+  },
   search: {
     labelKey: 'chat.menu.searchMessages',
     tooltipKey: 'chat.tooltip.searchMessages',

@@ -291,6 +291,7 @@ export type ChatHeaderAction =
   | 'activities'
   | 'whispers'
   | 'filters'
+  | 'moderation'
   | 'search'
   | 'chatters'
   | 'settings'
@@ -301,6 +302,7 @@ export const CHAT_HEADER_ACTIONS: [ChatHeaderAction, ...ChatHeaderAction[]] = [
   'activities',
   'whispers',
   'filters',
+  'moderation',
   'search',
   'chatters',
   'settings',

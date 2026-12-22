@@ -23,6 +23,7 @@ export const chat = {
   'chat.menu.activities': 'Channel activities',
   'chat.menu.whispers': 'Whispers',
   'chat.menu.filters': 'Message filters',
+  'chat.menu.moderationButtons': 'Moderation buttons',
   'chat.menu.searchMessages': 'Search messages',
   'chat.menu.chatters': 'Chatters',
   'chat.menu.changeChannel': 'Change channel',
