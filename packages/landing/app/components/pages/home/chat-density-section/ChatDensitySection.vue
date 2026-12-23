@@ -19,13 +19,12 @@ function onSelect(mode: ChatDensityMode): void {
 <template>
   <section id="chat-density" class="py-20 lg:py-28">
     <div class="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-      <div class="grid grid-cols-1 items-stretch gap-10 lg:grid-cols-12 lg:gap-12">
+      <SectionHeader
+        title="Layouts"
+        description="Switch instantly between spacious two-line messages and Chatterino-style single-line density. Pick the rhythm that fits your stream without restarting or losing scroll."
+      />
+      <div class="mt-10 grid grid-cols-1 items-stretch gap-10 lg:grid-cols-12 lg:gap-12">
         <div class="flex flex-col justify-between gap-6 lg:col-span-5">
-          <SectionHeader
-            title="Layouts"
-            description="Switch instantly between spacious two-line messages and Chatterino-style single-line density. Pick the rhythm that fits your stream without restarting or losing scroll."
-          />
-
           <div class="grid flex-1 grid-rows-2 gap-3.5">
             <button
               v-for="(option, idx) in DENSITY_MODES"

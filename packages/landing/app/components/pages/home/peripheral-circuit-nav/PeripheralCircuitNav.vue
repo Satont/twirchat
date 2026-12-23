@@ -1,6 +1,9 @@
 <script setup lang="ts">
+import { computed } from 'vue'
+
 import {
   ACTIVE,
+  CROSS_TO_RIGHT,
   NODE_R,
   RING_R,
   STROKE,
@@ -10,6 +13,66 @@ import {
 } from '@/composables/pages/home/usePeripheralCircuitNav'
 
 const { containerRef, layout } = usePeripheralCircuitNav()
+
+const paths = computed(() => {
+  const nodes = layout.value.nodes
+  const first = nodes[0]
+  const result: string[] = []
+  if (!first) return result
+  const leftX = TRUNK_X
+  const rightX = layout.value.width - TRUNK_X
+  const parts: string[] = []
+
+  function visit(node: (typeof nodes)[number]): void {
+    const trunk = node.side === 'right' ? rightX : leftX
+    parts.push(`V ${node.y}`, `H ${node.x}`, `H ${trunk}`)
+  }
+
+  parts.push(`M ${first.x} ${first.y}`)
+  const firstTrunk = first.side === 'right' ? rightX : leftX
+  parts.push(`H ${firstTrunk}`)
+
+  for (let index = 1; index < nodes.length; index++) {
+    const node = nodes[index]
+    const prev = nodes[index - 1]
+    if (!node || !prev) continue
+    const trunk = node.side === 'right' ? rightX : leftX
+    const prevTrunk = prev.side === 'right' ? rightX : leftX
+    const midY = node.safeY - 12
+
+    const crossesToRight = CROSS_TO_RIGHT.has(node.id)
+    if (crossesToRight && node.textLeft !== undefined) {
+      const next = nodes[index + 1]
+      parts.push(`V ${node.y}`, `H ${node.textLeft - 10}`)
+      result.push(parts.join(' '))
+      parts.length = 0
+      parts.push(`M ${node.x} ${node.y}`, `H ${rightX}`)
+      if (next && next.textLeft !== undefined && next.textRight !== undefined) {
+        const gap = 10
+        parts.push(`V ${next.y}`, `H ${next.textRight + gap}`)
+        result.push(parts.join(' '))
+        parts.length = 0
+        parts.push(`M ${next.textLeft - gap} ${next.y}`, `H ${leftX}`)
+      } else if (next) {
+        parts.push(`V ${next.y}`, `H ${leftX}`)
+      }
+      continue
+    }
+
+    if (prev && CROSS_TO_RIGHT.has(prev.id)) {
+      continue
+    }
+
+    if (trunk !== prevTrunk) {
+      parts.push(`V ${midY}`, `H ${trunk}`)
+    }
+
+    visit(node)
+  }
+
+  if (parts.length > 0) result.push(parts.join(' '))
+  return result
+})
 
 function color(active: boolean): string {
   return active ? ACTIVE : STROKE
@@ -31,127 +94,34 @@ function glow(active: boolean): string {
       fill="none"
       aria-hidden="true"
     >
-      <line
-        :x1="TRUNK_X"
-        :y1="0"
-        :x2="TRUNK_X"
-        :y2="layout.height"
+      <path
+        v-for="(d, index) in paths"
+        :key="index"
+        :d="d"
         :stroke="STROKE"
         :stroke-width="STROKE_WIDTH"
         stroke-dasharray="6 6"
       />
       <g v-for="node in layout.nodes" :key="node.id">
-        <template v-if="node.detour && node.rightSide">
-          <line
-            :x1="TRUNK_X"
-            :y1="node.safeY"
-            :x2="node.x + RING_R + 6"
-            :y2="node.safeY"
-            :stroke="color(node.active)"
-            :stroke-width="STROKE_WIDTH"
-            stroke-dasharray="4 4"
-          />
-          <line
-            :x1="node.x + RING_R + 6"
-            :y1="node.safeY"
-            :x2="node.x + RING_R + 6"
-            :y2="node.y"
-            :stroke="color(node.active)"
-            :stroke-width="STROKE_WIDTH"
-            stroke-dasharray="4 4"
-          />
-          <line
-            :x1="node.x + RING_R"
-            :y1="node.y"
-            :x2="node.x + RING_R + 6"
-            :y2="node.y"
-            :stroke="color(node.active)"
-            :stroke-width="STROKE_WIDTH"
-            stroke-dasharray="4 4"
-          />
-        </template>
-        <template v-else-if="node.detour">
-          <line
-            :x1="TRUNK_X"
-            :y1="node.safeY"
-            :x2="node.x - RING_R - 6"
-            :y2="node.safeY"
-            :stroke="color(node.active)"
-            :stroke-width="STROKE_WIDTH"
-            stroke-dasharray="4 4"
-          />
-          <line
-            :x1="node.x - RING_R - 6"
-            :y1="node.safeY"
-            :x2="node.x - RING_R - 6"
-            :y2="node.y"
-            :stroke="color(node.active)"
-            :stroke-width="STROKE_WIDTH"
-            stroke-dasharray="4 4"
-          />
-          <line
-            :x1="node.x - RING_R - 6"
-            :y1="node.y"
-            :x2="node.x - RING_R"
-            :y2="node.y"
-            :stroke="color(node.active)"
-            :stroke-width="STROKE_WIDTH"
-            stroke-dasharray="4 4"
-          />
-        </template>
-        <template v-else-if="node.textLeft !== undefined && node.textRight !== undefined">
-          <line
-            :x1="TRUNK_X"
-            :y1="node.y"
-            :x2="node.textLeft - 12"
-            :y2="node.y"
-            :stroke="color(node.active)"
-            :stroke-width="STROKE_WIDTH"
-            stroke-dasharray="4 4"
-          />
-          <line
-            :x1="node.textRight + 14"
-            :y1="node.y"
-            :x2="node.x - RING_R"
-            :y2="node.y"
-            :stroke="color(node.active)"
-            :stroke-width="STROKE_WIDTH"
-            stroke-dasharray="4 4"
-          />
-        </template>
-        <line
-          v-else
-          :x1="TRUNK_X"
-          :y1="node.y"
-          :x2="node.x - RING_R"
-          :y2="node.y"
+        <circle
+          :cx="node.x"
+          :cy="node.y"
+          :r="RING_R + 3"
+          :stroke="color(node.active)"
+          :stroke-width="1"
+          :fill="node.active ? 'rgba(139,92,246,0.10)' : 'transparent'"
+          opacity="0.7"
+        />
+        <circle
+          :cx="node.x"
+          :cy="node.y"
+          :r="RING_R"
           :stroke="color(node.active)"
           :stroke-width="STROKE_WIDTH"
-          stroke-dasharray="4 4"
+          :fill="glow(node.active)"
         />
-        <template
-          v-if="node.id !== 'obs' && node.id !== 'chat-appearance' && node.id !== 'features'"
-        >
-          <circle
-            :cx="node.x"
-            :cy="node.y"
-            :r="RING_R + 3"
-            :stroke="color(node.active)"
-            :stroke-width="1"
-            :fill="node.active ? 'rgba(139,92,246,0.10)' : 'transparent'"
-            opacity="0.7"
-          />
-          <circle
-            :cx="node.x"
-            :cy="node.y"
-            :r="RING_R"
-            :stroke="color(node.active)"
-            :stroke-width="STROKE_WIDTH"
-            :fill="glow(node.active)"
-          />
-          <circle :cx="node.x" :cy="node.y" :r="NODE_R" :fill="node.active ? ACTIVE : '#2a2640'" />
-          <circle :cx="node.x" :cy="node.y" :r="2" :fill="node.active ? '#C4B5FD' : STROKE" />
-        </template>
+        <circle :cx="node.x" :cy="node.y" :r="NODE_R" :fill="node.active ? ACTIVE : '#2a2640'" />
+        <circle :cx="node.x" :cy="node.y" :r="2" :fill="node.active ? '#C4B5FD' : STROKE" />
       </g>
     </svg>
     <div>

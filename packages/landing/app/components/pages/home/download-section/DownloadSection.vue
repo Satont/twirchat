@@ -10,7 +10,7 @@ const { activeArchOption, selectMacArch, selectedMacArch } = useDownloadSection(
 </script>
 
 <template>
-  <section id="download" class="twir-subtle-grid border-t border-white/8 py-20 lg:py-28">
+  <section id="download" class="border-t border-white/8 bg-black/20 py-20 lg:py-28">
     <div class="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
       <SectionHeader
         title="Installation & Updates"

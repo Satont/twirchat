@@ -5,13 +5,12 @@ import { Search, Sparkles, Users } from 'lucide-vue-next'
 <template>
   <section id="workspaces" class="py-20 lg:py-28">
     <div class="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-      <div class="grid grid-cols-1 items-stretch gap-10 lg:grid-cols-12 lg:gap-12">
+      <SectionHeader
+        title="Workspaces"
+        description="View your connected channels together in the My channels tab, or organize them into movable split panes and tabs with a separate sender account per pane."
+      />
+      <div class="mt-10 grid grid-cols-1 items-stretch gap-10 lg:grid-cols-12 lg:gap-12">
         <div class="flex flex-col justify-between gap-6 lg:col-span-5">
-          <SectionHeader
-            title="Workspaces"
-            description="View your connected channels together in the My channels tab, or organize them into movable split panes and tabs with a separate sender account per pane."
-          />
-
           <div class="grid flex-1 grid-rows-3 gap-3.5">
             <div
               class="reveal-item reveal-d3 flex flex-col justify-center rounded-2xl border border-white/8 bg-surface p-4"
@@ -67,7 +66,7 @@ import { Search, Sparkles, Users } from 'lucide-vue-next'
           </div>
         </div>
 
-        <div class="reveal-item reveal-d3 lg:col-span-7">
+        <div class="reveal-item reveal-d3 h-[520px] sm:h-[580px] lg:col-span-7">
           <WorkspacesSplitPreview />
         </div>
       </div>

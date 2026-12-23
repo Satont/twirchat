@@ -12,6 +12,7 @@ export default defineNuxtConfig({
   },
   alias: {
     '@': fileURLToPath(new URL('./app', import.meta.url)),
+    '@ui': fileURLToPath(new URL('./app/components/ui', import.meta.url)),
   },
   components: [
     {

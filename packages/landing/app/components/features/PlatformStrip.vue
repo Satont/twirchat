@@ -11,9 +11,9 @@ function assetUrl(path: string): string {
 
 <template>
   <div
-    class="brush-stroke flex flex-wrap items-center gap-x-5 gap-y-2 px-5 py-4 text-sm font-medium text-ink-muted md:text-base"
+    class="flex flex-col items-start gap-2 px-5 py-3 text-sm font-medium text-ink-muted sm:flex-row sm:flex-nowrap sm:items-center sm:gap-x-3 sm:gap-y-2 sm:py-2 md:text-base border border-[rgb(93,88,245)] rounded-2xl shadow-[0_8px_24px_-10px_rgba(93,88,245,0.85)] cursor-default"
   >
-    <div class="flex items-center gap-1.5">
+    <div class="flex items-center gap-1.5 sm:flex-1 sm:justify-center">
       <span
         title="Twitch"
         class="inline-flex h-10 shrink-0 items-center justify-center text-twitch"
@@ -33,7 +33,8 @@ function assetUrl(path: string): string {
       </span>
       <span>Twitch</span>
     </div>
-    <div class="flex items-center gap-1.5">
+    <span aria-hidden="true" class="h-px w-full shrink-0 bg-white/12 sm:h-8 sm:w-px" />
+    <div class="flex items-center gap-1.5 sm:flex-1 sm:justify-center">
       <span title="Kick" class="inline-flex h-10 shrink-0 items-center justify-center text-kick">
         <svg
           xmlns="http://www.w3.org/2000/svg"
@@ -50,7 +51,8 @@ function assetUrl(path: string): string {
       </span>
       <span>Kick</span>
     </div>
-    <div class="flex items-center gap-1.5">
+    <span aria-hidden="true" class="h-px w-full shrink-0 bg-white/12 sm:h-8 sm:w-px" />
+    <div class="flex items-center gap-1.5 sm:flex-1 sm:justify-center">
       <span
         title="VK Video Live"
         class="inline-flex h-10 shrink-0 items-center justify-center text-vkplay"
@@ -70,8 +72,9 @@ function assetUrl(path: string): string {
       </span>
       <span>VK Video Live</span>
     </div>
-    <div class="flex items-center gap-1.5 -ml-2">
-      <span title="YouTube" class="inline-flex h-10 shrink-0 items-center justify-center">
+    <span aria-hidden="true" class="h-px w-full shrink-0 bg-white/12 sm:h-8 sm:w-px" />
+    <div class="flex items-center gap-1.5 sm:flex-1 sm:justify-center">
+      <div title="YouTube" class="inline-flex h-10 shrink-0 items-center justify-center">
         <img
           :src="assetUrl('images/youtube-icon.png')"
           alt="YouTube"
@@ -79,36 +82,8 @@ function assetUrl(path: string): string {
           height="1075"
           class="inline-block h-10 w-auto max-w-none shrink-0 object-contain"
         />
-      </span>
+      </div>
       <span>YouTube</span>
     </div>
   </div>
 </template>
-
-<style scoped>
-.brush-stroke {
-  background: linear-gradient(
-    90deg,
-    rgb(93 88 245 / 0.34),
-    rgb(132 75 255 / 0.26) 50%,
-    rgb(93 88 245 / 0.32)
-  );
-  clip-path: polygon(
-    0% 18%,
-    2% 6%,
-    6% 2%,
-    94% 0%,
-    98% 4%,
-    100% 16%,
-    99% 50%,
-    100% 84%,
-    97% 96%,
-    93% 100%,
-    7% 100%,
-    3% 96%,
-    0% 84%,
-    1% 50%
-  );
-  border-radius: 2px;
-}
-</style>

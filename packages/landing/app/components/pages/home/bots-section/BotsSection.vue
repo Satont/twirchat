@@ -5,13 +5,12 @@ import { BOT_INTEGRATIONS } from '@/data/landing'
 <template>
   <section id="bots" class="py-20 lg:py-28">
     <div class="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-      <div class="grid grid-cols-1 items-stretch gap-10 lg:grid-cols-12 lg:gap-12">
+      <SectionHeader
+        title="Bots"
+        description="Autocomplete live channel commands from Twir, JeetBot, Fossabot, Nightbot, PotatBotat, and Supibot directly inside the composer — no need to memorize prefixes or command names."
+      />
+      <div class="mt-10 grid grid-cols-1 items-stretch gap-10 lg:grid-cols-12 lg:gap-12">
         <div class="flex flex-col justify-between gap-6 lg:col-span-6">
-          <SectionHeader
-            title="Bots"
-            description="Autocomplete live channel commands from Twir, JeetBot, Fossabot, Nightbot, PotatBotat, and Supibot directly inside the composer — no need to memorize prefixes or command names."
-          />
-
           <div class="grid flex-1 grid-cols-1 gap-3 sm:grid-cols-2">
             <div
               v-for="(bot, idx) in BOT_INTEGRATIONS"

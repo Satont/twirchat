@@ -5,13 +5,12 @@ import { Columns2, Users } from 'lucide-vue-next'
 <template>
   <section id="user-cards" class="py-20 lg:py-28">
     <div class="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-      <div class="grid grid-cols-1 items-stretch gap-10 lg:grid-cols-12 lg:gap-12">
+      <SectionHeader
+        title="Profiles"
+        description="Click any username to inspect their profile, moderation status, private notes, and full channel message history — without losing your place in chat."
+      />
+      <div class="mt-10 grid grid-cols-1 items-stretch gap-10 lg:grid-cols-12 lg:gap-12">
         <div class="flex flex-col justify-between gap-6 lg:col-span-5">
-          <SectionHeader
-            title="Profiles"
-            description="Click any username to inspect their profile, moderation status, private notes, and full channel message history — without losing your place in chat."
-          />
-
           <div class="grid flex-1 grid-rows-2 gap-3.5">
             <div
               class="reveal-item reveal-d3 flex flex-col justify-center rounded-2xl border border-white/8 bg-surface p-5"

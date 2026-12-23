@@ -46,8 +46,8 @@ const {
           @select="selectTheme"
         />
         <ComparisonSection />
+        <DownloadSection />
       </PeripheralCircuitNav>
-      <DownloadSection />
     </main>
   </div>
 </template>
