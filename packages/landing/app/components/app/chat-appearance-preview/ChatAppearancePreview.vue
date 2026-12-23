@@ -206,7 +206,7 @@ onUnmounted(() => {
 <template>
   <div
     ref="rootRef"
-    class="relative flex h-full flex-col overflow-hidden rounded-2xl border border-[#34323f] bg-[#211f28] text-[#ecebf1] shadow-[0_24px_70px_-20px_rgba(0,0,0,0.9)] select-none [overflow-anchor:none]"
+    class="relative flex h-full flex-col overflow-hidden rounded-2xl border border-[#34323f] bg-[#211f28] text-[#ecebf1] shadow-[0_30px_90px_-24px_rgba(0,0,0,0.95),0_10px_40px_-16px_rgba(93,88,245,0.2)] select-none [overflow-anchor:none]"
   >
     <!-- Dialog Header (1-to-1 GPUIX ChatAppearanceDialog) -->
     <div
