@@ -3,10 +3,13 @@
     <div
       class="pointer-events-none absolute top-1/2 right-0 h-28 w-28 -translate-y-1/2 translate-x-1/3"
     >
-      <span class="feature-wave feature-wave-far" />
-      <span class="feature-wave feature-wave-outer" />
-      <span class="feature-wave feature-wave-middle" />
-      <span class="feature-wave feature-wave-inner" />
+      <span class="feature-wave feature-wave-7" />
+      <span class="feature-wave feature-wave-6" />
+      <span class="feature-wave feature-wave-5" />
+      <span class="feature-wave feature-wave-4" />
+      <span class="feature-wave feature-wave-3" />
+      <span class="feature-wave feature-wave-2" />
+      <span class="feature-wave feature-wave-1" />
     </div>
     <div class="mx-auto max-w-7xl">
       <h2
@@ -31,23 +34,38 @@
   pointer-events: none;
 }
 
-.feature-wave-inner {
-  inset: 20%;
-  opacity: 0.55;
+.feature-wave-1 {
+  inset: 28%;
+  opacity: 0.58;
 }
 
-.feature-wave-middle {
-  inset: -20%;
-  opacity: 0.34;
+.feature-wave-2 {
+  inset: 0%;
+  opacity: 0.42;
 }
 
-.feature-wave-outer {
-  inset: -70%;
-  opacity: 0.2;
+.feature-wave-3 {
+  inset: -35%;
+  opacity: 0.3;
 }
 
-.feature-wave-far {
-  inset: -130%;
-  opacity: 0.12;
+.feature-wave-4 {
+  inset: -75%;
+  opacity: 0.22;
+}
+
+.feature-wave-5 {
+  inset: -125%;
+  opacity: 0.15;
+}
+
+.feature-wave-6 {
+  inset: -185%;
+  opacity: 0.1;
+}
+
+.feature-wave-7 {
+  inset: -255%;
+  opacity: 0.06;
 }
 </style>
