@@ -3,7 +3,13 @@ import { Radio, SlidersHorizontal, Zap } from 'lucide-vue-next'
 </script>
 
 <template>
-  <section id="obs" class="bg-surface/30 py-20 lg:py-28">
+  <section id="obs" class="relative overflow-hidden bg-surface/30 py-20 lg:py-28">
+    <div class="pointer-events-none absolute top-8 right-8 h-16 w-16 lg:top-10 lg:right-14">
+      <span class="obs-wave obs-wave-4" />
+      <span class="obs-wave obs-wave-3" />
+      <span class="obs-wave obs-wave-2" />
+      <span class="obs-wave obs-wave-1" />
+    </div>
     <div class="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
       <div class="max-w-2xl">
         <h2
@@ -18,70 +24,76 @@ import { Radio, SlidersHorizontal, Zap } from 'lucide-vue-next'
         </p>
       </div>
       <div class="mt-10 grid grid-cols-1 items-stretch gap-10 lg:grid-cols-12 lg:gap-12">
-        <div class="reveal-item reveal-d3 order-2 lg:order-1 lg:col-span-7">
+        <div class="reveal-item reveal-d3 relative order-2 lg:order-1 lg:col-span-7">
+          <div
+            class="pointer-events-none absolute -inset-6 rounded-[2rem] bg-[radial-gradient(ellipse_at_center,rgba(139,92,246,0.16),transparent_68%)] blur-2xl"
+          />
           <ObsRemotePreview />
         </div>
 
         <div class="order-1 flex flex-col justify-between gap-6 lg:order-2 lg:col-span-5">
-          <div class="grid flex-1 grid-rows-3 gap-3.5">
-            <div
-              class="reveal-item reveal-d3 flex flex-col justify-center rounded-2xl border border-white/8 bg-surface p-5"
-            >
-              <div class="flex items-center gap-2.5">
-                <span
-                  class="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-brand/30 bg-brand/12 text-brand-soft"
-                >
-                  <SlidersHorizontal class="h-4 w-4" />
-                </span>
-                <h3 class="text-sm font-semibold text-white">Scenes, sources &amp; audio mixer</h3>
-              </div>
-              <p class="mt-2.5 text-xs leading-relaxed text-ink-muted">
-                Switch scenes, toggle individual sources, adjust microphone and desktop audio
-                levels, and start or stop streaming and recording directly from TwirChat.
-              </p>
+          <Accordion multiple :default-open="[0]">
+            <div class="reveal-item reveal-d3">
+              <AccordionItem
+                :index="0"
+                title="Scenes, sources &amp; audio mixer"
+                :icon="SlidersHorizontal"
+              >
+                <p class="text-xs leading-relaxed text-ink-muted">
+                  Switch scenes, toggle individual sources, adjust microphone and desktop audio
+                  levels, and start or stop streaming and recording directly from TwirChat.
+                </p>
+              </AccordionItem>
             </div>
 
-            <div
-              class="reveal-item reveal-d4 flex flex-col justify-center rounded-2xl border border-white/8 bg-surface p-5"
-            >
-              <div class="flex items-center gap-2.5">
-                <span
-                  class="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-success/30 bg-success/12 text-success"
-                >
-                  <Radio class="h-4 w-4" />
-                </span>
-                <h3 class="text-sm font-semibold text-white">Built-in local OBS chat overlay</h3>
-              </div>
-              <p class="mt-2.5 text-xs leading-relaxed text-ink-muted">
-                Copy the ready-made browser source URL (<code
-                  class="font-mono text-[11px] text-brand-soft"
-                  >localhost:45823</code
-                >) to put live multi-platform chat straight onto your stream with zero external
-                hosting.
-              </p>
+            <div class="reveal-item reveal-d4">
+              <AccordionItem :index="1" title="Built-in local OBS chat overlay" :icon="Radio">
+                <p class="text-xs leading-relaxed text-ink-muted">
+                  Copy the ready-made browser source URL (<code
+                    class="font-mono text-[11px] text-brand-soft"
+                    >localhost:45823</code
+                  >) to put live multi-platform chat straight onto your stream with zero external
+                  hosting.
+                </p>
+              </AccordionItem>
             </div>
 
-            <div
-              class="reveal-item reveal-d5 flex flex-col justify-center rounded-2xl border border-white/8 bg-surface p-5"
-            >
-              <div class="flex items-center gap-2.5">
-                <span
-                  class="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-warning/30 bg-warning/12 text-warning"
-                >
-                  <Zap class="h-4 w-4" />
-                </span>
-                <h3 class="text-sm font-semibold text-white">
-                  Polls, predictions &amp; stream info
-                </h3>
-              </div>
-              <p class="mt-2.5 text-xs leading-relaxed text-ink-muted">
-                Run Twitch polls, predictions, and channel point rewards, and update your Twitch or
-                Kick stream titles and categories without opening a browser.
-              </p>
+            <div class="reveal-item reveal-d5">
+              <AccordionItem :index="2" title="Polls, predictions &amp; stream info" :icon="Zap">
+                <p class="text-xs leading-relaxed text-ink-muted">
+                  Run Twitch polls, predictions, and channel point rewards, and update your Twitch
+                  or Kick stream titles and categories without opening a browser.
+                </p>
+              </AccordionItem>
             </div>
-          </div>
+          </Accordion>
         </div>
       </div>
     </div>
   </section>
 </template>
+
+<style scoped>
+.obs-wave {
+  position: absolute;
+  border-radius: 9999px;
+  border: 2px solid rgb(132 75 255 / 0.35);
+  pointer-events: none;
+}
+.obs-wave-1 {
+  inset: 28%;
+  opacity: 0.45;
+}
+.obs-wave-2 {
+  inset: -10%;
+  opacity: 0.28;
+}
+.obs-wave-3 {
+  inset: -60%;
+  opacity: 0.16;
+}
+.obs-wave-4 {
+  inset: -120%;
+  opacity: 0.08;
+}
+</style>

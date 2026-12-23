@@ -10,7 +10,16 @@ const { activeArchOption, selectMacArch, selectedMacArch } = useDownloadSection(
 </script>
 
 <template>
-  <section id="download" class="border-t border-white/8 bg-black/20 py-20 lg:py-28">
+  <section
+    id="download"
+    class="relative overflow-hidden border-t border-white/8 bg-black/20 py-20 lg:py-28"
+  >
+    <div class="pointer-events-none absolute top-8 right-8 h-16 w-16 lg:top-10 lg:right-14">
+      <span class="download-wave download-wave-4" />
+      <span class="download-wave download-wave-3" />
+      <span class="download-wave download-wave-2" />
+      <span class="download-wave download-wave-1" />
+    </div>
     <div class="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
       <SectionHeader
         title="Installation & Updates"
@@ -99,3 +108,28 @@ const { activeArchOption, selectMacArch, selectedMacArch } = useDownloadSection(
     </div>
   </section>
 </template>
+
+<style scoped>
+.download-wave {
+  position: absolute;
+  border-radius: 9999px;
+  border: 2px solid rgb(132 75 255 / 0.35);
+  pointer-events: none;
+}
+.download-wave-1 {
+  inset: 28%;
+  opacity: 0.45;
+}
+.download-wave-2 {
+  inset: -10%;
+  opacity: 0.28;
+}
+.download-wave-3 {
+  inset: -60%;
+  opacity: 0.16;
+}
+.download-wave-4 {
+  inset: -120%;
+  opacity: 0.08;
+}
+</style>

@@ -14,10 +14,20 @@ const emit = defineEmits<{
 function onSelect(mode: ChatDensityMode): void {
   emit('select', mode)
 }
+
+function iconFor(mode: ChatDensityMode) {
+  return mode === 'standard' ? LayoutList : AlignJustify
+}
 </script>
 
 <template>
-  <section id="chat-density" class="py-20 lg:py-28">
+  <section id="chat-density" class="relative overflow-hidden py-20 lg:py-28">
+    <div class="pointer-events-none absolute top-10 right-10 h-16 w-16 lg:top-14 lg:right-16">
+      <span class="layouts-wave layouts-wave-4" />
+      <span class="layouts-wave layouts-wave-3" />
+      <span class="layouts-wave layouts-wave-2" />
+      <span class="layouts-wave layouts-wave-1" />
+    </div>
     <div class="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
       <SectionHeader
         title="Layouts"
@@ -25,55 +35,60 @@ function onSelect(mode: ChatDensityMode): void {
       />
       <div class="mt-10 grid grid-cols-1 items-stretch gap-10 lg:grid-cols-12 lg:gap-12">
         <div class="flex flex-col justify-between gap-6 lg:col-span-5">
-          <div class="grid flex-1 grid-rows-2 gap-3.5">
-            <button
+          <div class="flex flex-col gap-3">
+            <div
               v-for="(option, idx) in DENSITY_MODES"
               :key="option.id"
-              type="button"
-              :class="[
-                'reveal-item flex h-full w-full cursor-pointer flex-col justify-center rounded-2xl border p-5 text-left transition-colors duration-150',
-                `reveal-d${idx + 3}`,
-                selectedMode === option.id
-                  ? 'border-brand bg-surface-elevated shadow-[0_0_0_1px_rgba(93,88,245,0.35)]'
-                  : 'border-white/8 bg-surface hover:border-white/18 hover:bg-surface-elevated/70',
-              ]"
-              @click="onSelect(option.id)"
+              :class="['reveal-item', `reveal-d${idx + 3}`]"
             >
-              <div class="flex items-center justify-between gap-2">
-                <div class="flex items-center gap-2.5">
-                  <span
-                    :class="[
-                      'inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border',
-                      selectedMode === option.id
-                        ? 'border-brand/45 bg-brand/20 text-brand-soft'
-                        : 'border-white/10 bg-white/5 text-ink-secondary',
-                    ]"
-                  >
-                    <LayoutList v-if="option.id === 'standard'" class="h-4 w-4" />
-                    <AlignJustify v-else class="h-4 w-4" />
-                  </span>
-                  <div>
-                    <h3 class="text-sm font-semibold text-white">{{ option.label }}</h3>
-                    <div class="text-[11px] text-ink-subtle">{{ option.tagline }}</div>
-                  </div>
-                </div>
-                <span
-                  class="shrink-0 rounded-md border border-white/10 bg-white/5 px-2 py-0.5 font-mono text-[10px] text-ink-muted"
-                >
-                  {{ option.meta }}
-                </span>
-              </div>
-              <p class="mt-3 text-xs leading-relaxed text-ink-muted">
-                {{ option.description }}
-              </p>
-            </button>
+              <AccordionItem
+                :title="option.label"
+                :subtitle="option.tagline"
+                :meta="option.meta"
+                :icon="iconFor(option.id)"
+                :open="selectedMode === option.id"
+                @toggle="onSelect(option.id)"
+              >
+                <p class="text-xs leading-relaxed text-ink-muted">
+                  {{ option.description }}
+                </p>
+              </AccordionItem>
+            </div>
           </div>
         </div>
 
-        <div class="reveal-item reveal-d3 lg:col-span-7">
+        <div class="reveal-item reveal-d3 relative lg:col-span-7">
+          <div
+            class="pointer-events-none absolute -inset-6 rounded-[2rem] bg-[radial-gradient(ellipse_at_center,rgba(139,92,246,0.16),transparent_68%)] blur-2xl"
+          />
           <ChatDensityPreview :mode="selectedMode" />
         </div>
       </div>
     </div>
   </section>
 </template>
+
+<style scoped>
+.layouts-wave {
+  position: absolute;
+  border-radius: 9999px;
+  border: 2px solid rgb(132 75 255 / 0.35);
+  pointer-events: none;
+}
+.layouts-wave-1 {
+  inset: 28%;
+  opacity: 0.45;
+}
+.layouts-wave-2 {
+  inset: -10%;
+  opacity: 0.28;
+}
+.layouts-wave-3 {
+  inset: -60%;
+  opacity: 0.16;
+}
+.layouts-wave-4 {
+  inset: -120%;
+  opacity: 0.08;
+}
+</style>

@@ -17,11 +17,17 @@ function onSelect(id: string): void {
 </script>
 
 <template>
-  <section id="themes" class="bg-surface/30 py-20 lg:py-28">
+  <section id="themes" class="relative overflow-hidden bg-surface/30 py-20 lg:py-28">
+    <div class="pointer-events-none absolute top-8 right-10 h-16 w-16 lg:top-10 lg:right-16">
+      <span class="themes-wave themes-wave-4" />
+      <span class="themes-wave themes-wave-3" />
+      <span class="themes-wave themes-wave-2" />
+      <span class="themes-wave themes-wave-1" />
+    </div>
     <div class="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
       <SectionHeader
         title="Themes"
-        description="Built-in presets or your own 5-color palette. Try Default Dark, Dusk, Catppuccin, Everforest, Gruvbox, and Daybreak — or switch to Custom and watch colors preview live as you type."
+        description="The app offers over 40 themes to choose from, including popular options such as Default Dark, Dusk, Catppuccin, Everforest, Gruvbox, and Daybreak. You can also create your own custom themes to match your personal preferences."
       />
 
       <div class="mt-10 grid grid-cols-1 items-stretch gap-6 lg:grid-cols-12">
@@ -68,3 +74,28 @@ function onSelect(id: string): void {
     </div>
   </section>
 </template>
+
+<style scoped>
+.themes-wave {
+  position: absolute;
+  border-radius: 9999px;
+  border: 2px solid rgb(132 75 255 / 0.35);
+  pointer-events: none;
+}
+.themes-wave-1 {
+  inset: 28%;
+  opacity: 0.45;
+}
+.themes-wave-2 {
+  inset: -10%;
+  opacity: 0.28;
+}
+.themes-wave-3 {
+  inset: -60%;
+  opacity: 0.16;
+}
+.themes-wave-4 {
+  inset: -120%;
+  opacity: 0.08;
+}
+</style>
