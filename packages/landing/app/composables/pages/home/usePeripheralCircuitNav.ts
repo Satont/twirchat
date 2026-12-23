@@ -1,12 +1,14 @@
 import { onMounted, onUnmounted, ref } from 'vue'
 
+export type NodeSide = 'left' | 'right' | 'none'
+
 export interface CircuitNode {
   id: string
   x: number
   y: number
   safeY: number
   detour: boolean
-  rightSide: boolean
+  side: NodeSide
   active: boolean
   textLeft?: number
   textRight?: number
@@ -28,9 +30,8 @@ const SECTION_IDS = [
   'chat-appearance',
   'themes',
   'compare',
+  'download',
 ]
-
-const RIGHT_SIDE_IDS = new Set(['obs', 'chat-appearance'])
 
 export const TRUNK_X = 24
 export const NODE_R = 4
@@ -86,34 +87,44 @@ function readNode(container: HTMLElement, rect: DOMRect, id: string): CircuitNod
   return makeNode(id, section, anchor, rect)
 }
 
+export const CROSS_TO_RIGHT = new Set(['workspaces', 'obs', 'chat-density', 'themes'])
+
+function textBounds(anchor: HTMLElement): { left: number; right: number } {
+  const range = document.createRange()
+  range.selectNodeContents(anchor)
+  const rects = range.getClientRects()
+  const first = rects[0]
+  const last = rects[rects.length - 1]
+  if (!first || !last) {
+    const box = anchor.getBoundingClientRect()
+    return { left: box.left, right: box.right }
+  }
+  return { left: first.left, right: last.right }
+}
+
 function makeNode(
   id: string,
   section: HTMLElement,
   anchor: HTMLElement,
   rect: DOMRect,
 ): CircuitNode {
-  const box = anchor.getBoundingClientRect()
-  const left = box.left - rect.left
-  const rightSide = RIGHT_SIDE_IDS.has(id)
-  const detour = rightSide || left > rect.width * 0.45
+  const text = textBounds(anchor)
+  const left = text.left - rect.left
+  const right = text.right - rect.left
+  const side: NodeSide = 'left'
+  let x = Math.max(TRUNK_X + 34, left - 20)
+  if (CROSS_TO_RIGHT.has(id)) x = right + RING_R + 8
   return {
     id,
-    x: nodeX(id, anchor, rect, rightSide),
+    x,
     y: nodeY(anchor, rect),
     safeY: sectionTop(section, rect),
-    detour,
-    rightSide,
+    detour: false,
+    side,
     active: false,
+    textLeft: left,
+    textRight: right,
   }
-}
-
-function nodeX(id: string, anchor: HTMLElement, rect: DOMRect, rightSide: boolean): number {
-  const box = anchor.getBoundingClientRect()
-  if (id === 'obs' || id === 'chat-appearance') return box.right - rect.left + 26
-  if (id === 'features') return box.left - rect.left - 26
-  if (rightSide) return box.right - rect.left + 10
-  const left = box.left - rect.left
-  return Math.max(TRUNK_X + 34, left - 20)
 }
 
 function nodeY(anchor: HTMLElement, rect: DOMRect): number {

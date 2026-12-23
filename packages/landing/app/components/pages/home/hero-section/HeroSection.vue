@@ -53,56 +53,58 @@ function onSelectOs(os: OsId): void {
               Chat
             </span>
           </h1>
-          <p
-            class="mx-auto mt-5 max-w-xl text-lg leading-relaxed font-medium text-ink-muted sm:text-xl lg:mx-0 lg:pl-4"
-          >
-            <span class="hero-line hero-line-1 block"
-              >A chat client designed for conversations</span
+          <div class="mt-5 flex w-fit max-w-full flex-col gap-7 lg:mx-0">
+            <p
+              class="hero-description reveal-item reveal-d3 hero-line hero-line-1 w-full text-lg leading-relaxed font-medium text-zinc-400 sm:text-xl lg:pl-4"
             >
-            <span class="hero-line hero-line-2 block">on streams across popular platforms.</span>
-          </p>
-          <div class="reveal-item reveal-d4 mt-7 flex w-fit max-w-full flex-col gap-9">
-            <PlatformStrip />
-            <div class="flex w-full flex-col items-center gap-2.5 lg:items-start">
-              <Button
-                :href="downloadHref"
-                :disabled="isCoolingDown('hero')"
-                variant="primary"
-                size="lg"
-                class="w-full"
-                @click="handleDownloadClick($event, 'hero', downloadHref)"
-              >
-                <Loader2 v-if="isCoolingDown('hero')" class="h-4 w-4 animate-spin" />
-                <Download v-else class="h-4 w-4" />
-                <span>{{ isCoolingDown('hero') ? 'Downloading...' : downloadLabel }}</span>
-              </Button>
-              <div class="flex w-full items-start justify-between gap-3">
-                <div
-                  class="inline-flex items-center gap-2 rounded-lg border border-white/10 bg-white/5 p-1"
+              A chat client designed for conversations on streams across popular platforms.
+            </p>
+            <div class="flex w-full flex-col gap-2">
+              <div class="reveal-item reveal-d4">
+                <PlatformStrip />
+              </div>
+              <div class="flex w-full flex-col items-center gap-2.5 lg:items-start">
+                <Button
+                  :href="downloadHref"
+                  :disabled="isCoolingDown('hero')"
+                  variant="primary"
+                  size="lg"
+                  class="reveal-item reveal-d5 w-full"
+                  @click="handleDownloadClick($event, 'hero', downloadHref)"
                 >
-                  <template v-for="(option, index) in OS_OPTIONS" :key="option.id">
-                    <Divider v-if="index > 0" />
-                    <button
-                      type="button"
-                      class="cursor-pointer rounded-md px-3 py-1.5 text-xs font-medium transition"
-                      :class="
-                        selectedOs === option.id
-                          ? 'bg-brand/25 text-white ring-1 ring-brand/60'
-                          : 'text-ink-muted hover:bg-white/6 hover:text-white'
-                      "
-                      @click="onSelectOs(option.id)"
-                    >
-                      {{ option.label }}
-                    </button>
-                  </template>
+                  <Loader2 v-if="isCoolingDown('hero')" class="h-4 w-4 animate-spin" />
+                  <Download v-else class="h-4 w-4" />
+                  <span>{{ isCoolingDown('hero') ? 'Downloading...' : downloadLabel }}</span>
+                </Button>
+                <div class="reveal-item reveal-d6 flex w-full items-center justify-between gap-3">
+                  <div
+                    class="inline-flex items-center gap-2 rounded-lg border border-white/10 bg-white/5 p-1 shadow-[0_8px_24px_-10px_rgba(93,88,245,0.45)]"
+                  >
+                    <template v-for="(option, index) in OS_OPTIONS" :key="option.id">
+                      <Divider v-if="index > 0" />
+                      <button
+                        type="button"
+                        class="inline-flex cursor-pointer items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition"
+                        :class="
+                          selectedOs === option.id
+                            ? 'bg-brand/25 text-white ring-1 ring-brand/60'
+                            : 'text-ink-muted hover:bg-white/6 hover:text-white'
+                        "
+                        @click="onSelectOs(option.id)"
+                      >
+                        <DownloadOsIcon :os="option.id" />
+                        <span>{{ option.label }}</span>
+                      </button>
+                    </template>
+                  </div>
+                  <a
+                    href="#download"
+                    class="flex justify-center items-center gap-1 pr-0.5 text-xs font-medium text-ink-muted underline decoration-ink-muted/60 underline-offset-4 transition hover:text-white hover:decoration-white"
+                  >
+                    <span>All downloads</span>
+                    <ArrowUpRight class="h-3.5 w-3.5" />
+                  </a>
                 </div>
-                <a
-                  href="#download"
-                  class="inline-flex items-center gap-1 pt-0.5 pr-0.5 text-xs font-medium text-ink-muted underline decoration-ink-muted/60 underline-offset-4 transition hover:text-white hover:decoration-white"
-                >
-                  <span>All downloads</span>
-                  <ArrowUpRight class="h-3.5 w-3.5" />
-                </a>
               </div>
             </div>
           </div>
