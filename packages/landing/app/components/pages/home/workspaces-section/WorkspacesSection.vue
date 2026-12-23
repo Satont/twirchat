@@ -3,7 +3,7 @@ import { Search, Sparkles, Users } from 'lucide-vue-next'
 </script>
 
 <template>
-  <section id="workspaces" class="py-20 lg:py-28">
+  <section id="workspaces" class="pt-10 pb-20 lg:pt-14 lg:pb-28">
     <div class="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
       <SectionHeader
         title="Workspaces"
