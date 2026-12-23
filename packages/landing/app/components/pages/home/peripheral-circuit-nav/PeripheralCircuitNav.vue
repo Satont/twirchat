@@ -99,8 +99,9 @@ function glow(active: boolean): string {
         :key="index"
         :d="d"
         :stroke="STROKE"
-        :stroke-width="STROKE_WIDTH"
+        :stroke-width="1"
         stroke-dasharray="6 6"
+        opacity="0.55"
       />
       <g v-for="node in layout.nodes" :key="node.id">
         <circle
