@@ -1,21 +1,30 @@
-export { Badge as DesktopBadge } from '@desktop-gpuix/components/ui/Badges/Badge'
-export { Switch as DesktopSwitch } from '@desktop-gpuix/components/ui/Forms/Switch'
-export { Dot as DesktopDot } from '@desktop-gpuix/components/ui/Indicators/Dot'
-export { hexMix } from '@desktop-gpuix/components/user-card/format'
-export { icons, platformIconNames, type IconName } from '@desktop-gpuix/icons'
 export {
+  Badge as DesktopBadge,
+  ChatAnnouncement as DesktopChatAnnouncement,
+  ChatText as DesktopChatText,
+  DONATION_BRAND_ACCENTS,
+  DonationBrandMark as DesktopDonationBrandMark,
+  Dot as DesktopDot,
+  Icon as DesktopIcon,
+  PlatformIcon as DesktopPlatformIcon,
+  Switch as DesktopSwitch,
   THEME_PRESETS as DESKTOP_THEME_PRESETS,
+  Text as DesktopText,
+  UserCardTabs as DesktopUserCardTabs,
   darkTheme,
+  hexMix,
+  icons,
+  initialsOf,
   lightTheme,
   platformColor,
   platformColors,
+  platformIconNames,
   readableOn,
   resolveTheme,
   semantic,
+  useTheme as useDesktopTheme,
   withAlpha,
+  type IconName,
   type Theme,
-} from '@desktop-gpuix/theme'
-export { useTheme as useDesktopTheme } from '@desktop-gpuix/theme/context'
-export { initialsOf } from '@desktop-views-shared/utils/display-text'
-export { DesktopIcon, DesktopPlatformIcon } from './DesktopIcon'
+} from '@twirchat/desktop/preview'
 export { DesktopThemeProvider } from './DesktopThemeProvider'

@@ -1,5 +1,16 @@
 import type { CSSProperties, ReactNode } from 'react'
 
+export interface GradientStop {
+  color: string
+  position: number
+}
+
+export interface LinearGradientBackground {
+  type: 'linear-gradient'
+  angle?: number
+  stops: GradientStop[]
+}
+
 interface MotionTransition {
   duration?: number
   ease?: string

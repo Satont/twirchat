@@ -1,6 +1,4 @@
-import { darkTheme } from '@desktop-gpuix/theme'
-import type { Theme } from '@desktop-gpuix/theme'
-import { ThemeContext } from '@desktop-gpuix/theme/context'
+import { ThemeContext, darkTheme, type Theme } from '@twirchat/desktop/preview'
 import type { ReactNode } from 'react'
 
 interface DesktopThemeProviderProps {

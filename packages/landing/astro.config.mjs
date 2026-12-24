@@ -24,18 +24,6 @@ export default defineConfig({
           replacement: fileURLToPath(new URL('./src/components/ui', import.meta.url)),
         },
         {
-          find: '@desktop-gpuix',
-          replacement: fileURLToPath(new URL('../desktop/src/gpuix', import.meta.url)),
-        },
-        {
-          find: '@desktop-shared',
-          replacement: fileURLToPath(new URL('../desktop/src/shared', import.meta.url)),
-        },
-        {
-          find: '@desktop-views-shared',
-          replacement: fileURLToPath(new URL('../desktop/src/views/shared', import.meta.url)),
-        },
-        {
           find: /^@gpuix\/react\/jsx-(?:dev-)?runtime$/,
           replacement: fileURLToPath(
             new URL('./src/lib/gpuix-web/gpuix-jsx-runtime.ts', import.meta.url),
@@ -46,6 +34,18 @@ export default defineConfig({
           replacement: fileURLToPath(
             new URL('./src/lib/gpuix-web/gpuix-react-shim.tsx', import.meta.url),
           ),
+        },
+        {
+          find: /^@gpuix\/(.+)$/,
+          replacement: `${fileURLToPath(new URL('../desktop/src/gpuix', import.meta.url))}/$1`,
+        },
+        {
+          find: /^@views\/(.+)$/,
+          replacement: `${fileURLToPath(new URL('../desktop/src/views', import.meta.url))}/$1`,
+        },
+        {
+          find: /^@desktop\/(.+)$/,
+          replacement: `${fileURLToPath(new URL('../desktop/src', import.meta.url))}/$1`,
         },
       ],
     },

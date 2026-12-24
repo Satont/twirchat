@@ -15,12 +15,7 @@ COPY packages/landing/package.json ./packages/landing/
 RUN bun install --frozen-lockfile --ignore-scripts --filter '@twirchat/landing'
 
 COPY packages/shared ./packages/shared
-COPY packages/desktop/src/gpuix/theme ./packages/desktop/src/gpuix/theme
-COPY packages/desktop/src/gpuix/icons.ts ./packages/desktop/src/gpuix/icons.ts
-COPY packages/desktop/src/gpuix/components/ui ./packages/desktop/src/gpuix/components/ui
-COPY packages/desktop/src/gpuix/components/user-card/format.ts ./packages/desktop/src/gpuix/components/user-card/format.ts
-COPY packages/desktop/src/shared ./packages/desktop/src/shared
-COPY packages/desktop/src/views/shared ./packages/desktop/src/views/shared
+COPY packages/desktop/src ./packages/desktop/src
 COPY packages/landing ./packages/landing
 
 WORKDIR /app/packages/landing

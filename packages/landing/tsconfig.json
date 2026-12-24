@@ -6,10 +6,10 @@
     "paths": {
       "@/*": ["./src/*"],
       "@ui/*": ["./src/components/ui/*"],
-      "@desktop-gpuix/*": ["../desktop/src/gpuix/*"],
-      "@desktop-shared/*": ["../desktop/src/shared/*"],
-      "@desktop-views-shared/*": ["../desktop/src/views/shared/*"],
-      "@gpuix/react": ["./src/lib/gpuix-web/gpuix-react-shim.tsx"]
+      "@gpuix/react": ["./src/lib/gpuix-web/gpuix-react-shim.tsx"],
+      "@gpuix/*": ["../desktop/src/gpuix/*"],
+      "@views/*": ["../desktop/src/views/*"],
+      "@desktop/*": ["../desktop/src/*"]
     }
   },
   "include": [".astro/types.d.ts", "src/**/*", "astro.config.mjs"],

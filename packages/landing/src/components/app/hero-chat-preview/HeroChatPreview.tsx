@@ -9,6 +9,8 @@ import { ChatUserAvatar } from '@/components/app/chat-user-avatar/ChatUserAvatar
 import { usePreviewVisibility } from '@/hooks/app/usePreviewVisibility'
 import { withBase } from '@/lib/base-url'
 import {
+  DesktopChatAnnouncement,
+  DesktopDonationBrandMark,
   DesktopDot,
   DesktopIcon,
   DesktopPlatformIcon,
@@ -632,11 +634,7 @@ export function HeroChatPreview() {
                   className="shrink-0 border-t border-white/4.5 first:border-t-0"
                 >
                   {entry.kind === 'announcement' ? (
-                    <div className="border border-[#1e69ff]/65 bg-[#1e69ff]/20">
-                      <div className="flex items-center gap-1.5 px-3 pt-1.5">
-                        <DesktopPlatformIcon platform="twitch" size={12} color="#60a5fa" />
-                        <span className="text-[12.5px] font-bold text-[#ecebf1]">Announcement</span>
-                      </div>
+                    <DesktopChatAnnouncement id={String(entry.uid)} color="blue" fontSize={12.5}>
                       <div className="flex items-start gap-2.5 px-3 py-2">
                         <ChatUserAvatar
                           name={entry.author}
@@ -659,7 +657,7 @@ export function HeroChatPreview() {
                           </p>
                         </div>
                       </div>
-                    </div>
+                    </DesktopChatAnnouncement>
                   ) : entry.kind === 'automod' ? (
                     <div className="bg-[#f59e0b]/7 px-3 py-2">
                       <div className="flex flex-wrap items-center justify-between gap-2 text-[12px]">
@@ -711,33 +709,9 @@ export function HeroChatPreview() {
                     </div>
                   ) : entry.kind === 'donation' ? (
                     <div className="flex items-start gap-2 bg-[#1c1b22] px-3 py-2">
-                      <span className="mt-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-[#191919]">
-                        <svg
-                          className="h-4 w-4 shrink-0"
-                          viewBox="0 0 69 80"
-                          fill="none"
-                          xmlns="http://www.w3.org/2000/svg"
-                          aria-label="DonationAlerts"
-                        >
-                          <defs>
-                            <linearGradient
-                              id={`da-grad-${entry.uid}`}
-                              x1="87.2%"
-                              y1="0%"
-                              x2="12.8%"
-                              y2="100%"
-                            >
-                              <stop stopColor="#F59C07" offset="0%" />
-                              <stop stopColor="#F57507" offset="100%" />
-                            </linearGradient>
-                          </defs>
-                          <path
-                            fill={`url(#da-grad-${entry.uid})`}
-                            fillRule="nonzero"
-                            d="M34.8586103,46.5882227 L29.4383109,46.5882227 C29.1227896,46.5896404 28.8214241,46.4709816 28.6091788,46.2617625 C28.3969336,46.0525435 28.2937566,45.7724279 28.325313,45.4910942 L28.8039021,40.6038855 C28.8504221,40.0844231 29.3353656,39.684617 29.9168999,39.6862871 L35.3371993,39.6862871 C35.6527206,39.6848694 35.9540862,39.8035282 36.1663314,40.0127473 C36.3785767,40.2219663 36.4817536,40.5020819 36.4501972,40.7834156 L35.9716081,45.6706244 C35.9250881,46.1900867 35.4401446,46.5898928 34.8586103,46.5882227 Z M35.7273704,37.0196078 L30.2062624,37.0196078 C29.5964177,37.0196078 29.1020408,36.5436108 29.1020408,35.9564386 L30.6037822,19.445421 C30.6711655,18.9085577 31.1463683,18.5059261 31.7080038,18.5098321 L37.2291117,18.5098321 C37.8389565,18.5098321 38.3333333,18.9858292 38.3333333,19.5730013 L36.7874231,36.0946506 C36.71732,36.6114677 36.2684318,37.0031485 35.7273704,37.0196078 Z M68.1907868,17.7655375 C68.7783609,18.4477209 69.0654113,19.3359027 68.9874243,20.2304671 L66.8294442,44.7595227 C66.7602449,45.5618649 66.4022166,46.3125114 65.8210422,46.8737509 L48.1740082,63.9078173 C47.5440361,64.5136721 46.7011436,64.8515656 45.8244317,64.849701 L27.0379034,64.849701 L10.5001116,80 L11.780782,64.8396809 L3.37070981,64.8396809 C2.42614186,64.8404154 1.52467299,64.4469919 0.886144518,63.7553546 C0.247616048,63.0637173 -0.0692823639,62.1374374 0.0127313353,61.2024067 L5.14549723,3.00601995 C5.32162283,1.29571214 6.77326374,-0.00377492304 8.50347571,8.23911697e-06 L51.3303063,8.23911697e-06 C52.3155567,-0.000274507348 53.2515294,0.428127083 53.8916472,1.17235281 L68.1907868,17.7655375 Z M55.1118136,40.0801644 L56.4832402,24.9398854 C56.5364472,24.0422509 56.2238954,23.1611024 55.6160145,22.4949959 L47.548799,13.2364798 C46.9095165,12.5050105 45.982605,12.084699 45.0076261,12.0841753 L19.5958971,12.0841753 C17.8656851,12.0803922 16.4140442,13.3798792 16.2379186,15.090187 L13.2127128,49.1583198 C13.1430685,50.0904539 13.4642119,51.0097453 14.1001037,51.6985265 C14.7359954,52.3873077 15.6300918,52.7843324 16.5706913,52.795594 L41.5588914,52.795594 C42.4258216,52.7976549 43.2601656,52.4674704 43.8882999,51.8737504 L54.1034116,42.2044127 C54.6867718,41.6406314 55.0449815,40.8860452 55.1118136,40.0801644 Z"
-                          />
-                        </svg>
-                      </span>
+                      <div className="mt-0.5 shrink-0">
+                        <DesktopDonationBrandMark provider="donationalerts" size={24} />
+                      </div>
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-baseline justify-between gap-2">
                           <div className="flex items-baseline gap-1.5 text-[13px]">
