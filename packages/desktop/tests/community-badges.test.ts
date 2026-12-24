@@ -256,6 +256,33 @@ describe('community badge loading and preferences', () => {
     expect(second[0]).toBe(first[0])
   })
 
+  test('releases raw payloads via onConsumed while keeping indexed lookups cached', async () => {
+    let fetches = 0
+    const consumed: string[] = []
+    const service = createCommunityBadgeService(
+      async (url) => {
+        fetches++
+        if (url.includes('ffzap')) return ffzapPayload
+        return []
+      },
+      { onConsumed: (url) => consumed.push(url) },
+    )
+    const preferences = communityPreferences(false)
+    preferences.ffzap = true
+    const first = await service.getBadges('twitch', '42', {
+      badges: true,
+      communityBadges: preferences,
+    })
+    const second = await service.getBadges('twitch', '42', {
+      badges: true,
+      communityBadges: preferences,
+    })
+    expect(first).toHaveLength(1)
+    expect(second).toEqual(first)
+    expect(fetches).toBe(1)
+    expect(consumed).toEqual(['https://api.ffzap.com/v1/supporters'])
+  })
+
   test('persists independent source switches with backward-compatible enabled defaults', () => {
     const defaults = validateEmotePreferences({})
     expect(defaults.communityBadges).toEqual(DEFAULT_COMMUNITY_BADGE_PREFERENCES)

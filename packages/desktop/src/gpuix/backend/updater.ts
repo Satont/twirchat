@@ -13,8 +13,7 @@
 import { dirname, join } from 'node:path'
 
 import { logger } from '@twirchat/shared/logger'
-import { GithubSource, UpdateManager } from 'velopack'
-import type { UpdateInfo } from 'velopack'
+import type { UpdateInfo, UpdateManager } from 'velopack'
 
 import { APP_VERSION } from '../../build-info'
 import { t } from '../../i18n'
@@ -63,7 +62,7 @@ type UpdateState =
 
 export interface UpdaterRuntime {
   version: string
-  createManager(): UpdaterManager | null
+  createManager(): UpdaterManager | null | Promise<UpdaterManager | null>
   prepareApplyManager(manager: UpdaterManager): Promise<UpdaterManager>
   getSkippedHash(): string | null
   setSkippedHash(hash: string): void
@@ -71,7 +70,10 @@ export interface UpdaterRuntime {
 
 const defaultRuntime: UpdaterRuntime = {
   version: APP_VERSION,
-  createManager: () => new UpdateManager(new GithubSource(RELEASE_REPOSITORY_URL)),
+  createManager: async () => {
+    const { GithubSource, UpdateManager } = await import('velopack')
+    return new UpdateManager(new GithubSource(RELEASE_REPOSITORY_URL))
+  },
   prepareApplyManager: async (manager) => {
     if (process.platform !== 'linux') return manager
     const appImage = process.env.APPIMAGE
@@ -82,6 +84,7 @@ const defaultRuntime: UpdaterRuntime = {
       runtimeDirectory: join(dirname(getDbPath()), 'update-runtime'),
       packagesDirectory: join('/var/tmp/velopack', manager.getAppId(), 'packages'),
     })
+    const { GithubSource, UpdateManager } = await import('velopack')
     return new UpdateManager(new GithubSource(RELEASE_REPOSITORY_URL), undefined, locator)
   },
   getSkippedHash: () => readSettingValue(SKIPPED_UPDATE_KEY),
@@ -94,23 +97,46 @@ export function createUpdater(
   runtime = defaultRuntime,
 ): Updater {
   let manager: UpdaterManager | null | undefined
+  let managerPromise: Promise<UpdaterManager | null> | null = null
   let state: UpdateState = { kind: 'idle' }
   let downloadProgress = 0
   let checking: { result: Promise<CheckForUpdateResult>; visibility: { manual: boolean } } | null =
     null
 
-  const getManager = (): UpdaterManager | null => {
+  const resolveManagerSync = (): UpdaterManager | null | undefined => {
     if (runtime.version === 'dev') return null
-    if (manager === undefined) {
-      try {
-        manager = runtime.createManager()
-      } catch (error) {
-        // Not an installed/packaged app (no Velopack locator) — no updates.
-        log.warn('update manager unavailable', { error: String(error) })
-        manager = null
+    if (manager !== undefined) return manager
+    if (managerPromise) return undefined
+    try {
+      const created = runtime.createManager()
+      if (created instanceof Promise) {
+        managerPromise = created
+          .then((resolved) => {
+            manager = resolved
+            return resolved
+          })
+          .catch((error: unknown) => {
+            // Not an installed/packaged app (no Velopack locator) — no updates.
+            log.warn('update manager unavailable', { error: String(error) })
+            manager = null
+            return null
+          })
+        return undefined
       }
+      manager = created
+      return created
+    } catch (error) {
+      // Not an installed/packaged app (no Velopack locator) — no updates.
+      log.warn('update manager unavailable', { error: String(error) })
+      manager = null
+      return null
     }
-    return manager
+  }
+
+  const getManager = async (): Promise<UpdaterManager | null> => {
+    const immediate = resolveManagerSync()
+    if (immediate !== undefined) return immediate
+    return (await managerPromise) ?? null
   }
 
   const emit = (status: string, message: string, extra?: { progress?: number; hash?: string }) => {
@@ -123,10 +149,11 @@ export function createUpdater(
       : { updateAvailable: true, version: state.info.TargetFullRelease.Version, currentVersion }
 
   const check = (manual: boolean): Promise<CheckForUpdateResult> => {
-    const mgr = getManager()
-    const currentVersion = mgr?.getCurrentVersion() ?? runtime.version
-    if (!mgr) return Promise.resolve({ updateAvailable: false, currentVersion })
+    if (runtime.version === 'dev') {
+      return Promise.resolve({ updateAvailable: false, currentVersion: runtime.version })
+    }
     if (state.kind === 'downloading' || state.kind === 'applying') {
+      const currentVersion = manager?.getCurrentVersion() ?? runtime.version
       // A manual check re-shows a closed toast; replay where the update stands.
       if (manual) {
         emit('checking', t('runtime.updater.checking'))
@@ -147,6 +174,10 @@ export function createUpdater(
 
     const visibility = { manual }
     const result = Promise.resolve().then(async () => {
+      const immediate = resolveManagerSync()
+      const mgr = immediate !== undefined ? immediate : await getManager()
+      const currentVersion = mgr?.getCurrentVersion() ?? runtime.version
+      if (!mgr) return { updateAvailable: false, currentVersion }
       if (visibility.manual) emit('checking', t('runtime.updater.checking'))
       try {
         const info = await mgr.checkForUpdatesAsync()
@@ -222,7 +253,8 @@ export function createUpdater(
       if (checking) await checking.result
       if (state.kind === 'downloading') return state.result
       if (state.kind === 'ready' || state.kind === 'applying') return { success: true }
-      const mgr = getManager()
+      const immediate = resolveManagerSync()
+      const mgr = immediate !== undefined ? immediate : await getManager()
       if (!mgr || state.kind !== 'available')
         return { success: false, error: t('runtime.updater.noUpdateToDownload') }
       const info = state.info
@@ -253,7 +285,8 @@ export function createUpdater(
     async apply() {
       if (state.kind === 'applying') return state.result
       if (!scheduleUpdateExit || checking || state.kind !== 'ready') return
-      const mgr = getManager()
+      const immediate = resolveManagerSync()
+      const mgr = immediate !== undefined ? immediate : await getManager()
       if (!mgr) return
       const info = state.info
       const result = Promise.resolve().then(async (): Promise<void> => {

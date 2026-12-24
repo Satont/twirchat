@@ -229,6 +229,7 @@ export async function buildRelease(args = process.argv.slice(2)): Promise<void> 
     },
     compile: {
       outfile: paths.executable,
+      execArgv: ['--smol'],
       autoloadDotenv: false,
       autoloadBunfig: false,
       ...(process.platform === 'win32'

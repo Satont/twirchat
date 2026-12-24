@@ -200,7 +200,7 @@ export function MentionAvatar({
       <RemoteImage
         url={avatarUrl}
         objectFit="cover"
-        thumbnailSize={Math.max(size, 48)}
+        thumbnailSize={size}
         style={{
           width: size,
           height: size,

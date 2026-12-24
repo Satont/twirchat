@@ -160,7 +160,7 @@ export function recordChatMessage(message: NormalizedChatMessage): void {
   const key = `${message.platform}:${message.channelId}:${message.id}`
   if (state.seen.has(key)) return
   state.seen.add(key)
-  if (state.seen.size > 10000) state.seen.delete(state.seen.values().next().value!)
+  if (state.seen.size > 2000) state.seen.delete(state.seen.values().next().value!)
   if (state.pending.length < 5000) state.pending.push(message)
   else state.error = 'The history queue is full. Check the database disk space and flush again.'
   state.logger.enqueue(message, state.settings)

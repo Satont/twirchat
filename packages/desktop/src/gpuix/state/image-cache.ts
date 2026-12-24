@@ -26,6 +26,7 @@ export const imageCacheRevisionStore = persistentResource('imageCacheRevision', 
 )
 
 const MAX_CACHED_FILES = 4000
+const MAX_MEMORY_ENTRIES = 512
 const FAILURE_RETRY_MS = 5 * 60 * 1000
 const MAX_DOWNLOADS = 6
 const MAX_IMAGE_BYTES = 20 * 1024 * 1024
@@ -94,7 +95,8 @@ export function cachedImagePath(url: string | undefined): string | undefined {
 export type ImageSnapshot = string | null | undefined
 
 interface ImageEntry {
-  state: Store<ImageSnapshot>
+  value: ImageSnapshot
+  listeners?: Set<() => void>
   failedAt?: number
   subscribers: number
   pending: boolean
@@ -109,12 +111,33 @@ export function createImageCache(options: {
 }) {
   const entries = new Map<string, ImageEntry>()
   const queue: { url: string; entry: ImageEntry }[] = []
+  const pendingNotify = new Set<ImageEntry>()
+  let notifyScheduled = false
   const now = options.now ?? Date.now
-  const maxEntries = options.maxEntries ?? MAX_CACHED_FILES
+  const maxEntries = options.maxEntries ?? MAX_MEMORY_ENTRIES
   let downloads = 0
   let directoryPath: string | undefined
   let directory: string | undefined
   let diskFiles: Map<string, string> | undefined
+
+  function setEntryValue(entry: ImageEntry, next: ImageSnapshot): void {
+    if (Object.is(entry.value, next)) return
+    entry.value = next
+    if (!entry.listeners || entry.listeners.size === 0) return
+    pendingNotify.add(entry)
+    if (!notifyScheduled) {
+      notifyScheduled = true
+      setTimeout(() => {
+        notifyScheduled = false
+        const batch = [...pendingNotify]
+        pendingNotify.clear()
+        for (const item of batch) {
+          if (!item.listeners) continue
+          for (const listener of [...item.listeners]) listener()
+        }
+      }, 0)
+    }
+  }
 
   function getDirectoryPath(): string {
     directoryPath ??= options.directory()
@@ -150,7 +173,7 @@ export function createImageCache(options: {
       return existing
     }
     const entry: ImageEntry = {
-      state: createStore<ImageSnapshot>(undefined),
+      value: undefined,
       subscribers: 0,
       pending: false,
     }
@@ -207,11 +230,11 @@ export function createImageCache(options: {
         load(job.url)
           .then((path) => {
             job.entry.failedAt = undefined
-            job.entry.state.set(path)
+            setEntryValue(job.entry, path)
           })
           .catch(() => {
             job.entry.failedAt = now()
-            job.entry.state.set(null)
+            setEntryValue(job.entry, null)
           })
           .finally(() => {
             job.entry.pending = false
@@ -227,26 +250,27 @@ export function createImageCache(options: {
 
   return {
     snapshot(url: string | undefined): ImageSnapshot {
-      return url ? entries.get(url)?.state.get() : undefined
+      return url ? entries.get(url)?.value : undefined
     },
     cachedImagePath(url: string | undefined): string | undefined {
-      const snapshot = url ? entries.get(url)?.state.get() : undefined
+      const snapshot = url ? entries.get(url)?.value : undefined
       return typeof snapshot === 'string' ? snapshot : undefined
     },
     subscribe(url: string | undefined, listener: () => void): () => void {
       if (!url) return () => {}
       const entry = getEntry(url)
       entry.subscribers++
+      entry.listeners ??= new Set()
+      entry.listeners.add(listener)
       let subscribed = true
-      const unsubscribe = entry.state.subscribe(() => {
-        if (subscribed) listener()
-      })
       return () => {
         if (!subscribed) return
         subscribed = false
-        unsubscribe()
+        entry.listeners?.delete(listener)
         entry.subscribers--
         if (entry.subscribers === 0) {
+          entry.listeners = undefined
+          pendingNotify.delete(entry)
           const queued = queue.findIndex((job) => job.entry === entry)
           if (queued >= 0) {
             queue.splice(queued, 1)
@@ -259,10 +283,10 @@ export function createImageCache(options: {
     ensureImage(url: string | undefined): void {
       if (!url) return
       const entry = getEntry(url)
-      if (entry.pending || typeof entry.state.get() === 'string') return
+      if (entry.pending || typeof entry.value === 'string') return
       if (entry.failedAt !== undefined && now() - entry.failedAt < FAILURE_RETRY_MS) return
       entry.pending = true
-      entry.state.set(undefined)
+      setEntryValue(entry, undefined)
       queue.push({ url, entry })
       trimEntries()
       drainQueue()

@@ -19,7 +19,7 @@ test('updater is a no-op in dev builds', async () => {
 })
 
 type ApplyArguments = Parameters<
-  NonNullable<ReturnType<UpdaterRuntime['createManager']>>['waitExitThenApplyUpdate']
+  NonNullable<Awaited<ReturnType<UpdaterRuntime['createManager']>>>['waitExitThenApplyUpdate']
 >
 
 function updateInfo(version = '1.2.0'): UpdateInfo {

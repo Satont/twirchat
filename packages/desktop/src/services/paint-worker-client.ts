@@ -5,7 +5,7 @@ import { z } from 'zod'
 export const PACKAGED_PAINT_WORKER = 'paint-worker.js'
 
 const JOB_TIMEOUT_MS = 30_000
-const IDLE_EXIT_MS = 60_000
+const IDLE_EXIT_MS = 15_000
 const MAX_PENDING_JOBS = 300
 
 const thumbnailFitSchema = z.enum(['cover', 'inside'])

@@ -16,7 +16,7 @@ function createImageThumbnails() {
   return createResourceCache<ThumbnailRequest, string>({
     key: ({ path, size, fit }) => JSON.stringify([path, size, fit]),
     load: ({ path, size, fit }) => imageThumbnailer.render(path, size, { fit }),
-    capacity: 512,
+    capacity: 256,
     concurrency: 2,
     ttlMs: 24 * 60 * 60_000,
   })

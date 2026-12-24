@@ -272,18 +272,25 @@ test('a hydrated historical duplicate cannot replace the newer live arrival used
 })
 
 test('classification retention is bounded independently of the preceding-message history size', () => {
-  const classifier = createMessageSimilarityClassifier({
+  const disabled = createMessageSimilarityClassifier({
     ...DEFAULT_MESSAGE_SIMILARITY_SETTINGS,
+    maxMessages: 0,
+  })
+  disabled.classifyIncoming(message('disabled-0'))
+  expect(disabled.getSimilarity(message('disabled-0'))).toBeUndefined()
+
+  const classifier = createMessageSimilarityClassifier({
+    ...settings,
     maxMessages: 0,
   })
   const first = message('retention-0')
   classifier.classifyIncoming(first)
-  for (let index = 1; index <= 25000; index++) {
+  for (let index = 1; index <= 4000; index++) {
     classifier.classifyIncoming(message(`retention-${index}`))
   }
   expect(classifier.getSimilarity(first)).toBeUndefined()
   expect(classifier.getSimilarity(message('retention-1'))).toBe(false)
-  expect(classifier.getSimilarity(message('retention-25000'))).toBe(false)
+  expect(classifier.getSimilarity(message('retention-4000'))).toBe(false)
 })
 
 test('classification identity cannot collide across channel and message ID delimiters', () => {
@@ -304,39 +311,39 @@ test('classification identity cannot collide across channel and message ID delim
 
 test('classification FIFO wraps without refreshing duplicate arrivals or forgetting reinserted IDs', () => {
   const classifier = createMessageSimilarityClassifier({
-    ...DEFAULT_MESSAGE_SIMILARITY_SETTINGS,
+    ...settings,
     maxMessages: 0,
   })
-  for (let index = 0; index < 50005; index++) {
+  for (let index = 0; index < 8005; index++) {
     classifier.seedClassification(message(`fifo-${index}`), 'fifo', true)
   }
-  const oldest = message('fifo-25005')
-  expect(classifier.getSimilarity(message('fifo-25004'))).toBeUndefined()
+  const oldest = message('fifo-4005')
+  expect(classifier.getSimilarity(message('fifo-4004'))).toBeUndefined()
   expect(classifier.classifyIncoming(oldest).similar).toBe(true)
-  classifier.seedClassification(message('fifo-50005'), 'fifo', false)
+  classifier.seedClassification(message('fifo-8005'), 'fifo', false)
   expect(classifier.getSimilarity(oldest)).toBeUndefined()
-  expect(classifier.getSimilarity(message('fifo-25006'))).toBe(true)
+  expect(classifier.getSimilarity(message('fifo-4006'))).toBe(true)
   expect(classifier.seedClassification(oldest, 'fifo', true)).toBe(true)
-  expect(classifier.getSimilarity(message('fifo-25006'))).toBeUndefined()
+  expect(classifier.getSimilarity(message('fifo-4006'))).toBeUndefined()
   expect(classifier.getSimilarity(oldest)).toBe(true)
   expect(classifier.seedClassification(oldest, 'fifo', false)).toBe(false)
-  classifier.seedClassification(message('fifo-50006'), 'fifo', false)
-  expect(classifier.getSimilarity(message('fifo-25007'))).toBeUndefined()
+  classifier.seedClassification(message('fifo-8006'), 'fifo', false)
+  expect(classifier.getSimilarity(message('fifo-4007'))).toBeUndefined()
   expect(classifier.getSimilarity(oldest)).toBe(true)
 })
 
 test('partial classification reset rebuilds FIFO order and full reset removes every retained key', () => {
   const classifier = createMessageSimilarityClassifier({
-    ...DEFAULT_MESSAGE_SIMILARITY_SETTINGS,
+    ...settings,
     maxMessages: 0,
   })
-  for (let index = 0; index < 25002; index++) {
+  for (let index = 0; index < 4002; index++) {
     classifier.seedClassification(message(`reset-${index}`), index % 2 ? 'remove' : 'keep', true)
   }
   classifier.reset('remove')
   expect(classifier.getSimilarity(message('reset-3'))).toBeUndefined()
   classifier.seedClassification(message('reset-1'), 'keep', true)
-  for (let index = 50000; index < 62499; index++) {
+  for (let index = 5000; index < 6999; index++) {
     classifier.seedClassification(message(`reset-${index}`), 'keep', true)
   }
   expect(classifier.getSimilarity(message('reset-2'))).toBe(true)

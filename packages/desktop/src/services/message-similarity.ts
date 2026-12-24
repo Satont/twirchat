@@ -99,7 +99,7 @@ const authorKey = (message: NormalizedChatMessage) =>
   `${message.platform}:${message.author.username ?? message.author.id ?? message.author.displayName}`
 const messageKey = (message: NormalizedChatMessage): string =>
   `${message.platform}:${message.channelId.length}:${message.channelId}${message.id}`
-const CLASSIFICATION_LIMIT = 25000
+const CLASSIFICATION_LIMIT = 4000
 export function createMessageSimilarityClassifier(
   settings = DEFAULT_MESSAGE_SIMILARITY_SETTINGS,
   ownAccounts: readonly OwnAccount[] = [],
@@ -171,8 +171,9 @@ export function createMessageSimilarityClassifier(
       const id = messageKey(message)
       const known = classifications.get(id)
       if (known) return known.similar ? similarFlags : normalFlags
-      const incoming = previous(message, id)
       const priorMessages = history.get(channelKey) ?? []
+      if (priorMessages.some((prior) => prior.id === id)) return normalFlags
+      const incoming = previous(message, id)
       let similar = false
       if (
         configuration.enabled &&
@@ -212,7 +213,8 @@ export function createMessageSimilarityClassifier(
         if (prior) nextHistory.push(prior)
       }
       remember(channelKey, nextHistory)
-      rememberClassification(id, channelKey, similar)
+      // Do not populate the classification map while similarity detection is disabled.
+      if (configuration.enabled) rememberClassification(id, channelKey, similar)
       return similar ? similarFlags : normalFlags
     },
     hydrate(channelKey: string, newestFirstMessages: readonly NormalizedChatMessage[]): void {

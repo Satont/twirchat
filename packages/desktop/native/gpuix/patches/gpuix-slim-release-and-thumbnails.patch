@@ -1,0 +1,310 @@
+--- a/packages/native/Cargo.toml
++++ b/packages/native/Cargo.toml
+@@ -128,7 +128,10 @@
+ cosmic-text = { path = "../../vendor/cosmic-text-0.19.0" }
+ 
+ [profile.release]
++opt-level = "s"
+ lto = true
++codegen-units = 1
++strip = "symbols"
+ 
+ # capture_screenshot encodes a png on every visual test. The encoder is
+ # too slow at opt-level 0 and vitest kills the worker, so build the
+--- a/packages/native/src/lib.rs
++++ b/packages/native/src/lib.rs
+@@ -20,6 +20,7 @@
+ mod clipboard_images;
+ mod color;
+ mod custom_elements;
++#[cfg(any(test, feature = "test-support"))]
+ mod diff;
+ mod element_tree;
+ #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+@@ -29,6 +30,7 @@
+ mod linux_titlebar;
+ #[cfg(target_os = "linux")]
+ mod linux_window_frame;
++#[cfg(any(test, feature = "test-support"))]
+ mod markdown;
+ mod motion;
+ mod plain_text_cache;
+@@ -37,13 +39,14 @@
+ // types instead of a copy that silently drifts from them.
+ pub mod retained_tree;
+ pub mod style;
++#[cfg(any(test, feature = "test-support"))]
+ mod syntax;
+ mod text;
+ mod theme;
+ #[cfg(not(target_family = "wasm"))]
+ mod tray;
+ // Desktop only. HTTP goes through reqwest_client, not crates.io reqwest.
+-#[cfg(not(target_family = "wasm"))]
++#[cfg(all(not(target_family = "wasm"), any(test, feature = "test-support")))]
+ mod updater;
+ 
+ #[cfg(all(
+@@ -70,6 +73,72 @@
+     "GpuixRenderer still works on Linux."
+ );
+ 
++#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
++pub struct ThumbnailTask {
++    source_path: String,
++    output_path: String,
++    pixels: u32,
++    cover: bool,
++}
++
++#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
++#[napi]
++impl napi::Task for ThumbnailTask {
++    type Output = String;
++    type JsValue = String;
++
++    fn compute(&mut self) -> napi::Result<Self::Output> {
++        let bytes = std::fs::read(&self.source_path)
++            .map_err(|err| napi::Error::from_reason(format!("Reading thumbnail source failed: {err}")))?;
++        let Some(png) = gpui::prepare_image_thumbnail(&bytes, self.pixels, self.cover)
++            .map_err(|err| napi::Error::from_reason(format!("Preparing thumbnail failed: {err:#}")))?
++        else {
++            return Ok(self.source_path.clone());
++        };
++        let out = std::path::Path::new(&self.output_path);
++        if let Some(parent) = out.parent() {
++            std::fs::create_dir_all(parent)
++                .map_err(|err| napi::Error::from_reason(format!("Creating thumbnail dir failed: {err}")))?;
++        }
++        let unique = std::time::SystemTime::now()
++            .duration_since(std::time::UNIX_EPOCH)
++            .map(|d| d.as_nanos())
++            .unwrap_or(0);
++        let tmp = format!("{}.{}.{unique}.tmp", self.output_path, std::process::id());
++        if let Err(err) = std::fs::write(&tmp, &png) {
++            let _ = std::fs::remove_file(&tmp);
++            return Err(napi::Error::from_reason(format!("Writing thumbnail failed: {err}")));
++        }
++        if let Err(err) = std::fs::rename(&tmp, out) {
++            let _ = std::fs::remove_file(&tmp);
++            return Err(napi::Error::from_reason(format!("Renaming thumbnail failed: {err}")));
++        }
++        Ok(self.output_path.clone())
++    }
++
++    fn resolve(&mut self, _env: napi::Env, output: Self::Output) -> napi::Result<Self::JsValue> {
++        Ok(output)
++    }
++}
++
++/// Resize a static raster image or SVG into a cached PNG thumbnail on a worker
++/// thread, avoiding loading sharp/libvips in the main desktop process.
++#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
++#[napi]
++pub fn prepare_image_thumbnail(
++    source_path: String,
++    output_path: String,
++    pixels: u32,
++    fit: String,
++) -> napi::bindgen_prelude::AsyncTask<ThumbnailTask> {
++    napi::bindgen_prelude::AsyncTask::new(ThumbnailTask {
++        source_path,
++        output_path,
++        pixels,
++        cover: fit != "inside",
++    })
++}
++
+ /// True only when this binary compiled the real GPU test renderer.
+ #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+ #[napi]
+@@ -147,4 +216,28 @@
+             ),
+         }
+     }
++
++    #[test]
++    fn native_thumbnailer_handles_svg_raster_and_animated_gif() {
++        let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 18 18"><circle cx="9" cy="9" r="8" fill="#9146ff"/></svg>"##;
++        let svg_png = gpui::prepare_image_thumbnail(svg, 32, false)
++            .unwrap()
++            .expect("SVG should produce PNG bytes");
++        assert!(svg_png.starts_with(b"\x89PNG\r\n\x1a\n"));
++
++        let resized = gpui::prepare_image_thumbnail(&svg_png, 16, true)
++            .unwrap()
++            .expect("static PNG should resize");
++        assert!(resized.starts_with(b"\x89PNG\r\n\x1a\n"));
++
++        let gif: &[u8] = &[
++            b'G', b'I', b'F', b'8', b'9', b'a', 2, 0, 2, 0, 0x80, 0, 0, 0, 0, 0, 255, 255, 255,
++            0x21, 0xF9, 4, 0, 10, 0, 0, 0, 0x2C, 0, 0, 0, 0, 2, 0, 2, 0, 0, 2, 2, 0x44, 0x01, 0,
++            0x21, 0xF9, 4, 0, 10, 0, 0, 0, 0x2C, 0, 0, 0, 0, 2, 0, 2, 0, 0, 2, 2, 0x44, 0x01, 0,
++            0x3B,
++        ];
++        assert!(gpui::prepare_image_thumbnail(gif, 32, true)
++            .unwrap()
++            .is_none());
++    }
+ }
+--- a/packages/native/src/custom_elements/mod.rs
++++ b/packages/native/src/custom_elements/mod.rs
+@@ -14,10 +14,13 @@
+ use crate::renderer::EventCallback;
+ 
+ pub mod anchored;
++#[cfg(any(test, feature = "test-support"))]
+ pub mod code;
++#[cfg(any(test, feature = "test-support"))]
+ pub mod diff;
+ pub mod img;
+ pub mod input;
++#[cfg(any(test, feature = "test-support"))]
+ pub mod markdown;
+ 
+ // ── Render context ───────────────────────────────────────────────────
+@@ -333,9 +336,12 @@
+         registry.register(Box::new(anchored::AnchoredFactory));
+         registry.register(Box::new(img::ImgFactory));
+         registry.register(Box::new(img::SvgFactory));
+-        registry.register(Box::new(code::CodeFactory));
+-        registry.register(Box::new(diff::DiffFactory));
+-        registry.register(Box::new(markdown::MarkdownFactory));
++        #[cfg(any(test, feature = "test-support"))]
++        {
++            registry.register(Box::new(code::CodeFactory));
++            registry.register(Box::new(diff::DiffFactory));
++            registry.register(Box::new(markdown::MarkdownFactory));
++        }
+         registry
+     }
+ 
+--- a/packages/native/src/custom_elements/img.rs
++++ b/packages/native/src/custom_elements/img.rs
+@@ -123,14 +123,14 @@
+ /// Web already gets `fetch` from `gpui_platform::single_threaded_web`. Desktop
+ /// Application defaults to `NullHttpClient`, which fails every URI load.
+ pub fn init(cx: &mut gpui::App) {
+-    #[cfg(not(target_family = "wasm"))]
++    #[cfg(all(not(target_family = "wasm"), any(test, feature = "test-support")))]
+     match reqwest_client::ReqwestClient::user_agent("gpuix") {
+         Ok(client) => cx.set_http_client(std::sync::Arc::new(client)),
+         Err(error) => log::error!(
+             "GPUIX HTTP client failed to start; <img src=\"http…\"> will not load: {error:#}"
+         ),
+     }
+-    #[cfg(target_family = "wasm")]
++    #[cfg(not(all(not(target_family = "wasm"), any(test, feature = "test-support"))))]
+     let _ = cx;
+ }
+ 
+--- a/packages/native/src/theme.rs
++++ b/packages/native/src/theme.rs
+@@ -11,6 +11,7 @@
+ //! deserializes into [`ThemeOverride`] and is applied on top of [`Theme::dark`].
+ //! Unknown keys are ignored so a JS theme object can carry extra fields.
+ 
++#[cfg(any(test, feature = "test-support"))]
+ use crate::syntax::HighlightKind;
+ use gpui::{hsla, Hsla};
+ use serde::Deserialize;
+@@ -126,6 +127,7 @@
+ 
+ impl SyntaxPalette {
+     /// Colour for one capture kind.
++    #[cfg(any(test, feature = "test-support"))]
+     pub fn color(&self, kind: HighlightKind) -> Hsla {
+         match kind {
+             HighlightKind::Comment => self.comment,
+--- a/packages/native/src/renderer.rs
++++ b/packages/native/src/renderer.rs
+@@ -142,6 +142,7 @@
+ #[cfg(target_os = "macos")]
+ enum EmbeddedPlatform {
+     Mac(Rc<gpui_macos::MacPlatform>),
++    #[cfg(any(test, feature = "test-support"))]
+     Terminal(Rc<gpui_terminal::TerminalPlatform>),
+ }
+ 
+@@ -150,6 +151,7 @@
+     fn platform(&self) -> Rc<dyn gpui::Platform> {
+         match self {
+             Self::Mac(platform) => platform.clone(),
++            #[cfg(any(test, feature = "test-support"))]
+             Self::Terminal(platform) => platform.clone(),
+         }
+     }
+@@ -157,6 +159,7 @@
+     fn pump_events(&self) -> bool {
+         match self {
+             Self::Mac(platform) => platform.pump_events(),
++            #[cfg(any(test, feature = "test-support"))]
+             Self::Terminal(platform) => platform.pump_events(),
+         }
+     }
+@@ -164,6 +167,7 @@
+     fn set_wake_hook(&self, hook: Option<Arc<dyn Fn() + Send + Sync>>) {
+         match self {
+             Self::Mac(_) => gpui_macos::set_frame_wake_hook(hook),
++            #[cfg(any(test, feature = "test-support"))]
+             Self::Terminal(platform) => platform.set_wake_hook(hook),
+         }
+     }
+@@ -2245,6 +2249,7 @@
+         let window_options = options.clone();
+ 
+         let terminal = terminal_requested(&options);
++        #[cfg(any(test, feature = "test-support"))]
+         let platform = if terminal {
+             EmbeddedPlatform::Terminal(Rc::new(
+                 gpui_terminal::TerminalPlatform::new_embedded()
+@@ -2253,6 +2258,15 @@
+         } else {
+             EmbeddedPlatform::Mac(Rc::new(gpui_macos::MacPlatform::new_embedded()))
+         };
++        #[cfg(not(any(test, feature = "test-support")))]
++        let platform = {
++            if terminal {
++                return Err(Error::from_reason(
++                    "Terminal rendering is not enabled in this build.",
++                ));
++            }
++            EmbeddedPlatform::Mac(Rc::new(gpui_macos::MacPlatform::new_embedded()))
++        };
+ 
+         let tree = self.tree.clone();
+         let callback = self.event_callback_for_view();
+@@ -2421,7 +2435,10 @@
+                 #[cfg(target_os = "windows")]
+                 Self::enable_per_monitor_dpi();
+                 let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+-                    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
++                    #[cfg(all(
++                        any(target_os = "linux", target_os = "freebsd"),
++                        any(test, feature = "test-support")
++                    ))]
+                     let application = if terminal {
+                         match gpui_terminal::application() {
+                             Ok(application) => application,
+@@ -2433,6 +2450,21 @@
+                     } else {
+                         gpui_platform::application()
+                     };
++                    #[cfg(all(
++                        any(target_os = "linux", target_os = "freebsd"),
++                        not(any(test, feature = "test-support"))
++                    ))]
++                    let application = {
++                        if terminal {
++                            startup_sender
++                                .send(Err(
++                                    "Terminal rendering is not enabled in this build.".to_string(),
++                                ))
++                                .ok();
++                            return;
++                        }
++                        gpui_platform::application()
++                    };
+                     #[cfg(target_os = "windows")]
+                     let application = gpui_platform::application();
+                     // Default is already LastWindowClosed on Windows/Linux.

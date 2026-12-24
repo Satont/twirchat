@@ -1,5 +1,4 @@
 import { runInBackground } from '../../services/background-task'
-import { createStore, type Store } from '../../state/create-store'
 
 export type ResourceSnapshot<T> =
   | { status: 'ready'; value: T }
@@ -17,7 +16,8 @@ interface ResourceCacheOptions<K, V> {
 }
 interface ResourceEntry<K, V> {
   input: K
-  state: Store<ResourceSnapshot<V>>
+  value: ResourceSnapshot<V>
+  listeners?: Set<() => void>
   expires: number
   subscribers: number
   task?: Promise<void>
@@ -34,6 +34,12 @@ export function createResourceCache<K, V>(options: ResourceCacheOptions<K, V>) {
   let active = 0
   let subscribers = 0
   let refreshTimer: ReturnType<typeof setInterval> | undefined
+  function setEntryValue(entry: ResourceEntry<K, V>, next: ResourceSnapshot<V>): void {
+    if (Object.is(entry.value, next)) return
+    entry.value = next
+    if (!entry.listeners || entry.listeners.size === 0) return
+    for (const listener of [...entry.listeners]) listener()
+  }
   function trim(protectedKey?: string) {
     for (const [key, entry] of entries) {
       if (entries.size <= capacity) break
@@ -46,7 +52,7 @@ export function createResourceCache<K, V>(options: ResourceCacheOptions<K, V>) {
     if (!entry) {
       entry = {
         input,
-        state: createStore<ResourceSnapshot<V>>(undefined),
+        value: undefined,
         expires: 0,
         subscribers: 0,
       }
@@ -85,10 +91,10 @@ export function createResourceCache<K, V>(options: ResourceCacheOptions<K, V>) {
       entry.cancelQueued = undefined
       try {
         const value = await options.load(entry.input)
-        entry.state.set({ status: 'ready', value })
+        setEntryValue(entry, { status: 'ready', value })
         entry.expires = now() + (options.ttlMs ?? 5 * 60_000)
       } catch (error) {
-        entry.state.set({
+        setEntryValue(entry, {
           status: 'error',
           error: error instanceof Error ? error.message : String(error),
         })
@@ -117,22 +123,29 @@ export function createResourceCache<K, V>(options: ResourceCacheOptions<K, V>) {
   }
   return {
     snapshot(input: K): ResourceSnapshot<V> {
-      return entries.get(options.key(input))?.state.get()
+      return entries.get(options.key(input))?.value
     },
     subscribe(input: K, listener: () => void): () => void {
       const entry = entryFor(input)
       entry.subscribers++
       subscribers++
+      entry.listeners ??= new Set()
+      entry.listeners.add(listener)
       if (!refreshTimer) {
         refreshTimer = setInterval(refreshSubscribed, 30_000)
         refreshTimer.unref?.()
       }
-      const unsubscribe = entry.state.subscribe(listener)
+      let activeSubscription = true
       return () => {
-        unsubscribe()
+        if (!activeSubscription) return
+        activeSubscription = false
+        entry.listeners?.delete(listener)
         entry.subscribers--
         subscribers--
-        if (!entry.subscribers) entry.cancelQueued?.()
+        if (!entry.subscribers) {
+          entry.listeners = undefined
+          entry.cancelQueued?.()
+        }
         if (!subscribers && refreshTimer) {
           clearInterval(refreshTimer)
           refreshTimer = undefined

@@ -1,4 +1,9 @@
 import { z } from 'zod'
+
+import { deleteOldestEntry } from '../../services/bounded-cache'
+
+const MAX_KICK_AVATAR_CACHE_ENTRIES = 2000
+
 interface KickAvatarCacheEntry {
   avatarUrl?: string
   expiresAt: number
@@ -85,6 +90,12 @@ export function createKickAvatarResolver({
   const cache = new Map<string, KickAvatarCacheEntry>()
   const inFlight = new Map<string, Promise<string | undefined>>()
 
+  const remember = (key: string, entry: KickAvatarCacheEntry) => {
+    cache.delete(key)
+    cache.set(key, entry)
+    while (cache.size > MAX_KICK_AVATAR_CACHE_ENTRIES) deleteOldestEntry(cache)
+  }
+
   return async ({
     authorId,
     lookupSource = 'slug',
@@ -96,7 +107,7 @@ export function createKickAvatarResolver({
 
     if (immediateAvatar) {
       if (cacheKey) {
-        cache.set(cacheKey, {
+        remember(cacheKey, {
           avatarUrl: immediateAvatar,
           expiresAt: now() + KICK_AVATAR_POSITIVE_TTL_MS,
         })
@@ -112,6 +123,8 @@ export function createKickAvatarResolver({
     const cached = cache.get(cacheKey)
     const currentTime = now()
     if (cached && cached.expiresAt > currentTime) {
+      cache.delete(cacheKey)
+      cache.set(cacheKey, cached)
       return cached.avatarUrl
     }
 
@@ -132,7 +145,7 @@ export function createKickAvatarResolver({
         })
         if (!response.ok) {
           if (shouldNegativeCache({ lookupSource, responseStatus: response.status })) {
-            cache.set(cacheKey, { expiresAt: now() + KICK_AVATAR_NEGATIVE_TTL_MS })
+            remember(cacheKey, { expiresAt: now() + KICK_AVATAR_NEGATIVE_TTL_MS })
           }
 
           return undefined
@@ -146,7 +159,7 @@ export function createKickAvatarResolver({
 
         const avatarUrl = normalizeAvatarUrl(body.user?.profile_pic)
         if (avatarUrl) {
-          cache.set(cacheKey, {
+          remember(cacheKey, {
             avatarUrl,
             expiresAt: now() + KICK_AVATAR_POSITIVE_TTL_MS,
           })
@@ -154,14 +167,14 @@ export function createKickAvatarResolver({
         }
 
         if (shouldNegativeCache({ lookupSource, responseStatus: response.status })) {
-          cache.set(cacheKey, { expiresAt: now() + KICK_AVATAR_NEGATIVE_TTL_MS })
+          remember(cacheKey, { expiresAt: now() + KICK_AVATAR_NEGATIVE_TTL_MS })
         }
 
         return undefined
       } catch (error) {
         const timedOut = error instanceof Error && error.name === 'TimeoutError'
         if (shouldNegativeCache({ lookupSource, timedOut })) {
-          cache.set(cacheKey, { expiresAt: now() + KICK_AVATAR_NEGATIVE_TTL_MS })
+          remember(cacheKey, { expiresAt: now() + KICK_AVATAR_NEGATIVE_TTL_MS })
         }
 
         return undefined

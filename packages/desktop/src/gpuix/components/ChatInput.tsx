@@ -24,6 +24,8 @@ import type {
   WatchedChannel,
 } from '@twirchat/shared/types'
 import {
+  lazy,
+  Suspense,
   useCallback,
   useEffect,
   useEffectEvent,
@@ -108,10 +110,13 @@ import { AutocompletePopup } from './AutocompletePopup'
 import { ChannelPointsControl } from './channel-points-control'
 import { ChatAccountControl } from './ChatAccountControl'
 import { ComposerImageUpload } from './ComposerImageUpload'
-import { EmotePicker } from './EmotePicker'
 import { ActionButton } from './ui/Forms/Form'
 import { Icon, PlatformIcon } from './ui/Icons/Icon'
 import { Text } from './ui/Texts/Text'
+
+const EmotePicker = lazy(() =>
+  import('./EmotePicker').then((module) => ({ default: module.EmotePicker })),
+)
 
 /** Show the length counter this many characters before the limit. */
 const LENGTH_WARNING_MARGIN = 50
@@ -2170,32 +2175,34 @@ export function ChatInput(props: ChatInputProps) {
 
         {/* Emote picker overlay */}
         {emotePickerOpen && currentChannelInfo ? (
-          <EmotePicker
-            platform={currentChannelInfo.platform}
-            channelId={currentChannelInfo.channelId}
-            useSessionCache={false}
-            onSelect={(alias) => {
-              // GPUIX's native textarea does not expose the caret position,
-              // so emotes append at the end (the Vue build inserted at caret).
-              setText((current) => {
-                const token = parseToken(current)
-                if (token.mode === 'emote') {
-                  return replaceToken(current, {
-                    type: 'emote',
-                    label: alias,
-                    imageUrl: '',
-                    animated: false,
-                  })
-                }
-                return `${current}${current.endsWith(' ') || current === '' ? '' : ' '}${alias} `
-              })
-              setPicker((open) => (open?.kind === 'emotes' ? null : open))
-            }}
-            onClose={() => {
-              emotePickerDismissedAt.current = Date.now()
-              setPicker((open) => (open?.kind === 'emotes' ? null : open))
-            }}
-          />
+          <Suspense fallback={null}>
+            <EmotePicker
+              platform={currentChannelInfo.platform}
+              channelId={currentChannelInfo.channelId}
+              useSessionCache={false}
+              onSelect={(alias) => {
+                // GPUIX's native textarea does not expose the caret position,
+                // so emotes append at the end (the Vue build inserted at caret).
+                setText((current) => {
+                  const token = parseToken(current)
+                  if (token.mode === 'emote') {
+                    return replaceToken(current, {
+                      type: 'emote',
+                      label: alias,
+                      imageUrl: '',
+                      animated: false,
+                    })
+                  }
+                  return `${current}${current.endsWith(' ') || current === '' ? '' : ' '}${alias} `
+                })
+                setPicker((open) => (open?.kind === 'emotes' ? null : open))
+              }}
+              onClose={() => {
+                emotePickerDismissedAt.current = Date.now()
+                setPicker((open) => (open?.kind === 'emotes' ? null : open))
+              }}
+            />
+          </Suspense>
         ) : null}
       </div>
     </div>
