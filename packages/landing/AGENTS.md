@@ -1,20 +1,25 @@
 # Landing guide
 
-This package contains the TwirChat landing page (Nuxt). Follow the [root AGENTS](../../AGENTS.md) rules that apply to TypeScript/Vue work.
+This package contains the TwirChat landing page (Astro + React TSX islands). Follow the [root AGENTS](../../AGENTS.md) rules that apply to TypeScript/React work.
+
+## Desktop TSX reuse
+
+- Interactive previews live in `packages/landing/src/components/app/` as React `.tsx` islands.
+- Reuse desktop theme tokens, icons, and GPUIX UI primitives through `@/lib/gpuix-web` (which bridges `@desktop-gpuix/*` and `@gpuix/react` for browser DOM rendering).
 
 ## Code style
 
-- Keep functions short (max 4 lines). Extract logic into small, focused helpers when a function grows.
+- Keep functions short and focused. Extract logic into small helpers when a function grows.
 - Use clear, explicit names that make the function's purpose obvious at the call site.
 - Prefer simple, predictable control flow over clever or compact code.
 
-## Composables
+## Hooks
 
-- Place hooks/composables in `packages/landing/app/composables/`.
-- Group composables by logical domain directory (for example `composables/app/`, `composables/pages/home/`), not as flat unrelated files.
+- Place React hooks in `packages/landing/src/hooks/`.
+- Group hooks by logical domain directory (for example `hooks/app/`, `hooks/pages/home/`), not as flat unrelated files.
 
 ## Structure
 
-- Split large/logical UI blocks into dedicated directories instead of keeping them as single monolithic files.
-- Inside a logical directory, separate concerns into focused files when needed: `types.ts`, `consts.ts`, `utils.ts`, composables, and child components.
-- Group components by meaning (`ui/`, `app/`, `pages/`, `layouts/`, `features/`, `brand/`, etc.) and keep related files close to their domain.
+- Keep static sections and layouts as `.astro` components and hydrate interactive sections/previews via Astro islands (`client:load`, `client:visible`).
+- Inside a logical directory, separate concerns into focused files when needed: `types.ts`, `consts.ts`, `utils.ts`, and child components.
+- Group components by meaning (`ui/`, `app/`, `pages/`, `layouts/`, `features/`, `brand/`) and keep related files close to their domain.

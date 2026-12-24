@@ -1,0 +1,28 @@
+---
+import { WorkspacesSplitPreview } from '@/components/app/workspaces-split-preview/WorkspacesSplitPreview'
+import SectionHeader from '@/components/ui/section-headers/SectionHeader.astro'
+
+import { WorkspacesAccordion } from './WorkspacesAccordion'
+---
+
+<section id="workspaces" class="pt-10 pb-20 lg:pt-14 lg:pb-28">
+  <div class="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+    <SectionHeader
+      title="Workspaces"
+      description="View your connected channels together in the My channels tab, or organize them into movable split panes and tabs with a separate sender account per pane."
+    />
+    <div class="mt-10 grid grid-cols-1 items-stretch gap-10 lg:grid-cols-12 lg:gap-12">
+      <div class="flex flex-col justify-between gap-6 lg:col-span-5">
+        <WorkspacesAccordion client:visible />
+      </div>
+
+      <div class="reveal-item reveal-d3 relative h-[520px] sm:h-[580px] lg:col-span-7">
+        <div
+          class="pointer-events-none absolute -inset-6 rounded-[2rem] bg-[radial-gradient(ellipse_at_center,rgba(139,92,246,0.16),transparent_68%)] blur-2xl"
+        >
+        </div>
+        <WorkspacesSplitPreview client:visible />
+      </div>
+    </div>
+  </div>
+</section>
