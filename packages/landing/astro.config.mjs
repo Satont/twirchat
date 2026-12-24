@@ -7,12 +7,32 @@ import { defineConfig } from 'astro/config'
 const rawBase = process.env.ASTRO_BASE_URL ?? process.env.NUXT_APP_BASE_URL ?? '/'
 const base = rawBase.replace(/\/?$/, '/')
 
+const gpuixJsxRuntimePath = fileURLToPath(
+  new URL('./src/lib/gpuix-web/gpuix-jsx-runtime.ts', import.meta.url),
+)
+
+/** @type {import('vite').Plugin} */
+const gpuixDesktopJsxPlugin = {
+  name: 'gpuix-desktop-jsx-runtime',
+  enforce: 'pre',
+  resolveId(source, importer) {
+    if (
+      importer &&
+      importer !== gpuixJsxRuntimePath &&
+      (source === 'react/jsx-runtime' || source === 'react/jsx-dev-runtime')
+    ) {
+      return gpuixJsxRuntimePath
+    }
+    return null
+  },
+}
+
 export default defineConfig({
   base,
   output: 'static',
   integrations: [react()],
   vite: {
-    plugins: [tailwindcss()],
+    plugins: [tailwindcss(), gpuixDesktopJsxPlugin],
     resolve: {
       alias: [
         {
@@ -25,9 +45,7 @@ export default defineConfig({
         },
         {
           find: /^@gpuix\/react\/jsx-(?:dev-)?runtime$/,
-          replacement: fileURLToPath(
-            new URL('./src/lib/gpuix-web/gpuix-jsx-runtime.ts', import.meta.url),
-          ),
+          replacement: gpuixJsxRuntimePath,
         },
         {
           find: /^@gpuix\/react$/,

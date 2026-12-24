@@ -94,6 +94,7 @@ function normalizeStyle(raw: unknown): Record<string, unknown> | undefined {
 
 function tintSvgSource(source: string): string {
   return source
+    .replace('<svg ', '<svg width="100%" height="100%" ')
     .replaceAll('stroke="#000"', 'stroke="currentColor"')
     .replaceAll('fill="#000"', 'fill="currentColor"')
 }
