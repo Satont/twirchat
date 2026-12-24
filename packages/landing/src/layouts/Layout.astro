@@ -1,0 +1,67 @@
+---
+import '@/styles/main.css'
+
+interface Props {
+  title?: string
+  description?: string
+}
+
+const {
+  title = 'TwirChat — Native Desktop Chat for Twitch, Kick, VK Video Live & YouTube',
+  description = 'A desktop chat client for Twitch, YouTube, Kick, and VK Play Live. Lightweight chat app for Linux, macOS and Windows',
+} = Astro.props
+
+const baseUrl = import.meta.env.BASE_URL.replace(/\/?$/, '/')
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{title}</title>
+    <meta name="description" content={description} />
+    <link rel="icon" type="image/vnd.microsoft.icon" href={`${baseUrl}favicon.ico`} sizes="64x64" />
+    <link rel="icon" type="image/svg+xml" href={`${baseUrl}twir.svg`} />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin="" />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap"
+    />
+  </head>
+  <body class="min-h-screen bg-canvas text-white">
+    <slot />
+    <script>
+      const root = document.documentElement
+      const sections = Array.from(document.querySelectorAll('main > section'))
+      if (sections.length > 0 && typeof IntersectionObserver !== 'undefined') {
+        root.classList.add('reveal-armed')
+        const observer = new IntersectionObserver(
+          (entries) => {
+            for (const entry of entries) {
+              if (entry.isIntersecting) {
+                entry.target.classList.add('is-revealed')
+                observer.unobserve(entry.target)
+              }
+            }
+          },
+          { threshold: 0.08, rootMargin: '0px 0px -32px 0px' },
+        )
+        for (const section of sections) {
+          observer.observe(section)
+        }
+        window.requestAnimationFrame(() => {
+          const viewportHeight = window.innerHeight
+          for (const section of sections) {
+            const rect = section.getBoundingClientRect()
+            if (rect.top < viewportHeight * 0.95 && rect.bottom > 0) {
+              section.classList.add('is-revealed')
+              observer.unobserve(section)
+            }
+          }
+        })
+      }
+    </script>
+  </body>
+</html>

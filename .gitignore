@@ -4,6 +4,7 @@ node_modules
 # output
 out
 .out/
+.astro/
 .nuxt/
 .output/
 dist

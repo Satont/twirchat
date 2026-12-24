@@ -1,0 +1,52 @@
+---
+import { SiteHeader } from '@/components/layouts/SiteHeader'
+import BotsSection from '@/components/pages/home/bots-section/BotsSection.astro'
+import ChatAppearanceSection from '@/components/pages/home/chat-appearance-section/ChatAppearanceSection.astro'
+import { ChatDensitySection } from '@/components/pages/home/chat-density-section/ChatDensitySection'
+import { ComparisonSection } from '@/components/pages/home/comparison/ComparisonSection'
+import { DownloadSection } from '@/components/pages/home/download-section/DownloadSection'
+import FeaturesSection from '@/components/pages/home/features-section/FeaturesSection.astro'
+import { HeroSection } from '@/components/pages/home/hero-section/HeroSection'
+import MetricsSection from '@/components/pages/home/metrics-section/MetricsSection.astro'
+import ObsSection from '@/components/pages/home/obs-section/ObsSection.astro'
+import { PeripheralCircuitNav } from '@/components/pages/home/peripheral-circuit-nav/PeripheralCircuitNav'
+import { ThemesSection } from '@/components/pages/home/themes-section/ThemesSection'
+import UserCardsSection from '@/components/pages/home/user-cards-section/UserCardsSection.astro'
+import WorkspacesSection from '@/components/pages/home/workspaces-section/WorkspacesSection.astro'
+import Layout from '@/layouts/Layout.astro'
+---
+
+<Layout title="TwirChat — Native Desktop Chat for Twitch, Kick, VK Video Live & YouTube">
+  <div class="min-h-screen bg-canvas text-white">
+    <SiteHeader client:load />
+    <main>
+      <HeroSection client:load />
+      <MetricsSection />
+      <PeripheralCircuitNav client:load>
+        <div class="relative overflow-hidden">
+          <div
+            class="pointer-events-none absolute top-24 right-0 h-28 w-28 translate-x-1/3 lg:top-28"
+          >
+            <span class="feature-wave feature-wave-7"></span>
+            <span class="feature-wave feature-wave-6"></span>
+            <span class="feature-wave feature-wave-5"></span>
+            <span class="feature-wave feature-wave-4"></span>
+            <span class="feature-wave feature-wave-3"></span>
+            <span class="feature-wave feature-wave-2"></span>
+            <span class="feature-wave feature-wave-1"></span>
+          </div>
+          <FeaturesSection />
+          <WorkspacesSection />
+        </div>
+        <UserCardsSection />
+        <ObsSection />
+        <BotsSection />
+        <ChatDensitySection client:visible />
+        <ChatAppearanceSection />
+        <ThemesSection client:visible />
+        <ComparisonSection client:visible />
+        <DownloadSection client:visible />
+      </PeripheralCircuitNav>
+    </main>
+  </div>
+</Layout>

@@ -15,6 +15,14 @@ export const DONATION_BRAND_ACCENTS: Record<DonationProvider, string> = {
 // painted size (GPUIX exposes no display scale); the viewBox keeps it centred.
 const SVG_RASTER_SCALE = 2
 
+function encodeBase64(value: string): string {
+  if (typeof Buffer !== 'undefined') return Buffer.from(value).toString('base64')
+  const bytes = new TextEncoder().encode(value)
+  let binary = ''
+  for (const byte of bytes) binary += String.fromCharCode(byte)
+  return btoa(binary)
+}
+
 function svgDataUrl(svg: string, paintedSize: number): string {
   const size = paintedSize * SVG_RASTER_SCALE
   const sized = svg.replace(
@@ -22,7 +30,7 @@ function svgDataUrl(svg: string, paintedSize: number): string {
     (tag) =>
       `<svg width="${size}" height="${size}"${tag.slice(4).replace(/\s(?:width|height)="[^"]*"/gu, '')}`,
   )
-  return `data:image/svg+xml;base64,${Buffer.from(sized).toString('base64')}`
+  return `data:image/svg+xml;base64,${encodeBase64(sized)}`
 }
 
 type BrandMark = ({ svg: string } | { png: string }) & { plate: string; scale: number }

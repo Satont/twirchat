@@ -1,7 +1,0 @@
-export * from './accordion'
-export * from './badges'
-export * from './buttons'
-export * from './cards'
-export * from './dividers'
-export * from './kbd'
-export * from './section-headers'

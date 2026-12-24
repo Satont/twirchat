@@ -1,6 +1,17 @@
 {
-  "extends": "./.nuxt/tsconfig.json",
+  "extends": "astro/tsconfigs/strict",
   "compilerOptions": {
-    "erasableSyntaxOnly": false
-  }
+    "jsx": "react-jsx",
+    "jsxImportSource": "react",
+    "paths": {
+      "@/*": ["./src/*"],
+      "@ui/*": ["./src/components/ui/*"],
+      "@gpuix/react": ["./src/lib/gpuix-web/gpuix-react-shim.tsx"],
+      "@gpuix/*": ["../desktop/src/gpuix/*"],
+      "@views/*": ["../desktop/src/views/*"],
+      "@desktop/*": ["../desktop/src/*"]
+    }
+  },
+  "include": [".astro/types.d.ts", "src/**/*", "astro.config.mjs"],
+  "exclude": ["dist", "node_modules"]
 }

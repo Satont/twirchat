@@ -1,0 +1,48 @@
+---
+import { BotAutocompletePreview } from '@/components/app/bot-autocomplete-preview/BotAutocompletePreview'
+import Kbd from '@/components/ui/kbd/Kbd.astro'
+import SectionHeader from '@/components/ui/section-headers/SectionHeader.astro'
+import { BOT_INTEGRATIONS } from '@/data/landing'
+---
+
+<section id="bots" class="relative overflow-hidden py-20 lg:py-28">
+  <div class="pointer-events-none absolute top-8 left-8 h-16 w-16 lg:top-10 lg:left-14">
+    <span class="section-wave section-wave-4"></span>
+    <span class="section-wave section-wave-3"></span>
+    <span class="section-wave section-wave-2"></span>
+    <span class="section-wave section-wave-1"></span>
+  </div>
+  <div class="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+    <SectionHeader
+      title="Bots"
+      description="Autocomplete live channel commands from Twir, JeetBot, Fossabot, Nightbot, PotatBotat, and Supibot directly inside the composer — no need to memorize prefixes or command names."
+    />
+    <div class="mt-10 grid grid-cols-1 items-stretch gap-10 lg:grid-cols-12 lg:gap-12">
+      <div class="flex flex-col justify-between gap-6 lg:col-span-6">
+        <div class="flex flex-wrap content-start gap-2.5">
+          {
+            BOT_INTEGRATIONS.map((bot, idx) => (
+              <div
+                class:list={[
+                  'reveal-item inline-flex items-center gap-2.5 rounded-full border border-white/8 bg-surface px-4 py-2.5',
+                  `reveal-d${Math.min(idx + 2, 6)}`,
+                ]}
+              >
+                <span class:list={['h-2 w-2 shrink-0 rounded-full', bot.accentClass]} />
+                <span class="text-sm font-semibold text-white">{bot.name}</span>
+                <Kbd class="shrink-0">{bot.prefix}</Kbd>
+              </div>
+            ))
+          }
+        </div>
+      </div>
+      <div class="reveal-item reveal-d3 relative lg:col-span-6">
+        <div
+          class="pointer-events-none absolute -inset-6 rounded-[2rem] bg-[radial-gradient(ellipse_at_center,rgba(139,92,246,0.16),transparent_68%)] blur-2xl"
+        >
+        </div>
+        <BotAutocompletePreview client:visible />
+      </div>
+    </div>
+  </div>
+</section>

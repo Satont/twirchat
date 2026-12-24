@@ -3,12 +3,10 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "nuxt dev --host 0.0.0.0 --port 3000",
-    "build": "nuxt build",
-    "generate": "nuxt generate",
-    "preview": "nuxt preview",
-    "postinstall": "nuxt prepare",
-    "typecheck": "nuxt typecheck",
+    "dev": "astro dev --host 0.0.0.0 --port 3000",
+    "build": "astro build",
+    "preview": "astro preview --host 0.0.0.0 --port 3000",
+    "typecheck": "astro check",
     "lint": "bun lint --no-script .",
     "lint:fix": "bun lint --no-script . --fix",
     "format": "bun fmt --no-script .",
@@ -17,15 +15,21 @@
     "fix": "bun run lint:fix && bun run format"
   },
   "dependencies": {
-    "lucide-vue-next": "^0.511.0",
-    "nuxt": "^3.17.5",
-    "vue": "^3.5.16",
-    "vue-router": "^4.5.1"
+    "@astrojs/react": "^5.0.0",
+    "@tailwindcss/vite": "^4.1.10",
+    "@twirchat/desktop": "workspace:*",
+    "@twirchat/shared": "workspace:*",
+    "astro": "^6.0.0",
+    "lucide-react": "^0.511.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "tailwindcss": "^4.1.10"
   },
   "devDependencies": {
-    "@tailwindcss/vite": "^4.1.10",
-    "tailwindcss": "^4.1.10",
-    "typescript": "^5.8.3",
-    "vue-tsc": "^2.2.10"
+    "@astrojs/check": "^0.9.6",
+    "@types/react": "19.3.0",
+    "@types/react-dom": "19.3.0",
+    "typescript": "^5.9.3",
+    "vite": "^7.3.2"
   }
 }
