@@ -24,15 +24,25 @@ export const DEFAULT_COMMUNITY_BADGE_PREFERENCES: CommunityBadgePreferences = {
 }
 
 type BadgeIndex = ReadonlyMap<string, readonly Badge[]>
-type MutableBadgeIndex = Map<string, Badge[]>
+type MutableBadgeIndex = Map<string, readonly Badge[]>
 type BadgeIndexCache = WeakMap<object, BadgeIndex>
 type BadgeIndexParser = (value: unknown) => BadgeIndex
 type CommunityBadgeRequest = (url: string, ttl?: number) => Promise<unknown>
+interface CommunityBadgeServiceOptions {
+  /** Called right after a fetched raw payload is indexed so the caller can drop the raw JSON. */
+  onConsumed?: (url: string) => void
+  ttlMs?: number
+}
 interface ChatsenDefinition {
-  badge: Badge
+  badges: readonly Badge[]
   priority: number
 }
+interface TimedIndex {
+  value: BadgeIndex
+  expires: number
+}
 
+const COMMUNITY_BADGE_TTL_MS = 1_800_000
 const EMPTY_INDEX: BadgeIndex = new Map()
 const MAX_CATALOG_ENTRIES = 50_000
 const MAX_ASSIGNMENTS = 200_000
@@ -71,28 +81,11 @@ const badgeId = (value: unknown): string => {
 }
 const image = (value: unknown): string | undefined => providerImageSource(string(value))?.href
 
-function put(index: MutableBadgeIndex, userId: string, badge: Badge, multiple = false): void {
-  if (!multiple) {
-    index.set(userId, [badge])
-    return
-  }
-  const existing = index.get(userId)
-  if (!existing) {
-    index.set(userId, [badge])
-    return
-  }
-  if (!existing.some((entry) => entry.id === badge.id)) existing.push(badge)
-}
-
-export function indexFfzApBadges(value: unknown): BadgeIndex {
-  const index: MutableBadgeIndex = new Map()
-  for (const item of array(value).slice(0, MAX_CATALOG_ENTRIES)) {
-    const entry = row(item)
-    const userId = twitchId(entry.id)
-    if (!userId) continue
-    const imageUrl = image(`https://api.ffzap.com/v1/user/badge/${userId}/3`)
-    if (!imageUrl) continue
-    put(index, userId, {
+function buildFfzApBadges(userId: string): readonly Badge[] | undefined {
+  const imageUrl = image(`https://api.ffzap.com/v1/user/badge/${userId}/3`)
+  if (!imageUrl) return undefined
+  return [
+    {
       id: `ffzap:${userId}`,
       type: 'ffzap',
       text:
@@ -102,9 +95,93 @@ export function indexFfzApBadges(value: unknown): BadgeIndex {
             ? 'FFZ:AP Helper'
             : 'FFZ:AP Supporter',
       imageUrl,
-    })
+    },
+  ]
+}
+
+/**
+ * Compact FFZ:AP supporter index backed by a Set of user IDs.
+ * Avoids pre-allocating tens of thousands of per-user Badge objects and wrapper arrays.
+ */
+class FfzApBadgeIndex implements ReadonlyMap<string, readonly Badge[]> {
+  constructor(private readonly ids: ReadonlySet<string>) {}
+
+  get size(): number {
+    return this.ids.size
   }
-  return index
+
+  has(key: string): boolean {
+    return this.ids.has(key)
+  }
+
+  get(key: string): readonly Badge[] | undefined {
+    return this.ids.has(key) ? buildFfzApBadges(key) : undefined
+  }
+
+  forEach(
+    callbackfn: (
+      value: readonly Badge[],
+      key: string,
+      map: ReadonlyMap<string, readonly Badge[]>,
+    ) => void,
+    thisArg?: unknown,
+  ): void {
+    for (const key of this.ids) {
+      const value = buildFfzApBadges(key)
+      if (value) callbackfn.call(thisArg, value, key, this)
+    }
+  }
+
+  *entries(): MapIterator<[string, readonly Badge[]]> {
+    for (const key of this.ids) {
+      const value = buildFfzApBadges(key)
+      if (value) yield [key, value]
+    }
+  }
+
+  keys(): MapIterator<string> {
+    return this.ids.keys()
+  }
+
+  *values(): MapIterator<readonly Badge[]> {
+    for (const key of this.ids) {
+      const value = buildFfzApBadges(key)
+      if (value) yield value
+    }
+  }
+
+  [Symbol.iterator](): MapIterator<[string, readonly Badge[]]> {
+    return this.entries()
+  }
+}
+
+function putShared(
+  index: MutableBadgeIndex,
+  userId: string,
+  badge: Badge,
+  singleton: readonly Badge[],
+  multiple = false,
+): void {
+  if (!multiple) {
+    index.set(userId, singleton)
+    return
+  }
+  const existing = index.get(userId)
+  if (!existing) {
+    index.set(userId, singleton)
+    return
+  }
+  if (!existing.some((entry) => entry.id === badge.id)) index.set(userId, [...existing, badge])
+}
+
+export function indexFfzApBadges(value: unknown): BadgeIndex {
+  const ids = new Set<string>()
+  for (const item of array(value).slice(0, MAX_CATALOG_ENTRIES)) {
+    const entry = row(item)
+    const userId = twitchId(entry.id)
+    if (userId) ids.add(userId)
+  }
+  return new FfzApBadgeIndex(ids)
 }
 
 export function indexDankChatBadges(value: unknown): BadgeIndex {
@@ -114,16 +191,17 @@ export function indexDankChatBadges(value: unknown): BadgeIndex {
     const name = text(entry.type)
     const imageUrl = image(entry.url)
     if (!name || name === 'DankChat Top Supporter' || !imageUrl) continue
+    const badge: Badge = {
+      id: `dankchat:${badgeId(name) || name.slice(0, 128)}`,
+      type: 'dankchat',
+      text: name,
+      imageUrl,
+    }
+    const singleton: readonly Badge[] = [badge]
     for (const user of array(entry.users).slice(0, MAX_ASSIGNMENTS)) {
       const userId = twitchId(user)
       // Leafyrino's unordered first-wins is nondeterministic; payload order is stable here.
-      if (userId && !index.has(userId))
-        put(index, userId, {
-          id: `dankchat:${badgeId(name) || name.slice(0, 128)}`,
-          type: 'dankchat',
-          text: name,
-          imageUrl,
-        })
+      if (userId && !index.has(userId)) index.set(userId, singleton)
     }
   }
   return index
@@ -139,13 +217,15 @@ export function indexChatsenBadges(value: unknown): BadgeIndex {
     if (!name || !imageUrl) continue
     const description = text(entry.description)
     definitions.set(name, {
-      badge: {
-        id: `chatsen:${name}`,
-        type: 'chatsen',
-        text: text(entry.title, name),
-        ...(description ? { description } : {}),
-        imageUrl,
-      },
+      badges: [
+        {
+          id: `chatsen:${name}`,
+          type: 'chatsen',
+          text: text(entry.title, name),
+          ...(description ? { description } : {}),
+          imageUrl,
+        },
+      ],
       priority: CHATSEN_PRIORITIES.get(name) ?? 999,
     })
   }
@@ -160,7 +240,7 @@ export function indexChatsenBadges(value: unknown): BadgeIndex {
       if (definition && (!selected || definition.priority < selected.priority))
         selected = definition
     }
-    if (selected) put(index, userId, selected.badge)
+    if (selected) index.set(userId, selected.badges)
   }
   return index
 }
@@ -175,12 +255,14 @@ export function indexHomiesCustomBadges(value: unknown): BadgeIndex {
     if (!userId || !imageUrl) continue
     const id = badgeId(entry.badgeId) || userId
     // Match Leafyrino's last-wins behavior if a user has duplicate custom entries.
-    put(index, userId, {
-      id: `homies-custom:${id}`,
-      type: 'homies',
-      text: text(entry.tooltip, 'Homies Custom Badge'),
-      imageUrl,
-    })
+    index.set(userId, [
+      {
+        id: `homies-custom:${id}`,
+        type: 'homies',
+        text: text(entry.tooltip, 'Homies Custom Badge'),
+        imageUrl,
+      },
+    ])
   }
   return index
 }
@@ -193,9 +275,11 @@ export function indexTwirBadges(value: unknown): BadgeIndex {
     const name = text(entry.name, 'Twir Badge')
     const imageUrl = image(entry.url)
     if (!id || !imageUrl) continue
+    const badge: Badge = { id: `twir:${id}`, type: 'twir', text: name, imageUrl }
+    const singleton: readonly Badge[] = [badge]
     for (const user of array(entry.users).slice(0, MAX_ASSIGNMENTS)) {
       const userId = twitchId(user)
-      if (userId) put(index, userId, { id: `twir:${id}`, type: 'twir', text: name, imageUrl }, true)
+      if (userId) putShared(index, userId, badge, singleton, true)
     }
   }
   return index
@@ -210,7 +294,11 @@ function cachedIndex(value: unknown, cache: BadgeIndexCache, parse: BadgeIndexPa
   return parsed
 }
 
-export function createCommunityBadgeService(request: CommunityBadgeRequest) {
+export function createCommunityBadgeService(
+  request: CommunityBadgeRequest,
+  options: CommunityBadgeServiceOptions = {},
+) {
+  const ttlMs = options.ttlMs ?? COMMUNITY_BADGE_TTL_MS
   const caches = {
     ffzap: new WeakMap<object, BadgeIndex>(),
     dankchat: new WeakMap<object, BadgeIndex>(),
@@ -218,19 +306,43 @@ export function createCommunityBadgeService(request: CommunityBadgeRequest) {
     homies: new WeakMap<object, BadgeIndex>(),
     twir: new WeakMap<object, BadgeIndex>(),
   }
+  const timed = new Map<string, TimedIndex>()
+
   const load = (
     enabled: boolean,
     url: string,
     cache: BadgeIndexCache,
     parse: BadgeIndexParser,
-  ): Promise<BadgeIndex> =>
-    enabled
-      ? request(url, 1_800_000)
-          .then((value) => cachedIndex(value, cache, parse))
-          .catch(() => EMPTY_INDEX)
-      : Promise.resolve(EMPTY_INDEX)
+  ): Promise<BadgeIndex> => {
+    if (!enabled) return Promise.resolve(EMPTY_INDEX)
+    if (options.onConsumed) {
+      const existing = timed.get(url)
+      if (existing && existing.expires > Date.now()) return Promise.resolve(existing.value)
+      return request(url, ttlMs)
+        .then((value) => {
+          options.onConsumed?.(url)
+          const parsed = value && typeof value === 'object' ? parse(value) : EMPTY_INDEX
+          timed.set(url, { value: parsed, expires: Date.now() + (value === null ? 30_000 : ttlMs) })
+          return parsed
+        })
+        .catch(() => {
+          options.onConsumed?.(url)
+          if (existing) {
+            existing.expires = Date.now() + 30_000
+            return existing.value
+          }
+          return EMPTY_INDEX
+        })
+    }
+    return request(url, ttlMs)
+      .then((value) => cachedIndex(value, cache, parse))
+      .catch(() => EMPTY_INDEX)
+  }
 
   return {
+    invalidate(): void {
+      timed.clear()
+    },
     async getBadges(
       platform: Platform,
       userId: string,

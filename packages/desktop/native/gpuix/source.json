@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "version": "0.11.0-twirchat.32",
+  "version": "0.11.0-twirchat.33",
   "repository": "https://github.com/remorses/gpuix.git",
   "revision": "2e31b47ff6432ceebe70e7fc7b0f51a76d7d30cf",
   "gpuiRevision": "f77e5cfe9dad04288566f00c66ecf3c58d6f84b3",
@@ -265,6 +265,16 @@
       "path": "patches/gpuix-window-placement.patch",
       "root": "gpuix",
       "sha256": "32d12cb7c71a7ad28e46f73aa9049928514a8fdb411f29dbb3d0fb8c89ead8ef"
+    },
+    {
+      "path": "patches/gpui-streaming-animated-images.patch",
+      "root": "gpui",
+      "sha256": "6b7d0d5f34b28830d93080589dd32dafe2433e79ea79699b00a6c6a4d6af7bf0"
+    },
+    {
+      "path": "patches/gpuix-streaming-image-budget.patch",
+      "root": "gpuix",
+      "sha256": "95d8c735f44314ea861c92643954d6c59cacf4255f7dc83bea854daaf02968e9"
     }
   ],
   "cosmicText": {

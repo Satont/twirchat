@@ -1,6 +1,9 @@
 import { z } from 'zod'
 
 import { getBackendUrl } from '../../runtime-config'
+import { deleteOldestEntry } from '../../services/bounded-cache'
+
+const MAX_TWITCH_AVATAR_CACHE_ENTRIES = 2000
 
 interface TwitchAvatarCacheEntry {
   avatarUrl?: string
@@ -52,6 +55,12 @@ export function createTwitchAvatarResolver({
   const cache = new Map<string, TwitchAvatarCacheEntry>()
   const inFlight = new Map<string, Promise<string | undefined>>()
 
+  const remember = (key: string, entry: TwitchAvatarCacheEntry) => {
+    cache.delete(key)
+    cache.set(key, entry)
+    while (cache.size > MAX_TWITCH_AVATAR_CACHE_ENTRIES) deleteOldestEntry(cache)
+  }
+
   return async ({ authorId }: TwitchAvatarLookupInput) => {
     const cacheKey = getCacheKey(authorId)
     if (!cacheKey || !authorId) {
@@ -61,6 +70,8 @@ export function createTwitchAvatarResolver({
     const cached = cache.get(cacheKey)
     const currentTime = now()
     if (cached && cached.expiresAt > currentTime) {
+      cache.delete(cacheKey)
+      cache.set(cacheKey, cached)
       return cached.avatarUrl
     }
 
@@ -76,7 +87,7 @@ export function createTwitchAvatarResolver({
         })
 
         if (!response.ok) {
-          cache.set(cacheKey, { expiresAt: now() + TWITCH_AVATAR_NEGATIVE_TTL_MS })
+          remember(cacheKey, { expiresAt: now() + TWITCH_AVATAR_NEGATIVE_TTL_MS })
           return undefined
         }
 
@@ -89,7 +100,7 @@ export function createTwitchAvatarResolver({
           .parse(await response.json())
         const avatarUrl = normalizeAvatarUrl(body.user?.profile_image_url)
 
-        cache.set(cacheKey, {
+        remember(cacheKey, {
           avatarUrl,
           expiresAt:
             now() + (avatarUrl ? TWITCH_AVATAR_POSITIVE_TTL_MS : TWITCH_AVATAR_NEGATIVE_TTL_MS),
@@ -97,7 +108,7 @@ export function createTwitchAvatarResolver({
 
         return avatarUrl
       } catch {
-        cache.set(cacheKey, { expiresAt: now() + TWITCH_AVATAR_NEGATIVE_TTL_MS })
+        remember(cacheKey, { expiresAt: now() + TWITCH_AVATAR_NEGATIVE_TTL_MS })
         return undefined
       } finally {
         inFlight.delete(cacheKey)

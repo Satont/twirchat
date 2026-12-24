@@ -29,4 +29,34 @@ describe('createTwitchAvatarResolver', () => {
     expect(calls).toHaveLength(1)
     expect(calls[0]).toContain('/api/twitch/user?userId=12345')
   })
+
+  test('bounds cached user entries with LRU eviction', async () => {
+    let fetchCount = 0
+    const resolver = createTwitchAvatarResolver({
+      fetchFn: Object.assign(
+        mock(async (input: string | URL | Request) => {
+          fetchCount++
+          const id = new URL(String(input)).searchParams.get('userId') ?? ''
+          return Response.json({
+            user: {
+              profile_image_url: `https://example.com/${id}.png`,
+            },
+          })
+        }),
+        { preconnect: fetch.preconnect },
+      ),
+    })
+
+    for (let index = 0; index < 2005; index++) {
+      // eslint-disable-next-line no-await-in-loop
+      await resolver({ authorId: String(index) })
+    }
+    expect(fetchCount).toBe(2005)
+
+    // Most recent entry is still cached; oldest entries were evicted.
+    await resolver({ authorId: '2004' })
+    expect(fetchCount).toBe(2005)
+    await resolver({ authorId: '0' })
+    expect(fetchCount).toBe(2006)
+  })
 })

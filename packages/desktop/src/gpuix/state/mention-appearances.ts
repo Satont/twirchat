@@ -23,7 +23,7 @@ export function mentionAppearanceKey(platform: Platform, name: string): string {
   return `${platform}:${normalizeName(name)}`
 }
 
-export function createMentionAppearances(capacity = 5000) {
+export function createMentionAppearances(capacity = 2000) {
   const entries = new Map<string, Entry>()
   const observations = new Map<string, Observation>()
 

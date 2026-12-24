@@ -1,6 +1,6 @@
 import { Tooltip, TooltipContent, TooltipTrigger, useWindowSize } from '@gpuix/react'
 import type { Badge, Platform } from '@twirchat/shared/types'
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 
 import { sanitizeDisplayText } from '../../../../views/shared/utils/display-text'
 import { platformLabel } from '../../../platforms'
@@ -32,6 +32,7 @@ function badgeSource(badge: Badge, platform?: Platform): string {
   }
 }
 
+/** Mounted only while the tooltip is open, so chat rows hold no per-badge window subscriptions. */
 function BadgeDetails({ badge, platform }: { badge: Badge; platform?: Platform }) {
   const theme = useTheme()
   const windowSize = useWindowSize()
@@ -88,8 +89,14 @@ export function BadgeTooltip({
   platform?: Platform
   children: ReactNode
 }) {
+  const [open, setOpen] = useState(false)
   return (
-    <Tooltip delayDuration={TOOLTIP_DELAY_MS} disableHoverableContent style={{ flexShrink: 0 }}>
+    <Tooltip
+      onOpenChange={setOpen}
+      delayDuration={TOOLTIP_DELAY_MS}
+      disableHoverableContent
+      style={{ flexShrink: 0 }}
+    >
       <TooltipTrigger asChild tabIndex={-1}>
         <div
           testId={`badge-trigger-${badge.id}`}
@@ -99,7 +106,7 @@ export function BadgeTooltip({
           {children}
         </div>
       </TooltipTrigger>
-      <BadgeDetails badge={badge} platform={platform} />
+      {open ? <BadgeDetails badge={badge} platform={platform} /> : null}
     </Tooltip>
   )
 }

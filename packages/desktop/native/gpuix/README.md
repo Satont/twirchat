@@ -5,6 +5,15 @@ pins GPUIX and its GPUI submodule to full Git revisions and verifies the `cosmic
 source archive and each local patch by SHA-256. Build caches live outside the repository.
 No upstream commits, publishing, or downloaded native binaries are part of this build.
 
+Native version `0.11.0-twirchat.33` streams multi-frame GIF and WebP animations whose
+uncompressed BGRA pixels would exceed 256 KiB instead of retaining every decoded frame
+in CPU memory. `RenderImage` retains only the compressed bytes, frame delays, and one
+active BGRA frame buffer, decoding sequential frames on demand through
+`with_frame_bytes` and releasing cold decoders during expiry sweeps. `ImageResources`
+accounts for actual retained memory via `RenderImage::memory_bytes`, lowers the
+per-window budget to 24 MiB (48 MiB high / 32 MiB low across windows), and expires cold
+resources after 60 seconds (sweeping every 20 seconds).
+
 Native version `0.11.0-twirchat.31` exposes native window control areas
 (`setWindowControlArea(elementId, 'drag' | 'min' | 'max' | 'close' | null)`) stored
 directly on `RetainedElement` (zero extra per-element map lookup) and emits
