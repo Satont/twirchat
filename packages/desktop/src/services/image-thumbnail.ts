@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import { mkdir, rename, unlink } from 'node:fs/promises'
+import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 
 import { z } from 'zod'
@@ -17,6 +18,45 @@ const DISK_LIMITS: ImageSweepLimits = {
   keepFiles: 1600,
   maxBytes: 64 * 1024 * 1024,
   keepBytes: 48 * 1024 * 1024,
+}
+
+type NativeThumbnailFn = (
+  sourcePath: string,
+  outputPath: string,
+  pixels: number,
+  fit: string,
+) => Promise<string>
+
+let nativeThumbnailFn: NativeThumbnailFn | null | undefined
+
+function loadNativeThumbnailer(): NativeThumbnailFn | null {
+  if (nativeThumbnailFn !== undefined) return nativeThumbnailFn
+  const libraryPath = process.env.NAPI_RS_NATIVE_LIBRARY_PATH
+  if (!libraryPath) {
+    nativeThumbnailFn = null
+    return null
+  }
+  try {
+    const requireNative = createRequire(import.meta.url)
+    const addon: unknown = requireNative(libraryPath)
+    if (typeof addon !== 'object' || addon === null) {
+      nativeThumbnailFn = null
+      return null
+    }
+    const candidate: unknown = Reflect.get(addon, 'prepareImageThumbnail')
+    if (typeof candidate !== 'function') {
+      nativeThumbnailFn = null
+      return null
+    }
+    nativeThumbnailFn = (sourcePath: string, outputPath: string, pixels: number, fit: string) =>
+      Promise.resolve(Reflect.apply(candidate, addon, [sourcePath, outputPath, pixels, fit])).then(
+        (value) => z.string().parse(value),
+      )
+    return nativeThumbnailFn
+  } catch {
+    nativeThumbnailFn = null
+    return null
+  }
 }
 
 // GPUIX exposes no display scale; a 2× raster preserves detail on both 1× and 2× displays.
@@ -62,6 +102,10 @@ export function createImageThumbnailer(options: { directory: () => string }) {
         await sweepImageDirectoryOnce(directory, DISK_LIMITS)
         const outputPath = join(directory, `${key}.png`)
         if (await Bun.file(outputPath).exists()) return outputPath
+        const nativeThumbnail = loadNativeThumbnailer()
+        if (nativeThumbnail) {
+          return await nativeThumbnail(path, outputPath, pixels, fit)
+        }
         if (import.meta.dir.includes('$bunfs') || import.meta.dir.includes('~BUN')) {
           const result = z.object({ path: z.string() }).parse(
             await paintWorker.run({

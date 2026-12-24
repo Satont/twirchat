@@ -1,6 +1,5 @@
 import type { NormalizedChatMessage, Platform } from '@twirchat/shared/types'
 
-import { createStore, type Store } from '../../state/create-store'
 import { persistentResource } from '../../state/persistent-resources'
 
 type Appearance = Readonly<Pick<NormalizedChatMessage['author'], 'id' | 'username' | 'color'>>
@@ -8,11 +7,6 @@ type Appearance = Readonly<Pick<NormalizedChatMessage['author'], 'id' | 'usernam
 interface Entry {
   appearance: Appearance
   timestamp: number
-}
-
-interface Observation {
-  store: Store<Appearance | undefined>
-  subscribers: number
 }
 
 function normalizeName(name: string): string {
@@ -25,7 +19,28 @@ export function mentionAppearanceKey(platform: Platform, name: string): string {
 
 export function createMentionAppearances(capacity = 2000) {
   const entries = new Map<string, Entry>()
-  const observations = new Map<string, Observation>()
+  const listenersByKey = new Map<string, Set<() => void>>()
+  let pendingKeys: Set<string> | null = null
+
+  function flushNotifications(): void {
+    const keys = pendingKeys
+    pendingKeys = null
+    if (!keys) return
+    for (const key of keys) {
+      const listeners = listenersByKey.get(key)
+      if (!listeners) continue
+      for (const listener of [...listeners]) listener()
+    }
+  }
+
+  function notify(key: string): void {
+    if (!listenersByKey.has(key)) return
+    if (!pendingKeys) {
+      pendingKeys = new Set()
+      queueMicrotask(flushNotifications)
+    }
+    pendingKeys.add(key)
+  }
 
   function remember(key: string, author: NormalizedChatMessage['author'], timestamp: number) {
     const existing = entries.get(key)
@@ -40,13 +55,13 @@ export function createMentionAppearances(capacity = 2000) {
       for (const oldest of entries.keys()) {
         if (entries.size <= retain) break
         entries.delete(oldest)
-        observations.get(oldest)?.store.set(undefined)
+        notify(oldest)
       }
     }
     const { id, username, color } = author
     const appearance = { id, username, color }
     entries.set(key, { appearance, timestamp })
-    observations.get(key)?.store.set(appearance)
+    notify(key)
   }
 
   return {
@@ -63,16 +78,17 @@ export function createMentionAppearances(capacity = 2000) {
       return entries.get(key)?.appearance
     },
     subscribe(key: string, listener: () => void): () => void {
-      let observation = observations.get(key)
-      if (!observation) {
-        observation = { store: createStore(entries.get(key)?.appearance), subscribers: 0 }
-        observations.set(key, observation)
+      let listeners = listenersByKey.get(key)
+      if (!listeners) {
+        listeners = new Set()
+        listenersByKey.set(key, listeners)
       }
-      observation.subscribers++
-      const unsubscribe = observation.store.subscribe(listener)
+      listeners.add(listener)
       return () => {
-        unsubscribe()
-        if (--observation.subscribers === 0) observations.delete(key)
+        const current = listenersByKey.get(key)
+        if (!current) return
+        current.delete(listener)
+        if (current.size === 0) listenersByKey.delete(key)
       }
     },
   }

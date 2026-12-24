@@ -1,9 +1,13 @@
-import { createPCRE2, FLAGS, PCRE2MatchError, type PCRE2Regex } from 'pcre2-wasm'
+import type { createPCRE2, PCRE2Regex } from 'pcre2-wasm'
 
 import { t } from '../i18n'
 
-type Runtime = {
+type Pcre2Module = typeof import('pcre2-wasm')
+
+interface Runtime {
   engine: Awaited<ReturnType<typeof createPCRE2>>
+  flags: Pcre2Module['FLAGS']
+  matchError: Pcre2Module['PCRE2MatchError']
   cache: Map<string, PCRE2Regex>
 }
 
@@ -13,7 +17,13 @@ declare global {
   var __chatPcre2: Promise<Runtime> | undefined
 }
 async function createRuntime(): Promise<Runtime> {
-  return { engine: await createPCRE2(), cache: new Map<string, PCRE2Regex>() }
+  const mod = await import('pcre2-wasm')
+  return {
+    engine: await mod.createPCRE2(),
+    flags: mod.FLAGS,
+    matchError: mod.PCRE2MatchError,
+    cache: new Map<string, PCRE2Regex>(),
+  }
 }
 function getRuntime(): Promise<Runtime> {
   return (globalThis.__chatPcre2 ??= createRuntime())
@@ -51,13 +61,13 @@ export class RuleRegex implements TextMatcher {
 
   private handle(): PCRE2Regex {
     const key = `${this.insensitive ? 'i' : ''}:${this.source}`
-    const { cache, engine } = this.runtime
+    const { cache, engine, flags } = this.runtime
     let handle = cache.get(key)
     if (handle) cache.delete(key)
     else {
       handle = engine.compile(
         LIMITS + this.source,
-        FLAGS.UCP | (this.insensitive ? FLAGS.CASELESS : 0),
+        flags.UCP | (this.insensitive ? flags.CASELESS : 0),
       )
     }
     cache.set(key, handle)
@@ -74,7 +84,7 @@ export class RuleRegex implements TextMatcher {
       const match = this.handle().match(subject.slice(0, 8192), options(subject))
       return match ? [match.match, ...match.groups.map((value) => value ?? undefined)] : null
     } catch (error) {
-      if (error instanceof PCRE2MatchError) return null
+      if (error instanceof this.runtime.matchError) return null
       throw error
     }
   }
@@ -96,7 +106,7 @@ export class RuleRegex implements TextMatcher {
       return matches
     } catch (error) {
       // Never apply a partial replacement when the engine exhausts its budget.
-      if (error instanceof PCRE2MatchError) return []
+      if (error instanceof this.runtime.matchError) return []
       throw error
     }
   }

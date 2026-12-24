@@ -126,6 +126,35 @@ function compactAvatarSize(fontSize: number): number {
   return Math.max(12, Math.round(fontSize * 1.3))
 }
 
+/** Mounted only when mention chips are enabled and the message mentions someone. */
+function ChatMessageMentionChip({
+  messageId,
+  platform,
+  username,
+  size,
+}: {
+  messageId: string
+  platform: Platform
+  username: string
+  size: number
+}) {
+  const user = useMentionAvatar(platform, username, true)
+  if (!user) return null
+  return (
+    <div
+      testId={`mention-avatar-${messageId}`}
+      style={{
+        display: 'flex',
+        flexShrink: 0,
+        marginLeft: 3,
+        marginRight: 6,
+      }}
+    >
+      <MentionAvatar username={user.username} avatarUrl={user.avatarUrl} size={size} />
+    </div>
+  )
+}
+
 // ── Avatar (fallback circle with the image layered on top once decoded) ─────
 
 export function Avatar({
@@ -728,7 +757,6 @@ const ChatMessageContent = memo(function ChatMessageContent(props: ChatMessagePr
     if (!chipEnabled) return undefined
     return buildMessageTokens(message).find((token) => token.kind === 'mention')?.username
   }, [chipEnabled, message])
-  const chipMentionedUser = useMentionAvatar(message.platform, chipMentionUsername, chipEnabled)
   const inlineMentionAvatarStyle: MentionAvatarStyle = isTombstone ? 'off' : mentionAvatarStyle
   const cosmetics = useAuthorCosmetics(
     message,
@@ -892,22 +920,13 @@ const ChatMessageContent = memo(function ChatMessageContent(props: ChatMessagePr
   const authorColor = message.author.color ? readableOn(message.author.color, theme.bg) : theme.text
   const authorName = formatChatAuthorName(message.author, props.usernameDisplayMode, props.alias)
   const mentionChip =
-    chipEnabled && chipMentionedUser ? (
-      <div
-        testId={`mention-avatar-${message.id}`}
-        style={{
-          display: 'flex',
-          flexShrink: 0,
-          marginLeft: 3,
-          marginRight: 6,
-        }}
-      >
-        <MentionAvatar
-          username={chipMentionedUser.username}
-          avatarUrl={chipMentionedUser.avatarUrl}
-          size={compactAvatarSize(fontSize)}
-        />
-      </div>
+    chipEnabled && chipMentionUsername ? (
+      <ChatMessageMentionChip
+        messageId={message.id}
+        platform={message.platform}
+        username={chipMentionUsername}
+        size={compactAvatarSize(fontSize)}
+      />
     ) : null
 
   if (props.hiddenLabel && !ignoredRevealed)

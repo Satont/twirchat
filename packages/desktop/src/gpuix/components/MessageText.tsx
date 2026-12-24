@@ -9,7 +9,7 @@ import type { EmoteCatalogEntry } from '@twirchat/shared/protocol'
  * v-html="processText(...)" inline rendering.
  */
 import type { MentionAvatarStyle, NormalizedChatMessage } from '@twirchat/shared/types'
-import { memo, useMemo } from 'react'
+import { memo, useContext, useMemo, useSyncExternalStore } from 'react'
 
 import { authorEmoteCatalog, enrichProviderEmotes } from '../../services/provider-emotes'
 import type { UserCardTarget } from '../../views/main/utils/chatCommands'
@@ -24,12 +24,14 @@ import { chatPauseStore } from '../state/chat-pause'
 import { emotePreferencesStore } from '../state/emote-preferences'
 import { useStoreSelector } from '../state/use-store'
 import { useChatFont, useTheme } from '../theme/context'
+import { ChatPaneRenderContext } from './chat-render-context'
 import { MessageMention } from './MessageMention'
 import { EmoteArtwork } from './ui/Emotes/EmoteArtwork'
 import { EmoteTooltip } from './ui/Emotes/EmoteTooltip'
 
 const EMPTY_CATALOG: EmoteCatalogEntry[] = []
 const NO_MODIFIERS: readonly EmoteModifier[] = []
+const NOOP_SUBSCRIBE = () => () => {}
 
 // Emote height scales with the chat font (2x = 28px at the 14px default —
 // Twitch's native 1x size, so emote rows stay close to text rows). Wide
@@ -66,16 +68,35 @@ export const MessageTokens = memo(function MessageTokens({
   const font = useChatFont()
   const backend = useBackend()
   const { renderer } = useGpuix()
-  const doubleClickLinks = useStoreSelector(chatPauseStore, (state) => state.value.doubleClickLinks)
-
-  const catalog = useStoreSelector(
-    emoteStore,
-    (state) => state.get(emoteKey(message.platform, message.channelId)) ?? EMPTY_CATALOG,
+  const pane = useContext(ChatPaneRenderContext)
+  const doubleClickLinks = useSyncExternalStore(
+    pane ? NOOP_SUBSCRIBE : chatPauseStore.subscribe,
+    () => pane?.doubleClickLinks ?? chatPauseStore.get().value.doubleClickLinks,
+    () => pane?.doubleClickLinks ?? chatPauseStore.get().value.doubleClickLinks,
   )
-  const renderPreferences = useStoreSelector(emotePreferencesStore, (state) => state.value)
-  const ownUserId = useStoreSelector(
-    accountsStore,
-    (accounts) => accounts.find((account) => account.platform === message.platform)?.platformUserId,
+  const catalogKey = emoteKey(message.platform, message.channelId)
+  const catalog = useSyncExternalStore(
+    pane ? NOOP_SUBSCRIBE : emoteStore.subscribe,
+    () => (pane ? pane.emoteCatalogs : emoteStore.get()).get(catalogKey) ?? EMPTY_CATALOG,
+    () => (pane ? pane.emoteCatalogs : emoteStore.get()).get(catalogKey) ?? EMPTY_CATALOG,
+  )
+  const renderPreferences = useSyncExternalStore(
+    pane ? NOOP_SUBSCRIBE : emotePreferencesStore.subscribe,
+    () => pane?.emotePreferences ?? emotePreferencesStore.get().value,
+    () => pane?.emotePreferences ?? emotePreferencesStore.get().value,
+  )
+  const ownUserId = useSyncExternalStore(
+    pane ? NOOP_SUBSCRIBE : accountsStore.subscribe,
+    () =>
+      pane
+        ? pane.ownUserIdByPlatform.get(message.platform)
+        : accountsStore.get().find((account) => account.platform === message.platform)
+            ?.platformUserId,
+    () =>
+      pane
+        ? pane.ownUserIdByPlatform.get(message.platform)
+        : accountsStore.get().find((account) => account.platform === message.platform)
+            ?.platformUserId,
   )
   const personal = useStoreSelector(
     authorEmoteStore,
@@ -105,6 +126,14 @@ export const MessageTokens = memo(function MessageTokens({
   const visibleTokens = standalone ? mergePlainText(tokens) : tokens
   // One element no longer wraps by moving words between lines, so it must take the width.
   const merged = standalone && visibleTokens.length === 1 && visibleTokens[0]?.kind === 'text'
+  const plainTextStyle = {
+    ...(merged ? { width: '100%' } : {}),
+    color: baseColor,
+    fontSize,
+    fontFamily: font,
+    lineHeight,
+    opacity: textOpacity,
+  }
 
   return visibleTokens.map((token, index) => {
     if (token.kind === 'emote') {
@@ -253,17 +282,7 @@ export const MessageTokens = memo(function MessageTokens({
       )
     }
     return (
-      <text
-        key={index}
-        style={{
-          ...(merged ? { width: '100%' } : {}),
-          color: baseColor,
-          fontSize,
-          fontFamily: font,
-          lineHeight,
-          opacity: textOpacity,
-        }}
-      >
+      <text key={index} style={plainTextStyle}>
         {token.text}
       </text>
     )

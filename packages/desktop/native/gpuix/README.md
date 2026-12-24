@@ -5,6 +5,16 @@ pins GPUIX and its GPUI submodule to full Git revisions and verifies the `cosmic
 source archive and each local patch by SHA-256. Build caches live outside the repository.
 No upstream commits, publishing, or downloaded native binaries are part of this build.
 
+Native version `0.11.0-twirchat.34` reduces the native addon binary footprint and removes
+`sharp`/`libvips` from avatar and badge thumbnailing. Release builds now optimize for size
+(`opt-level = "s"`, `codegen-units = 1`, `strip = "symbols"`) and gate unused upstream
+subsystems (`markdown`, `code`, `diff`, `syntax`/Syntect/Oniguruma, `gpui_terminal`,
+`updater`, and `reqwest_client`) to test/test-support builds so LTO eliminates them from
+production `.node` binaries. GPUI also exposes `prepare_image_thumbnail` (and GPUIX exports
+`prepareImageThumbnail` via async `napi::Task`) using GPUI's existing `image`, `image-webp`,
+`gif`, `usvg`, and `resvg` crates to generate PNG thumbnails off the main thread without
+loading `sharp`/`libvips` into the desktop process.
+
 Native version `0.11.0-twirchat.33` streams multi-frame GIF and WebP animations whose
 uncompressed BGRA pixels would exceed 256 KiB instead of retaining every decoded frame
 in CPU memory. `RenderImage` retains only the compressed bytes, frame delays, and one

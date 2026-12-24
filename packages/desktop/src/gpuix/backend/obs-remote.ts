@@ -1,10 +1,10 @@
 import { z } from 'zod'
 
 import { t } from '../../i18n'
-import {
+import type {
+  ObsAudioMeterLevels,
   ObsRemoteSession,
-  type ObsAudioMeterLevels,
-  type ObsRemoteSnapshot,
+  ObsRemoteSnapshot,
 } from '../../services/obs-remote'
 import { decryptAsync, encryptAsync } from '../../store/crypto'
 import { getDb } from '../../store/db'
@@ -165,6 +165,7 @@ export const obsRemoteApi = {
           throw new Error(t('misc.obsRemoteProfiles.readPasswordFailed'))
         })
       : ''
-    return new ObsRemoteSession(profile.url, password, publish, publishMeters)
+    const { ObsRemoteSession: Session } = await import('../../services/obs-remote')
+    return new Session(profile.url, password, publish, publishMeters)
   },
 }

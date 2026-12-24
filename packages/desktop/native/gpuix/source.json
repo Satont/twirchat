@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "version": "0.11.0-twirchat.33",
+  "version": "0.11.0-twirchat.34",
   "repository": "https://github.com/remorses/gpuix.git",
   "revision": "2e31b47ff6432ceebe70e7fc7b0f51a76d7d30cf",
   "gpuiRevision": "f77e5cfe9dad04288566f00c66ecf3c58d6f84b3",
@@ -275,6 +275,16 @@
       "path": "patches/gpuix-streaming-image-budget.patch",
       "root": "gpuix",
       "sha256": "95d8c735f44314ea861c92643954d6c59cacf4255f7dc83bea854daaf02968e9"
+    },
+    {
+      "path": "patches/gpui-native-thumbnails.patch",
+      "root": "gpui",
+      "sha256": "7275df007fc404c7f6187deaee5238fc9078380d6a885223ddeca3cf0c681310"
+    },
+    {
+      "path": "patches/gpuix-slim-release-and-thumbnails.patch",
+      "root": "gpuix",
+      "sha256": "1b735036e9e0e6f21e50eccc7ecdbcc6b987e7b234b013e2f1f37e029b5896b9"
     }
   ],
   "cosmicText": {
