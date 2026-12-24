@@ -1,0 +1,71 @@
+[package]
+name = "twirchat-cpui"
+version = "0.1.0"
+edition = "2024"
+description = "TwirChat native desktop chat client built on CPUI"
+publish = false
+
+[lib]
+name = "twirchat_cpui"
+path = "src/lib.rs"
+
+[[bin]]
+name = "twirchat-cpui"
+path = "src/main.rs"
+
+[dependencies]
+cpui = { version = "0.4.3", features = ["jpeg", "webp"] }
+tokio = { version = "1", features = [
+  "rt-multi-thread",
+  "macros",
+  "sync",
+  "time",
+  "net",
+  "fs",
+  "io-util",
+  "process",
+] }
+reqwest = { version = "0.12", default-features = false, features = [
+  "rustls-tls",
+  "json",
+  "multipart",
+  "gzip",
+  "stream",
+] }
+tokio-tungstenite = { version = "0.26", features = ["rustls-tls-webpki-roots"] }
+futures-util = "0.3"
+axum = { version = "0.8", features = ["ws", "json"] }
+rusqlite = { version = "0.32", features = ["bundled", "functions"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+aes-gcm = "0.10"
+pbkdf2 = { version = "0.12", features = ["hmac"] }
+sha2 = "0.10"
+hmac = "0.12"
+base64 = "0.22"
+rand = "0.8"
+uuid = { version = "1", features = ["v4", "serde"] }
+regex = "1"
+unicode-segmentation = "1"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+image-webp = "0.2"
+resvg = "0.46"
+tiny-skia = "0.11"
+ab_glyph = "0.2"
+chrono = { version = "0.4", features = ["serde"] }
+dirs = "6"
+url = "2"
+urlencoding = "2"
+libc = "0.2"
+thiserror = "2"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[dev-dependencies]
+tempfile = "3"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
