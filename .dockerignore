@@ -13,6 +13,7 @@
 **/.env
 **/.env.*
 **/.out
+**/.astro
 **/.nuxt
 **/.output
 **/dist
@@ -30,5 +31,4 @@ packages/desktop/assets
 packages/desktop/native
 packages/desktop/public
 packages/desktop/scripts
-packages/desktop/src
 packages/desktop/tests
