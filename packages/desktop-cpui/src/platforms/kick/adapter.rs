@@ -9,6 +9,7 @@ use super::channel::{KickChannelResolver, KickResolvedChannel};
 use super::normalize::{
     KickChatMessagePayload, KickFollowPayload, KickSubscriptionPayload,
     normalize_kick_chat_message, normalize_kick_follow, normalize_kick_subscription,
+    parse_kick_pinned_message_event,
 };
 use super::realtime::run_kick_centrifugo_session;
 use crate::model::{ConnectionMode, Platform, PlatformConnectionState, PlatformStatus};
@@ -173,6 +174,22 @@ async fn run_kick_adapter(
                                 let _ = tx_events
                                     .try_send(PlatformRuntimeEvent::ChatEvent(Box::new(norm)));
                             }
+                        }
+                        r"App\Events\PinnedMessageCreatedEvent" => {
+                            if let Some(pinned) = parse_kick_pinned_message_event(&ev.data) {
+                                let _ = tx_events.try_send(PlatformRuntimeEvent::PinnedMessage {
+                                    platform: Platform::Kick,
+                                    channel_id: slug_events.clone(),
+                                    pinned: Some(pinned),
+                                });
+                            }
+                        }
+                        r"App\Events\PinnedMessageDeletedEvent" => {
+                            let _ = tx_events.try_send(PlatformRuntimeEvent::PinnedMessage {
+                                platform: Platform::Kick,
+                                channel_id: slug_events.clone(),
+                                pinned: None,
+                            });
                         }
                         _ => {}
                     },

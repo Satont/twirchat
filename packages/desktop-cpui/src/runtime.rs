@@ -52,7 +52,9 @@ use crate::net::backend_ws::{
     DonationShareIdentity,
 };
 use crate::net::http::{now_unix_ms, now_unix_secs};
-use crate::platforms::events::{AutoModHeldEvent, PlatformRuntimeEvent, TwitchWhisperEvent};
+use crate::platforms::events::{
+    AutoModHeldEvent, PinnedChatMessage, PlatformRuntimeEvent, TwitchWhisperEvent,
+};
 use crate::platforms::manager::{
     HOME_BUFFER_CAPACITY, PlatformCoordinator, SendChatOutcome, WATCHED_BUFFER_CAPACITY,
 };
@@ -78,6 +80,36 @@ const SECRET_TWIR_UPLOAD_TOKENS: &str = "twir_upload_tokens";
 const LEGACY_SECRET_TWIR_UPLOAD_TOKENS: &str = "image-uploader:twir";
 const MEMORY_TRIM_INTERVAL: Duration = Duration::from_secs(10);
 const BACKGROUND_DRAIN_INTERVAL: Duration = Duration::from_secs(2);
+const PINNED_POLL_INTERVAL: Duration = Duration::from_secs(15);
+const NOW_PLAYING_POLL_INTERVAL: Duration = Duration::from_secs(30);
+const MAX_BANNER_ID_CACHE: usize = 256;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PinnedPollTarget {
+    pub channel_key: String,
+    pub channel_slug: String,
+    pub broadcaster_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TwirNowPlayingCandidate {
+    pub platform: Platform,
+    pub channel_slug: String,
+    pub platform_channel_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NowPlayingPollTarget {
+    pub target_key: String,
+    pub candidates: Vec<TwirNowPlayingCandidate>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BannerPollTargets {
+    pub pinned_twitch: Vec<PinnedPollTarget>,
+    pub now_playing: Vec<NowPlayingPollTarget>,
+    pub force_refresh_seq: u64,
+}
 const NEGATIVE_RETRY_COOLDOWN: Duration = Duration::from_secs(60);
 const MAX_RESOLVED_AVATARS: usize = 2_000;
 const MAX_AUTHOR_APPEARANCES: usize = 2_000;
@@ -475,6 +507,10 @@ pub enum RuntimeSignal {
         channel_key: String,
         track: Option<TwirNowPlayingTrack>,
     },
+    PinnedMessageLoaded {
+        channel_key: String,
+        pinned: Option<PinnedChatMessage>,
+    },
     AuthSignedIn(AuthSignInEvent),
     DeviceCodePrompt(DeviceCodePrompt),
     DeviceCodeFinished(Result<AuthSignInEvent, String>),
@@ -629,7 +665,7 @@ pub struct AppRuntime {
     pub connection_states: HashMap<String, PlatformConnectionState>,
     pub automod_held: Vec<AutoModHeldEvent>,
     pub whispers: Vec<TwitchWhisperEvent>,
-    pub pinned_messages: HashMap<String, String>,
+    pub pinned_messages: HashMap<String, PinnedChatMessage>,
     pub now_playing: HashMap<String, TwirNowPlayingTrack>,
     pub bot_commands: HashMap<String, Vec<PrefixedBotCommand>>,
     pub recent_authors: HashMap<String, Vec<AuthorEntry>>,
@@ -688,6 +724,9 @@ pub struct AppRuntime {
     pub system_fonts_loaded: bool,
     pub pending_copy_text: Option<String>,
     twitch_auth_cancel_tx: Option<tokio::sync::watch::Sender<bool>>,
+    banner_targets_tx: tokio::sync::watch::Sender<BannerPollTargets>,
+    banner_shutdown_tx: Option<tokio::sync::watch::Sender<bool>>,
+    banner_force_refresh_seq: Cell<u64>,
     pub image_uploader: ImageUploaderClient,
     pub translation_client: TranslationClient,
     pub bot_client: BotIntegrationsClient,
@@ -986,6 +1025,7 @@ impl AppRuntime {
         }
         let last_updater_revision = updater.revision();
 
+        let (banner_targets_tx, _) = tokio::sync::watch::channel(BannerPollTargets::default());
         let mut runtime = Self {
             config,
             tokio_rt,
@@ -1088,6 +1128,9 @@ impl AppRuntime {
             system_fonts_loaded: false,
             pending_copy_text: None,
             twitch_auth_cancel_tx: None,
+            banner_targets_tx,
+            banner_shutdown_tx: None,
+            banner_force_refresh_seq: Cell::new(0),
             image_uploader,
             translation_client,
             bot_client,
@@ -1383,6 +1426,7 @@ impl AppRuntime {
             guard.has_global_chat_modal = self.active_has_global_chat_modal;
             guard.has_complex_mention_rules = has_complex_mention_rules;
         }
+        self.sync_banner_poller_targets();
     }
 
     fn is_buffer_key_visible(&self, buffer_key: &str) -> bool {
@@ -1430,6 +1474,244 @@ impl AppRuntime {
                     .get(&platform)
                     .and_then(|v| v.first().cloned())
             })
+    }
+
+    /// Ordered, deduplicated Home (`My channels`) channels matching GPUIX `displayedChannels`:
+    /// active authenticated account's own channel per platform first, falling back to
+    /// `saved_home_channels` when no active account exists for that platform.
+    /// Returns `(platform, display_name, normalized_login)`.
+    pub fn home_header_channels(&self) -> Vec<(Platform, String, String)> {
+        let mut out = Vec::new();
+        let mut seen = HashSet::new();
+        for platform in Platform::ALL {
+            if let Some(acc) = self
+                .active_accounts
+                .get(&platform)
+                .filter(|a| !a.username.trim().is_empty())
+            {
+                let norm = platform.normalize_channel_id(&acc.username);
+                let display = if !acc.display_name.trim().is_empty() {
+                    acc.display_name.trim().to_string()
+                } else {
+                    acc.username.trim().to_string()
+                };
+                if !norm.is_empty() && seen.insert((platform, norm.clone())) {
+                    out.push((platform, display, norm));
+                }
+            } else if let Some(slug) = self
+                .saved_home_channels
+                .get(&platform)
+                .and_then(|slugs| slugs.first())
+                .filter(|s| !s.trim().is_empty())
+            {
+                let norm = platform.normalize_channel_id(slug);
+                if !norm.is_empty() && seen.insert((platform, norm.clone())) {
+                    out.push((platform, slug.trim().to_string(), norm));
+                }
+            }
+        }
+        out
+    }
+
+    /// Resolves the active Twitch channel `(normalized_slug, optional_broadcaster_id)` for Home
+    /// (`My channels`), matching GPUIX `ChatView.tsx`.
+    pub fn home_twitch_channel(&self) -> Option<(String, Option<String>)> {
+        if let Some(acc) = self
+            .active_accounts
+            .get(&Platform::Twitch)
+            .filter(|a| !a.username.trim().is_empty())
+        {
+            let norm = Platform::Twitch.normalize_channel_id(&acc.username);
+            let bid = (!acc.platform_user_id.trim().is_empty())
+                .then(|| acc.platform_user_id.trim().to_string());
+            return Some((norm, bid));
+        }
+        self.saved_home_channels
+            .get(&Platform::Twitch)
+            .and_then(|v| v.first())
+            .filter(|s| !s.trim().is_empty())
+            .map(|slug| (Platform::Twitch.normalize_channel_id(slug), None))
+    }
+
+    /// Computes the pinned-message and Twir Now-Playing polling targets for the currently visible
+    /// panes in the active tab.
+    pub fn collect_banner_poll_targets(&self) -> BannerPollTargets {
+        let mut pinned_twitch = Vec::new();
+        let mut seen_pinned = HashSet::new();
+        let mut now_playing = Vec::new();
+        let mut seen_np = HashSet::new();
+
+        if self.active_main_view != ActiveMainView::Chat {
+            return BannerPollTargets {
+                pinned_twitch,
+                now_playing,
+                force_refresh_seq: self.banner_force_refresh_seq.get(),
+            };
+        }
+
+        let np_enabled = self.prefs.app_settings.twir_now_playing_enabled;
+        let panels: Vec<PanelContent> =
+            if let Some(layout) = self.tab_layouts.get(&self.active_tab_id) {
+                layout
+                    .collect_panels()
+                    .into_iter()
+                    .map(|p| p.content.clone())
+                    .collect()
+            } else if self.active_tab_id == HOME_TAB_ID {
+                vec![PanelContent::Main]
+            } else if self.watched_channel_by_id(&self.active_tab_id).is_some() {
+                vec![PanelContent::Watched {
+                    channel_id: self.active_tab_id.clone(),
+                    account_id: None,
+                }]
+            } else {
+                Vec::new()
+            };
+
+        for content in panels {
+            match content {
+                PanelContent::Main => {
+                    if let Some((slug, bid)) = self.home_twitch_channel() {
+                        let key = channel_buffer_key(Platform::Twitch, &slug);
+                        if seen_pinned.insert(key.clone()) {
+                            pinned_twitch.push(PinnedPollTarget {
+                                channel_key: key,
+                                channel_slug: slug,
+                                broadcaster_id: bid,
+                            });
+                        }
+                    }
+                    if np_enabled && seen_np.insert(HOME_TAB_ID.to_string()) {
+                        let candidates = self.collect_home_twir_candidates();
+                        if !candidates.is_empty() {
+                            now_playing.push(NowPlayingPollTarget {
+                                target_key: HOME_TAB_ID.to_string(),
+                                candidates,
+                            });
+                        }
+                    }
+                }
+                PanelContent::Watched { channel_id, .. } => {
+                    let Some(wc) = self.watched_channel_by_id(&channel_id) else {
+                        continue;
+                    };
+                    let norm = wc.platform.normalize_channel_id(&wc.channel_slug);
+                    if norm.is_empty() {
+                        continue;
+                    }
+                    let buf_key = channel_buffer_key(wc.platform, &norm);
+                    let known_bid = self
+                        .active_accounts
+                        .get(&wc.platform)
+                        .filter(|a| {
+                            wc.platform.normalize_channel_id(&a.username) == norm
+                                && !a.platform_user_id.trim().is_empty()
+                        })
+                        .map(|a| a.platform_user_id.trim().to_string());
+
+                    if wc.platform == Platform::Twitch && seen_pinned.insert(buf_key.clone()) {
+                        pinned_twitch.push(PinnedPollTarget {
+                            channel_key: buf_key.clone(),
+                            channel_slug: norm.clone(),
+                            broadcaster_id: known_bid.clone(),
+                        });
+                    }
+                    if np_enabled
+                        && wc.platform != Platform::VkPlay
+                        && seen_np.insert(buf_key.clone())
+                    {
+                        now_playing.push(NowPlayingPollTarget {
+                            target_key: buf_key,
+                            candidates: vec![TwirNowPlayingCandidate {
+                                platform: wc.platform,
+                                channel_slug: norm,
+                                platform_channel_id: known_bid,
+                            }],
+                        });
+                    }
+                }
+                PanelContent::Feed { .. } | PanelContent::Empty => {}
+            }
+        }
+
+        BannerPollTargets {
+            pinned_twitch,
+            now_playing,
+            force_refresh_seq: self.banner_force_refresh_seq.get(),
+        }
+    }
+
+    fn collect_home_twir_candidates(&self) -> Vec<TwirNowPlayingCandidate> {
+        let mut candidates = Vec::new();
+        let mut seen_platforms = HashSet::new();
+        // Match GPUIX `resolveTwirTargets`: Twitch prioritized first, then other non-VKPlay platforms.
+        let ordered_platforms = [Platform::Twitch, Platform::Kick, Platform::YouTube];
+        for platform in ordered_platforms {
+            if let Some(acc) = self.active_accounts.get(&platform)
+                && (!acc.platform_user_id.trim().is_empty() || !acc.username.trim().is_empty())
+            {
+                seen_platforms.insert(platform);
+                candidates.push(TwirNowPlayingCandidate {
+                    platform,
+                    channel_slug: platform.normalize_channel_id(&acc.username),
+                    platform_channel_id: (!acc.platform_user_id.trim().is_empty())
+                        .then(|| acc.platform_user_id.trim().to_string()),
+                });
+            }
+        }
+        for platform in ordered_platforms {
+            if seen_platforms.contains(&platform) {
+                continue;
+            }
+            if let Some(slug) = self
+                .saved_home_channels
+                .get(&platform)
+                .and_then(|v| v.first())
+                .filter(|s| !s.trim().is_empty())
+            {
+                candidates.push(TwirNowPlayingCandidate {
+                    platform,
+                    channel_slug: platform.normalize_channel_id(slug),
+                    platform_channel_id: None,
+                });
+            }
+        }
+        candidates
+    }
+
+    fn sync_banner_poller_targets(&self) {
+        let next = self.collect_banner_poll_targets();
+        let _ = self.banner_targets_tx.send_if_modified(|current| {
+            if *current == next {
+                false
+            } else {
+                *current = next;
+                true
+            }
+        });
+    }
+
+    /// Forces an immediate refresh of visible pinned chat messages (e.g. after Pin/Unpin action).
+    pub fn refresh_pinned_messages_now(&self) {
+        self.banner_force_refresh_seq
+            .set(self.banner_force_refresh_seq.get().wrapping_add(1));
+        self.sync_banner_poller_targets();
+    }
+
+    /// Updates `StatusPoller` targets from active accounts, saved home channels, and watched
+    /// channels, and triggers an immediate poll when networking is enabled.
+    pub fn sync_status_targets(&self) {
+        if !self.network_enabled {
+            return;
+        }
+        let coord = Arc::clone(&self.coordinator);
+        let targets = self.collect_status_targets();
+        self.tokio_rt.spawn(async move {
+            coord.set_status_targets(targets.clone()).await;
+            if !targets.is_empty() {
+                coord.poll_statuses_now(&targets).await;
+            }
+        });
     }
 
     fn seed_avatars_from_accounts(&mut self) {
@@ -1890,6 +2172,37 @@ impl AppRuntime {
             }
         });
 
+        // 5b. Start visible-pane Pinned Message (15s) & Twir Now Playing (30s) poller.
+        self.sync_banner_poller_targets();
+        let (banner_shutdown_tx, banner_shutdown_rx) = tokio::sync::watch::channel(false);
+        self.banner_shutdown_tx = Some(banner_shutdown_tx);
+        let banner_targets_rx = self.banner_targets_tx.subscribe();
+        let gql_client = self.twitch_gql_client().ok();
+        let helix_banner = self.coordinator.helix().clone();
+        let accounts_banner = self.account_store.clone();
+        let twitch_cid_banner = Arc::clone(&self.twitch_client_id);
+        let avatar_banner = self.avatar_resolver.clone();
+        let coord_banner = Arc::clone(&self.coordinator);
+        let bot_banner = self.bot_client.clone();
+        let tx_banner = tx.clone();
+        let waker_banner = Arc::clone(&waker);
+        handle.spawn(async move {
+            run_banner_poller_loop(
+                gql_client,
+                helix_banner,
+                accounts_banner,
+                twitch_cid_banner,
+                avatar_banner,
+                coord_banner,
+                bot_banner,
+                banner_targets_rx,
+                banner_shutdown_rx,
+                tx_banner,
+                waker_banner,
+            )
+            .await;
+        });
+
         // 6. Connect Home channels: active account's own channel first, falling back to
         //    `saved_home_channels` ONLY when no active account exists for that platform.
         let mut home_connect_plan: Vec<(Platform, String, Option<String>)> = Vec::new();
@@ -2032,26 +2345,46 @@ impl AppRuntime {
     pub fn collect_status_targets(&self) -> Vec<ChannelStatusQuery> {
         let mut seen = HashSet::new();
         let mut out = Vec::new();
-        for wc in &self.watched_channels {
-            let norm = wc.platform.normalize_channel_slug(&wc.channel_slug);
-            if seen.insert((wc.platform, norm.clone())) {
-                out.push(ChannelStatusQuery {
-                    platform: wc.platform,
-                    channel_login: norm,
-                    channel_id: None,
-                });
+        // 1. Active authenticated accounts (Home channels) first, including platform_user_id.
+        for platform in [Platform::Twitch, Platform::Kick] {
+            if let Some(acc) = self
+                .active_accounts
+                .get(&platform)
+                .filter(|a| !a.username.trim().is_empty())
+            {
+                let norm = platform.normalize_channel_slug(&acc.username);
+                if !norm.is_empty() && seen.insert((platform, norm.clone())) {
+                    out.push(ChannelStatusQuery {
+                        platform,
+                        channel_login: norm,
+                        channel_id: (!acc.platform_user_id.trim().is_empty())
+                            .then(|| acc.platform_user_id.trim().to_string()),
+                    });
+                }
             }
         }
+        // 2. Saved home channels (fallback when not authenticated on that platform).
         for (platform, slugs) in &self.saved_home_channels {
             for slug in slugs {
                 let norm = platform.normalize_channel_slug(slug);
-                if seen.insert((*platform, norm.clone())) {
+                if !norm.is_empty() && seen.insert((*platform, norm.clone())) {
                     out.push(ChannelStatusQuery {
                         platform: *platform,
                         channel_login: norm,
                         channel_id: None,
                     });
                 }
+            }
+        }
+        // 3. Watched channels.
+        for wc in &self.watched_channels {
+            let norm = wc.platform.normalize_channel_slug(&wc.channel_slug);
+            if !norm.is_empty() && seen.insert((wc.platform, norm.clone())) {
+                out.push(ChannelStatusQuery {
+                    platform: wc.platform,
+                    channel_login: norm,
+                    channel_id: None,
+                });
             }
         }
         out
@@ -2562,6 +2895,19 @@ impl AppRuntime {
                     changed && visible
                 } else {
                     self.now_playing.remove(&channel_key).is_some() && visible
+                }
+            }
+            RuntimeSignal::PinnedMessageLoaded {
+                channel_key,
+                pinned,
+            } => {
+                let visible = self.is_buffer_key_visible(&channel_key);
+                if let Some(pin) = pinned {
+                    let changed = self.pinned_messages.get(&channel_key) != Some(&pin);
+                    self.pinned_messages.insert(channel_key, pin);
+                    changed && visible
+                } else {
+                    self.pinned_messages.remove(&channel_key).is_some() && visible
                 }
             }
             RuntimeSignal::AuthSignedIn(ev) => {
@@ -3317,6 +3663,22 @@ impl AppRuntime {
                     self.whispers.drain(0..excess);
                 }
                 true
+            }
+            PlatformRuntimeEvent::PinnedMessage {
+                platform,
+                channel_id,
+                pinned,
+            } => {
+                let norm = platform.normalize_channel_id(&channel_id);
+                let visible = self.is_channel_currently_visible(platform, &norm);
+                let buf_key = channel_buffer_key(platform, &norm);
+                if let Some(pin) = pinned {
+                    let changed = self.pinned_messages.get(&buf_key) != Some(&pin);
+                    self.pinned_messages.insert(buf_key, pin);
+                    changed && visible
+                } else {
+                    self.pinned_messages.remove(&buf_key).is_some() && visible
+                }
             }
         }
     }
@@ -4436,6 +4798,7 @@ impl AppRuntime {
         self.rebuild_tab_channel_index();
         self.maybe_discover_twitch_client_id();
         self.sync_donation_share_identities();
+        self.sync_status_targets();
         *self.last_synced_watched_ids.borrow_mut() = None;
     }
 
@@ -4892,6 +5255,7 @@ impl AppRuntime {
         } else {
             self.sync_active_watched_connections();
         }
+        self.sync_status_targets();
 
         // Release in-RAM buffers, emote catalogs, 7TV tracking, and similarity history for
         // closed channels that are no longer referenced by any remaining open tab or Home.
@@ -5173,7 +5537,6 @@ impl AppRuntime {
         let waker = Arc::clone(&self.waker);
         let bot_client = self.bot_client.clone();
         let twir_enabled = self.prefs.app_settings.twir_integration_enabled;
-        let twir_np = self.prefs.app_settings.twir_now_playing_enabled;
         let jeetbot_enabled = self.prefs.app_settings.jeetbot_integration_enabled;
 
         let sem = Arc::clone(&self.channel_cosmetics_sem);
@@ -5383,18 +5746,6 @@ impl AppRuntime {
                         RuntimeSignal::BotCommandsLoaded {
                             channel_key: channel_buffer_key(platform, &norm),
                             commands: merged_cmds,
-                        },
-                    );
-                }
-
-                if twir_np && let Some(bid) = broadcaster_id.as_deref() {
-                    let track = bot_client.fetch_twir_now_playing(platform, bid).await;
-                    Self::emit_signal_from_task(
-                        &tx,
-                        &waker,
-                        RuntimeSignal::NowPlayingLoaded {
-                            channel_key: channel_buffer_key(platform, &norm),
-                            track,
                         },
                     );
                 }
@@ -5903,6 +6254,10 @@ impl AppRuntime {
         self.tab_bar_revision = self.tab_bar_revision.wrapping_add(1);
         self.sync_show_twitch_join_part_flag();
         self.sync_updater_auto_check();
+        if !self.prefs.app_settings.twir_now_playing_enabled {
+            self.now_playing.clear();
+        }
+        self.sync_banner_poller_targets();
     }
 
     /// Returns whether `platform` is currently muted/disabled as a Home (`My channels`) send target.
@@ -7996,6 +8351,381 @@ impl AppRuntime {
         }
         if let Some(overlay) = self.overlay_server.take() {
             overlay.stop();
+        }
+        if let Some(banner_tx) = self.banner_shutdown_tx.take() {
+            let _ = banner_tx.send(true);
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn run_banner_poller_loop(
+    gql_client: Option<crate::platforms::twitch::TwitchGqlClient>,
+    helix: crate::platforms::twitch::TwitchHelixClient,
+    accounts: AccountStore,
+    twitch_client_id: Arc<StdRwLock<Option<String>>>,
+    avatar_resolver: AvatarResolver,
+    coordinator: Arc<PlatformCoordinator>,
+    bot_client: BotIntegrationsClient,
+    mut targets_rx: tokio::sync::watch::Receiver<BannerPollTargets>,
+    mut shutdown_rx: tokio::sync::watch::Receiver<bool>,
+    tx: mpsc::UnboundedSender<RuntimeSignal>,
+    waker: Arc<CoalescedWaker>,
+) {
+    let mut twitch_ids: HashMap<String, String> = HashMap::new();
+    let mut kick_ids: HashMap<String, String> = HashMap::new();
+    let mut last_pinned: HashMap<String, Option<PinnedChatMessage>> = HashMap::new();
+    let mut last_now_playing: HashMap<String, Option<TwirNowPlayingTrack>> = HashMap::new();
+
+    let mut pinned_ticker = tokio::time::interval(PINNED_POLL_INTERVAL);
+    pinned_ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    pinned_ticker.tick().await;
+
+    let mut np_ticker = tokio::time::interval(NOW_PLAYING_POLL_INTERVAL);
+    np_ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    np_ticker.tick().await;
+
+    // Initial immediate poll for whatever is visible at bootstrap.
+    let initial = targets_rx.borrow_and_update().clone();
+    let mut last_force_seq = initial.force_refresh_seq;
+    poll_pinned_targets(
+        &initial.pinned_twitch,
+        gql_client.as_ref(),
+        &helix,
+        &accounts,
+        &twitch_client_id,
+        &avatar_resolver,
+        &mut twitch_ids,
+        &mut last_pinned,
+        &tx,
+        &waker,
+    )
+    .await;
+    poll_now_playing_targets(
+        &initial.now_playing,
+        &accounts,
+        &twitch_client_id,
+        &avatar_resolver,
+        &coordinator,
+        &bot_client,
+        &mut twitch_ids,
+        &mut kick_ids,
+        &mut last_now_playing,
+        &tx,
+        &waker,
+    )
+    .await;
+
+    loop {
+        tokio::select! {
+            changed = shutdown_rx.changed() => {
+                if changed.is_err() || *shutdown_rx.borrow() {
+                    break;
+                }
+            }
+            changed = targets_rx.changed() => {
+                if changed.is_err() {
+                    break;
+                }
+                let next = targets_rx.borrow_and_update().clone();
+                let force_pinned = next.force_refresh_seq != last_force_seq;
+                last_force_seq = next.force_refresh_seq;
+
+                let pinned_to_poll: Vec<PinnedPollTarget> = if force_pinned {
+                    next.pinned_twitch.clone()
+                } else {
+                    next.pinned_twitch
+                        .iter()
+                        .filter(|t| !last_pinned.contains_key(&t.channel_key))
+                        .cloned()
+                        .collect()
+                };
+                if !pinned_to_poll.is_empty() {
+                    poll_pinned_targets(
+                        &pinned_to_poll,
+                        gql_client.as_ref(),
+                        &helix,
+                        &accounts,
+                        &twitch_client_id,
+                        &avatar_resolver,
+                        &mut twitch_ids,
+                        &mut last_pinned,
+                        &tx,
+                        &waker,
+                    )
+                    .await;
+                }
+
+                if next.now_playing.is_empty() {
+                    last_now_playing.clear();
+                } else {
+                    let np_to_poll: Vec<NowPlayingPollTarget> = next
+                        .now_playing
+                        .iter()
+                        .filter(|t| !last_now_playing.contains_key(&t.target_key))
+                        .cloned()
+                        .collect();
+                    if !np_to_poll.is_empty() {
+                        poll_now_playing_targets(
+                            &np_to_poll,
+                            &accounts,
+                            &twitch_client_id,
+                            &avatar_resolver,
+                            &coordinator,
+                            &bot_client,
+                            &mut twitch_ids,
+                            &mut kick_ids,
+                            &mut last_now_playing,
+                            &tx,
+                            &waker,
+                        )
+                        .await;
+                    }
+                }
+            }
+            _ = pinned_ticker.tick() => {
+                let current = targets_rx.borrow().pinned_twitch.clone();
+                if !current.is_empty() {
+                    poll_pinned_targets(
+                        &current,
+                        gql_client.as_ref(),
+                        &helix,
+                        &accounts,
+                        &twitch_client_id,
+                        &avatar_resolver,
+                        &mut twitch_ids,
+                        &mut last_pinned,
+                        &tx,
+                        &waker,
+                    )
+                    .await;
+                }
+            }
+            _ = np_ticker.tick() => {
+                let current = targets_rx.borrow().now_playing.clone();
+                if !current.is_empty() {
+                    poll_now_playing_targets(
+                        &current,
+                        &accounts,
+                        &twitch_client_id,
+                        &avatar_resolver,
+                        &coordinator,
+                        &bot_client,
+                        &mut twitch_ids,
+                        &mut kick_ids,
+                        &mut last_now_playing,
+                        &tx,
+                        &waker,
+                    )
+                    .await;
+                }
+            }
+        }
+    }
+}
+
+fn load_twitch_creds_for_poller(
+    accounts: &AccountStore,
+    twitch_client_id: &StdRwLock<Option<String>>,
+) -> Option<TwitchHelixCredentials> {
+    let client_id = twitch_client_id.read().ok().and_then(|g| g.clone())?;
+    let acc = accounts.find_by_platform(Platform::Twitch).ok().flatten()?;
+    let tok = accounts.get_tokens(&acc.id).ok().flatten()?;
+    Some(TwitchHelixCredentials {
+        access_token: tok.access_token,
+        client_id,
+        user_id: acc.platform_user_id,
+    })
+}
+
+fn insert_bounded_id(cache: &mut HashMap<String, String>, key: String, val: String) {
+    if cache.len() >= MAX_BANNER_ID_CACHE
+        && let Some(first) = cache.keys().next().cloned()
+    {
+        cache.remove(&first);
+    }
+    cache.insert(key, val);
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn resolve_twitch_broadcaster_id_cached(
+    slug: &str,
+    known_id: Option<&str>,
+    accounts: &AccountStore,
+    twitch_client_id: &StdRwLock<Option<String>>,
+    avatar_resolver: &AvatarResolver,
+    twitch_ids: &mut HashMap<String, String>,
+) -> Option<String> {
+    if let Some(id) = known_id.filter(|s| !s.trim().is_empty()) {
+        return Some(id.trim().to_string());
+    }
+    if let Some(cached) = twitch_ids.get(slug) {
+        return Some(cached.clone());
+    }
+    let auth_pair = load_twitch_creds_for_poller(accounts, twitch_client_id)
+        .map(|c| (c.access_token, c.client_id));
+    let profile = avatar_resolver
+        .resolve_twitch_user_profile(slug, false, auth_pair.as_ref())
+        .await?;
+    if profile.id.trim().is_empty() {
+        return None;
+    }
+    insert_bounded_id(twitch_ids, slug.to_string(), profile.id.clone());
+    Some(profile.id)
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn poll_pinned_targets(
+    targets: &[PinnedPollTarget],
+    gql_client: Option<&crate::platforms::twitch::TwitchGqlClient>,
+    helix: &crate::platforms::twitch::TwitchHelixClient,
+    accounts: &AccountStore,
+    twitch_client_id: &StdRwLock<Option<String>>,
+    avatar_resolver: &AvatarResolver,
+    twitch_ids: &mut HashMap<String, String>,
+    last_pinned: &mut HashMap<String, Option<PinnedChatMessage>>,
+    tx: &mpsc::UnboundedSender<RuntimeSignal>,
+    waker: &Arc<CoalescedWaker>,
+) {
+    for target in targets {
+        let Some(bid) = resolve_twitch_broadcaster_id_cached(
+            &target.channel_slug,
+            target.broadcaster_id.as_deref(),
+            accounts,
+            twitch_client_id,
+            avatar_resolver,
+            twitch_ids,
+        )
+        .await
+        else {
+            continue;
+        };
+
+        let fetched: Option<Option<PinnedChatMessage>> = if let Some(gql) = gql_client {
+            match gql.fetch_pinned_chat_message(&bid).await {
+                Ok(pin) => Some(pin),
+                Err(_) => {
+                    // Fallback to Helix `GET /chat/pins` when authenticated as broadcaster.
+                    if let Some(creds) = load_twitch_creds_for_poller(accounts, twitch_client_id)
+                        && creds.user_id == bid
+                    {
+                        helix.get_pinned_chat_message(&creds, &bid).await.ok()
+                    } else {
+                        None
+                    }
+                }
+            }
+        } else if let Some(creds) = load_twitch_creds_for_poller(accounts, twitch_client_id)
+            && creds.user_id == bid
+        {
+            helix.get_pinned_chat_message(&creds, &bid).await.ok()
+        } else {
+            None
+        };
+
+        let Some(pin) = fetched else {
+            // Preserve last known state on transient network errors.
+            continue;
+        };
+
+        let changed = last_pinned.get(&target.channel_key) != Some(&pin);
+        if changed {
+            last_pinned.insert(target.channel_key.clone(), pin.clone());
+            AppRuntime::emit_signal_from_task(
+                tx,
+                waker,
+                RuntimeSignal::PinnedMessageLoaded {
+                    channel_key: target.channel_key.clone(),
+                    pinned: pin,
+                },
+            );
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn poll_now_playing_targets(
+    targets: &[NowPlayingPollTarget],
+    accounts: &AccountStore,
+    twitch_client_id: &StdRwLock<Option<String>>,
+    avatar_resolver: &AvatarResolver,
+    coordinator: &PlatformCoordinator,
+    bot_client: &BotIntegrationsClient,
+    twitch_ids: &mut HashMap<String, String>,
+    kick_ids: &mut HashMap<String, String>,
+    last_now_playing: &mut HashMap<String, Option<TwirNowPlayingTrack>>,
+    tx: &mpsc::UnboundedSender<RuntimeSignal>,
+    waker: &Arc<CoalescedWaker>,
+) {
+    for target in targets {
+        let mut resolved_pairs: Vec<(Platform, String)> = Vec::new();
+        for cand in &target.candidates {
+            let pid = match cand.platform {
+                Platform::Twitch => {
+                    resolve_twitch_broadcaster_id_cached(
+                        &cand.channel_slug,
+                        cand.platform_channel_id.as_deref(),
+                        accounts,
+                        twitch_client_id,
+                        avatar_resolver,
+                        twitch_ids,
+                    )
+                    .await
+                }
+                Platform::Kick => {
+                    if let Some(id) = cand
+                        .platform_channel_id
+                        .as_deref()
+                        .filter(|s| !s.trim().is_empty())
+                    {
+                        Some(id.trim().to_string())
+                    } else if let Some(cached) = kick_ids.get(&cand.channel_slug) {
+                        Some(cached.clone())
+                    } else if let Ok(bid) = coordinator
+                        .resolve_kick_broadcaster_id(&cand.channel_slug, None)
+                        .await
+                    {
+                        let s = bid.to_string();
+                        insert_bounded_id(kick_ids, cand.channel_slug.clone(), s.clone());
+                        Some(s)
+                    } else {
+                        None
+                    }
+                }
+                Platform::YouTube => {
+                    if let Some(id) = cand
+                        .platform_channel_id
+                        .as_deref()
+                        .filter(|s| !s.trim().is_empty())
+                    {
+                        Some(id.trim().to_string())
+                    } else if cand.channel_slug.starts_with("UC") && cand.channel_slug.len() == 24 {
+                        Some(cand.channel_slug.clone())
+                    } else {
+                        None
+                    }
+                }
+                Platform::VkPlay => None,
+            };
+            if let Some(id) = pid {
+                resolved_pairs.push((cand.platform, id));
+            }
+        }
+
+        let track = bot_client
+            .fetch_twir_now_playing_targets(&resolved_pairs)
+            .await;
+        let changed = last_now_playing.get(&target.target_key) != Some(&track);
+        if changed {
+            last_now_playing.insert(target.target_key.clone(), track.clone());
+            AppRuntime::emit_signal_from_task(
+                tx,
+                waker,
+                RuntimeSignal::NowPlayingLoaded {
+                    channel_key: target.target_key.clone(),
+                    track,
+                },
+            );
         }
     }
 }

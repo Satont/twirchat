@@ -2,9 +2,15 @@ use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::net::auth::TwitchWebSession;
+use crate::domain::sanitize_display_text;
+use crate::net::auth::{TWITCH_WEB_CLIENT_ID, TwitchWebSession};
 use crate::net::error::NetError;
 use crate::net::http::build_http_client;
+use crate::platforms::events::PinnedChatMessage;
+
+const TWITCH_GQL_CLIENT_VERSION: &str = "ef928475-9403-42f2-8a34-55784bd08e16";
+const GET_PINNED_CHAT_HASH: &str =
+    "2d099d4c9b6af80a07d8440140c4f3dbb04d516b35c401aab7ce8f60765308d5";
 
 const POLL_CONTEXT_QUERY: &str = "query ChannelPollContext($login:String!){user(login:$login){viewablePoll{id title status remainingDurationMilliseconds startedAt endedAt settings{communityPointsVotes{isEnabled cost}} choices{id title totalVoters votes{total base communityPoints}}}} currentUser{id}}";
 const VOTE_IN_POLL_MUTATION: &str = "mutation VoteInPoll($input:VoteInPollInput!){voteInPoll(input:$input){poll{id title status choices{id title votes{total base communityPoints}}} error{code}}}";
@@ -428,6 +434,140 @@ impl TwitchGqlClient {
             .await?;
         check_mutation_error(&resp, "/data/unpinChatMessage/error/code")
     }
+
+    /// Fetches the active pinned chat message for a Twitch channel using Twitch's public
+    /// persisted `GetPinnedChat` GQL query (matches GPUIX `twitch-activities.ts`, requires no
+    /// web session cookie).
+    pub async fn fetch_pinned_chat_message(
+        &self,
+        broadcaster_id: &str,
+    ) -> Result<Option<PinnedChatMessage>, NetError> {
+        let bid = broadcaster_id.trim();
+        if bid.is_empty() {
+            return Ok(None);
+        }
+        let payload = serde_json::json!([
+            {
+                "operationName": "GetPinnedChat",
+                "extensions": {
+                    "persistedQuery": {
+                        "version": 1,
+                        "sha256Hash": GET_PINNED_CHAT_HASH,
+                    }
+                },
+                "variables": {
+                    "channelID": bid,
+                    "count": 1,
+                }
+            }
+        ]);
+        let resp = self
+            .http
+            .post(&self.endpoint)
+            .header("Client-Id", TWITCH_WEB_CLIENT_ID)
+            .header("X-Device-Id", &self.device_id)
+            .header("Client-Session-Id", &self.session_id)
+            .header("Client-Version", TWITCH_GQL_CLIENT_VERSION)
+            .json(&payload)
+            .send()
+            .await?;
+        let status = resp.status();
+        let text = resp.text().await?;
+        if !status.is_success() {
+            return Err(NetError::HttpStatus {
+                status: status.as_u16(),
+                body: text,
+            });
+        }
+        let parsed: serde_json::Value = serde_json::from_str(&text)?;
+        parse_gql_pinned_chat_response(&parsed)
+    }
+}
+
+/// Parses a Twitch `GetPinnedChat` GQL response (either batched `[ { ... } ]` or single `{ ... }`).
+pub fn parse_gql_pinned_chat_response(
+    payload: &serde_json::Value,
+) -> Result<Option<PinnedChatMessage>, NetError> {
+    let result = payload
+        .as_array()
+        .and_then(|arr| arr.first())
+        .unwrap_or(payload);
+    if let Some(errors) = result.get("errors").and_then(|e| e.as_array())
+        && !errors.is_empty()
+    {
+        let msg = errors[0]
+            .get("message")
+            .and_then(|m| m.as_str())
+            .unwrap_or("Twitch GQL error");
+        return Err(NetError::Protocol(msg.to_string()));
+    }
+    let Some(channel) = result.pointer("/data/channel") else {
+        return Ok(None);
+    };
+    if channel.is_null() {
+        return Ok(None);
+    }
+    let Some(node) = channel
+        .pointer("/pinnedChatMessages/edges")
+        .and_then(|v| v.as_array())
+        .and_then(|edges| edges.first())
+        .and_then(|edge| edge.get("node"))
+    else {
+        return Ok(None);
+    };
+    let id = node.get("id").and_then(|v| v.as_str()).unwrap_or("").trim();
+    if id.is_empty() {
+        return Ok(None);
+    }
+    let message = node.get("pinnedMessage");
+    let message_id = message
+        .and_then(|m| m.get("id"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let raw_text = message
+        .and_then(|m| m.pointer("/content/text"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let text = sanitize_display_text(raw_text).trim().to_string();
+    if text.is_empty() {
+        return Ok(None);
+    }
+    let sender = message.and_then(|m| m.get("sender"));
+    let raw_author = sender
+        .and_then(|s| s.get("displayName"))
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| {
+            sender
+                .and_then(|s| s.get("login"))
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.trim().is_empty())
+        })
+        .unwrap_or("");
+    let author_name = sanitize_display_text(raw_author).trim().to_string();
+    let pinned_at = node
+        .get("updatedAt")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let expires_at = node
+        .get("endsAt")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+
+    Ok(Some(PinnedChatMessage {
+        id: id.to_string(),
+        message_id,
+        author_name,
+        text,
+        pinned_at,
+        expires_at,
+    }))
 }
 
 fn check_mutation_error(resp: &serde_json::Value, error_ptr: &str) -> Result<(), NetError> {

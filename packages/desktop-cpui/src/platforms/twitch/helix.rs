@@ -2,10 +2,12 @@ use reqwest::{Client, Method};
 use serde::{Deserialize, Serialize};
 use tracing::warn;
 
+use crate::domain::sanitize_display_text;
 use crate::model::{Platform, StreamStatus};
 use crate::net::auth::TwitchAuth;
 use crate::net::error::NetError;
 use crate::net::http::{build_http_client, now_unix_secs};
+use crate::platforms::events::PinnedChatMessage;
 use crate::store::AccountStore;
 
 #[derive(Debug, Clone)]
@@ -1102,6 +1104,22 @@ impl TwitchHelixClient {
 
     // ---- User Chat Color, Blocks, Whispers, Chatters, User Card, Followed ----
 
+    /// Fetches the active pinned chat message via Helix `GET /chat/pins` (requires
+    /// `moderator:read:chat_messages` or `user:read:chat` on the broadcaster's channel).
+    pub async fn get_pinned_chat_message(
+        &self,
+        creds: &TwitchHelixCredentials,
+        broadcaster_id: &str,
+    ) -> Result<Option<PinnedChatMessage>, NetError> {
+        let path = format!(
+            "/chat/pins?broadcaster_id={}&moderator_id={}",
+            urlencoding::encode(broadcaster_id),
+            urlencoding::encode(&creds.user_id)
+        );
+        let val: serde_json::Value = self.request_json(Method::GET, &path, creds, None).await?;
+        Ok(parse_helix_pinned_chat_response(&val))
+    }
+
     pub async fn update_chat_color(
         &self,
         creds: &TwitchHelixCredentials,
@@ -1576,4 +1594,57 @@ impl TwitchHelixClient {
         );
         self.request_empty(Method::DELETE, &path, creds, None).await
     }
+}
+
+/// Parses a Helix `GET /chat/pins` JSON envelope into an optional `PinnedChatMessage`.
+pub fn parse_helix_pinned_chat_response(val: &serde_json::Value) -> Option<PinnedChatMessage> {
+    let pin = val.get("data")?.as_array()?.first()?;
+    let msg_id = pin
+        .get("message_id")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim();
+    let raw_text = pin
+        .pointer("/message/text")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let text = sanitize_display_text(raw_text).trim().to_string();
+    if text.is_empty() {
+        return None;
+    }
+    let raw_author = pin
+        .get("sender_user_name")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| {
+            pin.get("sender_user_login")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.trim().is_empty())
+        })
+        .unwrap_or("");
+    let author_name = sanitize_display_text(raw_author).trim().to_string();
+    let pinned_at = pin
+        .get("starts_at")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let expires_at = pin
+        .get("ends_at")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    Some(PinnedChatMessage {
+        id: if msg_id.is_empty() {
+            text.clone()
+        } else {
+            msg_id.to_string()
+        },
+        message_id: msg_id.to_string(),
+        author_name,
+        text,
+        pinned_at,
+        expires_at,
+    })
 }

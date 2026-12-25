@@ -14,7 +14,7 @@ use crate::platforms::kick::KickChannelResolver;
 use crate::platforms::twitch::{TwitchHelixClient, TwitchHelixCredentials};
 use crate::store::AccountStore;
 
-pub const DEFAULT_STATUS_POLL_INTERVAL: Duration = Duration::from_secs(60);
+pub const DEFAULT_STATUS_POLL_INTERVAL: Duration = Duration::from_secs(30);
 
 #[derive(Clone)]
 pub struct StatusPollerDeps {

@@ -6,12 +6,14 @@ use regex::Regex;
 use serde::Deserialize;
 
 use super::channel::KickSubscriberBadge;
+use crate::domain::sanitize_display_text;
 use crate::model::{
     ChatAuthor, ChatBadge, EmoteOccurrence, EmoteSource, EmoteSpan, EventUser, MessageKind,
     NormalizedChatMessage, NormalizedEvent, NormalizedEventKind, Platform, ReplyParentAuthor,
     ReplyReference,
 };
 use crate::net::http::now_unix_ms;
+use crate::platforms::events::PinnedChatMessage;
 
 const MAX_KICK_BADGES: usize = 4;
 
@@ -405,4 +407,65 @@ pub fn normalize_kick_subscription(
         data,
         timestamp_ms,
     }
+}
+
+/// Parses a Kick Centrifugo `App\Events\PinnedMessageCreatedEvent` payload into a
+/// `PinnedChatMessage`.
+pub fn parse_kick_pinned_message_event(data: &serde_json::Value) -> Option<PinnedChatMessage> {
+    let msg = data.get("message")?;
+    let raw_content = msg.get("content").and_then(|v| v.as_str()).unwrap_or("");
+    let (clean_content, _) = parse_kick_content_emotes(raw_content);
+    let text = sanitize_display_text(&clean_content).trim().to_string();
+    if text.is_empty() {
+        return None;
+    }
+    let msg_id = msg
+        .get("id")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let raw_author = msg
+        .pointer("/sender/username")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let author_name = sanitize_display_text(raw_author).trim().to_string();
+    let pinned_at = data
+        .get("pinned_at")
+        .or_else(|| msg.get("created_at"))
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let expires_at = data
+        .get("finish_at")
+        .or_else(|| data.get("ends_at"))
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .or_else(|| {
+            let dur_mins = data.get("duration").and_then(|v| v.as_i64())?;
+            if dur_mins <= 0 {
+                return None;
+            }
+            let base = pinned_at
+                .as_deref()
+                .and_then(|ts| DateTime::parse_from_rfc3339(ts).ok())
+                .map(|dt| dt.to_utc())
+                .unwrap_or_else(chrono::Utc::now);
+            Some((base + chrono::Duration::minutes(dur_mins)).to_rfc3339())
+        });
+    Some(PinnedChatMessage {
+        id: if msg_id.is_empty() {
+            text.clone()
+        } else {
+            msg_id.clone()
+        },
+        message_id: msg_id,
+        author_name,
+        text,
+        pinned_at,
+        expires_at,
+    })
 }
