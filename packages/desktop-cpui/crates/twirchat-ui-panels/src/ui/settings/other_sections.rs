@@ -1960,6 +1960,22 @@ pub fn render_commands_category(
                     &mut app.nightbot_integration_enabled,
                 ),
                 (
+                    tr(
+                        lang,
+                        "Streamlabs Cloudbot integration",
+                        "Интеграция Streamlabs Cloudbot",
+                    ),
+                    &mut app.streamlabs_integration_enabled,
+                ),
+                (
+                    tr(
+                        lang,
+                        "StreamElements integration",
+                        "Интеграция StreamElements",
+                    ),
+                    &mut app.stream_elements_integration_enabled,
+                ),
+                (
                     tr(lang, "PotatBotat integration", "Интеграция PotatBotat"),
                     &mut app.potat_integration_enabled,
                 ),
@@ -2514,12 +2530,8 @@ pub fn render_donations_category(
             d.app_settings.language
         });
     let states = runtime.donation_states.clone();
-    let oauth_supported: [bool; 4] = [
-        runtime.supports_donation_browser_oauth(DonationProvider::DonationAlerts),
-        runtime.supports_donation_browser_oauth(DonationProvider::DonatePay),
-        runtime.supports_donation_browser_oauth(DonationProvider::DonateX),
-        runtime.supports_donation_browser_oauth(DonationProvider::MemeAlerts),
-    ];
+    let oauth_supported =
+        DonationProvider::ALL.map(|provider| runtime.supports_donation_browser_oauth(provider));
     let mut connect_req: Option<(DonationProvider, String)> = None;
     let mut oauth_connect_req: Option<DonationProvider> = None;
     let mut disconnect_req: Option<DonationProvider> = None;
@@ -2552,6 +2564,9 @@ pub fn render_donations_category(
                 let key_input = settings_ui.donation_key_inputs.entry(provider).or_default();
                 let auth_hint = match provider {
                     DonationProvider::DonatePay => tr(lang, "API key", "API-ключ"),
+                    DonationProvider::Streamlabs => {
+                        tr(lang, "Socket API token", "Socket API токен")
+                    }
                     _ if has_oauth => tr(lang, "Browser OAuth", "Вход через браузер"),
                     _ => tr(lang, "Access token", "Токен доступа"),
                 };
@@ -2653,11 +2668,31 @@ pub fn render_donations_category(
                                 .clicked()
                             {
                                 open_url_req = Some("https://donatepay.ru/page/api".to_string());
+                            } else if provider == DonationProvider::Streamlabs
+                                && action_button(
+                                    ui,
+                                    &theme,
+                                    tr(lang, "Get Socket token", "Получить Socket токен"),
+                                    ActionButtonVariant::Ghost,
+                                    false,
+                                )
+                                .clicked()
+                            {
+                                open_url_req = Some(
+                                    "https://streamlabs.com/dashboard#/settings/api-settings"
+                                        .to_string(),
+                                );
                             }
                         });
 
-                        // DonatePay API key input or manual token input when browser OAuth is unset
-                        if !busy && (!has_oauth || provider == DonationProvider::DonatePay) {
+                        // DonatePay API key / Streamlabs Socket token / manual token input when browser OAuth is unset
+                        if !busy
+                            && (!has_oauth
+                                || matches!(
+                                    provider,
+                                    DonationProvider::DonatePay | DonationProvider::Streamlabs
+                                ))
+                        {
                             ui.row().w_fill().gap(8).items_center().children(|ui| {
                                 ui.row().fill().children(|ui| {
                                     let placeholder = match lang {

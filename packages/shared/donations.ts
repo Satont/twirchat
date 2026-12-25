@@ -3,10 +3,12 @@ export const DONATION_PROVIDERS = [
   'donatepay',
   'donatex',
   'memealerts',
-] satisfies ['donationalerts', 'donatepay', 'donatex', 'memealerts']
+  'streamlabs',
+] satisfies ['donationalerts', 'donatepay', 'donatex', 'memealerts', 'streamlabs']
 
 export type DonationProvider = (typeof DONATION_PROVIDERS)[number]
-export type OAuthDonationProvider = Exclude<DonationProvider, 'donatepay'>
+export type TokenDonationProvider = 'donatepay' | 'streamlabs'
+export type OAuthDonationProvider = Exclude<DonationProvider, TokenDonationProvider>
 export type DonationOAuthAvailability = { memealerts: boolean }
 
 export const DONATION_PROVIDER_LABELS: Record<DonationProvider, string> = {
@@ -14,6 +16,7 @@ export const DONATION_PROVIDER_LABELS: Record<DonationProvider, string> = {
   donatepay: 'DonatePay',
   donatex: 'DonateX',
   memealerts: 'MemeAlerts',
+  streamlabs: 'Streamlabs',
 }
 
 export interface DonationEvent {
@@ -34,7 +37,7 @@ export type DonationConnections = Record<DonationProvider, DonationConnection>
 
 export type ConnectDonationProvider =
   | { provider: OAuthDonationProvider }
-  | { provider: 'donatepay'; apiKey: string }
+  | { provider: TokenDonationProvider; apiKey: string }
 
 export interface DonationOAuthTokens {
   accessToken: string
@@ -43,11 +46,12 @@ export interface DonationOAuthTokens {
 }
 
 /** Providers whose donations a streamer may relay to viewers of their own chat. */
-export const SHAREABLE_DONATION_PROVIDERS = ['donationalerts', 'donatepay', 'donatex'] satisfies [
+export const SHAREABLE_DONATION_PROVIDERS = [
   'donationalerts',
   'donatepay',
   'donatex',
-]
+  'streamlabs',
+] satisfies ['donationalerts', 'donatepay', 'donatex', 'streamlabs']
 
 export type ShareableDonationProvider = (typeof SHAREABLE_DONATION_PROVIDERS)[number]
 export type DonationSharing = Record<ShareableDonationProvider, boolean>
@@ -55,7 +59,12 @@ export type DonationSharing = Record<ShareableDonationProvider, boolean>
 export function isShareableDonationProvider(
   provider: DonationProvider,
 ): provider is ShareableDonationProvider {
-  return provider === 'donationalerts' || provider === 'donatepay' || provider === 'donatex'
+  return (
+    provider === 'donationalerts' ||
+    provider === 'donatepay' ||
+    provider === 'donatex' ||
+    provider === 'streamlabs'
+  )
 }
 
 /** Platforms on which the backend can prove that a streamer owns the chat. */

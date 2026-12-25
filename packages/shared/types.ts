@@ -370,6 +370,8 @@ export interface AppSettings {
   jeetbotIntegrationEnabled?: boolean
   fossabotIntegrationEnabled?: boolean
   nightbotIntegrationEnabled?: boolean
+  streamlabsIntegrationEnabled?: boolean
+  streamElementsIntegrationEnabled?: boolean
   potatIntegrationEnabled?: boolean
   supibotIntegrationEnabled?: boolean
   /** Chat layout configuration (combined / split) */
@@ -449,6 +451,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   jeetbotIntegrationEnabled: true,
   fossabotIntegrationEnabled: true,
   nightbotIntegrationEnabled: true,
+  streamlabsIntegrationEnabled: true,
+  streamElementsIntegrationEnabled: true,
   potatIntegrationEnabled: true,
   supibotIntegrationEnabled: true,
   chatLayout: {

@@ -339,8 +339,9 @@ fn autocomplete_favorites_local_commands_and_formatters_work() {
         "satont",
         &chan_key,
         None,
+        None,
     );
-    assert!(mention_hits.iter().any(|s| matches!(
+    assert!(mention_hits.suggestions.iter().any(|s| matches!(
         s,
         AutocompleteSuggestion::Mention { label, .. } if label == "NyxAurora"
     )));
@@ -353,19 +354,85 @@ fn autocomplete_favorites_local_commands_and_formatters_work() {
         "satont",
         &chan_key,
         None,
+        None,
     );
-    assert!(emote_hits.iter().any(|s| matches!(
+    assert!(emote_hits.suggestions.iter().any(|s| matches!(
         s,
         AutocompleteSuggestion::Emote { label, .. } if label == "KEKW"
     )));
 
     // `/command` autocomplete & local command dispatch parser
-    let cmd_hits =
-        build_autocomplete_suggestions(&rt, "/clear", Platform::Twitch, "satont", &chan_key, None);
-    assert!(cmd_hits.iter().any(|s| matches!(
+    let cmd_hits = build_autocomplete_suggestions(
+        &rt,
+        "/clear",
+        Platform::Twitch,
+        "satont",
+        &chan_key,
+        None,
+        None,
+    );
+    assert!(cmd_hits.suggestions.iter().any(|s| matches!(
         s,
         AutocompleteSuggestion::Command { label, .. } if label == "/clearmessages"
     )));
+
+    // `!bot` autocomplete with per-bot source attribution & bot filter rail
+    rt.bot_commands.insert(
+        chan_key.clone(),
+        vec![
+            twirchat_cpui::domain::PrefixedBotCommand {
+                source: twirchat_cpui::domain::BotCommandSource::Streamlabs,
+                prefix: "!".to_string(),
+                name: "discord".to_string(),
+                description: None,
+                alias_for: None,
+            },
+            twirchat_cpui::domain::PrefixedBotCommand {
+                source: twirchat_cpui::domain::BotCommandSource::StreamElements,
+                prefix: "!".to_string(),
+                name: "donate".to_string(),
+                description: None,
+                alias_for: None,
+            },
+        ],
+    );
+    let all_bots = build_autocomplete_suggestions(
+        &rt,
+        "!d",
+        Platform::Twitch,
+        "satont",
+        &chan_key,
+        None,
+        None,
+    );
+    assert_eq!(
+        all_bots.bot_sources,
+        vec![
+            twirchat_cpui::domain::BotCommandSource::Streamlabs,
+            twirchat_cpui::domain::BotCommandSource::StreamElements,
+        ]
+    );
+    assert_eq!(all_bots.suggestions.len(), 2);
+
+    let se_only = build_autocomplete_suggestions(
+        &rt,
+        "!d",
+        Platform::Twitch,
+        "satont",
+        &chan_key,
+        None,
+        Some(twirchat_cpui::domain::BotCommandSource::StreamElements),
+    );
+    assert_eq!(
+        se_only.active_bot_filter,
+        Some(twirchat_cpui::domain::BotCommandSource::StreamElements)
+    );
+    assert_eq!(se_only.suggestions.len(), 1);
+    assert!(matches!(
+        &se_only.suggestions[0],
+        AutocompleteSuggestion::Command { label, source: Some(twirchat_cpui::domain::BotCommandSource::StreamElements), .. }
+        if label == "!donate"
+    ));
     let parsed = parse_composer_command("/pause").expect("parse /pause");
     assert_eq!(parsed.name, LocalCommandName::Pause);
 

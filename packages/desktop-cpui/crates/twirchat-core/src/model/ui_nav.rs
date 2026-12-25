@@ -10,14 +10,16 @@ pub enum DonationProvider {
     DonatePay,
     DonateX,
     MemeAlerts,
+    Streamlabs,
 }
 
 impl DonationProvider {
-    pub const ALL: [DonationProvider; 4] = [
+    pub const ALL: [DonationProvider; 5] = [
         DonationProvider::DonationAlerts,
         DonationProvider::DonatePay,
         DonationProvider::DonateX,
         DonationProvider::MemeAlerts,
+        DonationProvider::Streamlabs,
     ];
 
     pub const fn label(self) -> &'static str {
@@ -26,6 +28,7 @@ impl DonationProvider {
             DonationProvider::DonatePay => "DonatePay",
             DonationProvider::DonateX => "DonateX",
             DonationProvider::MemeAlerts => "MemeAlerts",
+            DonationProvider::Streamlabs => "Streamlabs",
         }
     }
 
@@ -35,6 +38,7 @@ impl DonationProvider {
             DonationProvider::DonatePay => "donatepay",
             DonationProvider::DonateX => "donatex",
             DonationProvider::MemeAlerts => "memealerts",
+            DonationProvider::Streamlabs => "streamlabs",
         }
     }
 
@@ -45,6 +49,7 @@ impl DonationProvider {
             DonationProvider::DonatePay => "donations:donatepay",
             DonationProvider::DonateX => "donations:donatex",
             DonationProvider::MemeAlerts => "donations:memealerts",
+            DonationProvider::Streamlabs => "donations:streamlabs",
         }
     }
 
@@ -55,16 +60,18 @@ impl DonationProvider {
             DonationProvider::DonatePay => "donation_cred_donatepay",
             DonationProvider::DonateX => "donation_cred_donatex",
             DonationProvider::MemeAlerts => "donation_cred_memealerts",
+            DonationProvider::Streamlabs => "donation_cred_streamlabs",
         }
     }
 
-    /// Only DonationAlerts, DonatePay, and DonateX can be shared with viewers.
+    /// Only DonationAlerts, DonatePay, DonateX, and Streamlabs can be shared with viewers.
     pub const fn is_shareable(self) -> bool {
         matches!(
             self,
             DonationProvider::DonationAlerts
                 | DonationProvider::DonatePay
                 | DonationProvider::DonateX
+                | DonationProvider::Streamlabs
         )
     }
 
@@ -75,6 +82,7 @@ impl DonationProvider {
             DonationProvider::DonatePay => Some("donations:share-off:donatepay"),
             DonationProvider::DonateX => Some("donations:share-off:donatex"),
             DonationProvider::MemeAlerts => None,
+            DonationProvider::Streamlabs => Some("donations:share-off:streamlabs"),
         }
     }
 
@@ -84,6 +92,7 @@ impl DonationProvider {
             DonationProvider::DonatePay => "#44AB4F",
             DonationProvider::DonateX => "#B45CFF",
             DonationProvider::MemeAlerts => "#EA612B",
+            DonationProvider::Streamlabs => "#80F5D2",
         }
     }
 
@@ -93,6 +102,7 @@ impl DonationProvider {
             DonationProvider::DonatePay => 0x121212,
             DonationProvider::DonateX => 0x0B0A10,
             DonationProvider::MemeAlerts => 0xFFF0DD,
+            DonationProvider::Streamlabs => 0x09161D,
         }
     }
 
@@ -102,6 +112,7 @@ impl DonationProvider {
             DonationProvider::DonatePay => 0.81,
             DonationProvider::DonateX => 0.82,
             DonationProvider::MemeAlerts => 0.79,
+            DonationProvider::Streamlabs => 0.68,
         }
     }
 }

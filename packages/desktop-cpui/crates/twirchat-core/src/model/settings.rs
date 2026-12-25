@@ -718,6 +718,10 @@ pub struct AppSettings {
     #[serde(default = "default_true")]
     pub nightbot_integration_enabled: bool,
     #[serde(default = "default_true")]
+    pub streamlabs_integration_enabled: bool,
+    #[serde(default = "default_true")]
+    pub stream_elements_integration_enabled: bool,
+    #[serde(default = "default_true")]
     pub potat_integration_enabled: bool,
     #[serde(default = "default_true")]
     pub supibot_integration_enabled: bool,
@@ -774,6 +778,8 @@ impl Default for AppSettings {
             jeetbot_integration_enabled: true,
             fossabot_integration_enabled: true,
             nightbot_integration_enabled: true,
+            streamlabs_integration_enabled: true,
+            stream_elements_integration_enabled: true,
             potat_integration_enabled: true,
             supibot_integration_enabled: true,
             chat_layout: LegacyChatLayout::default(),

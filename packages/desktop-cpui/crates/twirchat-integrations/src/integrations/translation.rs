@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use tokio::sync::{Mutex, Semaphore};
 use url::Url;
 
-use crate::domain::sanitize_display_text;
+use crate::domain::{BotCommandSource, sanitize_display_text};
 use crate::model::{Platform, TranslationProvider, TranslationSettings};
 
 const DEFAULT_LIBRE_ENDPOINT: &str = "https://libretranslate.com";
@@ -881,7 +881,7 @@ impl TranslationClient {
 }
 
 // ============================================================
-// Bot Command Catalog Fetcher (Twir, Jeetbot, Fossabot, Nightbot, Potat, Supibot)
+// Bot Command Catalog Fetcher (Twir, Jeetbot, Fossabot, Nightbot, Streamlabs, StreamElements, Potat, Supibot)
 // ============================================================
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -891,8 +891,270 @@ pub enum BotProvider {
     Jeetbot,
     Fossabot,
     Nightbot,
+    Streamlabs,
+    StreamElements,
     Potat,
     Supibot,
+}
+
+impl BotProvider {
+    pub const fn to_source(self) -> BotCommandSource {
+        match self {
+            BotProvider::Twir => BotCommandSource::Twir,
+            BotProvider::Jeetbot => BotCommandSource::Jeetbot,
+            BotProvider::Fossabot => BotCommandSource::Fossabot,
+            BotProvider::Nightbot => BotCommandSource::Nightbot,
+            BotProvider::Streamlabs => BotCommandSource::Streamlabs,
+            BotProvider::StreamElements => BotCommandSource::StreamElements,
+            BotProvider::Potat => BotCommandSource::Potat,
+            BotProvider::Supibot => BotCommandSource::Supibot,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ChannelBotPresence {
+    Known(HashSet<BotCommandSource>),
+    Unknown,
+}
+
+impl ChannelBotPresence {
+    pub fn allows(&self, source: BotCommandSource) -> bool {
+        if source == BotCommandSource::Twir {
+            return true;
+        }
+        match self {
+            ChannelBotPresence::Unknown => true,
+            ChannelBotPresence::Known(active) => active.contains(&source),
+        }
+    }
+}
+
+pub fn detect_active_bots_from_logins<'a>(
+    logins: impl IntoIterator<Item = &'a str>,
+) -> HashSet<BotCommandSource> {
+    let mut active = HashSet::new();
+    for raw in logins {
+        let login = raw.trim().trim_start_matches('@').to_ascii_lowercase();
+        match login.as_str() {
+            "jeetbot" => {
+                active.insert(BotCommandSource::Jeetbot);
+            }
+            "fossabot" => {
+                active.insert(BotCommandSource::Fossabot);
+            }
+            "nightbot" => {
+                active.insert(BotCommandSource::Nightbot);
+            }
+            "streamlabs" => {
+                active.insert(BotCommandSource::Streamlabs);
+            }
+            "streamelements" => {
+                active.insert(BotCommandSource::StreamElements);
+            }
+            "potatbotat" => {
+                active.insert(BotCommandSource::Potat);
+            }
+            "supibot" => {
+                active.insert(BotCommandSource::Supibot);
+            }
+            _ => {}
+        }
+    }
+    active
+}
+
+pub fn parse_twitch_chatters_presence(val: &Value) -> ChannelBotPresence {
+    let mut logins: Vec<&str> = Vec::new();
+    if let Some(chatters) = val
+        .get("data")
+        .and_then(|d| d.get("chatters"))
+        .and_then(Value::as_array)
+    {
+        for entry in chatters {
+            if let Some(login) = entry.get("login").and_then(Value::as_str) {
+                logins.push(login);
+            } else if let Some(login) = entry.as_str() {
+                logins.push(login);
+            }
+        }
+    } else if let Some(chatters_obj) = val.get("chatters").and_then(Value::as_object) {
+        for group in chatters_obj.values() {
+            if let Some(arr) = group.as_array() {
+                for entry in arr {
+                    if let Some(login) = entry.as_str() {
+                        logins.push(login);
+                    } else if let Some(login) = entry.get("login").and_then(Value::as_str) {
+                        logins.push(login);
+                    }
+                }
+            }
+        }
+    } else if let Some(arr) = val.get("data").and_then(Value::as_array) {
+        for entry in arr {
+            if let Some(login) = entry
+                .get("user_login")
+                .or_else(|| entry.get("login"))
+                .and_then(Value::as_str)
+            {
+                logins.push(login);
+            }
+        }
+    }
+
+    if logins.is_empty() {
+        ChannelBotPresence::Unknown
+    } else {
+        ChannelBotPresence::Known(detect_active_bots_from_logins(logins))
+    }
+}
+
+pub fn parse_streamlabs_user_token(val: &Value, channel_login: &str) -> Option<String> {
+    let primary = val.get("primary_account")?;
+    let account_type = primary.get("type").and_then(Value::as_str)?;
+    if account_type != "twitch_account" {
+        return None;
+    }
+    let username = primary.get("username").and_then(Value::as_str)?.trim();
+    if !username.eq_ignore_ascii_case(channel_login.trim()) {
+        return None;
+    }
+    val.get("token")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
+pub fn is_streamlabs_cloudbot_enabled(val: &Value) -> bool {
+    val.get("enabled").and_then(Value::as_bool) == Some(true)
+        && val.get("commands").and_then(Value::as_bool) == Some(true)
+}
+
+pub fn parse_streamlabs_commands(val: &Value) -> Vec<BotCommandEntry> {
+    let Some(arr) = val.as_array() else {
+        return Vec::new();
+    };
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for item in arr {
+        let level = item
+            .get("permission")
+            .and_then(|p| p.get("level"))
+            .and_then(Value::as_u64)
+            .or_else(|| {
+                item.get("static_permission")
+                    .and_then(|p| p.get("level"))
+                    .and_then(Value::as_u64)
+            })
+            .unwrap_or(0);
+        if (level & 1) != 1 {
+            continue;
+        }
+        let Some(raw) = item.get("command").and_then(Value::as_str) else {
+            continue;
+        };
+        let Some(name) = raw.trim().strip_prefix('!') else {
+            continue;
+        };
+        if name.is_empty() || name.contains(char::is_whitespace) {
+            continue;
+        }
+        if !seen.insert(name.to_ascii_lowercase()) {
+            continue;
+        }
+        out.push(BotCommandEntry {
+            provider: BotProvider::Streamlabs,
+            prefix: "!".to_string(),
+            name: name.to_string(),
+            alias_for: None,
+            description: None,
+        });
+    }
+    out
+}
+
+pub fn parse_streamelements_channel_id(val: &Value, channel_login: &str) -> Option<String> {
+    let provider = val.get("provider").and_then(Value::as_str)?;
+    if !provider.eq_ignore_ascii_case("twitch") {
+        return None;
+    }
+    let username = val.get("username").and_then(Value::as_str)?.trim();
+    if !username.eq_ignore_ascii_case(channel_login.trim()) {
+        return None;
+    }
+    let id = val.get("_id").and_then(Value::as_str)?.trim();
+    if id.len() != 24 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    Some(id.to_string())
+}
+
+pub fn parse_streamelements_commands(val: &Value) -> Vec<BotCommandEntry> {
+    let Some(arr) = val.as_array() else {
+        return Vec::new();
+    };
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for item in arr {
+        let enabled = item
+            .get("enabled")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let hidden = item.get("hidden").and_then(Value::as_bool).unwrap_or(false);
+        let access_level = item
+            .get("accessLevel")
+            .and_then(Value::as_u64)
+            .unwrap_or(100);
+        let enabled_online = item
+            .get("enabledOnline")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let enabled_offline = item
+            .get("enabledOffline")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        if !enabled || hidden || access_level > 100 || (!enabled_online && !enabled_offline) {
+            continue;
+        }
+        let Some(raw) = item.get("command").and_then(Value::as_str) else {
+            continue;
+        };
+        let primary = raw.trim().trim_start_matches('!');
+        if primary.is_empty() || primary.contains(char::is_whitespace) {
+            continue;
+        }
+        if seen.insert(primary.to_ascii_lowercase()) {
+            out.push(BotCommandEntry {
+                provider: BotProvider::StreamElements,
+                prefix: "!".to_string(),
+                name: primary.to_string(),
+                alias_for: None,
+                description: None,
+            });
+        }
+        if let Some(aliases) = item.get("aliases").and_then(Value::as_array) {
+            for alias_val in aliases {
+                let Some(raw_alias) = alias_val.as_str() else {
+                    continue;
+                };
+                let alias = raw_alias.trim().trim_start_matches('!');
+                if alias.is_empty() || alias.contains(char::is_whitespace) {
+                    continue;
+                }
+                if seen.insert(alias.to_ascii_lowercase()) {
+                    out.push(BotCommandEntry {
+                        provider: BotProvider::StreamElements,
+                        prefix: "!".to_string(),
+                        name: alias.to_string(),
+                        alias_for: Some(primary.to_string()),
+                        description: None,
+                    });
+                }
+            }
+        }
+    }
+    out
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -986,6 +1248,7 @@ pub fn parse_twir_now_playing_response(val: &Value) -> Option<TwirNowPlayingTrac
 }
 
 type BotCommandsCache = Arc<Mutex<HashMap<String, (Vec<BotCommandEntry>, Instant)>>>;
+type BotPresenceCache = Arc<Mutex<HashMap<String, (ChannelBotPresence, Instant)>>>;
 type TwirChannelIdCache = Arc<Mutex<HashMap<String, (Option<String>, Instant)>>>;
 type NowPlayingCache = Arc<Mutex<HashMap<String, (Option<TwirNowPlayingTrack>, Instant)>>>;
 
@@ -994,6 +1257,7 @@ pub struct BotIntegrationsClient {
     http: reqwest::Client,
     twir_api_base: String,
     commands_cache: BotCommandsCache,
+    bot_presence_cache: BotPresenceCache,
     twir_channel_cache: TwirChannelIdCache,
     now_playing_cache: NowPlayingCache,
     now_playing_retry_at: Arc<Mutex<Option<Instant>>>,
@@ -1056,6 +1320,7 @@ impl BotIntegrationsClient {
             http,
             twir_api_base: twir_api_base.trim_end_matches('/').to_string(),
             commands_cache: Arc::new(Mutex::new(HashMap::new())),
+            bot_presence_cache: Arc::new(Mutex::new(HashMap::new())),
             twir_channel_cache: Arc::new(Mutex::new(HashMap::new())),
             now_playing_cache: Arc::new(Mutex::new(HashMap::new())),
             now_playing_retry_at: Arc::new(Mutex::new(None)),
@@ -1064,6 +1329,59 @@ impl BotIntegrationsClient {
 
     pub async fn clear_commands_cache(&self) {
         self.commands_cache.lock().await.clear();
+        self.bot_presence_cache.lock().await.clear();
+    }
+
+    /// Resolves which known Twitch bots are currently present in `channel_login`.
+    /// Fails open (`ChannelBotPresence::Unknown`) when the channel is offline or the lookup fails.
+    pub async fn fetch_twitch_channel_active_bots(
+        &self,
+        channel_login: &str,
+    ) -> ChannelBotPresence {
+        let login = channel_login.trim_start_matches('#').to_ascii_lowercase();
+        if login.is_empty() {
+            return ChannelBotPresence::Unknown;
+        }
+        {
+            let guard = self.bot_presence_cache.lock().await;
+            if let Some((presence, exp)) = guard.get(&login)
+                && *exp > Instant::now()
+            {
+                return presence.clone();
+            }
+        }
+
+        let url = format!(
+            "https://api.tackling.cc/twitch/Chatters?login={}&limit=1000",
+            urlencoding::encode(&login)
+        );
+        let presence = match self
+            .http
+            .get(&url)
+            .timeout(Duration::from_secs(6))
+            .send()
+            .await
+        {
+            Ok(resp) if resp.status().is_success() => resp
+                .json::<Value>()
+                .await
+                .map(|val| parse_twitch_chatters_presence(&val))
+                .unwrap_or(ChannelBotPresence::Unknown),
+            _ => ChannelBotPresence::Unknown,
+        };
+
+        let ttl = match presence {
+            ChannelBotPresence::Known(_) => BOT_COMMANDS_CACHE_TTL,
+            ChannelBotPresence::Unknown => Duration::from_secs(60),
+        };
+        let mut guard = self.bot_presence_cache.lock().await;
+        if guard.len() >= 256
+            && let Some(first_key) = guard.keys().next().cloned()
+        {
+            guard.remove(&first_key);
+        }
+        guard.insert(login, (presence.clone(), Instant::now() + ttl));
+        presence
     }
 
     /// Fetches and caches (5m TTL) commands from any of the 6 public bot APIs.
@@ -1102,6 +1420,8 @@ impl BotIntegrationsClient {
                     .await
             }
             BotProvider::Nightbot => self.fetch_nightbot_commands(&login).await,
+            BotProvider::Streamlabs => self.fetch_streamlabs_commands(&login).await,
+            BotProvider::StreamElements => self.fetch_streamelements_commands(&login).await,
             BotProvider::Potat => self.fetch_potat_commands(&login).await,
             BotProvider::Supibot => self.fetch_supibot_commands(&login).await,
         };
@@ -1421,6 +1741,119 @@ impl BotIntegrationsClient {
                     .collect()
             })
             .unwrap_or_default()
+    }
+
+    async fn fetch_streamlabs_commands(&self, channel_login: &str) -> Vec<BotCommandEntry> {
+        let user_url = format!(
+            "https://streamlabs.com/api/v6/user/{}",
+            urlencoding::encode(channel_login)
+        );
+        let Ok(user_resp) = self
+            .http
+            .get(&user_url)
+            .timeout(Duration::from_secs(8))
+            .send()
+            .await
+        else {
+            return Vec::new();
+        };
+        if !user_resp.status().is_success() {
+            return Vec::new();
+        }
+        let Ok(user_val) = user_resp.json::<Value>().await else {
+            return Vec::new();
+        };
+        let Some(token) = parse_streamlabs_user_token(&user_val, channel_login) else {
+            return Vec::new();
+        };
+
+        let status_url = format!(
+            "https://streamlabs.com/api/v6/{}/cloudbot/status",
+            urlencoding::encode(&token)
+        );
+        let Ok(status_resp) = self
+            .http
+            .get(&status_url)
+            .timeout(Duration::from_secs(8))
+            .send()
+            .await
+        else {
+            return Vec::new();
+        };
+        if !status_resp.status().is_success() {
+            return Vec::new();
+        }
+        let Ok(status_val) = status_resp.json::<Value>().await else {
+            return Vec::new();
+        };
+        if !is_streamlabs_cloudbot_enabled(&status_val) {
+            return Vec::new();
+        }
+
+        let cmds_url = format!(
+            "https://streamlabs.com/api/v6/{}/cloudbot/commands",
+            urlencoding::encode(&token)
+        );
+        let Ok(resp) = self
+            .http
+            .get(&cmds_url)
+            .timeout(Duration::from_secs(8))
+            .send()
+            .await
+        else {
+            return Vec::new();
+        };
+        if !resp.status().is_success() {
+            return Vec::new();
+        }
+        let Ok(val) = resp.json::<Value>().await else {
+            return Vec::new();
+        };
+        parse_streamlabs_commands(&val)
+    }
+
+    async fn fetch_streamelements_commands(&self, channel_login: &str) -> Vec<BotCommandEntry> {
+        let ch_url = format!(
+            "https://api.streamelements.com/kappa/v2/channels/{}",
+            urlencoding::encode(channel_login)
+        );
+        let Ok(ch_resp) = self
+            .http
+            .get(&ch_url)
+            .timeout(Duration::from_secs(8))
+            .send()
+            .await
+        else {
+            return Vec::new();
+        };
+        if !ch_resp.status().is_success() {
+            return Vec::new();
+        }
+        let Ok(ch_val) = ch_resp.json::<Value>().await else {
+            return Vec::new();
+        };
+        let Some(channel_id) = parse_streamelements_channel_id(&ch_val, channel_login) else {
+            return Vec::new();
+        };
+
+        let cmds_url =
+            format!("https://api.streamelements.com/kappa/v2/bot/commands/{channel_id}/public");
+        let Ok(resp) = self
+            .http
+            .get(&cmds_url)
+            .timeout(Duration::from_secs(8))
+            .send()
+            .await
+        else {
+            return Vec::new();
+        };
+        if !resp.status().is_success() {
+            return Vec::new();
+        }
+        let Ok(val) = resp.json::<Value>().await else {
+            return Vec::new();
+        };
+        parse_streamelements_commands(&val)
     }
 
     async fn fetch_potat_commands(&self, channel_login: &str) -> Vec<BotCommandEntry> {
