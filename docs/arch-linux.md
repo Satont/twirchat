@@ -1,28 +1,55 @@
 # Arch Linux installation and updates (without AppImage)
 
 Every stable TwirChat GitHub Release includes Arch Linux and portable Linux x86_64 assets alongside
-the AppImage:
+the AppImage, and updates the AUR `twirchat-bin` package automatically when AUR publishing is
+configured:
 
-- **`PKGBUILD`** — ready-to-build Arch `PKGBUILD` pinned to the release version and SHA-256 checksum
-  of the portable archive (`makepkg -si`).
-- **`dev.twirchat.app-linux-x64.pkg.tar.zst`** — prebuilt `pacman` package (`pkgname = twirchat`)
-  installing `/usr/bin/twirchat`, `dev.twirchat.app.desktop`, and hicolor PNG/SVG icons.
+- **AUR (`twirchat-bin`)** — prebuilt binary package (`provides=('twirchat')`,
+  `conflicts=('twirchat')`) updated from each stable GitHub Release.
+- **`PKGBUILD`** — ready-to-build Arch `PKGBUILD` for `twirchat-bin`, pinned to the release version
+  and SHA-256 checksum of the portable archive (`makepkg -si`).
+- **`dev.twirchat.app-linux-x64.pkg.tar.zst`** — prebuilt `pacman` package (`pkgname = twirchat-bin`)
+  installing `/usr/bin/twirchat`, `dev.twirchat.app.desktop`, hicolor PNG/SVG icons, and the MIT
+  license.
 - **`dev.twirchat.app-linux-x64-Portable.tar.gz`** — self-contained portable archive containing the
-  `twirchat` binary, `.desktop` file, and icons for rootless or custom-directory installations.
+  `twirchat` binary, `.desktop` file, icons, and `LICENSE` for rootless or custom-directory
+  installations.
 
 TwirChat renders on the CPU (`softbuffer`) over Wayland or X11 and does not require FUSE, a GPU, or
 a Vulkan driver.
 
 > **Important:** In-app Velopack auto-updates only apply to the AppImage build. On Arch Linux
-> (`pacman` / `makepkg`) and portable `.tar.gz` installations, update using the commands below when
-> a new release is published. Your profile (`~/.twirchat`) and logs
+> (AUR / `pacman` / `makepkg`) and portable `.tar.gz` installations, update using the commands below
+> when a new release is published. Your profile (`~/.twirchat`) and logs
 > (`~/.local/state/twirchat/logs`) are preserved across updates.
 
-## Option 1: Install and update with `PKGBUILD` (`makepkg`, recommended)
+## Option 1: Install and update from the AUR (`twirchat-bin`, recommended)
 
-Each release publishes a `PKGBUILD` with the exact `pkgver`, versioned archive URL, and
-`sha256sums` already filled in. Because `source` saves the archive as `twirchat-${pkgver}.tar.gz`,
-`makepkg` verifies the checksum automatically and never hits stale cache collisions on updates.
+Using an AUR helper such as `yay` or `paru`:
+
+```bash
+yay -S twirchat-bin
+# or
+paru -S twirchat-bin
+```
+
+Subsequent system updates (`yay -Syu` / `paru -Syu`) upgrade `twirchat-bin` automatically whenever a
+new stable release is published.
+
+Or build directly from the AUR Git repository with `makepkg`:
+
+```bash
+git clone https://aur.archlinux.org/twirchat-bin.git
+cd twirchat-bin
+makepkg -si
+```
+
+## Option 2: Install and update with the release `PKGBUILD` (`makepkg`)
+
+Each release publishes a `PKGBUILD` for `twirchat-bin` with the exact `pkgver`, versioned archive
+URL, and `sha256sums` already filled in. Because `source` saves the archive as
+`twirchat-${pkgver}.tar.gz`, `makepkg` verifies the checksum automatically and never hits stale
+cache collisions on updates.
 
 ### Quick install or update (temporary build directory)
 
@@ -34,14 +61,14 @@ Run the same command again whenever a new TwirChat release is out:
 
 - If you already have the latest version installed, `pacman` skips reinstalling (`--needed`).
 - If a newer version is available, `makepkg` downloads and verifies the new tarball, builds the
-  package, and upgrades `twirchat` via `pacman`.
+  package, and upgrades `twirchat-bin` via `pacman`.
 
 ### Persistent build directory
 
-If you prefer keeping a dedicated folder (for example `~/src/twirchat`):
+If you prefer keeping a dedicated folder (for example `~/src/twirchat-bin`):
 
 ```bash
-mkdir -p ~/src/twirchat && cd ~/src/twirchat
+mkdir -p ~/src/twirchat-bin && cd ~/src/twirchat-bin
 curl -fsSL -O https://github.com/Satont/twirchat/releases/latest/download/PKGBUILD
 makepkg -si --clean --needed
 ```
@@ -50,7 +77,7 @@ To update later, run `curl -fsSL -O https://github.com/Satont/twirchat/releases/
 
 Prerequisites: `base-devel` (for `makepkg`) and `curl`.
 
-## Option 2: Install and update with the prebuilt `.pkg.tar.zst` (`pacman -U`)
+## Option 3: Install and update with the prebuilt `.pkg.tar.zst` (`pacman -U`)
 
 If you do not want to run `makepkg`, download the prebuilt `.pkg.tar.zst` and `SHA256SUMS` into a
 fresh temporary directory, verify the checksum, and install or upgrade with `pacman -U`:
@@ -66,8 +93,9 @@ sudo pacman -U --needed "$tmp/dev.twirchat.app-linux-x64.pkg.tar.zst"
 rm -rf "$tmp"
 ```
 
-Run the same block again to update to a newer release. Both the `PKGBUILD` and the prebuilt
-`.pkg.tar.zst` use the same package name (`twirchat`), so you can switch freely between them.
+Run the same block again to update to a newer release. The AUR package, release `PKGBUILD`, and
+prebuilt `.pkg.tar.zst` all use the same package name (`twirchat-bin`, providing `twirchat`), so you
+can switch freely between them.
 
 > **Why download to a temporary directory instead of `pacman -U <latest-url>`?**
 > `pacman -U https://.../dev.twirchat.app-linux-x64.pkg.tar.zst` caches remote downloads in
@@ -89,7 +117,7 @@ enhance desktop integration:
 | `libcanberra`    | Notification sound effects            |
 | `pipewire-audio` | Audio playback via `pw-play`          |
 
-## Option 3: Install and update with the portable `.tar.gz`
+## Option 4: Install and update with the portable `.tar.gz`
 
 Use the portable archive if you do not want a system-wide `pacman` package or do not have root
 access.
@@ -145,10 +173,10 @@ Verify that `which twirchat` resolves to `/usr/bin/twirchat`.
 
 ## Uninstall
 
-For the `pacman` package:
+For the `pacman` / AUR package:
 
 ```bash
-sudo pacman -R twirchat
+sudo pacman -R twirchat-bin
 ```
 
 For the portable installation:

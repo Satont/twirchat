@@ -53,9 +53,22 @@ test -s "$linux_out/dev.twirchat.app-linux-x64.pkg.tar.zst"
 test -s "$linux_out/PKGBUILD"
 bash -n "$linux_out/PKGBUILD"
 portable_sha256="$(sha256sum -- "$linux_out/dev.twirchat.app-linux-x64-Portable.tar.gz" | awk '{print $1}')"
-grep -Fxq 'pkgname=twirchat' "$linux_out/PKGBUILD"
+grep -Fxq 'pkgname=twirchat-bin' "$linux_out/PKGBUILD"
 grep -Fxq 'pkgver=1.0.0' "$linux_out/PKGBUILD"
+grep -Fxq "license=('MIT')" "$linux_out/PKGBUILD"
+grep -Fxq "provides=('twirchat')" "$linux_out/PKGBUILD"
+grep -Fxq "conflicts=('twirchat')" "$linux_out/PKGBUILD"
 grep -Fxq "sha256sums=('${portable_sha256}')" "$linux_out/PKGBUILD"
+
+render_srcinfo="$script_dir/render-aur-srcinfo.sh"
+bash "$render_srcinfo" "$linux_out/PKGBUILD" > "$directory/generated.SRCINFO"
+grep -Fxq 'pkgbase = twirchat-bin' "$directory/generated.SRCINFO"
+grep -Fxq 'pkgname = twirchat-bin' "$directory/generated.SRCINFO"
+grep -Fxq $'\t''pkgver = 1.0.0' "$directory/generated.SRCINFO"
+grep -Fxq $'\t''license = MIT' "$directory/generated.SRCINFO"
+grep -Fxq $'\t''provides = twirchat' "$directory/generated.SRCINFO"
+grep -Fxq $'\t''conflicts = twirchat' "$directory/generated.SRCINFO"
+grep -Fxq $'\t'"sha256sums = ${portable_sha256}" "$directory/generated.SRCINFO"
 
 portable_extract="$directory/portable-extract"
 mkdir -p "$portable_extract"
@@ -64,21 +77,36 @@ test -x "$portable_extract/twirchat/twirchat"
 grep -Fxq 'StartupWMClass=dev.twirchat.app' "$portable_extract/twirchat/dev.twirchat.app.desktop"
 test -s "$portable_extract/twirchat/icon.png"
 test -s "$portable_extract/twirchat/icon.svg"
+test -s "$portable_extract/twirchat/LICENSE"
 
 arch_extract="$directory/arch-extract"
 mkdir -p "$arch_extract"
 zstd -dc "$linux_out/dev.twirchat.app-linux-x64.pkg.tar.zst" | bsdtar -xf - -C "$arch_extract"
-grep -Fxq 'pkgname = twirchat' "$arch_extract/.PKGINFO"
+grep -Fxq 'pkgname = twirchat-bin' "$arch_extract/.PKGINFO"
+grep -Fxq 'pkgbase = twirchat-bin' "$arch_extract/.PKGINFO"
 grep -Fxq 'pkgver = 1.0.0-1' "$arch_extract/.PKGINFO"
 grep -Fxq 'arch = x86_64' "$arch_extract/.PKGINFO"
+grep -Fxq 'license = MIT' "$arch_extract/.PKGINFO"
+grep -Fxq 'provides = twirchat' "$arch_extract/.PKGINFO"
+grep -Fxq 'conflict = twirchat' "$arch_extract/.PKGINFO"
 gzip -dc "$arch_extract/.MTREE" | head -n 1 | grep -Fxq '#mtree'
 test -x "$arch_extract/usr/bin/twirchat"
 grep -Fxq 'Exec=/usr/bin/twirchat %u' "$arch_extract/usr/share/applications/dev.twirchat.app.desktop"
 test -s "$arch_extract/usr/share/icons/hicolor/256x256/apps/dev.twirchat.app.png"
 test -s "$arch_extract/usr/share/icons/hicolor/scalable/apps/dev.twirchat.app.svg"
+test -s "$arch_extract/usr/share/licenses/twirchat-bin/LICENSE"
 if command -v pacman > /dev/null; then
   pacman -Qpi "$linux_out/dev.twirchat.app-linux-x64.pkg.tar.zst" > /dev/null
-  pacman -Qpl "$linux_out/dev.twirchat.app-linux-x64.pkg.tar.zst" | grep -Fxq 'twirchat /usr/bin/twirchat'
+  pacman -Qpl "$linux_out/dev.twirchat.app-linux-x64.pkg.tar.zst" | grep -Fxq 'twirchat-bin /usr/bin/twirchat'
+  pacman -Qpl "$linux_out/dev.twirchat.app-linux-x64.pkg.tar.zst" | grep -Fxq 'twirchat-bin /usr/share/licenses/twirchat-bin/LICENSE'
+fi
+if command -v namcap > /dev/null; then
+  namcap_output="$(namcap "$linux_out/PKGBUILD")"
+  if [[ -n "$namcap_output" ]]; then
+    echo "namcap reported issues for PKGBUILD:" >&2
+    printf '%s\n' "$namcap_output" >&2
+    exit 1
+  fi
 fi
 if command -v makepkg > /dev/null && [[ "$EUID" -ne 0 ]]; then
   pkgbuild_test="$directory/pkgbuild-build"
@@ -90,13 +118,38 @@ if command -v makepkg > /dev/null && [[ "$EUID" -ne 0 ]]; then
     makepkg --printsrcinfo > "$pkgbuild_test/.SRCINFO"
     makepkg --nodeps --clean > /dev/null 2>&1
   )
-  built_pkg="$(find "$pkgbuild_test" -maxdepth 1 -name 'twirchat-1.0.0-1-x86_64.pkg.tar*' -print -quit)"
+  diff -u "$pkgbuild_test/.SRCINFO" "$directory/generated.SRCINFO"
+  built_pkg="$(find "$pkgbuild_test" -maxdepth 1 -name 'twirchat-bin-1.0.0-1-x86_64.pkg.tar*' -print -quit)"
   test -s "$built_pkg"
   pacman -Qpi "$built_pkg" > /dev/null
-  pacman -Qpl "$built_pkg" | grep -Fxq 'twirchat /usr/bin/twirchat'
-  pacman -Qpl "$built_pkg" | grep -Fxq 'twirchat /usr/share/applications/dev.twirchat.app.desktop'
+  pacman -Qpl "$built_pkg" | grep -Fxq 'twirchat-bin /usr/bin/twirchat'
+  pacman -Qpl "$built_pkg" | grep -Fxq 'twirchat-bin /usr/share/applications/dev.twirchat.app.desktop'
+  pacman -Qpl "$built_pkg" | grep -Fxq 'twirchat-bin /usr/share/licenses/twirchat-bin/LICENSE'
 fi
-echo 'Linux portable tarball, Arch PKGBUILD, and Arch pacman package build and validate cleanly.'
+
+publish_aur="$script_dir/publish-aur.sh"
+aur_remote="$directory/twirchat-bin.git"
+git init --bare "$aur_remote" > /dev/null 2>&1
+AUR_REMOTE_URL="file://${aur_remote}" AUR_DRY_RUN=1 \
+  bash "$publish_aur" "$linux_out/PKGBUILD" 1.0.0 > /dev/null
+test -z "$(git --git-dir="$aur_remote" rev-list --all 2>/dev/null)"
+AUR_REMOTE_URL="file://${aur_remote}" \
+  bash "$publish_aur" "$linux_out/PKGBUILD" 1.0.0 > /dev/null
+test "$(git --git-dir="$aur_remote" rev-list --count refs/heads/master)" -eq 1
+diff -u "$linux_out/PKGBUILD" <(git --git-dir="$aur_remote" show refs/heads/master:PKGBUILD)
+diff -u "$directory/generated.SRCINFO" <(git --git-dir="$aur_remote" show refs/heads/master:.SRCINFO)
+AUR_REMOTE_URL="file://${aur_remote}" \
+  bash "$publish_aur" "$linux_out/PKGBUILD" 1.0.0 > /dev/null
+test "$(git --git-dir="$aur_remote" rev-list --count refs/heads/master)" -eq 1
+
+linux_out_next="$directory/linux-archives-next"
+SOURCE_DATE_EPOCH=1700000001 bash "$package_linux" \
+  "$fixture_bin" "$repo_root/packages/desktop-cpui/assets" 1.0.1 "$linux_out_next"
+AUR_REMOTE_URL="file://${aur_remote}" \
+  bash "$publish_aur" "$linux_out_next/PKGBUILD" 1.0.1 > /dev/null
+test "$(git --git-dir="$aur_remote" rev-list --count refs/heads/master)" -eq 2
+git --git-dir="$aur_remote" show refs/heads/master:.SRCINFO | grep -Fxq $'\t''pkgver = 1.0.1'
+echo 'Linux portable tarball, Arch PKGBUILD, AUR .SRCINFO/publish flow, and Arch pacman package build and validate cleanly.'
 
 assemble="$script_dir/assemble-release-assets.sh"
 input="$directory/artifacts"
