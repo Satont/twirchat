@@ -8,7 +8,7 @@ use cpui::{CursorIcon, Key, Scrollbar, Shortcut, Style, Ui};
 use crate::assets::UiIcon;
 use crate::domain::{FilterContext, SearchDetails};
 use crate::i18n::{resume_live_pill, tr};
-use crate::model::{ChatTheme, PanelContent};
+use crate::model::{ChatTheme, NoticeKind, PanelContent};
 use crate::runtime::{AppRuntime, EnrichedChatRow, HOME_TAB_ID, channel_buffer_key};
 use crate::theme::clamp_app_font_size;
 use crate::ui::drawers_modals::{
@@ -21,6 +21,36 @@ use crate::ui::state::{
     UiState,
 };
 use crate::ui::widgets::{format_reply_preview_snippet, ui_icon};
+
+/// Pure visibility predicate shared by `render_chat_view` and tests: hides Twitch Join/Part
+/// notices when `show_twitch_join_part` is disabled, hides hidden non-placeholder rows, and
+/// filters non-highlighted/donation rows when `mentions_only` is active.
+pub fn row_passes_base_visibility(
+    row: &EnrichedChatRow,
+    show_twitch_join_part: bool,
+    mentions_only: bool,
+) -> bool {
+    if !show_twitch_join_part
+        && row
+            .message
+            .metadata
+            .as_ref()
+            .and_then(|m| m.twitch_notice.as_ref())
+            .is_some_and(|n| matches!(n.kind, NoticeKind::Join | NoticeKind::Part))
+    {
+        return false;
+    }
+    if row.classification.hidden && !row.classification.placeholder {
+        return false;
+    }
+    if mentions_only
+        && (row.donation.is_some()
+            || !(row.classification.mention || row.classification.highlighted))
+    {
+        return false;
+    }
+    true
+}
 
 /// Renders the virtualized chat message feed, empty state, and floating Paused / Resume pill.
 pub fn render_chat_view(
@@ -89,6 +119,7 @@ pub fn render_chat_view(
         .pane_filters
         .get(panel_id)
         .is_some_and(|v| !v.is_empty());
+    let show_twitch_join_part = runtime.effective_app_settings().show_twitch_join_part;
 
     let selection_paused = selection::is_pane_selection_paused(panel_id);
 
@@ -124,6 +155,7 @@ pub fn render_chat_view(
             search_query_rev: pane.search_query_rev,
             mentions_only: pane.mentions_only,
             has_pane_filters,
+            show_twitch_join_part,
         };
         // Freeze `filtered_cache.rows` while a selection is active/armed/dragging so `row_idx`
         // indices stay valid across live traffic and offscreen virtualized middle rows!
@@ -159,10 +191,7 @@ pub fn render_chat_view(
     } else {
         let pane_compiled_search = &ui_state.pane_mut(panel_id).compiled_search;
         let filter_row = |row: &Arc<EnrichedChatRow>| -> bool {
-            if row.classification.hidden && !row.classification.placeholder {
-                return false;
-            }
-            if mentions_only && !(row.classification.mention || row.classification.highlighted) {
+            if !row_passes_base_visibility(row, show_twitch_join_part, mentions_only) {
                 return false;
             }
             if search_active {
@@ -293,6 +322,7 @@ pub fn render_chat_view(
         show_ts,
         ts_fmt,
         username_mode,
+        lang,
         user_aliases: &runtime.user_aliases,
     };
     let selection::BeginFrameResult {

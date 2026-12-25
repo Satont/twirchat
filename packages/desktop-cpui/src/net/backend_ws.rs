@@ -434,6 +434,7 @@ pub struct BackendClient {
     connected_tx: watch::Sender<bool>,
     connected_rx: watch::Receiver<bool>,
     seventv_subscriptions: Arc<RwLock<HashSet<SevenTvChannelRef>>>,
+    donation_share_identities: Arc<RwLock<Vec<DonationShareIdentity>>>,
     donation_watches: Arc<RwLock<HashSet<(Platform, String)>>>,
     shutdown_tx: Arc<Mutex<Option<watch::Sender<bool>>>>,
 }
@@ -468,6 +469,7 @@ impl BackendClient {
             connected_tx,
             connected_rx,
             seventv_subscriptions: Arc::new(RwLock::new(HashSet::new())),
+            donation_share_identities: Arc::new(RwLock::new(Vec::new())),
             donation_watches: Arc::new(RwLock::new(HashSet::new())),
             shutdown_tx: Arc::new(Mutex::new(None)),
         })
@@ -515,6 +517,7 @@ impl BackendClient {
         let inbound_tx = self.inbound_tx.clone();
         let connected_tx = self.connected_tx.clone();
         let seventv_subs = self.seventv_subscriptions.clone();
+        let donation_identities = self.donation_share_identities.clone();
         let donation_watches = self.donation_watches.clone();
 
         tokio::spawn(async move {
@@ -533,12 +536,20 @@ impl BackendClient {
                             let _ = connected_tx.send(true);
                             let (mut writer, mut reader) = ws_stream.split();
 
-                            // Replay 7TV subscriptions and donation watches on every connect.
+                            // Replay 7TV subscriptions, donation share identities, and donation watches on every connect.
                             let subscriptions: Vec<SevenTvChannelRef> =
                                 seventv_subs.read().await.iter().cloned().collect();
                             if !subscriptions.is_empty() {
                                 let msg =
                                     DesktopToBackendMessage::SeventvResubscribe { subscriptions };
+                                if let Ok(text) = serde_json::to_string(&msg) {
+                                    let _ = writer.send(WsMessage::Text(text.into())).await;
+                                }
+                            }
+                            let identities = donation_identities.read().await.clone();
+                            if !identities.is_empty() {
+                                let msg =
+                                    DesktopToBackendMessage::DonationShareIdentities { identities };
                                 if let Ok(text) = serde_json::to_string(&msg) {
                                     let _ = writer.send(WsMessage::Text(text.into())).await;
                                 }
@@ -683,6 +694,9 @@ impl BackendClient {
                     set.insert(ch.clone());
                 }
             }
+            DesktopToBackendMessage::DonationShareIdentities { identities } => {
+                *self.donation_share_identities.write().await = identities.clone();
+            }
             DesktopToBackendMessage::DonationWatch { channels } => {
                 let mut set = self.donation_watches.write().await;
                 set.clear();
@@ -739,6 +753,14 @@ impl BackendClient {
             subscription_id: subscription_id.to_string(),
         })
         .await
+    }
+
+    pub async fn set_donation_share_identities(
+        &self,
+        identities: Vec<DonationShareIdentity>,
+    ) -> Result<(), NetError> {
+        self.send_ws(DesktopToBackendMessage::DonationShareIdentities { identities })
+            .await
     }
 
     pub async fn share_donation(&self, donation: serde_json::Value) -> Result<(), NetError> {

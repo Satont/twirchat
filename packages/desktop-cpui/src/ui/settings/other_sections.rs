@@ -1,11 +1,7 @@
-use std::sync::OnceLock;
-
-use base64::Engine;
-use base64::engine::general_purpose::STANDARD as BASE64;
-use cpui::{Bitmap, Color, CursorIcon, Key, Ui};
+use cpui::{Color, CursorIcon, Key, Ui};
 use uuid::Uuid;
 
-use crate::assets::{UiIcon, donation_brand_marks, rasterize_color_svg};
+use crate::assets::{UiIcon, donation_brand_bitmap};
 use crate::i18n::tr;
 use crate::integrations::{DonationProvider, build_overlay_url};
 use crate::model::{
@@ -53,35 +49,6 @@ const OVERLAY_BG_PRESETS: &[&str] = &[
 const OVERLAY_TEXT_PRESETS: &[&str] = &[
     "#ffffff", "#ecebf1", "#000000", "#a78bfa", "#22c55e", "#f59e0b",
 ];
-
-fn donation_brand_bitmap(provider: DonationProvider) -> Option<Bitmap> {
-    static DA: OnceLock<Option<Bitmap>> = OnceLock::new();
-    static DP: OnceLock<Option<Bitmap>> = OnceLock::new();
-    static DX: OnceLock<Option<Bitmap>> = OnceLock::new();
-    static MA: OnceLock<Option<Bitmap>> = OnceLock::new();
-    let marks = donation_brand_marks();
-    match provider {
-        DonationProvider::DonationAlerts => DA
-            .get_or_init(|| rasterize_color_svg(&marks.donation_alerts_svg, 64, 64).ok())
-            .clone(),
-        DonationProvider::DonatePay => DP
-            .get_or_init(|| rasterize_color_svg(&marks.donate_pay_svg, 64, 64).ok())
-            .clone(),
-        DonationProvider::DonateX => DX
-            .get_or_init(|| rasterize_color_svg(&marks.donate_x_svg, 64, 64).ok())
-            .clone(),
-        DonationProvider::MemeAlerts => MA
-            .get_or_init(|| {
-                let raw = marks
-                    .meme_alerts_png_base64
-                    .split_once(',')
-                    .map_or(marks.meme_alerts_png_base64.as_str(), |(_, b)| b);
-                let bytes = BASE64.decode(raw.trim()).ok()?;
-                Bitmap::from_png(&bytes).ok()
-            })
-            .clone(),
-    }
-}
 
 fn emote_provider_label(p: EmoteProvider) -> &'static str {
     match p {
@@ -2388,7 +2355,14 @@ pub fn render_donations_category(
             d.app_settings.language
         });
     let states = runtime.donation_states.clone();
+    let oauth_supported: [bool; 4] = [
+        runtime.supports_donation_browser_oauth(DonationProvider::DonationAlerts),
+        runtime.supports_donation_browser_oauth(DonationProvider::DonatePay),
+        runtime.supports_donation_browser_oauth(DonationProvider::DonateX),
+        runtime.supports_donation_browser_oauth(DonationProvider::MemeAlerts),
+    ];
     let mut connect_req: Option<(DonationProvider, String)> = None;
+    let mut oauth_connect_req: Option<DonationProvider> = None;
     let mut disconnect_req: Option<DonationProvider> = None;
     let mut share_req: Option<(DonationProvider, bool)> = None;
     let mut open_url_req: Option<String> = None;
@@ -2412,13 +2386,17 @@ pub fn render_donations_category(
             .text_size(12)
             .text_color(theme.text2);
 
-            for provider in DonationProvider::ALL {
+            for (idx, provider) in DonationProvider::ALL.into_iter().enumerate() {
                 let st = states.get(&provider).cloned().unwrap_or_default();
+                let has_oauth = oauth_supported[idx];
+                let busy = st.connected || st.connecting || st.authorizing;
                 let key_input = settings_ui.donation_key_inputs.entry(provider).or_default();
                 let auth_hint = match provider {
                     DonationProvider::DonatePay => tr(lang, "API key", "API-ключ"),
-                    _ => tr(lang, "Access token / API key", "Токен доступа / API-ключ"),
+                    _ if has_oauth => tr(lang, "Browser OAuth", "Вход через браузер"),
+                    _ => tr(lang, "Access token", "Токен доступа"),
                 };
+                let icon_sz = (42.0 * provider.brand_icon_scale()).round();
 
                 ui.column()
                     .w_fill()
@@ -2429,17 +2407,17 @@ pub fn render_donations_category(
                     .border(1, theme.border)
                     .children(|ui| {
                         ui.row().w_fill().gap(12).items_center().children(|ui| {
-                            // 42x42 DonationBrandMark
+                            // 42x42 DonationBrandMark with exact brand plate
                             ui.row()
                                 .size(42, 42)
                                 .rounded(10)
-                                .bg(theme.surface)
+                                .bg(Color::hex(provider.brand_plate_hex()))
                                 .border(1, theme.border)
                                 .center()
                                 .overflow_hidden()
                                 .children(|ui| {
                                     if let Some(bmp) = donation_brand_bitmap(provider) {
-                                        ui.image(&bmp).size(34, 34);
+                                        ui.image(&bmp).size(icon_sz, icon_sz);
                                     } else {
                                         ui.text(&provider.label()[..2])
                                             .text_size(13)
@@ -2456,7 +2434,7 @@ pub fn render_donations_category(
                                 ui.row().gap(6).items_center().children(|ui| {
                                     let dot_c = if st.connected {
                                         Color::hex(0x22C55E)
-                                    } else if st.connecting {
+                                    } else if st.connecting || st.authorizing {
                                         Color::hex(0xF59E0B)
                                     } else if st.error.is_some() {
                                         Color::hex(0xEF4444)
@@ -2466,6 +2444,8 @@ pub fn render_donations_category(
                                     ui.row().size(6, 6).rounded_full().bg(dot_c);
                                     let st_text = if st.connected {
                                         tr(lang, "Connected", "Подключено")
+                                    } else if st.authorizing {
+                                        tr(lang, "Authorizing...", "Авторизация...")
                                     } else if st.connecting {
                                         tr(lang, "Connecting...", "Подключение...")
                                     } else {
@@ -2475,14 +2455,14 @@ pub fn render_donations_category(
                                 });
                             });
 
-                            if st.connected || st.connecting {
+                            if busy {
                                 if action_button(
                                     ui,
                                     &theme,
-                                    if st.connecting {
-                                        tr(lang, "Cancel", "Отмена")
-                                    } else {
+                                    if st.connected {
                                         tr(lang, "Disconnect", "Отключить")
+                                    } else {
+                                        tr(lang, "Cancel", "Отмена")
                                     },
                                     ActionButtonVariant::Danger,
                                     false,
@@ -2490,6 +2470,18 @@ pub fn render_donations_category(
                                 .clicked()
                                 {
                                     disconnect_req = Some(provider);
+                                }
+                            } else if has_oauth {
+                                if action_button(
+                                    ui,
+                                    &theme,
+                                    tr(lang, "Connect", "Подключить"),
+                                    ActionButtonVariant::Accent,
+                                    false,
+                                )
+                                .clicked()
+                                {
+                                    oauth_connect_req = Some(provider);
                                 }
                             } else if provider == DonationProvider::DonatePay
                                 && action_button(
@@ -2505,7 +2497,8 @@ pub fn render_donations_category(
                             }
                         });
 
-                        if !st.connected && !st.connecting {
+                        // DonatePay API key input or manual token input when browser OAuth is unset
+                        if !busy && (!has_oauth || provider == DonationProvider::DonatePay) {
                             ui.row().w_fill().gap(8).items_center().children(|ui| {
                                 ui.row().fill().children(|ui| {
                                     let placeholder = match lang {
@@ -2534,7 +2527,7 @@ pub fn render_donations_category(
                             });
                         }
 
-                        if st.connected {
+                        if st.connected && provider.is_shareable() {
                             let mut share = st.share_with_viewers;
                             ui.row()
                                 .w_fill()
@@ -2567,6 +2560,9 @@ pub fn render_donations_category(
         if let Some(buf) = settings_ui.donation_key_inputs.get_mut(&p) {
             buf.clear();
         }
+    }
+    if let Some(p) = oauth_connect_req {
+        runtime.connect_donation_provider_oauth(p);
     }
     if let Some(p) = disconnect_req {
         runtime.disconnect_donation_provider(p);

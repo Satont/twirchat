@@ -2789,6 +2789,167 @@ async fn backend_client_wire_contracts_channels_status_stream_status_categories_
     .unwrap();
     assert_eq!(watch_val["type"], "donation_watch");
     assert_eq!(watch_val["channels"][0]["channel"], "satont");
+
+    // 6) Full donation relay WS wire roundtrip: donation_share_identities, donation_share,
+    //    donation_watch, shared_donation + reconnect replay of cached identities & watches.
+    let ids_val = serde_json::to_value(DesktopToBackendMessage::DonationShareIdentities {
+        identities: vec![
+            twirchat_cpui::net::backend_ws::DonationShareIdentity {
+                platform: Platform::Twitch,
+                access_token: "tw-tok".to_string(),
+            },
+            twirchat_cpui::net::backend_ws::DonationShareIdentity {
+                platform: Platform::Kick,
+                access_token: "kk-tok".to_string(),
+            },
+        ],
+    })
+    .unwrap();
+    assert_eq!(ids_val["type"], "donation_share_identities");
+    assert_eq!(ids_val["identities"][0]["platform"], "twitch");
+    assert_eq!(ids_val["identities"][0]["accessToken"], "tw-tok");
+    assert_eq!(ids_val["identities"][1]["platform"], "kick");
+    assert_eq!(ids_val["identities"][1]["accessToken"], "kk-tok");
+
+    let sample_entry = twirchat_cpui::integrations::DonationChatEntry {
+        provider: twirchat_cpui::integrations::DonationProvider::DonationAlerts,
+        id: "d-42".to_string(),
+        username: "test".to_string(),
+        amount: "111".to_string(),
+        currency: "RUB".to_string(),
+        message: "qwe".to_string(),
+        timestamp_ms: 1_730_000_000_003,
+    };
+    let share_val = serde_json::to_value(DesktopToBackendMessage::DonationShare {
+        donation: serde_json::to_value(&sample_entry).unwrap(),
+    })
+    .unwrap();
+    assert_eq!(share_val["type"], "donation_share");
+    assert_eq!(share_val["donation"]["provider"], "donationalerts");
+    assert_eq!(share_val["donation"]["timestamp"], 1_730_000_000_003i64);
+    assert!(share_val["donation"].get("timestampMs").is_none());
+
+    let parsed_back =
+        twirchat_cpui::integrations::DonationChatEntry::from_wire_value(&share_val["donation"])
+            .expect("roundtrip DonationChatEntry");
+    assert_eq!(parsed_back, sample_entry);
+
+    // Live loopback WebSocket server verifying replay of `donation_share_identities` + `donation_watch`
+    // and receipt of `shared_donation`.
+    use axum::extract::ws::Message as AxumWsMsg;
+    use futures_util::{SinkExt, StreamExt};
+
+    let seen_ws: Arc<Mutex<Vec<serde_json::Value>>> = Arc::new(Mutex::new(Vec::new()));
+    let seen_ws_c = seen_ws.clone();
+    let ws_app = Router::new().route(
+        "/ws",
+        get(move |ws: WebSocketUpgrade| {
+            let seen_inner = seen_ws_c.clone();
+            async move {
+                ws.on_upgrade(move |socket| async move {
+                    let (mut tx, mut rx) = socket.split();
+                    // Push a `shared_donation` back to desktop client.
+                    let relay_msg = serde_json::json!({
+                        "type": "shared_donation",
+                        "channel": { "platform": "twitch", "channel": "satont" },
+                        "donation": {
+                            "id": "relayed-1",
+                            "provider": "donationalerts",
+                            "username": "test",
+                            "amount": "111",
+                            "currency": "RUB",
+                            "message": "qwe",
+                            "timestamp": 1730000000003i64
+                        }
+                    });
+                    let _ = tx.send(AxumWsMsg::Text(relay_msg.to_string().into())).await;
+                    while let Some(Ok(AxumWsMsg::Text(t))) = rx.next().await {
+                        if let Ok(v) = serde_json::from_str::<serde_json::Value>(&t) {
+                            seen_inner.lock().await.push(v);
+                        }
+                    }
+                })
+            }
+        }),
+    );
+    let ws_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let ws_addr = ws_listener.local_addr().unwrap();
+    let ws_server = tokio::spawn(async move {
+        let _ = axum::serve(ws_listener, ws_app).await;
+    });
+
+    let ws_client = BackendClient::with_urls(
+        format!("http://{ws_addr}"),
+        format!("ws://{ws_addr}/ws"),
+        "secret-relay".to_string(),
+    )
+    .unwrap();
+    // Pre-populate cached identities & watches BEFORE `start_ws` to prove replay on connect!
+    ws_client
+        .set_donation_share_identities(vec![
+            twirchat_cpui::net::backend_ws::DonationShareIdentity {
+                platform: Platform::Twitch,
+                access_token: "tw-tok-replay".to_string(),
+            },
+        ])
+        .await
+        .unwrap();
+    ws_client
+        .set_donation_watches(vec![twirchat_cpui::net::backend_ws::DonationShareChannel {
+            platform: Platform::Twitch,
+            channel: "satont".to_string(),
+        }])
+        .await
+        .unwrap();
+
+    let mut rx_msgs = ws_client.subscribe_messages();
+    ws_client.start_ws().await;
+
+    let incoming = tokio::time::timeout(Duration::from_secs(5), rx_msgs.recv())
+        .await
+        .expect("shared_donation timeout")
+        .expect("broadcast");
+    match incoming {
+        BackendToDesktopMessage::SharedDonation { channel, donation } => {
+            assert_eq!(channel.platform, Platform::Twitch);
+            assert_eq!(channel.channel, "satont");
+            let parsed = twirchat_cpui::integrations::DonationChatEntry::from_wire_value(&donation)
+                .expect("parsed relayed donation");
+            assert_eq!(parsed.id, "relayed-1");
+            assert_eq!(parsed.username, "test");
+            assert_eq!(parsed.amount, "111");
+            assert_eq!(parsed.currency, "RUB");
+            assert_eq!(parsed.message, "qwe");
+        }
+        other => panic!("expected SharedDonation, got {other:?}"),
+    }
+
+    // Send a live `donation_share` and wait for server to observe identities + watch + share.
+    ws_client
+        .share_donation(serde_json::to_value(&sample_entry).unwrap())
+        .await
+        .unwrap();
+    let mut saw_all = false;
+    for _ in 0..40 {
+        let snapshot = seen_ws.lock().await.clone();
+        let has_ids = snapshot
+            .iter()
+            .any(|v| v["type"] == "donation_share_identities");
+        let has_watch = snapshot.iter().any(|v| v["type"] == "donation_watch");
+        let has_share = snapshot.iter().any(|v| v["type"] == "donation_share");
+        if has_ids && has_watch && has_share {
+            saw_all = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(
+        saw_all,
+        "server should receive replayed donation_share_identities, donation_watch, and live donation_share"
+    );
+
+    ws_client.stop_ws().await;
+    ws_server.abort();
 }
 
 #[test]

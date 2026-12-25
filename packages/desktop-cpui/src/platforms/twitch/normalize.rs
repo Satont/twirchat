@@ -903,7 +903,7 @@ impl MembershipBatcher {
             return None;
         }
         let users: Vec<String> = self.joins.drain(..).collect();
-        let text = format!("Users joined: {}", users.join(", "));
+        let text = users.join(", ");
         Some(build_system_notice(
             channel,
             NoticeKind::Join,
@@ -919,7 +919,7 @@ impl MembershipBatcher {
             return None;
         }
         let users: Vec<String> = self.parts.drain(..).collect();
-        let text = format!("Users left: {}", users.join(", "));
+        let text = users.join(", ");
         Some(build_system_notice(
             channel,
             NoticeKind::Part,

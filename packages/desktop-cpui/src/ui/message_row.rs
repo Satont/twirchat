@@ -4,9 +4,10 @@ use cpui::{
     Align, Bitmap, Color, CursorIcon, Font, FontKind, FontWeight, Response, Side, TextDirection, Ui,
 };
 
-use crate::assets::UiIcon;
+use crate::assets::{UiIcon, donation_brand_bitmap};
 use crate::domain::{EmoteModifier, RenderToken};
 use crate::i18n::tr;
+use crate::integrations::DonationChatEntry;
 use crate::model::{
     CHAT_FONT_INHERIT, ChatTheme, EmoteCatalogEntry, EmoteProvider, EmoteSource,
     FeedSourceIndicator, Language, MentionAvatarStyle, MessageKind, ModerationAction,
@@ -537,6 +538,21 @@ pub fn render_message_row(
         );
     }
 
+    // 2b. Donation card row (1-to-1 with GPUIX DonationChatRow & DonationBrandMark)
+    if let Some(entry) = &row.donation {
+        render_donation_row(
+            ui,
+            runtime,
+            entry,
+            row_idx,
+            raw_font_size,
+            scale,
+            chat_font,
+            sel_ctx,
+        );
+        return None;
+    }
+
     // 3. 7TV system notice row (`Added` / `Removed` / `Changed`)
     if let Some(action) = row
         .message
@@ -871,6 +887,169 @@ fn render_seventv_notice_row(
         });
 }
 
+/// Strips any legacy `"Users joined: "` / `"Users left: "` / `"Users parted: "` prefix
+/// and formats a localized Twitch membership notice line matching GPUIX `TwitchChatNotice`.
+pub fn format_membership_notice_text(kind: NoticeKind, raw_text: &str, lang: Language) -> String {
+    let users = raw_text
+        .strip_prefix("Users joined: ")
+        .or_else(|| raw_text.strip_prefix("Users left: "))
+        .or_else(|| raw_text.strip_prefix("Users parted: "))
+        .unwrap_or(raw_text)
+        .trim();
+    let prefix = match kind {
+        NoticeKind::Join => tr(lang, "Users joined", "Вошли в чат"),
+        NoticeKind::Part => tr(lang, "Users parted", "Вышли из чата"),
+        _ => return users.to_string(),
+    };
+    if users.is_empty() {
+        prefix.to_string()
+    } else {
+        format!("{prefix}: {users}")
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_donation_row(
+    ui: &mut Ui<'_>,
+    runtime: &mut AppRuntime,
+    entry: &DonationChatEntry,
+    row_idx: usize,
+    raw_font_size: f32,
+    scale: f32,
+    chat_font: FontKind,
+    sel_ctx: &mut SelectionFrameCtx,
+) {
+    let theme = runtime.resolved_theme;
+    let eff = runtime.effective_app_settings();
+    let compact = eff.chat_theme == ChatTheme::Compact;
+    let show_ts = eff.show_timestamp;
+    let ts_fmt = eff.timestamp_format;
+    let font_size = raw_font_size / scale;
+    let line_h = (raw_font_size * 1.45).round() / scale;
+    let ts_size = (raw_font_size * 0.78).round().max(10.0) / scale;
+
+    let box_sz: f32 = if compact { 22.0 } else { 26.0 };
+    let radius = (box_sz / 4.0).round();
+    let plate = Color::hex(entry.provider.brand_plate_hex());
+    let icon_sz = (box_sz * entry.provider.brand_icon_scale()).round();
+    let amount_color = readable_color_on(entry.provider.brand_accent_hex(), theme.surface);
+    let amount_text = format!("donated {}", entry.amount_display());
+    let meta = if show_ts {
+        format!(
+            "{} · {}",
+            entry.provider.label(),
+            format_timestamp(entry.timestamp_ms, ts_fmt)
+        )
+    } else {
+        entry.provider.label().to_string()
+    };
+    let trimmed_msg = entry.message.trim();
+    let py = if compact { 5.0 } else { 8.0 };
+
+    ui.column().w_fill().font(chat_font).children(|ui| {
+        hairline_h(ui, theme.divider);
+        ui.row()
+            .w_fill()
+            .bg(theme.surface)
+            .px(12)
+            .py(py)
+            .gap(8)
+            .items_start()
+            .children(|ui| {
+                // Brand mark rounded plate
+                ui.row()
+                    .size(box_sz, box_sz)
+                    .rounded(radius)
+                    .bg(plate)
+                    .center()
+                    .overflow_hidden()
+                    .children(|ui| {
+                        if let Some(bmp) = donation_brand_bitmap(entry.provider) {
+                            ui.image(&bmp).size(icon_sz, icon_sz);
+                        } else {
+                            ui.text(&entry.provider.label()[..2])
+                                .text_size((box_sz * 0.42).round() / scale)
+                                .font_bold()
+                                .text_color(amount_color);
+                        }
+                    });
+
+                // Right column: header + optional message
+                ui.column().w_fill().gap(2).children(|ui| {
+                    ui.row()
+                        .w_fill()
+                        .justify_between()
+                        .items_center()
+                        .gap(12)
+                        .children(|ui| {
+                            ui.flow()
+                                .w_fill()
+                                .gap_x(6)
+                                .gap_y(2)
+                                .items_center()
+                                .children(|ui| {
+                                    render_selectable_text(
+                                        ui,
+                                        sel_ctx,
+                                        row_idx,
+                                        UnitId::DonationAuthor,
+                                        &entry.username,
+                                        chat_font,
+                                        font_size,
+                                        line_h,
+                                        FontWeight::BOLD,
+                                        false,
+                                        theme.text,
+                                        0.0,
+                                        false,
+                                        false,
+                                    );
+                                    render_selectable_text(
+                                        ui,
+                                        sel_ctx,
+                                        row_idx,
+                                        UnitId::DonationAmount,
+                                        &amount_text,
+                                        chat_font,
+                                        font_size,
+                                        line_h,
+                                        FontWeight::SEMIBOLD,
+                                        false,
+                                        amount_color,
+                                        0.0,
+                                        false,
+                                        false,
+                                    );
+                                });
+                            ui.text(meta)
+                                .text_size(ts_size)
+                                .tabular_nums(show_ts)
+                                .text_color(theme.text2);
+                        });
+
+                    if !trimmed_msg.is_empty() {
+                        render_selectable_text(
+                            ui,
+                            sel_ctx,
+                            row_idx,
+                            UnitId::DonationMessage,
+                            trimmed_msg,
+                            chat_font,
+                            font_size,
+                            line_h,
+                            FontWeight::NORMAL,
+                            false,
+                            theme.text2,
+                            0.0,
+                            false,
+                            false,
+                        );
+                    }
+                });
+            });
+    });
+}
+
 #[allow(clippy::too_many_arguments)]
 fn render_twitch_notice_row(
     ui: &mut Ui<'_>,
@@ -892,6 +1071,58 @@ fn render_twitch_notice_row(
     let ts_fmt = eff.timestamp_format;
     let ts_size = (raw_font_size * 0.78).round().max(10.0) / scale;
     let font_size = raw_font_size / scale;
+    let line_h = (raw_font_size * 1.45).round() / scale;
+
+    // Join / Part membership notices render as a clean plain muted line matching GPUIX
+    // `TwitchChatNotice.tsx` (no tinted card box, no left stripe, no redundant badge).
+    if matches!(kind, NoticeKind::Join | NoticeKind::Part) {
+        let label_size = (raw_font_size * 0.86).round().max(10.0) / scale;
+        let muted = theme.system_text.unwrap_or(theme.text2);
+        let formatted = format_membership_notice_text(kind, &row.message.text, lang);
+        ui.column().w_fill().font(chat_font).children(|ui| {
+            ui.row().w_fill().py(2).px(12).items_start().children(|ui| {
+                if show_ts {
+                    let ts = format!("{} ", format_timestamp(row.message.timestamp_ms, ts_fmt));
+                    render_selectable_text(
+                        ui,
+                        sel_ctx,
+                        row_idx,
+                        UnitId::CompactTimestamp,
+                        &ts,
+                        chat_font,
+                        ts_size,
+                        line_h,
+                        FontWeight::NORMAL,
+                        true,
+                        theme.text2,
+                        0.0,
+                        false,
+                        false,
+                    );
+                }
+                render_selectable_text(
+                    ui,
+                    sel_ctx,
+                    row_idx,
+                    UnitId::NoticeBody,
+                    &formatted,
+                    chat_font,
+                    label_size,
+                    line_h,
+                    FontWeight::NORMAL,
+                    false,
+                    muted,
+                    0.0,
+                    false,
+                    false,
+                );
+            });
+            if show_borders {
+                hairline_h(ui, theme.divider);
+            }
+        });
+        return;
+    }
 
     let (tone, icon, label) = match kind {
         NoticeKind::Sub => (
@@ -934,12 +1165,10 @@ fn render_twitch_notice_row(
             UiIcon::Sparkle,
             tr(lang, "Watch Streak", "Серия просмотра"),
         ),
-        NoticeKind::Join => (theme.text2, UiIcon::Users, tr(lang, "Join", "Вход")),
-        NoticeKind::Part => (theme.text2, UiIcon::Users, tr(lang, "Part", "Выход")),
+        NoticeKind::Join | NoticeKind::Part => unreachable!(),
     };
 
     let bg_alpha = if theme.is_light { 0.09 } else { 0.12 };
-    let line_h = (raw_font_size * 1.45).round() / scale;
 
     ui.column()
         .w_fill()

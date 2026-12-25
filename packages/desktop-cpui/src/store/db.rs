@@ -77,6 +77,37 @@ impl Database {
         Ok(secret)
     }
 
+    /// Reads a non-secret `client_identity` row by exact key.
+    pub fn get_client_identity(&self, key: &str) -> Result<Option<String>, StoreError> {
+        let conn = self.lock()?;
+        let stored = conn
+            .query_row(
+                "SELECT value FROM client_identity WHERE key = ?1",
+                [key],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()?;
+        Ok(stored)
+    }
+
+    /// Upserts a non-secret `client_identity` row by exact key.
+    pub fn set_client_identity(&self, key: &str, value: &str) -> Result<(), StoreError> {
+        let conn = self.lock()?;
+        conn.execute(
+            "INSERT INTO client_identity (key, value) VALUES (?1, ?2)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            [key, value],
+        )?;
+        Ok(())
+    }
+
+    /// Deletes a `client_identity` row by exact key.
+    pub fn delete_client_identity(&self, key: &str) -> Result<(), StoreError> {
+        let conn = self.lock()?;
+        conn.execute("DELETE FROM client_identity WHERE key = ?1", [key])?;
+        Ok(())
+    }
+
     /// Stores an AES-256-GCM encrypted secret in `client_identity` under `secret:<name>`.
     pub fn set_encrypted_secret(&self, name: &str, plaintext: &str) -> Result<(), StoreError> {
         let key = format!("secret:{name}");

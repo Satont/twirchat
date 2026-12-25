@@ -771,3 +771,353 @@ fn w3_seams_sync_preview_trim_offscreen_and_mention_paint_lookup() {
         app.runtime.paint_cache.memory_bytes()
     );
 }
+
+#[test]
+fn donations_restore_gpuix_credentials_and_default_on_sharing_opt_out() {
+    use twirchat_cpui::integrations::{
+        DonationCredential, DonationProvider, load_donation_sharing,
+        load_saved_donation_credential, save_donation_sharing,
+    };
+
+    let tmp = TempDir::new().expect("tempdir");
+    let cfg = isolated_config(tmp.path());
+    let db = Database::open(&cfg.db_path).expect("open db");
+
+    // Seed GPUIX-exact `secret:donations:<slug>` encrypted rows for all 4 providers:
+    // - DonationAlerts: JSON `{"accessToken", "expiresAt"}`
+    // - DonatePay: plain API key string
+    // - DonateX: JSON `{"accessToken", "refreshToken", "expiresAt"}`
+    // - MemeAlerts: JSON `{"accessToken", "refreshToken", "expiresAt"}`
+    db.set_encrypted_secret(
+        "donations:donationalerts",
+        r#"{"accessToken":"da-tok-123","expiresAt":1893456000000}"#,
+    )
+    .expect("seed da");
+    db.set_encrypted_secret("donations:donatepay", "dp-api-key-456")
+        .expect("seed dp");
+    db.set_encrypted_secret(
+        "donations:donatex",
+        r#"{"accessToken":"dx-acc","refreshToken":"dx-ref","expiresAt":1893456000000}"#,
+    )
+    .expect("seed dx");
+    db.set_encrypted_secret(
+        "donations:memealerts",
+        r#"{"accessToken":"ma-acc","refreshToken":"ma-ref","expiresAt":1893456000000}"#,
+    )
+    .expect("seed ma");
+
+    assert_eq!(
+        load_saved_donation_credential(&db, DonationProvider::DonationAlerts),
+        Some(DonationCredential::DonationAlerts {
+            access_token: "da-tok-123".to_string(),
+            expires_at_ms: Some(1_893_456_000_000),
+        })
+    );
+    assert_eq!(
+        load_saved_donation_credential(&db, DonationProvider::DonatePay),
+        Some(DonationCredential::DonatePay {
+            api_key: "dp-api-key-456".to_string(),
+        })
+    );
+    assert_eq!(
+        load_saved_donation_credential(&db, DonationProvider::DonateX),
+        Some(DonationCredential::DonateX {
+            access_token: "dx-acc".to_string(),
+            refresh_token: Some("dx-ref".to_string()),
+            expires_at_ms: Some(1_893_456_000_000),
+        })
+    );
+    assert_eq!(
+        load_saved_donation_credential(&db, DonationProvider::MemeAlerts),
+        Some(DonationCredential::MemeAlerts {
+            access_token: "ma-acc".to_string(),
+            refresh_token: Some("ma-ref".to_string()),
+            expires_at_ms: Some(1_893_456_000_000),
+        })
+    );
+
+    // Sharing is ON by default for shareable providers when `donations:share-off:<slug>` is absent,
+    // and ALWAYS false for MemeAlerts.
+    assert!(load_donation_sharing(&db, DonationProvider::DonationAlerts));
+    assert!(load_donation_sharing(&db, DonationProvider::DonatePay));
+    assert!(load_donation_sharing(&db, DonationProvider::DonateX));
+    assert!(!load_donation_sharing(&db, DonationProvider::MemeAlerts));
+
+    // Opting out writes `donations:share-off:donationalerts = "1"`, opting back in deletes it.
+    save_donation_sharing(&db, DonationProvider::DonationAlerts, false).expect("opt out");
+    assert_eq!(
+        db.get_client_identity("donations:share-off:donationalerts")
+            .expect("read opt-out")
+            .as_deref(),
+        Some("1")
+    );
+    assert!(!load_donation_sharing(
+        &db,
+        DonationProvider::DonationAlerts
+    ));
+
+    let rt = AppRuntime::new(cfg.clone(), false).expect("runtime");
+    assert!(
+        !rt.donation_states[&DonationProvider::DonationAlerts].share_with_viewers,
+        "runtime must reflect persisted opt-out"
+    );
+    assert!(
+        rt.donation_states[&DonationProvider::DonatePay].share_with_viewers,
+        "DonatePay sharing defaults ON"
+    );
+    assert!(
+        rt.donation_states[&DonationProvider::DonateX].share_with_viewers,
+        "DonateX sharing defaults ON"
+    );
+    assert!(
+        !rt.donation_states[&DonationProvider::MemeAlerts].share_with_viewers,
+        "MemeAlerts is not shareable"
+    );
+
+    save_donation_sharing(&db, DonationProvider::DonationAlerts, true).expect("opt in");
+    assert_eq!(
+        db.get_client_identity("donations:share-off:donationalerts")
+            .expect("read cleared"),
+        None
+    );
+
+    // Legacy `donation_cred_<slug>` fallback still works when GPUIX key is absent.
+    let db2 = Database::open_in_memory().expect("mem db");
+    db2.set_encrypted_secret("donation_cred_donationalerts", "legacy-raw-token")
+        .expect("seed legacy");
+    assert_eq!(
+        load_saved_donation_credential(&db2, DonationProvider::DonationAlerts),
+        Some(DonationCredential::DonationAlerts {
+            access_token: "legacy-raw-token".to_string(),
+            expires_at_ms: None,
+        })
+    );
+}
+
+#[test]
+fn donationalerts_loopback_centrifugo_alert_ingests_home_row_and_deduplicates() {
+    use axum::extract::ws::{Message as AxumWsMsg, WebSocketUpgrade};
+    use axum::routing::{get, post};
+    use axum::{Json, Router};
+    use futures_util::{SinkExt, StreamExt};
+    use serde_json::{Value, json};
+    use std::time::Duration;
+    use tokio::net::TcpListener;
+    use tokio::sync::mpsc;
+    use twirchat_cpui::integrations::{
+        DonationEndpoints, DonationProvider, DonationStatus, spawn_donation_connector,
+    };
+
+    let tmp = TempDir::new().expect("tempdir");
+    let cfg = isolated_config(tmp.path());
+    let mut runtime = AppRuntime::new(cfg, false).expect("init runtime");
+
+    let entry = runtime.tokio_rt.block_on(async {
+        let app = Router::new()
+            .route(
+                "/api/v1/user/oauth",
+                get(|| async {
+                    Json(json!({
+                        "data": {
+                            "id": 777,
+                            "socket_connection_token": "da-sock-tok"
+                        }
+                    }))
+                }),
+            )
+            .route(
+                "/api/v1/centrifuge/subscribe",
+                post(|| async {
+                    Json(json!({
+                        "channels": [{
+                            "channel": "$alerts:donation_777",
+                            "token": "da-sub-tok"
+                        }]
+                    }))
+                }),
+            )
+            .route(
+                "/connection/websocket",
+                get(|ws: WebSocketUpgrade| async move {
+                    ws.on_upgrade(|socket| async move {
+                        let (mut tx, mut rx) = socket.split();
+                        while let Some(Ok(AxumWsMsg::Text(text))) = rx.next().await {
+                            let val: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
+                            match val.get("id").and_then(Value::as_u64) {
+                                Some(1) => {
+                                    let reply = json!({
+                                        "id": 1,
+                                        "result": { "client": "da-client-1" }
+                                    });
+                                    let _ =
+                                        tx.send(AxumWsMsg::Text(reply.to_string().into())).await;
+                                }
+                                Some(2) => {
+                                    let ack = json!({ "id": 2, "result": {} });
+                                    let _ = tx.send(AxumWsMsg::Text(ack.to_string().into())).await;
+                                    // Emit a DonationAlerts test alert: test / 111 RUB / qwe
+                                    let push = json!({
+                                        "result": {
+                                            "channel": "$alerts:donation_777",
+                                            "data": {
+                                                "data": {
+                                                    "id": 9001,
+                                                    "username": "test",
+                                                    "amount": 111,
+                                                    "currency": "RUB",
+                                                    "message_type": "text",
+                                                    "message": "qwe"
+                                                }
+                                            }
+                                        }
+                                    });
+                                    let _ = tx.send(AxumWsMsg::Text(push.to_string().into())).await;
+                                }
+                                _ => {}
+                            }
+                        }
+                    })
+                }),
+            );
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let server = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let endpoints = DonationEndpoints {
+            donationalerts_api: format!("http://{addr}/api/v1"),
+            donationalerts_ws: format!("ws://{addr}/connection/websocket"),
+            ..DonationEndpoints::default()
+        };
+        let (don_tx, mut don_rx) = mpsc::unbounded_channel();
+        let (stat_tx, mut stat_rx) = mpsc::unbounded_channel();
+        let handle = spawn_donation_connector(
+            DonationProvider::DonationAlerts,
+            "da-oauth-token".to_string(),
+            endpoints,
+            don_tx,
+            stat_tx,
+        );
+
+        let mut saw_connected = false;
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        while !saw_connected {
+            let status = tokio::time::timeout_at(deadline, stat_rx.recv())
+                .await
+                .expect("status timeout")
+                .expect("status closed");
+            if matches!(
+                status,
+                DonationStatus::Connected(DonationProvider::DonationAlerts)
+            ) {
+                saw_connected = true;
+            }
+        }
+
+        let received = tokio::time::timeout(Duration::from_secs(5), don_rx.recv())
+            .await
+            .expect("donation timeout")
+            .expect("donation closed");
+
+        handle.stop();
+        server.abort();
+        received
+    });
+
+    assert_eq!(entry.provider, DonationProvider::DonationAlerts);
+    assert_eq!(entry.id, "9001");
+    assert_eq!(entry.username, "test");
+    assert_eq!(entry.amount, "111");
+    assert_eq!(entry.currency, "RUB");
+    assert_eq!(entry.message, "qwe");
+
+    assert!(runtime.ingest_donation(HOME_TAB_ID, entry.clone()));
+    // Duplicate donation ID on the same buffer is deduplicated cleanly.
+    assert!(!runtime.ingest_donation(HOME_TAB_ID, entry));
+
+    let home_rows = runtime
+        .channel_messages
+        .get(HOME_TAB_ID)
+        .expect("home rows");
+    assert_eq!(home_rows.len(), 1);
+    let row = &home_rows[0];
+    let don = row.donation.as_ref().expect("donation attached to row");
+    assert_eq!(don.username, "test");
+    assert_eq!(don.amount, "111");
+    assert_eq!(don.currency, "RUB");
+    assert_eq!(don.message, "qwe");
+    assert_eq!(row.message.author.display_name, "test");
+    assert_eq!(row.message.text, "Donated 111 RUB · qwe");
+}
+
+#[test]
+fn show_twitch_join_part_filters_membership_notices_and_localizes_text() {
+    use twirchat_cpui::model::{
+        Language, MessageKind, MessageMetadata, NoticeKind, TwitchChatNotice,
+    };
+    use twirchat_cpui::ui::chat_view::row_passes_base_visibility;
+    use twirchat_cpui::ui::message_row::format_membership_notice_text;
+
+    let tmp = TempDir::new().expect("tempdir");
+    let cfg = isolated_config(tmp.path());
+    let mut rt = AppRuntime::new(cfg, false).expect("init runtime");
+    rt.prefs.app_settings.show_twitch_join_part = false;
+
+    let make_notice = |id: &str, kind: NoticeKind, text: &str| {
+        let mut msg = sample_message(
+            id,
+            Platform::Twitch,
+            "satont",
+            "system",
+            "System",
+            text,
+            1_700_000_050_000,
+        );
+        msg.kind = MessageKind::System;
+        msg.metadata = Some(MessageMetadata {
+            twitch_notice: Some(TwitchChatNotice { kind, detail: None }),
+            ..Default::default()
+        });
+        msg
+    };
+
+    rt.ingest_message(make_notice("n-join", NoticeKind::Join, "alice, bob"), true);
+    rt.ingest_message(make_notice("n-part", NoticeKind::Part, "charlie"), true);
+    rt.ingest_message(
+        make_notice("n-sub", NoticeKind::Sub, "alice subscribed"),
+        true,
+    );
+
+    let key = channel_buffer_key(Platform::Twitch, "satont");
+    let rows = rt.channel_messages.get(&key).expect("chan rows");
+    assert_eq!(rows.len(), 3);
+
+    // When `show_twitch_join_part = false`, Join & Part are hidden while Sub remains visible.
+    assert!(!row_passes_base_visibility(&rows[0], false, false));
+    assert!(!row_passes_base_visibility(&rows[1], false, false));
+    assert!(row_passes_base_visibility(&rows[2], false, false));
+
+    // When `show_twitch_join_part = true`, Join & Part are shown.
+    assert!(row_passes_base_visibility(&rows[0], true, false));
+    assert!(row_passes_base_visibility(&rows[1], true, false));
+
+    // Legacy prefixes are stripped and localized cleanly for both EN and RU.
+    assert_eq!(
+        format_membership_notice_text(NoticeKind::Join, "Users joined: alice, bob", Language::Ru),
+        "Вошли в чат: alice, bob"
+    );
+    assert_eq!(
+        format_membership_notice_text(NoticeKind::Part, "Users left: charlie", Language::Ru),
+        "Вышли из чата: charlie"
+    );
+    assert_eq!(
+        format_membership_notice_text(NoticeKind::Join, "alice, bob", Language::En),
+        "Users joined: alice, bob"
+    );
+    assert_eq!(
+        format_membership_notice_text(NoticeKind::Part, "Users parted: charlie", Language::En),
+        "Users parted: charlie"
+    );
+}

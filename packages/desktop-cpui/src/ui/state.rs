@@ -140,6 +140,7 @@ pub struct PaneFilteredCacheKey {
     pub search_query_rev: u64,
     pub mentions_only: bool,
     pub has_pane_filters: bool,
+    pub show_twitch_join_part: bool,
 }
 
 #[derive(Default)]

@@ -723,7 +723,7 @@ pub fn render_composer(
                             }
                             input_wrap.children(|ui| {
                                 let placeholder = if can_send || runtime.accounts.is_empty() {
-                                    tr(lang, "Send a message…", "Написать сообщение…")
+                                    tr(lang, "Typing message...", "Введите сообщение...")
                                 } else {
                                     tr(
                                         lang,

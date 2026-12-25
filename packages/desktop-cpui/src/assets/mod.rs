@@ -4,6 +4,8 @@ pub mod icons_svg;
 use std::collections::{HashMap, VecDeque};
 use std::sync::OnceLock;
 
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD as BASE64;
 use cpui::{Bitmap, Color};
 use resvg::usvg;
 use serde::Deserialize;
@@ -12,6 +14,7 @@ use tiny_skia::{Pixmap, Transform};
 pub use fonts::{INTER_VARIABLE_TTF, MANROPE_VARIABLE_TTF, build_font_set};
 pub use icons_svg::UiIcon;
 
+use crate::integrations::DonationProvider;
 use crate::model::EmoteProvider;
 use crate::theme::color::color_to_rgba_u32;
 
@@ -65,6 +68,36 @@ pub fn donation_brand_marks() -> &'static DonationBrandMarks {
             meme_alerts_png_base64: String::new(),
         })
     })
+}
+
+/// Returns the cached 64×64 rasterized brand mark bitmap for a donation provider.
+pub fn donation_brand_bitmap(provider: DonationProvider) -> Option<Bitmap> {
+    static DA: OnceLock<Option<Bitmap>> = OnceLock::new();
+    static DP: OnceLock<Option<Bitmap>> = OnceLock::new();
+    static DX: OnceLock<Option<Bitmap>> = OnceLock::new();
+    static MA: OnceLock<Option<Bitmap>> = OnceLock::new();
+    let marks = donation_brand_marks();
+    match provider {
+        DonationProvider::DonationAlerts => DA
+            .get_or_init(|| rasterize_color_svg(&marks.donation_alerts_svg, 64, 64).ok())
+            .clone(),
+        DonationProvider::DonatePay => DP
+            .get_or_init(|| rasterize_color_svg(&marks.donate_pay_svg, 64, 64).ok())
+            .clone(),
+        DonationProvider::DonateX => DX
+            .get_or_init(|| rasterize_color_svg(&marks.donate_x_svg, 64, 64).ok())
+            .clone(),
+        DonationProvider::MemeAlerts => MA
+            .get_or_init(|| {
+                let raw = marks
+                    .meme_alerts_png_base64
+                    .split_once(',')
+                    .map_or(marks.meme_alerts_png_base64.as_str(), |(_, b)| b);
+                let bytes = BASE64.decode(raw.trim()).ok()?;
+                Bitmap::from_png(&bytes).ok()
+            })
+            .clone(),
+    }
 }
 
 pub fn kick_badge_icons() -> &'static KickBadgeIcons {

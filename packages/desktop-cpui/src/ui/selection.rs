@@ -7,8 +7,11 @@ use cpui::{Color, CursorIcon, Font, FontSystem, Rect, TextDirection, Ui};
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::domain::RenderToken;
-use crate::model::{MessageKind, Platform, TimestampFormat, UsernameDisplayMode};
+use crate::model::{
+    Language, MessageKind, NoticeKind, Platform, TimestampFormat, UsernameDisplayMode,
+};
 use crate::runtime::EnrichedChatRow;
+use crate::ui::message_row::format_membership_notice_text;
 use crate::ui::widgets::{format_author_name, format_timestamp};
 
 pub const SELECTION_DRAG_THRESHOLD_PX: f32 = 4.0;
@@ -31,6 +34,9 @@ pub enum UnitId {
     Translation,
     NoticeBody,
     NoticeDetail,
+    DonationAuthor,
+    DonationAmount,
+    DonationMessage,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -86,6 +92,7 @@ pub struct SelectionRowFormat<'a> {
     pub show_ts: bool,
     pub ts_fmt: TimestampFormat,
     pub username_mode: UsernameDisplayMode,
+    pub lang: Language,
     pub user_aliases: &'a HashMap<(Platform, String), String>,
 }
 
@@ -733,6 +740,18 @@ pub fn unit_text_for_row<'a>(
         UnitId::NoticeBody => {
             if let Some(held) = &row.automod_held {
                 Some(Cow::Borrowed(held.text.as_str()))
+            } else if let Some(notice) = row
+                .message
+                .metadata
+                .as_ref()
+                .and_then(|m| m.twitch_notice.as_ref())
+                && matches!(notice.kind, NoticeKind::Join | NoticeKind::Part)
+            {
+                Some(Cow::Owned(format_membership_notice_text(
+                    notice.kind,
+                    &row.message.text,
+                    fmt.lang,
+                )))
             } else {
                 Some(Cow::Borrowed(row.message.text.as_str()))
             }
@@ -744,6 +763,20 @@ pub fn unit_text_for_row<'a>(
             .and_then(|m| m.twitch_notice.as_ref())
             .and_then(|n| n.detail.as_deref())
             .filter(|s| !s.trim().is_empty())
+            .map(Cow::Borrowed),
+        UnitId::DonationAuthor => row
+            .donation
+            .as_ref()
+            .map(|d| Cow::Borrowed(d.username.as_str())),
+        UnitId::DonationAmount => row
+            .donation
+            .as_ref()
+            .map(|d| Cow::Owned(format!("donated {}", d.amount_display()))),
+        UnitId::DonationMessage => row
+            .donation
+            .as_ref()
+            .map(|d| d.message.trim())
+            .filter(|s| !s.is_empty())
             .map(Cow::Borrowed),
     }
 }
@@ -787,6 +820,38 @@ fn format_single_row_selection(
             .to_string();
     }
 
+    // 1b. Donation card row
+    if let Some(entry) = &row.donation {
+        let mut out = String::new();
+        let author_part =
+            slice_unit(&entry.username, range, row_idx, UnitId::DonationAuthor).unwrap_or_default();
+        let amount_text = format!("donated {}", entry.amount_display());
+        let amount_part =
+            slice_unit(&amount_text, range, row_idx, UnitId::DonationAmount).unwrap_or_default();
+        let msg_text = entry.message.trim();
+        let msg_part = if msg_text.is_empty() {
+            ""
+        } else {
+            slice_unit(msg_text, range, row_idx, UnitId::DonationMessage).unwrap_or_default()
+        };
+        if !author_part.is_empty() {
+            out.push_str(author_part);
+        }
+        if !amount_part.is_empty() {
+            if !out.is_empty() {
+                out.push(' ');
+            }
+            out.push_str(amount_part);
+        }
+        if !msg_part.is_empty() {
+            if !out.is_empty() {
+                out.push('\n');
+            }
+            out.push_str(msg_part);
+        }
+        return out;
+    }
+
     // 2. 7TV system notice row
     if row
         .message
@@ -818,7 +883,9 @@ fn format_single_row_selection(
         {
             out.push_str(s);
         }
-        if let Some(body) = slice_unit(&row.message.text, range, row_idx, UnitId::NoticeBody) {
+        if let Some(body_text) = unit_text_for_row(row, fmt, UnitId::NoticeBody)
+            && let Some(body) = slice_unit(&body_text, range, row_idx, UnitId::NoticeBody)
+        {
             out.push_str(body);
         }
         if let Some(detail) = notice.detail.as_deref().filter(|d| !d.trim().is_empty())
@@ -1388,7 +1455,26 @@ pub fn line_bounds_for_point(
                 end_pt,
             )
         }
-        UnitId::Translation | UnitId::NoticeBody | UnitId::NoticeDetail => {
+        UnitId::DonationAuthor | UnitId::DonationAmount => {
+            let amount_len = unit_text_for_row(row, fmt, UnitId::DonationAmount)
+                .map_or(0, |t| t.trim_end().len());
+            (
+                SelectionPoint {
+                    row_idx: pt.row_idx,
+                    unit: UnitId::DonationAuthor,
+                    byte_offset: 0,
+                },
+                SelectionPoint {
+                    row_idx: pt.row_idx,
+                    unit: UnitId::DonationAmount,
+                    byte_offset: amount_len,
+                },
+            )
+        }
+        UnitId::Translation
+        | UnitId::NoticeBody
+        | UnitId::NoticeDetail
+        | UnitId::DonationMessage => {
             let len = unit_text_for_row(row, fmt, pt.unit).map_or(0, |t| t.trim_end().len());
             (
                 SelectionPoint {
@@ -1458,6 +1544,7 @@ mod tests {
             moderation: None,
             translated_text: None,
             automod_held: None,
+            donation: None,
         })
     }
 
@@ -1470,6 +1557,7 @@ mod tests {
             show_ts: false,
             ts_fmt: TimestampFormat::HhMm24,
             username_mode: UsernameDisplayMode::Localized,
+            lang: Language::En,
             user_aliases: &aliases,
         };
         // "привет " = bytes: п(0..2) р(2..4) и(4..6) в(6..8) е(8..10) т(10..12) ' '(12..13)
@@ -1530,6 +1618,7 @@ mod tests {
             show_ts: false,
             ts_fmt: TimestampFormat::HhMm24,
             username_mode: UsernameDisplayMode::Localized,
+            lang: Language::En,
             user_aliases: &aliases,
         };
         let range = SelectionRange {
@@ -1611,6 +1700,7 @@ mod tests {
             show_ts: true,
             ts_fmt: TimestampFormat::HhMm24,
             username_mode: UsernameDisplayMode::Localized,
+            lang: Language::En,
             user_aliases: &aliases,
         };
         let last_tok = (rows[2].tokens.len() - 1) as u32;
@@ -1637,6 +1727,7 @@ mod tests {
             show_ts: true,
             ts_fmt: TimestampFormat::HhMm24,
             username_mode: UsernameDisplayMode::Localized,
+            lang: Language::En,
             user_aliases: &aliases,
         };
         let ts = format_timestamp(1_700_000_000_000, TimestampFormat::HhMm24);
@@ -1673,6 +1764,7 @@ mod tests {
             show_ts: false,
             ts_fmt: TimestampFormat::HhMm24,
             username_mode: UsernameDisplayMode::Localized,
+            lang: Language::En,
             user_aliases: &aliases,
         };
 
@@ -1748,6 +1840,55 @@ mod tests {
         assert_eq!(
             format_selected_text(&[row], &fmt, fwd_range),
             "https://example.com/very/long/path/segment/exceeding/28/graphemes мир"
+        );
+    }
+
+    #[test]
+    fn formats_donation_card_row_selection_for_copy() {
+        use crate::integrations::{DonationChatEntry, DonationProvider};
+
+        let mut base = (*make_row(
+            9,
+            "test",
+            "Donated 111 RUB · qwe",
+            MessageKind::System,
+            Vec::new(),
+        ))
+        .clone();
+        base.donation = Some(DonationChatEntry {
+            provider: DonationProvider::DonationAlerts,
+            id: "9001".to_string(),
+            username: "test".to_string(),
+            amount: "111".to_string(),
+            currency: "RUB".to_string(),
+            message: "qwe".to_string(),
+            timestamp_ms: 1_700_000_000_000,
+        });
+        let row = Arc::new(base);
+        let aliases = HashMap::new();
+        let fmt = SelectionRowFormat {
+            compact: false,
+            show_ts: true,
+            ts_fmt: TimestampFormat::HhMm24,
+            username_mode: UsernameDisplayMode::Localized,
+            lang: Language::Ru,
+            user_aliases: &aliases,
+        };
+        let range = SelectionRange {
+            start: SelectionPoint {
+                row_idx: 0,
+                unit: UnitId::DonationAuthor,
+                byte_offset: 0,
+            },
+            end: SelectionPoint {
+                row_idx: 0,
+                unit: UnitId::DonationMessage,
+                byte_offset: 3,
+            },
+        };
+        assert_eq!(
+            format_selected_text(&[row], &fmt, range),
+            "test donated 111 RUB\nqwe"
         );
     }
 }

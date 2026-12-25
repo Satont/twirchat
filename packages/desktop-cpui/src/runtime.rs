@@ -22,18 +22,21 @@ use crate::domain::{
 use crate::i18n::tr;
 use crate::integrations::{
     BotIntegrationsClient, BotProvider, DonationChatEntry, DonationConnectorHandle,
-    DonationEndpoints, DonationProvider, DonationStatus, ImageUploadResult, ImageUploaderClient,
-    ImageUploaderError, NotificationContext, NotificationDispatcher, ObsRemoteClient,
-    ObsRemoteEvent, ObsRemoteSnapshot, OverlayServerHandle, PluginHost, PluginHostEvent,
-    PluginManifest, TranslationClient, TranslationRequest, TranslationResult, TwirNowPlayingTrack,
-    TwirUploadTokens, detect_raster_image, open_external_url, play_notification_sound,
-    spawn_donation_connector, start_overlay_server,
+    DonationCredential, DonationEndpoints, DonationProvider, DonationStatus,
+    DonationSupervisorConfig, ImageUploadResult, ImageUploaderClient, ImageUploaderError,
+    NotificationContext, NotificationDispatcher, ObsRemoteClient, ObsRemoteEvent,
+    ObsRemoteSnapshot, OverlayServerHandle, PluginHost, PluginHostEvent, PluginManifest,
+    TranslationClient, TranslationRequest, TranslationResult, TwirNowPlayingTrack,
+    TwirUploadTokens, delete_donation_credential, detect_raster_image, load_donation_sharing,
+    load_saved_donation_credential, open_external_url, play_notification_sound,
+    revoke_donatex_token, save_donation_credential, save_donation_sharing,
+    spawn_oauth_donation_connector, spawn_supervised_donation_connector, start_overlay_server,
 };
 use crate::model::{
     Account, AppSettings, ChatBadge, ClosedTabEntry, EmoteCatalogEntry, EmoteProvider, EmoteSource,
     IgnoreAction, IgnoreRule, IgnoreTarget, ImageUploaderProvider, Language, LayoutNode,
-    MessageKind, ModerationAction, ModerationOutcome, NormalizedChatMessage, PanelContent,
-    Platform, PlatformConnectionState, RoomState, SplitDirection, StreamStatus,
+    MessageKind, ModerationAction, ModerationOutcome, NormalizedChatMessage, NoticeKind,
+    PanelContent, Platform, PlatformConnectionState, RoomState, SplitDirection, StreamStatus,
     TranslationProvider, WatchedChannel, WatchedChannelsLayout, chat_message_identity,
 };
 use crate::net::auth::{
@@ -41,7 +44,10 @@ use crate::net::auth::{
     YouTubeAuth,
 };
 use crate::net::auth_server::{AuthServerHandle, start_auth_server};
-use crate::net::backend_ws::{BackendClient, ChannelStatusQuery};
+use crate::net::backend_ws::{
+    BackendClient, BackendToDesktopMessage, ChannelStatusQuery, DonationShareChannel,
+    DonationShareIdentity,
+};
 use crate::net::http::{now_unix_ms, now_unix_secs};
 use crate::platforms::events::{AutoModHeldEvent, PlatformRuntimeEvent, TwitchWhisperEvent};
 use crate::platforms::manager::{
@@ -69,6 +75,7 @@ const MAX_RESOLVED_AVATARS: usize = 2_000;
 const MAX_AUTHOR_APPEARANCES: usize = 2_000;
 const MAX_AUTHOR_CHANNELS: usize = 2_000;
 const MAX_MENTION_LOOKUPS: usize = 1_000;
+const MAX_RECENT_DONATION_KEYS: usize = 1_000;
 const MAX_SIGNALS_PER_TICK: usize = 512;
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -113,6 +120,7 @@ pub enum ObsScreenshotKind {
 pub struct DonationConnectionState {
     pub connected: bool,
     pub connecting: bool,
+    pub authorizing: bool,
     pub share_with_viewers: bool,
     pub error: Option<String>,
 }
@@ -143,6 +151,7 @@ pub struct EnrichedChatRow {
     pub moderation: Option<ModerationOutcome>,
     pub translated_text: Option<String>,
     pub automod_held: Option<AutoModHeldEvent>,
+    pub donation: Option<DonationChatEntry>,
 }
 
 #[derive(Debug, Clone)]
@@ -281,6 +290,10 @@ pub enum RuntimeSignal {
     },
     DonationStatusChanged(DonationStatus),
     DonationReceived(DonationChatEntry),
+    SharedDonationReceived {
+        channel: DonationShareChannel,
+        entry: DonationChatEntry,
+    },
     PluginStarted {
         id: String,
         result: Result<(), String>,
@@ -407,6 +420,8 @@ pub struct AppRuntime {
     pub donation_states: HashMap<DonationProvider, DonationConnectionState>,
     donation_handles: HashMap<DonationProvider, DonationConnectorHandle>,
     pub donation_feed: Vec<DonationChatEntry>,
+    recent_donation_keys: HashSet<String>,
+    recent_donation_keys_order: VecDeque<String>,
     pub twitch_points_session: Option<TwitchWebSession>,
     pub twitch_web_session: Option<TwitchWebSession>,
     pub twir_upload_connected: bool,
@@ -630,15 +645,12 @@ impl AppRuntime {
         let installed_plugins: Vec<InstalledPluginRecord> = settings_store
             .load_json_or_default(KEY_INSTALLED_PLUGINS)
             .unwrap_or_default();
-        let donation_sharing: HashMap<DonationProvider, bool> = settings_store
-            .load_json_or_default(KEY_DONATION_SHARING)
-            .unwrap_or_default();
         let mut donation_states = HashMap::new();
         for provider in DonationProvider::ALL {
             donation_states.insert(
                 provider,
                 DonationConnectionState {
-                    share_with_viewers: donation_sharing.get(&provider).copied().unwrap_or(false),
+                    share_with_viewers: load_donation_sharing(&db, provider),
                     ..Default::default()
                 },
             );
@@ -765,6 +777,8 @@ impl AppRuntime {
             donation_states,
             donation_handles: HashMap::new(),
             donation_feed: Vec::new(),
+            recent_donation_keys: HashSet::new(),
+            recent_donation_keys_order: VecDeque::new(),
             twitch_points_session,
             twitch_web_session,
             twir_upload_connected,
@@ -1121,8 +1135,32 @@ impl AppRuntime {
         let tx = self.ui_tx.clone();
         let waker = Arc::clone(&self.waker);
 
-        // 0. Start TwirChat backend WebSocket client (for YouTube anonymous relay, 7TV, donations).
+        // 0. Start TwirChat backend WebSocket client (for YouTube anonymous relay, 7TV, donations)
+        //    and forward incoming `shared_donation` relay messages to the UI thread.
         if let Some(backend) = self.backend.clone() {
+            let mut backend_rx = backend.subscribe_messages();
+            let tx_backend = tx.clone();
+            let waker_backend = Arc::clone(&waker);
+            handle.spawn(async move {
+                loop {
+                    match backend_rx.recv().await {
+                        Ok(BackendToDesktopMessage::SharedDonation { channel, donation }) => {
+                            if let Some(entry) = DonationChatEntry::from_wire_value(&donation) {
+                                Self::emit_signal_from_task(
+                                    &tx_backend,
+                                    &waker_backend,
+                                    RuntimeSignal::SharedDonationReceived { channel, entry },
+                                );
+                            }
+                        }
+                        Ok(_) => {}
+                        Err(tokio::sync::broadcast::error::RecvError::Lagged(skipped)) => {
+                            debug!(skipped, "backend WS receiver lagged");
+                        }
+                        Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                    }
+                }
+            });
             handle.spawn(async move {
                 backend.start_ws().await;
             });
@@ -1258,6 +1296,8 @@ impl AppRuntime {
         });
 
         self.sync_active_watched_connections();
+        self.restore_saved_donation_providers();
+        self.sync_donation_share_identities();
 
         // 7. Fetch ALL global emote & badge catalogs STRICTLY ONCE for the entire process.
         let stv_client = self.seventv_client.clone();
@@ -2304,27 +2344,60 @@ impl AppRuntime {
             },
             RuntimeSignal::DonationStatusChanged(status) => {
                 let lang = self.effective_app_settings().language;
+                let mut sync_identities = false;
                 match status {
+                    DonationStatus::Authorizing(provider) => {
+                        let st = self.donation_states.entry(provider).or_default();
+                        st.connected = false;
+                        st.connecting = false;
+                        st.authorizing = true;
+                        st.error = None;
+                    }
+                    DonationStatus::Connecting(provider) => {
+                        let st = self.donation_states.entry(provider).or_default();
+                        st.connected = false;
+                        st.connecting = true;
+                        st.authorizing = false;
+                        st.error = None;
+                    }
                     DonationStatus::Connected(provider) => {
+                        let was_connected = self
+                            .donation_states
+                            .get(&provider)
+                            .is_some_and(|s| s.connected);
                         let st = self.donation_states.entry(provider).or_default();
                         st.connected = true;
                         st.connecting = false;
+                        st.authorizing = false;
                         st.error = None;
-                        self.push_toast(
-                            format!(
-                                "{} {}",
-                                tr(lang, "Connected to", "Подключено к"),
-                                provider.label()
-                            ),
-                            false,
-                        );
+                        sync_identities = true;
+                        if !was_connected {
+                            self.push_toast(
+                                format!(
+                                    "{} {}",
+                                    tr(lang, "Connected to", "Подключено к"),
+                                    provider.label()
+                                ),
+                                false,
+                            );
+                        }
+                    }
+                    DonationStatus::Reconnecting { provider, error } => {
+                        let st = self.donation_states.entry(provider).or_default();
+                        st.connected = false;
+                        st.connecting = true;
+                        st.authorizing = false;
+                        st.error = Some(error);
+                        sync_identities = true;
                     }
                     DonationStatus::Disconnected { provider, error } => {
                         let st = self.donation_states.entry(provider).or_default();
                         st.connected = false;
                         st.connecting = false;
+                        st.authorizing = false;
                         st.error = error.clone();
                         self.donation_handles.remove(&provider);
+                        sync_identities = true;
                         if let Some(err) = error {
                             self.push_toast(
                                 format!(
@@ -2340,11 +2413,13 @@ impl AppRuntime {
                         let st = self.donation_states.entry(provider).or_default();
                         st.connected = false;
                         st.connecting = false;
+                        st.authorizing = false;
                         st.error = Some(
                             tr(lang, "Credentials rejected", "Учётные данные отклонены")
                                 .to_string(),
                         );
                         self.donation_handles.remove(&provider);
+                        sync_identities = true;
                         self.push_toast(
                             format!(
                                 "{}: {}",
@@ -2355,12 +2430,41 @@ impl AppRuntime {
                         );
                     }
                 }
+                if sync_identities {
+                    self.sync_donation_share_identities();
+                }
             }
             RuntimeSignal::DonationReceived(entry) => {
-                self.donation_feed.push(entry);
+                self.donation_feed.push(entry.clone());
                 if self.donation_feed.len() > 200 {
                     let excess = self.donation_feed.len() - 200;
                     self.donation_feed.drain(0..excess);
+                }
+                self.ingest_donation(HOME_TAB_ID, entry.clone());
+                if entry.provider.is_shareable()
+                    && self
+                        .donation_states
+                        .get(&entry.provider)
+                        .is_some_and(|st| st.share_with_viewers)
+                    && let Some(backend) = self.backend.clone()
+                    && let Ok(payload) = serde_json::to_value(&entry)
+                {
+                    self.tokio_rt.spawn(async move {
+                        let _ = backend.share_donation(payload).await;
+                    });
+                }
+            }
+            RuntimeSignal::SharedDonationReceived { channel, entry } => {
+                let target_buf = channel_buffer_key(channel.platform, &channel.channel);
+                let home_dup_key = format!(
+                    "{HOME_TAB_ID}\ndonation:{}:{}",
+                    entry.provider.slug(),
+                    entry.id
+                );
+                if !(self.is_home_channel(channel.platform, &channel.channel)
+                    && self.recent_donation_keys.contains(&home_dup_key))
+                {
+                    self.ingest_donation(&target_buf, entry);
                 }
             }
             RuntimeSignal::PluginStarted { id, result } => {
@@ -2617,6 +2721,7 @@ impl AppRuntime {
             moderation: None,
             translated_text: None,
             automod_held: None,
+            donation: None,
         });
 
         let chan_key = channel_buffer_key(row.message.platform, &row.message.channel_id);
@@ -2744,8 +2849,92 @@ impl AppRuntime {
             moderation: None,
             translated_text: None,
             automod_held: Some(held),
+            donation: None,
         });
         self.push_row_to_buffer(&chan_key, row, WATCHED_BUFFER_CAPACITY);
+    }
+
+    /// Ingests a direct or shared donation into `target_buffer` (`HOME_TAB_ID` or a watched
+    /// channel buffer key), deduplicating up to `MAX_RECENT_DONATION_KEYS` recent donations.
+    pub fn ingest_donation(&mut self, target_buffer: &str, entry: DonationChatEntry) -> bool {
+        let dedup_key = format!(
+            "{target_buffer}\ndonation:{}:{}",
+            entry.provider.slug(),
+            entry.id
+        );
+        if self.recent_donation_keys.contains(&dedup_key) {
+            return false;
+        }
+        while self.recent_donation_keys.len() >= MAX_RECENT_DONATION_KEYS {
+            let Some(oldest) = self.recent_donation_keys_order.pop_front() else {
+                break;
+            };
+            self.recent_donation_keys.remove(&oldest);
+        }
+        self.recent_donation_keys.insert(dedup_key.clone());
+        self.recent_donation_keys_order.push_back(dedup_key);
+
+        let (platform, channel_id) = match target_buffer.split_once(':') {
+            Some(("kick", slug)) => (Platform::Kick, slug.to_string()),
+            Some(("twitch", slug)) => (Platform::Twitch, slug.to_string()),
+            Some(("youtube", slug)) => (Platform::YouTube, slug.to_string()),
+            Some(("vkplay", slug)) => (Platform::VkPlay, slug.to_string()),
+            _ => (Platform::Twitch, entry.provider.slug().to_string()),
+        };
+
+        let amount_part = entry.amount_display();
+        let trimmed_msg = entry.message.trim();
+        let synthetic_text = if trimmed_msg.is_empty() {
+            format!("Donated {amount_part}")
+        } else {
+            format!("Donated {amount_part} · {trimmed_msg}")
+        };
+
+        let synthetic = NormalizedChatMessage {
+            id: format!("donation:{}:{}", entry.provider.slug(), entry.id),
+            local_twitch_echo_id: None,
+            platform,
+            channel_id,
+            author: crate::model::ChatAuthor {
+                id: entry.username.clone(),
+                username: Some(entry.username.clone()),
+                display_name: entry.username.clone(),
+                color: None,
+                avatar_url: None,
+                badges: Vec::new(),
+            },
+            text: synthetic_text,
+            emotes: Vec::new(),
+            timestamp_ms: entry.timestamp_ms,
+            kind: MessageKind::System,
+            metadata: None,
+            reply: None,
+            delivery: None,
+        };
+
+        let tokens = build_message_tokens(&synthetic, TokenizeOptions::default());
+        let row = Arc::new(EnrichedChatRow {
+            row_key: self.alloc_row_key(),
+            message: synthetic,
+            tokens,
+            classification: RowClassification::default(),
+            similarity: MessageSimilarityFlags {
+                similar: false,
+                gray: false,
+                trigger_highlights: false,
+            },
+            moderation: None,
+            translated_text: None,
+            automod_held: None,
+            donation: Some(entry),
+        });
+
+        let cap = if target_buffer == HOME_TAB_ID {
+            HOME_BUFFER_CAPACITY
+        } else {
+            WATCHED_BUFFER_CAPACITY
+        };
+        self.push_row_to_buffer(target_buffer, row, cap)
     }
 
     fn apply_moderation_outcome(&mut self, outcome: ModerationOutcome) {
@@ -3365,6 +3554,16 @@ impl AppRuntime {
         if row.message.kind == MessageKind::System {
             return;
         }
+        if !self.prefs.app_settings.show_twitch_join_part
+            && row
+                .message
+                .metadata
+                .as_ref()
+                .and_then(|m| m.twitch_notice.as_ref())
+                .is_some_and(|n| matches!(n.kind, NoticeKind::Join | NoticeKind::Part))
+        {
+            return;
+        }
         let msg_norm = row
             .message
             .platform
@@ -3441,6 +3640,7 @@ impl AppRuntime {
         self.seed_avatars_from_accounts();
         self.rebuild_rules_engine();
         self.maybe_discover_twitch_client_id();
+        self.sync_donation_share_identities();
     }
 
     pub fn rebuild_rules_engine(&mut self) {
@@ -4084,9 +4284,28 @@ impl AppRuntime {
         }
         // Preserve priority order (active tab's watched channels first) instead of unordered HashSet.
         let ids = self.open_watched_channel_ids();
+        let mut seen_watches = HashSet::new();
+        let mut donation_watches = Vec::new();
+        for wid in &ids {
+            if let Some(wc) = self.watched_channel_by_id(wid)
+                && matches!(wc.platform, Platform::Twitch | Platform::Kick)
+            {
+                let channel = wc.platform.normalize_channel_id(&wc.channel_slug);
+                if !channel.is_empty() && seen_watches.insert((wc.platform, channel.clone())) {
+                    donation_watches.push(DonationShareChannel {
+                        platform: wc.platform,
+                        channel,
+                    });
+                }
+            }
+        }
         let coord = Arc::clone(&self.coordinator);
+        let backend = self.backend.clone();
         self.tokio_rt.spawn(async move {
             let _ = coord.set_active_watched_channels(&ids).await;
+            if let Some(backend) = backend {
+                let _ = backend.set_donation_watches(donation_watches).await;
+            }
         });
     }
 
@@ -6261,54 +6480,41 @@ impl AppRuntime {
 
     // ── Donations ───────────────────────────────────────────────────────────
 
-    fn donation_secret_name(provider: DonationProvider) -> &'static str {
-        match provider {
-            DonationProvider::DonationAlerts => "donation_cred_donationalerts",
-            DonationProvider::DonatePay => "donation_cred_donatepay",
-            DonationProvider::DonateX => "donation_cred_donatex",
-            DonationProvider::MemeAlerts => "donation_cred_memealerts",
+    fn donation_supervisor_config(&self) -> DonationSupervisorConfig {
+        DonationSupervisorConfig {
+            endpoints: DonationEndpoints::default(),
+            db: Some(self.db.clone()),
+            backend_url: self.backend.as_ref().map(|b| b.base_url().to_string()),
+            backend_client_secret: self.backend.as_ref().map(|b| b.client_secret().to_string()),
+            donationalerts_client_id: self.config.oauth_clients.donationalerts_client_id.clone(),
+            donatex_client_id: self.config.oauth_clients.donatex_client_id.clone(),
         }
     }
 
-    pub fn connect_donation_provider(&mut self, provider: DonationProvider, credential: String) {
-        let trimmed = credential.trim().to_string();
-        if trimmed.is_empty() {
-            self.push_toast(
-                format!("Provide a valid {} token / API key", provider.label()),
-                true,
-            );
-            return;
+    pub fn supports_donation_browser_oauth(&self, provider: DonationProvider) -> bool {
+        match provider {
+            DonationProvider::DonationAlerts => {
+                self.config.oauth_clients.donationalerts_client_id.is_some()
+            }
+            DonationProvider::DonateX => self.config.oauth_clients.donatex_client_id.is_some(),
+            DonationProvider::MemeAlerts => self.backend.is_some(),
+            DonationProvider::DonatePay => false,
         }
-        let _ = self
-            .db
-            .set_encrypted_secret(Self::donation_secret_name(provider), &trimmed);
-        if let Some(old) = self.donation_handles.remove(&provider) {
-            old.stop();
+    }
+
+    fn restore_saved_donation_providers(&mut self) {
+        for provider in DonationProvider::ALL {
+            if let Some(cred) = load_saved_donation_credential(&self.db, provider) {
+                self.start_donation_connector_with_credential(provider, cred);
+            }
         }
-        let st = self.donation_states.entry(provider).or_default();
-        st.connecting = true;
-        st.error = None;
+    }
 
-        if !self.network_enabled {
-            st.connecting = false;
-            st.connected = true;
-            return;
-        }
-
-        let (don_tx, mut don_rx) = mpsc::unbounded_channel();
-        let (stat_tx, mut stat_rx) = mpsc::unbounded_channel();
-        let handle = {
-            let _guard = self.tokio_rt.enter();
-            spawn_donation_connector(
-                provider,
-                trimmed,
-                DonationEndpoints::default(),
-                don_tx,
-                stat_tx,
-            )
-        };
-        self.donation_handles.insert(provider, handle);
-
+    fn attach_donation_channels(
+        &self,
+        mut don_rx: mpsc::UnboundedReceiver<DonationChatEntry>,
+        mut stat_rx: mpsc::UnboundedReceiver<DonationStatus>,
+    ) {
         let tx1 = self.ui_tx.clone();
         let waker1 = Arc::clone(&self.waker);
         self.tokio_rt.spawn(async move {
@@ -6329,31 +6535,172 @@ impl AppRuntime {
         });
     }
 
-    pub fn disconnect_donation_provider(&mut self, provider: DonationProvider) {
-        if let Some(handle) = self.donation_handles.remove(&provider) {
-            handle.stop();
+    fn start_donation_connector_with_credential(
+        &mut self,
+        provider: DonationProvider,
+        credential: DonationCredential,
+    ) {
+        if let Some(old) = self.donation_handles.remove(&provider) {
+            old.stop();
         }
-        let _ = self
-            .db
-            .delete_encrypted_secret(Self::donation_secret_name(provider));
+        let st = self.donation_states.entry(provider).or_default();
+        st.connecting = true;
+        st.authorizing = false;
+        st.error = None;
+
+        if !self.network_enabled {
+            st.connecting = false;
+            st.connected = true;
+            return;
+        }
+
+        let cfg = self.donation_supervisor_config();
+        let (don_tx, don_rx) = mpsc::unbounded_channel();
+        let (stat_tx, stat_rx) = mpsc::unbounded_channel();
+        let handle = {
+            let _guard = self.tokio_rt.enter();
+            spawn_supervised_donation_connector(credential, cfg, don_tx, stat_tx)
+        };
+        self.donation_handles.insert(provider, handle);
+        self.attach_donation_channels(don_rx, stat_rx);
+    }
+
+    pub fn connect_donation_provider(&mut self, provider: DonationProvider, credential: String) {
+        let parsed = match DonationCredential::parse_stored(provider, &credential) {
+            Ok(cred) => cred,
+            Err(_) => {
+                self.push_toast(
+                    format!("Provide a valid {} token / API key", provider.label()),
+                    true,
+                );
+                return;
+            }
+        };
+        if provider.is_shareable() {
+            self.set_donation_sharing(provider, true);
+        }
+        let _ = save_donation_credential(&self.db, &parsed);
+        self.start_donation_connector_with_credential(provider, parsed);
+    }
+
+    pub fn connect_donation_provider_oauth(&mut self, provider: DonationProvider) {
+        if !self.supports_donation_browser_oauth(provider) {
+            self.push_toast(
+                format!("{} browser sign-in is not configured", provider.label()),
+                true,
+            );
+            return;
+        }
+        if provider.is_shareable() {
+            self.set_donation_sharing(provider, true);
+        }
+        if let Some(old) = self.donation_handles.remove(&provider) {
+            old.stop();
+        }
         let st = self.donation_states.entry(provider).or_default();
         st.connected = false;
         st.connecting = false;
+        st.authorizing = true;
         st.error = None;
+
+        if !self.network_enabled {
+            return;
+        }
+
+        let cfg = self.donation_supervisor_config();
+        let (don_tx, don_rx) = mpsc::unbounded_channel();
+        let (stat_tx, stat_rx) = mpsc::unbounded_channel();
+        let handle = {
+            let _guard = self.tokio_rt.enter();
+            spawn_oauth_donation_connector(
+                provider,
+                cfg,
+                |url| async move { open_external_url(&url).await.map_err(|e| e.to_string()) },
+                don_tx,
+                stat_tx,
+            )
+        };
+        self.donation_handles.insert(provider, handle);
+        self.attach_donation_channels(don_rx, stat_rx);
+    }
+
+    pub fn disconnect_donation_provider(&mut self, provider: DonationProvider) {
+        let saved_donatex_refresh = if provider == DonationProvider::DonateX {
+            load_saved_donation_credential(&self.db, DonationProvider::DonateX)
+                .and_then(|c| c.refresh_token().map(str::to_string))
+        } else {
+            None
+        };
+        if let Some(handle) = self.donation_handles.remove(&provider) {
+            handle.stop();
+        }
+        let _ = delete_donation_credential(&self.db, provider);
+        if provider.is_shareable() {
+            let _ = save_donation_sharing(&self.db, provider, true);
+        }
+        let st = self.donation_states.entry(provider).or_default();
+        st.connected = false;
+        st.connecting = false;
+        st.authorizing = false;
+        st.share_with_viewers = provider.is_shareable();
+        st.error = None;
+        self.sync_donation_share_identities();
+        if let (Some(rt), Some(cid)) = (
+            saved_donatex_refresh,
+            self.config.oauth_clients.donatex_client_id.clone(),
+        ) && self.network_enabled
+        {
+            let base = DonationEndpoints::default().donatex_connect_base;
+            self.tokio_rt.spawn(async move {
+                revoke_donatex_token(&base, &cid, &rt).await;
+            });
+        }
         self.push_toast(format!("Disconnected {}", provider.label()), false);
     }
 
     pub fn set_donation_sharing(&mut self, provider: DonationProvider, share: bool) {
+        if !provider.is_shareable() {
+            return;
+        }
         self.donation_states
             .entry(provider)
             .or_default()
             .share_with_viewers = share;
-        let map: HashMap<DonationProvider, bool> = self
+        let _ = save_donation_sharing(&self.db, provider, share);
+        self.sync_donation_share_identities();
+    }
+
+    pub fn sync_donation_share_identities(&self) {
+        if !self.network_enabled {
+            return;
+        }
+        let Some(backend) = self.backend.clone() else {
+            return;
+        };
+        let sharing_active = self
             .donation_states
             .iter()
-            .map(|(p, st)| (*p, st.share_with_viewers))
-            .collect();
-        let _ = self.settings_store.save_json(KEY_DONATION_SHARING, &map);
+            .any(|(p, st)| p.is_shareable() && st.connected && st.share_with_viewers);
+        let identities = if sharing_active {
+            let mut out = Vec::new();
+            for platform in [Platform::Twitch, Platform::Kick] {
+                if let Some(acc) = self.active_accounts.get(&platform)
+                    && let Ok(Some(tok)) = self.account_store.get_tokens(&acc.id)
+                    && !tok.access_token.trim().is_empty()
+                {
+                    out.push(DonationShareIdentity {
+                        platform,
+                        access_token: tok.access_token,
+                    });
+                }
+            }
+            out
+        } else {
+            Vec::new()
+        };
+        self.tokio_rt.spawn(async move {
+            let _ = backend.set_donation_share_identities(identities).await;
+        });
     }
 
     // ── Plugins ─────────────────────────────────────────────────────────────
