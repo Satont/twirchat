@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use tokio::sync::{Mutex, Semaphore};
 use url::Url;
 
+use crate::domain::sanitize_display_text;
 use crate::model::{Platform, TranslationProvider, TranslationSettings};
 
 const DEFAULT_LIBRE_ENDPOINT: &str = "https://libretranslate.com";
@@ -15,7 +16,10 @@ const DEFAULT_AZURE_ENDPOINT: &str = "https://api.cognitive.microsofttranslator.
 const TRANSLATION_CACHE_CAPACITY: usize = 500;
 const TRANSLATION_CACHE_TTL: Duration = Duration::from_secs(30 * 60);
 const BOT_COMMANDS_CACHE_TTL: Duration = Duration::from_secs(5 * 60);
+const TWIR_CHANNEL_ID_TTL: Duration = Duration::from_secs(5 * 60);
 const TWIR_NOW_PLAYING_TTL: Duration = Duration::from_secs(15);
+const TWIR_RATE_LIMIT_RETRY: Duration = Duration::from_secs(60);
+const TWIR_CACHE_CAPACITY: usize = 128;
 const MAX_TRANSLATION_CONCURRENT: usize = 3;
 
 #[derive(Debug, thiserror::Error)]
@@ -910,14 +914,89 @@ pub struct TwirNowPlayingTrack {
     pub track_url: Option<String>,
 }
 
+impl TwirNowPlayingTrack {
+    /// Text copied to the clipboard when clicking the Now Playing copy button
+    /// (matches GPUIX `ChatTwirNowPlaying.tsx`: prefers `track_url`, else `title · artist` or `title`).
+    pub fn copy_text(&self) -> String {
+        if let Some(url) = self.track_url.as_deref().filter(|s| !s.is_empty()) {
+            return url.to_string();
+        }
+        self.display_label()
+    }
+
+    /// Combined display string (`"{title} · {artist}"` or `"{title}"`).
+    pub fn display_label(&self) -> String {
+        if self.artist.is_empty() {
+            self.title.clone()
+        } else {
+            format!("{} · {}", self.title, self.artist)
+        }
+    }
+}
+
+fn validate_twir_https_url(value: Option<&str>) -> Option<String> {
+    let raw = value?.trim();
+    if raw.is_empty() || raw.len() > 2_048 {
+        return None;
+    }
+    let parsed = Url::parse(raw).ok()?;
+    if parsed.scheme() != "https"
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || parsed.port().is_some()
+    {
+        return None;
+    }
+    Some(parsed.into())
+}
+
+/// Parses Twir's `/v1/channels/{id}/now-playing` JSON response into an optional
+/// `TwirNowPlayingTrack` with sanitized text and validated HTTPS URLs.
+pub fn parse_twir_now_playing_response(val: &Value) -> Option<TwirNowPlayingTrack> {
+    let d = val.get("data")?;
+    if d.is_null() {
+        return None;
+    }
+    let raw_title = d.get("title")?.as_str()?;
+    let title = sanitize_display_text(raw_title).trim().to_string();
+    if title.is_empty() || title.len() > 512 {
+        return None;
+    }
+    let raw_artist = d.get("artist").and_then(Value::as_str).unwrap_or("");
+    let artist = sanitize_display_text(raw_artist).trim().to_string();
+    let image_url = validate_twir_https_url(d.get("imageUrl").and_then(Value::as_str));
+    let track_url = [
+        "trackUrl",
+        "trackLink",
+        "spotifyUrl",
+        "spotifyLink",
+        "url",
+        "link",
+        "songUrl",
+        "songLink",
+    ]
+    .iter()
+    .find_map(|field| validate_twir_https_url(d.get(*field).and_then(Value::as_str)));
+    Some(TwirNowPlayingTrack {
+        title,
+        artist,
+        image_url,
+        track_url,
+    })
+}
+
 type BotCommandsCache = Arc<Mutex<HashMap<String, (Vec<BotCommandEntry>, Instant)>>>;
+type TwirChannelIdCache = Arc<Mutex<HashMap<String, (Option<String>, Instant)>>>;
 type NowPlayingCache = Arc<Mutex<HashMap<String, (Option<TwirNowPlayingTrack>, Instant)>>>;
 
 #[derive(Clone)]
 pub struct BotIntegrationsClient {
     http: reqwest::Client,
+    twir_api_base: String,
     commands_cache: BotCommandsCache,
+    twir_channel_cache: TwirChannelIdCache,
     now_playing_cache: NowPlayingCache,
+    now_playing_retry_at: Arc<Mutex<Option<Instant>>>,
 }
 
 impl Default for BotIntegrationsClient {
@@ -928,11 +1007,18 @@ impl Default for BotIntegrationsClient {
 
 impl BotIntegrationsClient {
     pub fn new() -> Self {
+        Self::with_twir_api_base("https://twir.app/api".to_string())
+    }
+
+    pub fn with_twir_api_base(twir_api_base: String) -> Self {
         let http = crate::net::http::shared_http_client();
         Self {
             http,
+            twir_api_base: twir_api_base.trim_end_matches('/').to_string(),
             commands_cache: Arc::new(Mutex::new(HashMap::new())),
+            twir_channel_cache: Arc::new(Mutex::new(HashMap::new())),
             now_playing_cache: Arc::new(Mutex::new(HashMap::new())),
+            now_playing_retry_at: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -998,19 +1084,49 @@ impl BotIntegrationsClient {
             Platform::VkPlay => "vk_video_live",
             other => other.as_str(),
         };
+        let cache_key = format!("{plat}:{platform_channel_id}");
+        {
+            let guard = self.twir_channel_cache.lock().await;
+            if let Some((cached, exp)) = guard.get(&cache_key)
+                && *exp > Instant::now()
+            {
+                return cached.clone();
+            }
+        }
         let url = format!(
-            "https://twir.app/api/v1/channels/by-platform/{plat}/{}",
+            "{}/v1/channels/by-platform/{plat}/{}",
+            self.twir_api_base,
             urlencoding::encode(platform_channel_id)
         );
-        let resp = self.http.get(&url).send().await.ok()?;
-        if !resp.status().is_success() {
-            return None;
+        let resp = match self.http.get(&url).send().await {
+            Ok(r) => r,
+            Err(_) => return None,
+        };
+        let status = resp.status();
+        let resolved = if status.is_success() {
+            resp.json::<Value>().await.ok().and_then(|val| {
+                val.get("channel_id")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+            })
+        } else {
+            None
+        };
+        // Cache both hits and 404 misses for 5m; retry transient errors after 30s.
+        let ttl = if status.is_success() || status.as_u16() == 404 {
+            TWIR_CHANNEL_ID_TTL
+        } else {
+            Duration::from_secs(30)
+        };
+        let mut guard = self.twir_channel_cache.lock().await;
+        if guard.len() >= TWIR_CACHE_CAPACITY
+            && let Some(first_key) = guard.keys().next().cloned()
+        {
+            guard.remove(&first_key);
         }
-        let val: Value = resp.json().await.ok()?;
-        val.get("channel_id")
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty())
-            .map(str::to_string)
+        guard.insert(cache_key, (resolved.clone(), Instant::now() + ttl));
+        resolved
     }
 
     async fn fetch_twir_commands(
@@ -1024,7 +1140,7 @@ impl BotIntegrationsClient {
         let Some(twir_id) = self.resolve_twir_channel_id(platform, pid).await else {
             return Vec::new();
         };
-        let url = format!("https://twir.app/api/v2/channels/{twir_id}/commands");
+        let url = format!("{}/v2/channels/{twir_id}/commands", self.twir_api_base);
         let Ok(resp) = self.http.get(&url).send().await else {
             return Vec::new();
         };
@@ -1395,75 +1511,93 @@ impl BotIntegrationsClient {
             .unwrap_or_default()
     }
 
-    /// Polls Twir's `/v1/channels/{twirChannelId}/now-playing` endpoint (cached 15s).
+    /// Polls Twir's `/v1/channels/{twirChannelId}/now-playing` endpoint (cached 15s, with 5m
+    /// channel lookup cache and HTTP 429 rate-limit backoff matching GPUIX `twir-now-playing.ts`).
     pub async fn fetch_twir_now_playing(
         &self,
         platform: Platform,
         platform_channel_id: &str,
     ) -> Option<TwirNowPlayingTrack> {
-        let key = format!("{}:{platform_channel_id}", platform.as_str());
+        if platform_channel_id.trim().is_empty() {
+            return None;
+        }
+        let twir_id = self
+            .resolve_twir_channel_id(platform, platform_channel_id)
+            .await?;
+        self.fetch_twir_now_playing_by_twir_id(&twir_id).await
+    }
+
+    /// Resolves the first matching Twir channel from prioritized `(platform, platform_channel_id)`
+    /// targets (e.g. Home pane: Twitch first, then Kick/YouTube) and fetches its now-playing track.
+    pub async fn fetch_twir_now_playing_targets(
+        &self,
+        targets: &[(Platform, String)],
+    ) -> Option<TwirNowPlayingTrack> {
+        for (platform, pid) in targets {
+            if pid.trim().is_empty() || *platform == Platform::VkPlay {
+                continue;
+            }
+            if let Some(twir_id) = self.resolve_twir_channel_id(*platform, pid).await {
+                return self.fetch_twir_now_playing_by_twir_id(&twir_id).await;
+            }
+        }
+        None
+    }
+
+    async fn fetch_twir_now_playing_by_twir_id(
+        &self,
+        twir_id: &str,
+    ) -> Option<TwirNowPlayingTrack> {
         {
             let guard = self.now_playing_cache.lock().await;
-            if let Some((track, exp)) = guard.get(&key)
+            if let Some((track, exp)) = guard.get(twir_id)
                 && *exp > Instant::now()
             {
                 return track.clone();
             }
         }
+        {
+            let retry_guard = self.now_playing_retry_at.lock().await;
+            if retry_guard.is_some_and(|until| until > Instant::now()) {
+                return None;
+            }
+        }
 
-        let twir_id = self
-            .resolve_twir_channel_id(platform, platform_channel_id)
-            .await?;
-        let url = format!("https://twir.app/api/v1/channels/{twir_id}/now-playing");
-        let resp = self.http.get(&url).send().await.ok()?;
+        let url = format!("{}/v1/channels/{twir_id}/now-playing", self.twir_api_base);
+        let resp = match self.http.get(&url).send().await {
+            Ok(r) => r,
+            Err(_) => return None,
+        };
+        if resp.status().as_u16() == 429 {
+            let retry_secs = resp
+                .headers()
+                .get("Retry-After")
+                .and_then(|v| v.to_str().ok())
+                .and_then(|s| s.trim().parse::<u64>().ok())
+                .unwrap_or(0);
+            let wait = Duration::from_secs(retry_secs).max(TWIR_RATE_LIMIT_RETRY);
+            *self.now_playing_retry_at.lock().await = Some(Instant::now() + wait);
+            return None;
+        }
         let parsed = if resp.status().is_success() {
-            let val: Value = resp.json().await.ok()?;
-            val.get("data").and_then(|d| {
-                let title = d.get("title")?.as_str()?.trim();
-                if title.is_empty() {
-                    return None;
-                }
-                let artist = d
-                    .get("artist")
-                    .and_then(Value::as_str)
-                    .map(str::trim)
-                    .unwrap_or("")
-                    .to_string();
-                let image_url = d
-                    .get("imageUrl")
-                    .and_then(Value::as_str)
-                    .filter(|u| u.starts_with("https://"))
-                    .map(str::to_string);
-                let track_url = [
-                    "trackUrl",
-                    "trackLink",
-                    "spotifyUrl",
-                    "spotifyLink",
-                    "url",
-                    "link",
-                    "songUrl",
-                    "songLink",
-                ]
-                .iter()
-                .find_map(|field| {
-                    d.get(*field)
-                        .and_then(Value::as_str)
-                        .filter(|u| u.starts_with("https://"))
-                        .map(str::to_string)
-                });
-                Some(TwirNowPlayingTrack {
-                    title: title.to_string(),
-                    artist,
-                    image_url,
-                    track_url,
-                })
-            })
+            resp.json::<Value>()
+                .await
+                .ok()
+                .and_then(|val| parse_twir_now_playing_response(&val))
         } else {
             None
         };
 
         let mut guard = self.now_playing_cache.lock().await;
-        guard.insert(key, (parsed.clone(), Instant::now() + TWIR_NOW_PLAYING_TTL));
+        if guard.len() >= TWIR_CACHE_CAPACITY
+            && let Some(first_key) = guard.keys().next().cloned()
+        {
+            guard.remove(&first_key);
+        }
+        guard.insert(
+            twir_id.to_string(),
+            (parsed.clone(), Instant::now() + TWIR_NOW_PLAYING_TTL),
+        );
         parsed
     }
 }

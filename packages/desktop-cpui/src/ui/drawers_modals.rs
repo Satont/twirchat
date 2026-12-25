@@ -3065,6 +3065,7 @@ pub fn render_twitch_activities_panel(
 
     if let Some(pin_key) = clear_pin_key {
         runtime.pinned_messages.remove(&pin_key);
+        runtime.refresh_pinned_messages_now();
     }
     if do_refresh {
         ui_state
@@ -3689,7 +3690,9 @@ fn render_activities_pins_tab(
                 .text_size(11)
                 .font_bold()
                 .text_color(theme.text2);
-            if let Some(pin_text) = &current_pin {
+            if let Some(pin) = &current_pin {
+                let pin_display = pin.display_text();
+                let pin_id = pin.id.clone();
                 ui.row()
                     .w_fill()
                     .p(10)
@@ -3699,7 +3702,7 @@ fn render_activities_pins_tab(
                     .items_center()
                     .gap(8)
                     .children(|ui| {
-                        ui.text(pin_text)
+                        ui.text(&pin_display)
                             .text_size(12)
                             .text_color(theme.text)
                             .w_fill();
@@ -3712,7 +3715,11 @@ fn render_activities_pins_tab(
                                 runtime.twitch_gql_client(),
                                 act.broadcaster_id.clone(),
                             ) {
-                                let mid = act.pin_message_id_input.trim().to_string();
+                                let mid = if !pin_id.is_empty() {
+                                    pin_id.clone()
+                                } else {
+                                    act.pin_message_id_input.trim().to_string()
+                                };
                                 spawn_activity_task(
                                     runtime,
                                     act.tx.clone(),
@@ -3724,7 +3731,7 @@ fn render_activities_pins_tab(
                                                 Err(e) => format!("Unpin failed: {e}"),
                                             },
                                             is_error: res.is_err(),
-                                            reload: false,
+                                            reload: true,
                                         });
                                         if let Some(w) = waker {
                                             w.wake();
@@ -3760,6 +3767,7 @@ fn render_activities_pins_tab(
                     )
                 {
                     let mid = act.pin_message_id_input.trim().to_string();
+                    runtime.refresh_pinned_messages_now();
                     spawn_activity_task(runtime, act.tx.clone(), |tx, waker| async move {
                         let res = gql.pin_chat_message(&sess, &bid, &mid).await;
                         let _ = tx.send(ActivitiesAsyncEvent::ActionResult {
@@ -3768,7 +3776,7 @@ fn render_activities_pins_tab(
                                 Err(e) => format!("Pin failed: {e}"),
                             },
                             is_error: res.is_err(),
-                            reload: false,
+                            reload: true,
                         });
                         if let Some(w) = waker {
                             w.wake();
