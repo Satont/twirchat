@@ -2,8 +2,19 @@ import { withBase } from '@/lib/base-url'
 
 export function PlatformStrip() {
   return (
-    <div className="flex cursor-default flex-col items-start gap-2 rounded-2xl border border-[rgb(93,88,245)] px-5 py-3 text-sm font-medium text-ink-muted shadow-[0_8px_24px_-10px_rgba(93,88,245,0.85)] sm:flex-row sm:flex-nowrap sm:items-center sm:gap-x-3 sm:gap-y-2 sm:py-2 md:text-base">
-      <div className="flex items-center gap-1.5 sm:flex-1 sm:justify-center">
+    <div
+      className="
+      flex cursor-default 
+      flex-col 
+      items-center 
+      gap-2 
+      rounded-2xl 
+      px-2 py-3 text-sm 
+      font-medium text-ink-muted 
+      sm:flex-row sm:flex-nowrap sm:items-center 
+      sm:justify-between sm:gap-x-3 sm:gap-y-2 sm:py-2 md:text-base"
+    >
+      <div className="flex flex-col items-center">
         <span
           title="Twitch"
           className="inline-flex h-10 shrink-0 items-center justify-center text-twitch"
@@ -23,8 +34,8 @@ export function PlatformStrip() {
         </span>
         <span>Twitch</span>
       </div>
-      <span aria-hidden="true" className="h-px w-full shrink-0 bg-white/12 sm:h-8 sm:w-px" />
-      <div className="flex items-center gap-1.5 sm:flex-1 sm:justify-center">
+      <span aria-hidden="true" className="h-px w-full shrink-0 bg-white/12 sm:h-12 sm:w-px" />
+      <div className="flex flex-col items-center">
         <span
           title="Kick"
           className="inline-flex h-10 shrink-0 items-center justify-center text-kick"
@@ -44,8 +55,8 @@ export function PlatformStrip() {
         </span>
         <span>Kick</span>
       </div>
-      <span aria-hidden="true" className="h-px w-full shrink-0 bg-white/12 sm:h-8 sm:w-px" />
-      <div className="flex items-center gap-1.5 sm:flex-1 sm:justify-center">
+      <span aria-hidden="true" className="h-px w-full shrink-0 bg-white/12 sm:h-12 sm:w-px" />
+      <div className="flex flex-col items-center">
         <span
           title="VK Video Live"
           className="inline-flex h-10 shrink-0 items-center justify-center text-vkplay"
@@ -63,10 +74,10 @@ export function PlatformStrip() {
             />
           </svg>
         </span>
-        <span>VK Video Live</span>
+        <span>VK Live</span>
       </div>
-      <span aria-hidden="true" className="h-px w-full shrink-0 bg-white/12 sm:h-8 sm:w-px" />
-      <div className="flex items-center gap-1.5 sm:flex-1 sm:justify-center">
+      <span aria-hidden="true" className="h-px w-full shrink-0 bg-white/12 sm:h-12 sm:w-px" />
+      <div className="flex flex-col items-center">
         <div title="YouTube" className="inline-flex h-10 shrink-0 items-center justify-center">
           <img
             src={withBase('images/youtube-icon.png')}
