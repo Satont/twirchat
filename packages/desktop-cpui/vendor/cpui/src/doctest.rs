@@ -23,6 +23,7 @@ pub fn update(f: impl FnOnce(&mut AppControl<'_>)) {
     f(&mut AppControl::new(
         &[Window::MAIN],
         &[],
+        &[Window::MAIN],
         &|_| false,
         &waker,
         false,

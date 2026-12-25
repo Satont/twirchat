@@ -69,12 +69,23 @@ pub trait App: 'static {
     /// Called when the user closes a window; false keeps it open. Once it closes,
     /// [`update`](Self::update) runs, which by default quits after the last window.
     ///
-    /// On macOS, quitting with the Quit menu item, Command + Q or the Dock asks each open window in
-    /// turn, and the app exits only if all agree; one that refuses keeps every window open. A
-    /// logout, restart or shutdown quits without asking.
+    /// On macOS, quitting with the Quit menu item, Command + Q or the Dock asks
+    /// [`quit_requested`](Self::quit_requested) first, and otherwise asks each open window in
+    /// turn, exiting only if all agree; one that refuses keeps every window open. A logout,
+    /// restart or shutdown quits without asking.
     fn close_requested(&mut self, window: Window) -> bool {
         let _ = window;
         true
+    }
+
+    /// Called when the system asks the application itself to quit (for example, Command + Q, the
+    /// application menu, or Dock Quit on macOS), as distinct from closing a single window.
+    ///
+    /// Returning `None` (the default) falls back to asking [`close_requested`](Self::close_requested)
+    /// for each open window. Returning `Some(true)` exits immediately; returning `Some(false)`
+    /// cancels quitting.
+    fn quit_requested(&mut self) -> Option<bool> {
+        None
     }
 
     /// Runs when the app starts, when a [`Waker`] wakes it and after a window closes, before any
@@ -148,6 +159,8 @@ pub struct AppControl<'a> {
     windows: &'a [Window],
     /// The open windows that are hidden.
     hidden: &'a [Window],
+    /// The open windows that support hiding in place (`hide_window`).
+    hideable: &'a [Window],
     /// Asked of the system only when the app asks.
     minimized: &'a (dyn Fn(Window) -> bool + Sync),
     waker: &'a Waker,
@@ -182,6 +195,7 @@ impl<'a> AppControl<'a> {
     pub(crate) fn new(
         windows: &'a [Window],
         hidden: &'a [Window],
+        hideable: &'a [Window],
         minimized: &'a (dyn Fn(Window) -> bool + Sync),
         waker: &'a Waker,
         reopened: bool,
@@ -190,6 +204,7 @@ impl<'a> AppControl<'a> {
         AppControl {
             windows,
             hidden,
+            hideable,
             minimized,
             waker,
             reopened,
@@ -337,6 +352,23 @@ impl<'a> AppControl<'a> {
     /// ```
     pub fn request_close(&mut self, window: Window) {
         self.requests.request_close.push(window);
+    }
+
+    /// Whether `window` can be hidden in place with [`Self::hide_window`] once shown.
+    ///
+    /// Returns `true` on X11, Windows, and macOS, and `false` on Wayland once shown (where hiding
+    /// to a tray closes the window and reopens it later with [`Self::open_window`]).
+    pub fn can_hide_window(&self, window: Window) -> bool {
+        self.hideable.contains(&window)
+    }
+
+    /// Shows or hides `window` after `update` returns.
+    pub fn set_window_visible(&mut self, window: Window, visible: bool) {
+        if visible {
+            self.show_window(window);
+        } else {
+            self.hide_window(window);
+        }
     }
 
     /// Hides `window` after `update` returns without closing it, as
@@ -1515,6 +1547,7 @@ mod tests {
             Plain.update(&mut AppControl::new(
                 windows,
                 &[],
+                windows,
                 &|_| false,
                 &waker,
                 false,

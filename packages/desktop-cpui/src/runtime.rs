@@ -5905,6 +5905,19 @@ impl AppRuntime {
         self.sync_updater_auto_check();
     }
 
+    /// Toggles mention notifications (matching legacy GPUIX tray checkbox semantics) and persists
+    /// the updated notification preferences to SQLite.
+    pub fn toggle_mention_notifications(&mut self) -> bool {
+        let next = crate::integrations::toggle_mention_notifications(&mut self.prefs.notifications);
+        if let Err(err) = self
+            .settings_store
+            .save_notifications(&self.prefs.notifications)
+        {
+            warn!(error = %err, "Failed to persist mention notification toggle");
+        }
+        next
+    }
+
     /// Returns whether `platform` is currently muted/disabled as a Home (`My channels`) send target.
     pub fn is_home_platform_disabled(&self, platform: Platform) -> bool {
         self.prefs

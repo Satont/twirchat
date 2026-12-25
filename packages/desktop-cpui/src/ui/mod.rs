@@ -22,13 +22,18 @@ use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
 use cpui::{
-    Align, AppControl, Appearance, Color, CursorIcon, Place, Rect, Side, SubpixelOrder,
-    TextAntialias, TextScale, Ui, Window,
+    Align, AppControl, Appearance, Color, CursorIcon, FontSet, Options, Place, Rect, Side,
+    SubpixelOrder, TextAntialias, TextScale, Ui, Window,
 };
 
+use crate::assets::app_window_icon;
 use crate::assets::fonts::RegisteredFonts;
 use crate::cosmetics::MIN_ANIMATION_REPAINT_INTERVAL;
 use crate::i18n::cpui_locale;
+use crate::integrations::{
+    SystemTray, TrayAction, TrayError, TrayMenuState, drain_tray_actions,
+    mention_notifications_active, set_tray_waker, tray_unavailable_notice,
+};
 use crate::model::{CustomPalette, Language, Platform, ThemeMode, ThemeSelection};
 use crate::runtime::{AppRuntime, ToastNotice, UiRuntimeCallback};
 use crate::theme::{clamp_app_font_size, resolve_theme_from_settings};
@@ -43,6 +48,47 @@ use crate::ui::state::{ActiveMainView, ModalKind, PaneFilteredCache, UiState};
 use crate::ui::tab_bar::render_app_header;
 use crate::ui::widgets::hairline_h;
 
+pub const DEFAULT_MAIN_WINDOW_SIZE: (f32, f32) = (1280.0, 800.0);
+
+/// Builds the main CPUI window [`Options`] from the current [`AppRuntime`] configuration and
+/// theme, used both on initial launch and when reopening the window from the system tray on
+/// Wayland or after `start_minimized`.
+pub fn build_main_window_options(
+    runtime: &AppRuntime,
+    size: (f32, f32),
+    fonts: Option<FontSet>,
+) -> Options {
+    let app_font_size = clamp_app_font_size(runtime.prefs.app_settings.app_font_size);
+    let scale = f32::from(app_font_size) / 14.0;
+    let cpui_theme = runtime.resolved_theme.to_cpui_theme(14.0);
+    let is_light = runtime.resolved_theme.is_light;
+    let locale = cpui_locale(runtime.prefs.app_settings.language);
+    let (w, h) = (size.0.max(320.0), size.1.max(240.0));
+
+    let mut options = Options::new(&runtime.config.app_name)
+        .size(w, h)
+        .min_size(320, 240)
+        .resizable(true)
+        .app_id("dev.twirchat.app")
+        .transparent(runtime.resolved_theme.window_background.is_some())
+        .appearance(if is_light {
+            Appearance::Light
+        } else {
+            Appearance::Dark
+        })
+        .text_scale(TextScale::Fixed(scale))
+        .locale(locale)
+        .theme(cpui_theme);
+
+    if let Some(font_set) = fonts {
+        options = options.fonts(font_set);
+    }
+    if let Ok(icon) = app_window_icon() {
+        options = options.icon(icon);
+    }
+    options
+}
+
 pub struct TwirChatApp {
     pub runtime: AppRuntime,
     pub ui_state: UiState,
@@ -52,10 +98,20 @@ pub struct TwirChatApp {
     applied_theme_inputs: (ThemeSelection, ThemeMode, Option<CustomPalette>),
     applied_font_tuple: (String, String, Option<String>),
     applied_text_antialias: Option<TextAntialias>,
+    force_font_resync: bool,
+    last_window_size: (f32, f32),
     last_active_tab_id: String,
     last_main_view: ActiveMainView,
     last_pruned_layout_rev: u64,
     last_pruned_active_tab: String,
+    system_tray_enabled: bool,
+    tray_init_attempted: bool,
+    simulated_tray_active: bool,
+    system_tray: Option<SystemTray>,
+    had_window_once: bool,
+    hidden_to_tray: bool,
+    pending_hide_to_tray: bool,
+    explicit_quit: bool,
 }
 
 impl TwirChatApp {
@@ -89,10 +145,131 @@ impl TwirChatApp {
             applied_theme_inputs,
             applied_font_tuple,
             applied_text_antialias: None,
+            force_font_resync: false,
+            last_window_size: DEFAULT_MAIN_WINDOW_SIZE,
             last_active_tab_id,
             last_main_view,
             last_pruned_layout_rev,
             last_pruned_active_tab,
+            system_tray_enabled: false,
+            tray_init_attempted: false,
+            simulated_tray_active: false,
+            system_tray: None,
+            had_window_once: false,
+            hidden_to_tray: false,
+            pending_hide_to_tray: false,
+            explicit_quit: false,
+        }
+    }
+
+    /// Enables or disables native OS system tray bootstrapping on startup.
+    ///
+    /// Enabled by the desktop binary (`main.rs`); left disabled by default so headless unit and
+    /// integration tests never attach to a host desktop tray or session D-Bus.
+    #[must_use]
+    pub fn with_system_tray_enabled(mut self, enabled: bool) -> Self {
+        self.system_tray_enabled = enabled;
+        self
+    }
+
+    /// Simulates an active system tray without spawning a native OS tray icon (for headless tests).
+    #[must_use]
+    pub fn with_simulated_tray_active(mut self, active: bool) -> Self {
+        self.simulated_tray_active = active;
+        self.tray_init_attempted = true;
+        self
+    }
+
+    /// Returns whether a native or simulated system tray is currently active.
+    pub fn has_active_tray(&self) -> bool {
+        self.system_tray.is_some() || self.simulated_tray_active
+    }
+
+    /// Returns whether closing the main window should currently hide to the system tray instead of
+    /// exiting the application.
+    pub fn should_close_to_tray(&self) -> bool {
+        self.runtime.prefs.app_settings.close_to_tray
+            && self.has_active_tray()
+            && !self.explicit_quit
+            && !self.ui_state.hotkeys_ui.quit_requested
+    }
+
+    /// Returns whether the main window is currently hidden to the system tray.
+    pub fn is_hidden_to_tray(&self) -> bool {
+        self.hidden_to_tray
+    }
+
+    /// Computes the current tray menu state for localization and checkmark syncing.
+    pub fn tray_menu_state(&self, window_visible: bool) -> TrayMenuState {
+        TrayMenuState {
+            language: self.runtime.effective_app_settings().language,
+            window_visible,
+            mention_notifications_enabled: mention_notifications_active(
+                &self.runtime.prefs.notifications,
+            ),
+        }
+    }
+
+    fn shutdown_tray(&mut self) {
+        self.system_tray = None;
+        self.simulated_tray_active = false;
+        if self.system_tray_enabled {
+            set_tray_waker(None);
+        }
+    }
+
+    fn ensure_system_tray_initialized(&mut self, window_visible: bool) {
+        if !self.system_tray_enabled || self.tray_init_attempted {
+            return;
+        }
+        self.tray_init_attempted = true;
+        let initial_state = self.tray_menu_state(window_visible);
+        match SystemTray::try_new(initial_state) {
+            Ok(tray) => {
+                self.system_tray = Some(tray);
+                tracing::info!("System tray initialized");
+            }
+            Err(err) => {
+                tracing::warn!(
+                    error = %err,
+                    "System tray unavailable; falling back to standard window close behavior"
+                );
+                if !matches!(err, TrayError::DisabledByEnv | TrayError::NoSessionBus) {
+                    let lang = self.runtime.prefs.app_settings.language;
+                    self.runtime
+                        .push_toast(tray_unavailable_notice(lang, &err.to_string()), true);
+                }
+            }
+        }
+    }
+
+    fn hide_main_window_to_tray(&mut self, app: &mut AppControl<'_>) {
+        self.hidden_to_tray = true;
+        self.runtime.window_focused = false;
+        if app.windows().contains(&Window::MAIN) {
+            if app.can_hide_window(Window::MAIN) {
+                app.hide_window(Window::MAIN);
+            } else {
+                // Wayland does not support hiding an already-shown window in place; closing
+                // unmaps the surface at 0% CPU while keeping TwirChatApp alive until reopened.
+                app.close_window(Window::MAIN);
+            }
+        }
+    }
+
+    fn show_and_focus_main_window(&mut self, app: &mut AppControl<'_>, token: Option<&str>) {
+        self.hidden_to_tray = false;
+        if app.windows().contains(&Window::MAIN) {
+            app.focus_window_with_token(Window::MAIN, token);
+        } else {
+            self.applied_text_antialias = None;
+            self.runtime.theme_dirty = true;
+            self.force_font_resync = true;
+            let options = build_main_window_options(&self.runtime, self.last_window_size, None);
+            app.open_window(Window::MAIN, options);
+            if token.is_some() {
+                app.focus_window_with_token(Window::MAIN, token);
+            }
         }
     }
 
@@ -222,7 +399,8 @@ impl TwirChatApp {
                     .eq_ignore_ascii_case(chat_font_ref);
         let mut changed = false;
 
-        if fonts_missing || app_or_chat_font_changed {
+        if std::mem::take(&mut self.force_font_resync) || fonts_missing || app_or_chat_font_changed
+        {
             let app_font_owned = app_font_ref.to_string();
             let chat_font_owned = chat_font_ref.to_string();
             let preview_font_owned = preview_font_ref.map(str::to_string);
@@ -394,32 +572,157 @@ impl TwirChatApp {
     }
 }
 
+impl Drop for TwirChatApp {
+    fn drop(&mut self) {
+        if self.system_tray_enabled || self.simulated_tray_active {
+            set_tray_waker(None);
+        }
+    }
+}
+
 impl cpui::App for TwirChatApp {
     fn update(&mut self, app: &mut AppControl<'_>) {
         if !self.waker_bound {
-            self.runtime.set_waker(app.waker());
+            let waker = app.waker();
+            self.runtime.set_waker(waker.clone());
+            if self.system_tray_enabled || self.simulated_tray_active {
+                set_tray_waker(Some(waker));
+            }
             self.waker_bound = true;
         }
+
+        if !app.windows().is_empty() {
+            self.had_window_once = true;
+        }
+
+        let mut window_visible_after = app.is_window_visible(Window::MAIN);
+        self.ensure_system_tray_initialized(window_visible_after);
+
+        // If started minimized to tray (`run_in_background`) but no tray host is available,
+        // open the main window immediately instead of leaving the app unreachable.
+        if app.windows().is_empty()
+            && !self.had_window_once
+            && !self.has_active_tray()
+            && !self.explicit_quit
+        {
+            self.had_window_once = true;
+            self.show_and_focus_main_window(app, None);
+            window_visible_after = true;
+        }
+
         let mut visual_dirty = self.runtime.poll();
         visual_dirty |= self.drain_runtime_callbacks();
         visual_dirty |= self.ui_state.dialogs_ui.poll_all_async(&mut self.runtime);
-        if app.windows().is_empty() {
+
+        if std::mem::take(&mut self.pending_hide_to_tray) {
+            self.hide_main_window_to_tray(app);
+            window_visible_after = false;
+        }
+
+        if app.reopened() {
+            self.show_and_focus_main_window(app, None);
+            window_visible_after = true;
+            visual_dirty = true;
+        }
+
+        if self.has_active_tray() {
+            for action in drain_tray_actions() {
+                match action {
+                    TrayAction::ToggleWindow { activation_token } => {
+                        let currently_shown =
+                            window_visible_after && !app.is_window_minimized(Window::MAIN);
+                        if currently_shown {
+                            self.hide_main_window_to_tray(app);
+                            window_visible_after = false;
+                        } else {
+                            self.show_and_focus_main_window(app, activation_token.as_deref());
+                            window_visible_after = true;
+                            visual_dirty = true;
+                        }
+                    }
+                    TrayAction::ToggleMentionNotifications => {
+                        self.runtime.toggle_mention_notifications();
+                        if let Some(draft) = self.ui_state.settings_ui.draft.as_mut() {
+                            draft.notifications.enabled = self.runtime.prefs.notifications.enabled;
+                            draft.notifications.mentions_enabled =
+                                self.runtime.prefs.notifications.mentions_enabled;
+                        }
+                        visual_dirty = true;
+                    }
+                    TrayAction::OpenSettings => {
+                        self.show_and_focus_main_window(app, None);
+                        self.ui_state.main_view = ActiveMainView::Settings;
+                        window_visible_after = true;
+                        visual_dirty = true;
+                    }
+                    TrayAction::Quit => {
+                        self.explicit_quit = true;
+                        self.hidden_to_tray = false;
+                        self.runtime.flush_persistence();
+                        self.shutdown_tray();
+                        app.quit();
+                        return;
+                    }
+                }
+            }
+        }
+
+        if !window_visible_after {
+            self.runtime.window_focused = false;
+        }
+
+        let next_tray_state = self.tray_menu_state(window_visible_after);
+        if let Some(tray) = self.system_tray.as_mut() {
+            tray.sync(next_tray_state);
+        }
+
+        let keep_running_without_window = !self.explicit_quit
+            && self.has_active_tray()
+            && (self.hidden_to_tray || !self.had_window_once);
+
+        if app.windows().is_empty() && !window_visible_after && !keep_running_without_window {
             self.runtime.flush_persistence();
+            self.shutdown_tray();
             app.quit();
-        } else if !visual_dirty && !self.has_pending_ui_transition() {
+        } else if !window_visible_after || (!visual_dirty && !self.has_pending_ui_transition()) {
             app.request_skip_wake_redraw();
         }
     }
 
-    fn close_requested(&mut self, _window: Window) -> bool {
+    fn close_requested(&mut self, window: Window) -> bool {
+        if window != Window::MAIN {
+            return true;
+        }
         self.runtime.flush_persistence();
+        if self.should_close_to_tray() {
+            self.pending_hide_to_tray = true;
+            return false;
+        }
+        self.explicit_quit = true;
+        self.shutdown_tray();
         true
+    }
+
+    fn quit_requested(&mut self) -> Option<bool> {
+        self.explicit_quit = true;
+        self.hidden_to_tray = false;
+        self.runtime.flush_persistence();
+        self.shutdown_tray();
+        Some(true)
     }
 
     fn ui(&mut self, ui: &mut Ui<'_>) {
         if !self.waker_bound {
-            self.runtime.set_waker(ui.waker());
+            let waker = ui.waker();
+            self.runtime.set_waker(waker.clone());
+            if self.system_tray_enabled || self.simulated_tray_active {
+                set_tray_waker(Some(waker));
+            }
             self.waker_bound = true;
+        }
+        let (win_w, win_h) = ui.window_size();
+        if win_w >= 320.0 && win_h >= 240.0 {
+            self.last_window_size = (win_w, win_h);
         }
         self.runtime.window_focused = ui.window_focused();
         self.runtime.frame_no = self.runtime.frame_no.saturating_add(1);
@@ -602,6 +905,14 @@ impl cpui::App for TwirChatApp {
             && self.sync_live_appearance_preview(ui)
         {
             ui.request_repaint();
+        }
+
+        // Keep tray menu labels and notification checkmark synced immediately after UI edits.
+        if self.system_tray.is_some() {
+            let next_tray_state = self.tray_menu_state(true);
+            if let Some(tray) = self.system_tray.as_mut() {
+                tray.sync(next_tray_state);
+            }
         }
 
         // 7. Optimal frame pacing: schedule next repaint ONLY for visible animated emotes or toast
