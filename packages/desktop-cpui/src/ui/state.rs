@@ -18,6 +18,7 @@ use crate::ui::hotkeys::HotkeysUiState;
 use crate::ui::obs_remote_view::ObsUiState;
 use crate::ui::platforms_view::PlatformsUiState;
 use crate::ui::settings_view::SettingsUiState;
+use crate::ui::window_chrome::{WindowChromeStyle, WindowControlRects};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ActiveMainView {
@@ -281,6 +282,9 @@ pub struct UiState {
     pub split_child_rects: HashMap<String, Vec<Rect>>,
     pub pending_cache_trim: bool,
     pub active_rendered_panes: HashSet<String>,
+    pub window_chrome_override: Option<WindowChromeStyle>,
+    pub window_control_hovered: [bool; 3],
+    pub window_control_rects: WindowControlRects,
 
     // Modal form state
     pub add_channel_platform: Platform,
@@ -328,6 +332,9 @@ impl Default for UiState {
             split_child_rects: HashMap::new(),
             pending_cache_trim: false,
             active_rendered_panes: HashSet::new(),
+            window_chrome_override: None,
+            window_control_hovered: [false; 3],
+            window_control_rects: WindowControlRects::default(),
             add_channel_platform: Platform::Twitch,
             add_channel_plugin_transport: None,
             add_channel_input: String::new(),

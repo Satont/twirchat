@@ -930,11 +930,15 @@ impl View {
         (char, wrap::line_advance(glyphs, size))
     }
 
-    /// Tells the interface whether the window is maximized, which comes with a resize.
+    /// Tells the interface whether the window is maximized or full screen, which comes with a
+    /// resize.
     pub(super) fn sync_maximized(&mut self) {
         let maximized =
             !MOBILE && self.window().is_some_and(|window| platform::is_maximized(window));
+        let fullscreen =
+            !MOBILE && self.window().is_some_and(|window| platform::is_fullscreen(window));
         self.ctx.set_window_maximized(maximized);
+        self.ctx.set_window_fullscreen(fullscreen);
     }
 
     /// Sends a decoration change to the window. A window that is full screen takes it when it

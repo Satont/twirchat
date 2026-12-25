@@ -52,6 +52,7 @@ pub struct Container<'u, 'a> {
     both_axes: bool,
     setup: ScrollSetup,
     drag_window: bool,
+    maximize_button: bool,
     /// 2D scale and translation applied to the container's children.
     child_scale: f32,
     child_translate: (f32, f32),
@@ -119,6 +120,7 @@ impl<'u, 'a> Container<'u, 'a> {
             both_axes: false,
             setup: ScrollSetup::default(),
             drag_window: false,
+            maximize_button: false,
             child_scale: 1.0,
             child_translate: (0.0, 0.0),
             col_weights: (0, 0),
@@ -981,6 +983,15 @@ impl<'u, 'a> Container<'u, 'a> {
         self
     }
 
+    /// Marks the container as the window's maximize button, in a title bar of the app's own: on
+    /// Windows 11, the pointer resting on it opens Snap Layouts, as on the system's button. It
+    /// still takes its clicks, so maximize or restore the window when it is clicked. Ignored
+    /// elsewhere.
+    pub fn maximize_button(mut self) -> Self {
+        self.maximize_button = true;
+        self
+    }
+
     /// Scales the container's children and their subtrees by `factor`.
     ///
     /// Scaling pivots around the container's content top-left corner, for zoomable views such as
@@ -1296,9 +1307,12 @@ impl<'u, 'a> Container<'u, 'a> {
                     ui.ctx.tree.set_grid_weights(node, self.col_weights, self.row_weights);
                 }
                 let (widgets, focusables) = (ui.ctx.widgets.len(), ui.ctx.focusables.len());
-                let interactive = respond || states || self.drag_window;
+                let interactive = respond || states || self.drag_window || self.maximize_button;
                 if interactive && !disabled {
                     ui.ctx.widgets.push((id, node));
+                }
+                if self.maximize_button && !disabled {
+                    ui.ctx.maximize_button = Some(id);
                 }
                 let result = ui.nested(id, f);
                 ui.subtree_scale = outer_scale;

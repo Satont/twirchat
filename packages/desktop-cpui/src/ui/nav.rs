@@ -50,7 +50,7 @@ pub fn render_app_navigation(ui: &mut Ui<'_>, runtime: &mut AppRuntime, ui_state
         Cow::Borrowed(tr(lang, "Settings", "Настройки"))
     };
 
-    ui.row()
+    ui.flow()
         .gap(4)
         .pb(2)
         .mr(6)

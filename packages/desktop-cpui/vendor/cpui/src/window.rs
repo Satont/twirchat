@@ -419,6 +419,12 @@ impl Ui<'_> {
         self.ctx.window_maximized
     }
 
+    /// Returns whether the window is full screen, so that a title bar of the app's own can hide
+    /// its caption controls while full screen. Always `false` on the web and mobile.
+    pub fn window_fullscreen(&self) -> bool {
+        self.ctx.window_fullscreen
+    }
+
     /// Maximizes the window after the frame, or with `false` restores it, as the maximize button
     /// of the system's title bar does. On macOS the window zooms to fill the screen apart from
     /// the menu bar and the Dock; full screen is [`Self::set_fullscreen`]. To open a window
