@@ -1,5 +1,5 @@
 import { ArrowUpRight, Download, Loader2 } from 'lucide-react'
-import { Fragment, useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 
 import { HeroChatPreview } from '@/components/app/hero-chat-preview/HeroChatPreview'
 import { TwirLogo } from '@/components/brand/TwirLogo'
@@ -9,17 +9,16 @@ import {
   DEFAULT_DOWNLOAD_LABEL,
   HERO_DOWNLOAD_HREF,
   HERO_DOWNLOAD_LABEL,
-  OS_OPTIONS,
 } from '@/components/pages/home/consts'
-import { DownloadOsIcon } from '@/components/pages/home/download-section/DownloadOsIcon'
 import { detectClientOs } from '@/components/pages/home/utils'
 import { Button } from '@/components/ui/buttons/Button'
-import { Divider } from '@/components/ui/dividers/Divider'
 import type { OsId } from '@/data/landing'
 import { useDownloadCooldown } from '@/hooks/app/useDownloadCooldown'
 
+import { OsSwitcher } from './OsSwitcher'
+
 export function HeroSection() {
-  const [selectedOs, setSelectedOs] = useState<OsId | null>(null)
+  const [selectedOs, setSelectedOs] = useState<OsId | null>('linux')
   const { isCoolingDown, handleDownloadClick } = useDownloadCooldown()
 
   useEffect(() => {
@@ -32,8 +31,8 @@ export function HeroSection() {
   return (
     <section className="twir-hero-glow relative overflow-hidden border-b border-white/8">
       <div className="mx-auto max-w-7xl px-4 py-16 sm:px-6 lg:px-8 lg:py-24">
-        <div className="grid grid-cols-1 items-center gap-12 lg:grid-cols-12 lg:gap-10">
-          <div className="flex flex-col items-center text-center lg:col-span-7 lg:items-start lg:text-left">
+        <div className="flex flex-col items-center gap-12 lg:flex-row lg:items-start lg:justify-between lg:gap-16 xl:gap-24">
+          <div className="flex w-full flex-col items-center text-center lg:max-w-[620px] lg:items-start lg:text-left">
             <h1 className="mx-auto mt-6 max-w-2xl text-[72px] leading-[0.92] font-bold tracking-[0.04em] text-white min-[400px]:text-[96px] sm:text-[120px] lg:mx-0">
               <span className="flex items-center gap-[0.2em]">
                 <span className="hero-title-word [text-shadow:0_2px_0_rgba(0,0,0,0.85),0_10px_30px_rgba(0,0,0,0.6)]">
@@ -52,7 +51,7 @@ export function HeroSection() {
               </span>
             </h1>
 
-            <div className="mt-5 flex w-fit max-w-full flex-col gap-7 lg:mx-0">
+            <div className="mt-5 flex w-fit max-w-[80%] flex-col gap-7 lg:mx-0">
               <p className="hero-description reveal-item reveal-d3 hero-line hero-line-1 w-full text-lg leading-relaxed font-medium text-zinc-400 sm:text-xl lg:pl-4">
                 A chat client designed for conversations on streams across popular platforms.
               </p>
@@ -80,25 +79,7 @@ export function HeroSection() {
                   </Button>
 
                   <div className="reveal-item reveal-d6 flex w-full items-center justify-between gap-3">
-                    <div className="inline-flex items-center gap-2 rounded-lg border border-white/10 bg-white/5 p-1 shadow-[0_8px_24px_-10px_rgba(93,88,245,0.45)]">
-                      {OS_OPTIONS.map((option, index) => (
-                        <Fragment key={option.id}>
-                          {index > 0 ? <Divider /> : null}
-                          <button
-                            type="button"
-                            className={`inline-flex cursor-pointer items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition ${
-                              selectedOs === option.id
-                                ? 'bg-brand/25 text-white ring-1 ring-brand/60'
-                                : 'text-ink-muted hover:bg-white/6 hover:text-white'
-                            }`}
-                            onClick={() => setSelectedOs(option.id)}
-                          >
-                            <DownloadOsIcon os={option.id} />
-                            <span>{option.label}</span>
-                          </button>
-                        </Fragment>
-                      ))}
-                    </div>
+                    <OsSwitcher selectedOs={selectedOs} onSelect={setSelectedOs} />
 
                     <a
                       href="#download"
@@ -113,7 +94,7 @@ export function HeroSection() {
             </div>
           </div>
 
-          <div className="reveal-item reveal-d4 lg:col-span-5">
+          <div className="reveal-item reveal-d4 w-full lg:mt-14 lg:max-w-[620px]">
             <HeroChatPreview />
           </div>
         </div>

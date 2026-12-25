@@ -32,6 +32,9 @@ export default defineConfig({
   output: 'static',
   integrations: [react()],
   vite: {
+    define: {
+      'process.env': {},
+    },
     plugins: [tailwindcss(), gpuixDesktopJsxPlugin],
     resolve: {
       alias: [
