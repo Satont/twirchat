@@ -768,86 +768,7 @@ pub fn render_general_category(
             );
 
             // Typography Preview cards matching GPUIX `AppearanceSection.tsx:86-200`
-            let preview_theme = resolve_theme_from_settings(app);
-            let app_font_kind = registered_fonts.resolve_app_font(&app.font_family);
-            let chat_font_kind =
-                registered_fonts.resolve_chat_font(&app.chat_font_family, &app.font_family);
-            let ui_text_scale = f32::from(clamp_app_font_size(app.app_font_size)) / 14.0;
-            let preview_chat_px = f32::from(app.font_size.clamp(11, 18));
-            let preview_chat_sz = preview_chat_px / ui_text_scale.max(0.5);
-            let preview_chat_ts =
-                (preview_chat_px * 0.78).round().max(10.0) / ui_text_scale.max(0.5);
-
-            ui.row().w_fill().gap(10).pt(12).children(|ui| {
-                ui.column()
-                    .fill()
-                    .p(10)
-                    .gap(4)
-                    .rounded(10)
-                    .bg(preview_theme.bg)
-                    .border(1, preview_theme.border)
-                    .overflow_hidden()
-                    .font(app_font_kind)
-                    .children(|ui| {
-                        ui.text(format!(
-                            "{} · {}px",
-                            tr(lang, "INTERFACE", "ИНТЕРФЕЙС"),
-                            app.app_font_size
-                        ))
-                        .text_size(10)
-                        .font_bold()
-                        .text_color(preview_theme.text2);
-                        ui.text(tr(
-                            lang,
-                            "Channel Settings · General",
-                            "Настройки канала · Основные",
-                        ))
-                        .text_size(13)
-                        .font_bold()
-                        .text_color(preview_theme.text);
-                        ui.text(tr(
-                            lang,
-                            "Quick switcher, tabs and menus — AaBbCc 0123",
-                            "Быстрый переход, вкладки и меню — АаБбВв 0123",
-                        ))
-                        .text_size(11)
-                        .text_color(preview_theme.text2);
-                    });
-
-                ui.column()
-                    .fill()
-                    .p(10)
-                    .gap(4)
-                    .rounded(10)
-                    .bg(preview_theme.bg)
-                    .border(1, preview_theme.border)
-                    .overflow_hidden()
-                    .font(chat_font_kind)
-                    .children(|ui| {
-                        ui.text(format!("{} · {}px", tr(lang, "CHAT", "ЧАТ"), app.font_size))
-                            .text_size(10)
-                            .font_bold()
-                            .text_color(preview_theme.text2);
-                        ui.column().w_fill().gap(2).children(|ui| {
-                            ui.row().gap(5).items_center().children(|ui| {
-                                ui.text("21:42")
-                                    .text_size(preview_chat_ts)
-                                    .text_color(preview_theme.text2);
-                                ui.text("pixelpanda")
-                                    .text_size(preview_chat_sz)
-                                    .font_bold()
-                                    .text_color(Color::hex(0x53FC18));
-                            });
-                            ui.text(tr(
-                                lang,
-                                "This font looks crisp and readable in chat! @chat 0123",
-                                "Этот шрифт отлично читается в чате! @chat 0123",
-                            ))
-                            .text_size(preview_chat_sz)
-                            .text_color(preview_theme.text);
-                        });
-                    });
-            });
+            render_typography_preview_cards(ui, app, registered_fonts, lang);
         },
     );
 
@@ -1473,4 +1394,98 @@ fn chatterino_category_label(cat: ChatterinoImportCategory, lang: Language) -> &
             tr(lang, "Channels & Split Tabs", "Каналы и сплит-вкладки")
         }
     }
+}
+
+pub(crate) fn render_typography_preview_cards(
+    ui: &mut Ui<'_>,
+    app: &crate::model::AppSettings,
+    registered_fonts: &RegisteredFonts,
+    lang: Language,
+) -> (cpui::Rect, cpui::Rect) {
+    let preview_theme = resolve_theme_from_settings(app);
+    let app_font_kind = registered_fonts.resolve_app_font(&app.font_family);
+    let chat_font_kind =
+        registered_fonts.resolve_chat_font(&app.chat_font_family, &app.font_family);
+    let ui_text_scale = f32::from(clamp_app_font_size(app.app_font_size)) / 14.0;
+    let preview_chat_px = f32::from(app.font_size.clamp(11, 18));
+    let preview_chat_sz = preview_chat_px / ui_text_scale.max(0.5);
+    let preview_chat_ts = (preview_chat_px * 0.78).round().max(10.0) / ui_text_scale.max(0.5);
+
+    let mut iface_rect = cpui::Rect::default();
+    let mut chat_rect = cpui::Rect::default();
+
+    ui.row().w_fill().gap(10).pt(12).children(|ui| {
+        let (_, iface_resp) = ui
+            .column()
+            .fill()
+            .p(10)
+            .gap(4)
+            .rounded(10)
+            .bg(preview_theme.bg)
+            .border(1, preview_theme.border)
+            .font(app_font_kind)
+            .children_with_response(|ui| {
+                ui.text(format!(
+                    "{} · {}px",
+                    tr(lang, "INTERFACE", "ИНТЕРФЕЙС"),
+                    app.app_font_size
+                ))
+                .text_size(10)
+                .font_bold()
+                .text_color(preview_theme.text2);
+                ui.text(tr(
+                    lang,
+                    "Channel Settings · General",
+                    "Настройки канала · Основные",
+                ))
+                .text_size(13)
+                .font_bold()
+                .text_color(preview_theme.text);
+                ui.text(tr(
+                    lang,
+                    "Quick switcher, tabs and menus — AaBbCc 0123",
+                    "Быстрый переход, вкладки и меню — АаБбВв 0123",
+                ))
+                .text_size(11)
+                .text_color(preview_theme.text2);
+            });
+        iface_rect = iface_resp.rect();
+
+        let (_, chat_resp) = ui
+            .column()
+            .fill()
+            .p(10)
+            .gap(4)
+            .rounded(10)
+            .bg(preview_theme.bg)
+            .border(1, preview_theme.border)
+            .font(chat_font_kind)
+            .children_with_response(|ui| {
+                ui.text(format!("{} · {}px", tr(lang, "CHAT", "ЧАТ"), app.font_size))
+                    .text_size(10)
+                    .font_bold()
+                    .text_color(preview_theme.text2);
+                ui.column().w_fill().gap(2).children(|ui| {
+                    ui.row().gap(5).items_center().children(|ui| {
+                        ui.text("21:42")
+                            .text_size(preview_chat_ts)
+                            .text_color(preview_theme.text2);
+                        ui.text("pixelpanda")
+                            .text_size(preview_chat_sz)
+                            .font_bold()
+                            .text_color(Color::hex(0x53FC18));
+                    });
+                    ui.text(tr(
+                        lang,
+                        "This font looks crisp and readable in chat! @chat 0123",
+                        "Этот шрифт отлично читается в чате! @chat 0123",
+                    ))
+                    .text_size(preview_chat_sz)
+                    .text_color(preview_theme.text);
+                });
+            });
+        chat_rect = chat_resp.rect();
+    });
+
+    (iface_rect, chat_rect)
 }

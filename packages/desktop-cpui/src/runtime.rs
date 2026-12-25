@@ -2279,17 +2279,12 @@ impl AppRuntime {
                 client,
                 snapshot,
             } => {
-                let lang = self.effective_app_settings().language;
                 self.obs_connecting = false;
                 self.obs_error = None;
                 self.obs_client = Some(client);
                 self.obs_snapshot = Some(*snapshot);
                 self.obs_connected_profile_id = Some(profile_id);
                 self.obs_last_screenshot_poll = None;
-                self.push_toast(
-                    tr(lang, "Connected to OBS Studio", "Подключено к OBS Studio").to_string(),
-                    false,
-                );
             }
             RuntimeSignal::ObsConnectFailed {
                 profile_id: _,
@@ -6189,10 +6184,6 @@ impl AppRuntime {
         match self.tokio_rt.block_on(start_overlay_server(port)) {
             Ok(handle) => {
                 self.overlay_server = Some(handle);
-                self.push_toast(
-                    format!("OBS overlay server listening on port {port}"),
-                    false,
-                );
             }
             Err(err) => {
                 self.push_toast(

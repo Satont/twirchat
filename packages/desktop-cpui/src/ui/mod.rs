@@ -21,12 +21,15 @@ pub mod widgets;
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
-use cpui::{AppControl, Appearance, Place, SubpixelOrder, TextAntialias, TextScale, Ui, Window};
+use cpui::{
+    Align, AppControl, Appearance, Color, Place, Rect, Side, SubpixelOrder, TextAntialias,
+    TextScale, Ui, Window,
+};
 
 use crate::assets::fonts::RegisteredFonts;
 use crate::i18n::cpui_locale;
 use crate::model::{Language, ThemeSelection};
-use crate::runtime::{AppRuntime, UiRuntimeCallback};
+use crate::runtime::{AppRuntime, ToastNotice, UiRuntimeCallback};
 use crate::theme::{clamp_app_font_size, resolve_theme_from_settings};
 use crate::ui::drawers_modals::{ComposerImageUploadState, render_image_preview_window};
 use crate::ui::hotkeys::handle_global_hotkeys;
@@ -436,27 +439,16 @@ impl cpui::App for TwirChatApp {
             &mut self.ui_state.settings_ui,
         );
 
-        // 4. Global top-center ToastNotice
+        // 4. Global top-center ChatNotice toast (matches GPUIX `App.tsx:ChatNotice`)
+        let mut dismiss_toast = false;
         if let Some(toast) = &self.runtime.toast_notice {
-            let dot_color = if toast.is_error {
-                theme.semantic.error
-            } else {
-                theme.semantic.success
-            };
-            ui.overlay(Place::Edge(cpui::Side::Top))
-                .mt(12)
-                .py(8)
-                .px(12)
-                .gap(8)
-                .rounded(10)
-                .bg(theme.popover)
-                .border(1, theme.dialog_border)
-                .shadow_md()
-                .items_center()
-                .children(|ui| {
-                    ui.row().size(8, 8).rounded_full().bg(dot_color);
-                    ui.text(&toast.text).text_size(13).text_color(theme.text);
-                });
+            let (_, clicked) = render_toast_notice(ui, toast);
+            if clicked {
+                dismiss_toast = true;
+            }
+        }
+        if dismiss_toast {
+            self.runtime.toast_notice = None;
         }
 
         // 5. Clear active chat selection whenever the active tab changes or the user leaves Chat.
@@ -517,5 +509,377 @@ impl cpui::App for TwirChatApp {
         if let Some(delay) = next_delay {
             ui.request_repaint_after(delay.max(Duration::from_millis(16)));
         }
+    }
+}
+
+/// Renders the global top-center `ChatNotice` toast matching GPUIX `App.tsx:ChatNotice`.
+///
+/// Positioned horizontally centered at `y = 12px` via a tight pill overlay (`Place::Anchored`
+/// against a full-width top strip so the rest of the window keeps full pointer pass-through),
+/// with horizontal `[dot] [text]` row layout and click-to-dismiss.
+pub(crate) fn render_toast_notice(ui: &mut Ui<'_>, toast: &ToastNotice) -> (Rect, bool) {
+    let (win_w, _) = ui.window_size();
+    let max_w = (win_w - 24.0).clamp(160.0, 560.0);
+    let (bg_color, text_color, dot_color, border_color) = if toast.is_error {
+        (
+            Color::hex(0x7F1D1D).alpha(0.97),
+            Color::hex(0xFECACA),
+            Color::hex(0xEF4444),
+            Color::hex(0xEF4444).alpha(0.32),
+        )
+    } else {
+        (
+            Color::hex(0x14532D).alpha(0.97),
+            Color::hex(0xBBF7D0),
+            Color::hex(0x22C55E),
+            Color::hex(0x22C55E).alpha(0.28),
+        )
+    };
+
+    // `Place::Anchored` adds `FLOAT_GAP = 4.0` below `anchor.bottom()`, so `h = 8.0` yields
+    // `y = 12.0` and `Align::Center` over `w = win_w` horizontally centers on frame 1.
+    let place = Place::Anchored {
+        anchor: Rect::new(0.0, 0.0, win_w, 8.0),
+        side: Side::Bottom,
+        align: Align::Center,
+    };
+
+    let mut pill_rect = Rect::default();
+    let mut clicked = false;
+    let (_, overlay_resp) = ui.overlay(place).max_w(max_w).children_with_response(|ui| {
+        let (_, row_resp) = ui
+            .row()
+            .max_w(max_w)
+            .py(8)
+            .px(12)
+            .gap(8)
+            .rounded(10)
+            .bg(bg_color)
+            .border(1, border_color)
+            .shadow(16, 4, Color::hex(0x000000).alpha(0.33))
+            .items_center()
+            .children_with_response(|ui| {
+                ui.row().size(8, 8).rounded_full().bg(dot_color);
+                ui.text(&toast.text).text_size(13).text_color(text_color);
+            });
+        pill_rect = row_resp.rect();
+        if row_resp.clicked() {
+            clicked = true;
+        }
+    });
+    if overlay_resp.clicked() {
+        clicked = true;
+    }
+    (pill_rect, clicked)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::AppConfig;
+    use crate::integrations::{ObsRemoteSnapshot, ObsScene};
+    use crate::model::{AppSettings, Language};
+    use crate::ui::obs_remote_view::{ObsUiState, render_preview_frame_box};
+    use crate::ui::settings::appearance_modals::{
+        render_chat_appearance_modal, render_live_chat_preview_card,
+    };
+    use crate::ui::settings::general_import::render_typography_preview_cards;
+    use crate::ui::settings::{SettingsUiState, commit_settings_draft};
+    use crate::ui::state::ModalKind;
+
+    fn isolated_test_runtime() -> (tempfile::TempDir, AppRuntime) {
+        let dir = tempfile::TempDir::new().expect("tempdir");
+        let db_path = dir.path().join("db.sqlite").to_string_lossy().to_string();
+        let cfg = AppConfig::from_lookup(
+            |k| match k {
+                "DB_PATH" => Some(db_path.clone()),
+                _ => None,
+            },
+            dir.path(),
+        );
+        let rt = AppRuntime::new(cfg, false).expect("init runtime");
+        (dir, rt)
+    }
+
+    #[test]
+    fn typography_preview_cards_expand_to_natural_height() {
+        struct PreviewHarness {
+            app: AppSettings,
+            fonts: RegisteredFonts,
+            iface_rect: Rect,
+            chat_rect: Rect,
+        }
+
+        impl cpui::App for PreviewHarness {
+            fn ui(&mut self, ui: &mut Ui<'_>) {
+                ui.scroll().fill().children(|ui| {
+                    ui.column().w_fill().p(16).children(|ui| {
+                        let (iface, chat) = render_typography_preview_cards(
+                            ui,
+                            &self.app,
+                            &self.fonts,
+                            Language::Ru,
+                        );
+                        self.iface_rect = iface;
+                        self.chat_rect = chat;
+                    });
+                });
+            }
+        }
+
+        let mut target = cpui::Offscreen::new(760.0, 600.0, 1.0).expect("offscreen target");
+        let mut ctx = cpui::Context::new(cpui::Theme::dark());
+        let mut harness = PreviewHarness {
+            app: AppSettings::default(),
+            fonts: RegisteredFonts::default(),
+            iface_rect: Rect::default(),
+            chat_rect: Rect::default(),
+        };
+        // Frame 1 lays out the tree; Frame 2 reads the committed previous-frame rects.
+        ctx.frame(&mut target, &mut harness);
+        ctx.frame(&mut target, &mut harness);
+
+        assert!(
+            harness.iface_rect.h > 50.0,
+            "INTERFACE TypographyPreview card collapsed: {:?}",
+            harness.iface_rect
+        );
+        assert!(
+            harness.chat_rect.h > 50.0,
+            "CHAT TypographyPreview card collapsed: {:?}",
+            harness.chat_rect
+        );
+        assert!(
+            harness.iface_rect.w > 200.0 && harness.chat_rect.w > 200.0,
+            "TypographyPreview cards collapsed horizontally: iface={:?}, chat={:?}",
+            harness.iface_rect,
+            harness.chat_rect
+        );
+    }
+
+    #[test]
+    fn chat_appearance_dialog_and_preview_cards_do_not_collapse() {
+        struct AppearanceDialogHarness {
+            runtime: AppRuntime,
+            settings_ui: SettingsUiState,
+            modal: ModalKind,
+            fonts: RegisteredFonts,
+            live_preview_rect: Rect,
+            outer_preview_rect: Rect,
+        }
+
+        impl cpui::App for AppearanceDialogHarness {
+            fn ui(&mut self, ui: &mut Ui<'_>) {
+                let theme = self.runtime.resolved_theme;
+                let chat_font = self.fonts.resolve_chat_font(
+                    &self.runtime.prefs.app_settings.chat_font_family,
+                    &self.runtime.prefs.app_settings.font_family,
+                );
+                ui.scroll().fill().children(|ui| {
+                    ui.column().w_fill().p(16).gap(12).children(|ui| {
+                        self.live_preview_rect = render_live_chat_preview_card(
+                            ui,
+                            &mut self.runtime.icon_cache,
+                            &theme,
+                            &self.runtime.prefs.app_settings,
+                            chat_font,
+                            1.0,
+                            Language::En,
+                            false,
+                        );
+                        let (_, preview_r) = ui.column().w_fill().children_with_response(|ui| {
+                            let _ = render_typography_preview_cards(
+                                ui,
+                                &self.runtime.prefs.app_settings,
+                                &self.fonts,
+                                Language::En,
+                            );
+                        });
+                        self.outer_preview_rect = preview_r.rect();
+                    });
+                });
+                render_chat_appearance_modal(
+                    ui,
+                    &mut self.runtime,
+                    &mut self.settings_ui,
+                    &mut self.modal,
+                    &self.fonts,
+                );
+            }
+        }
+
+        let mut target = cpui::Offscreen::new(1000.0, 800.0, 1.0).expect("offscreen target");
+        let (_dir, runtime) = isolated_test_runtime();
+        let mut ctx = cpui::Context::new(cpui::Theme::dark());
+        let mut harness = AppearanceDialogHarness {
+            runtime,
+            settings_ui: SettingsUiState::default(),
+            modal: ModalKind::ChatAppearance,
+            fonts: RegisteredFonts::default(),
+            live_preview_rect: Rect::default(),
+            outer_preview_rect: Rect::default(),
+        };
+        let out1 = ctx.frame(&mut target, &mut harness);
+        let out2 = ctx.frame(&mut target, &mut harness);
+        assert!(out1.drawn && out2.drawn);
+        assert!(
+            harness.live_preview_rect.h > 250.0,
+            "ChatAppearanceDialog live preview card collapsed: {:?}",
+            harness.live_preview_rect
+        );
+        assert!(
+            harness.outer_preview_rect.h > 50.0,
+            "TypographyPreview wrapper collapsed: {:?}",
+            harness.outer_preview_rect
+        );
+    }
+
+    #[test]
+    fn obs_preview_frame_and_scene_cards_do_not_collapse() {
+        struct ObsHarness {
+            runtime: AppRuntime,
+            obs_ui: ObsUiState,
+            preview_rect: Rect,
+            program_rect: Rect,
+        }
+
+        impl cpui::App for ObsHarness {
+            fn ui(&mut self, ui: &mut Ui<'_>) {
+                let theme = self.runtime.resolved_theme;
+                ui.scroll().fill().children(|ui| {
+                    ui.row().w_fill().p(16).gap(12).children(|ui| {
+                        self.preview_rect = render_preview_frame_box(
+                            ui,
+                            &theme,
+                            Language::Ru,
+                            "Предпросмотр",
+                            Color::hex(0x22C55E),
+                            "Scene 1",
+                            None,
+                        );
+                        self.program_rect = render_preview_frame_box(
+                            ui,
+                            &theme,
+                            Language::Ru,
+                            "Эфир",
+                            Color::hex(0xEF4444),
+                            "Scene 2",
+                            None,
+                        );
+                    });
+                });
+                // Also render the full connected OBS Remote view including scene grid cards.
+                ui.column().fill().children(|ui| {
+                    render_obs_remote_view(ui, &mut self.runtime, &mut self.obs_ui);
+                });
+            }
+        }
+
+        let mut target = cpui::Offscreen::new(1200.0, 800.0, 1.0).expect("offscreen target");
+        let (_dir, mut runtime) = isolated_test_runtime();
+        runtime.obs_snapshot = Some(ObsRemoteSnapshot {
+            connected: true,
+            studio_mode: true,
+            version: "31.1.0".to_string(),
+            program_scene: "Main".to_string(),
+            preview_scene: "BRB".to_string(),
+            scenes: vec![
+                ObsScene {
+                    name: "Main".to_string(),
+                    items: Vec::new(),
+                },
+                ObsScene {
+                    name: "BRB".to_string(),
+                    items: Vec::new(),
+                },
+            ],
+            ..ObsRemoteSnapshot::default()
+        });
+        let mut ctx = cpui::Context::new(cpui::Theme::dark());
+        let mut harness = ObsHarness {
+            runtime,
+            obs_ui: ObsUiState::default(),
+            preview_rect: Rect::default(),
+            program_rect: Rect::default(),
+        };
+        ctx.frame(&mut target, &mut harness);
+        ctx.frame(&mut target, &mut harness);
+
+        assert!(
+            harness.preview_rect.h > 100.0,
+            "OBS Preview frame box collapsed: {:?}",
+            harness.preview_rect
+        );
+        assert!(
+            harness.program_rect.h > 100.0,
+            "OBS Program frame box collapsed: {:?}",
+            harness.program_rect
+        );
+    }
+
+    #[test]
+    fn toast_notice_renders_top_center_horizontal_pill() {
+        struct ToastHarness {
+            toast: ToastNotice,
+            pill_rect: Rect,
+        }
+
+        impl cpui::App for ToastHarness {
+            fn ui(&mut self, ui: &mut Ui<'_>) {
+                ui.column().fill().children(|ui| {
+                    ui.text("Background content");
+                });
+                let (rect, _) = render_toast_notice(ui, &self.toast);
+                self.pill_rect = rect;
+            }
+        }
+
+        let win_w = 1280.0;
+        let mut target = cpui::Offscreen::new(win_w, 800.0, 1.0).expect("offscreen target");
+        let mut ctx = cpui::Context::new(cpui::Theme::dark());
+        let mut harness = ToastHarness {
+            toast: ToastNotice {
+                text: "Copied URL to clipboard".to_string(),
+                is_error: false,
+                expires_at: Instant::now() + Duration::from_secs(4),
+            },
+            pill_rect: Rect::default(),
+        };
+        ctx.frame(&mut target, &mut harness);
+        ctx.frame(&mut target, &mut harness);
+
+        let r = harness.pill_rect;
+        assert!(
+            (r.y - 12.0).abs() <= 1.0,
+            "Toast should sit at y=12px (not y=0): {r:?}"
+        );
+        let center_x = r.x + r.w / 2.0;
+        assert!(
+            (center_x - win_w / 2.0).abs() <= 2.0,
+            "Toast should be horizontally centered (expected ~{}, got {}): {r:?}",
+            win_w / 2.0,
+            center_x
+        );
+        assert!(
+            r.h >= 24.0 && r.h <= 48.0,
+            "Toast should be a compact single horizontal row (not stacked vertically): {r:?}"
+        );
+        assert!(
+            r.w < win_w / 2.0,
+            "Toast overlay should stay tightly sized to pill so outer area passes pointer events: {r:?}"
+        );
+    }
+
+    #[test]
+    fn commit_settings_draft_does_not_emit_noisy_toast() {
+        let (_dir, mut runtime) = isolated_test_runtime();
+        let mut settings_ui = SettingsUiState::default();
+        let draft = settings_ui.ensure_draft(&runtime.prefs);
+        draft.app_settings.font_size = 15;
+        commit_settings_draft(&mut runtime, &mut settings_ui).expect("commit settings");
+        assert!(
+            runtime.toast_notice.is_none(),
+            "Saving settings should update inline header status without emitting a floating toast"
+        );
     }
 }

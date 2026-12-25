@@ -711,16 +711,11 @@ pub fn commit_settings_draft(
         return Err(err);
     }
     if let Some(draft) = settings_ui.draft.clone() {
-        let lang = draft.app_settings.language;
         runtime.prefs = draft;
         runtime.save_all_preferences()?;
         settings_ui.draft = Some(runtime.prefs.clone());
         settings_ui.sync_buffers_needed = true;
         runtime.theme_dirty = true;
-        runtime.push_toast(
-            tr(lang, "Settings saved", "Настройки сохранены").to_string(),
-            false,
-        );
     }
     Ok(())
 }
@@ -1064,15 +1059,6 @@ pub fn render_settings_view(
     if do_discard {
         settings_ui.discard_draft(&runtime.prefs);
         runtime.theme_dirty = true;
-        runtime.push_toast(
-            tr(
-                runtime.prefs.app_settings.language,
-                "Discarded unsaved settings changes",
-                "Несохранённые изменения отменены",
-            )
-            .to_string(),
-            false,
-        );
     }
     if do_save && let Err(err) = commit_settings_draft(runtime, settings_ui) {
         runtime.push_toast(err, true);

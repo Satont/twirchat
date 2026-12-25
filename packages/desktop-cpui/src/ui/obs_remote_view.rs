@@ -968,7 +968,7 @@ fn render_preview_and_stats_column(
     });
 }
 
-fn render_preview_frame_box(
+pub(crate) fn render_preview_frame_box(
     ui: &mut Ui<'_>,
     theme: &crate::theme::ResolvedTheme,
     lang: Language,
@@ -976,15 +976,15 @@ fn render_preview_frame_box(
     accent: Color,
     scene_name: &str,
     frame: Option<&(String, cpui::Bitmap)>,
-) {
-    ui.column()
+) -> cpui::Rect {
+    let (_, card_resp) = ui
+        .column()
         .fill()
         .gap(4)
         .rounded(8)
         .bg(theme.surface)
         .border(1, theme.border)
-        .overflow_hidden()
-        .children(|ui| {
+        .children_with_response(|ui| {
             ui.row()
                 .w_fill()
                 .px(10)
@@ -1023,6 +1023,7 @@ fn render_preview_frame_box(
                     }
                 });
         });
+    card_resp.rect()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1137,7 +1138,6 @@ fn render_scenes_and_sources_column(
                                 .rounded(6)
                                 .bg(theme.surface2)
                                 .border(1, border)
-                                .overflow_hidden()
                                 .children_with_response(|ui| {
                                     ui.row()
                                         .w_fill()

@@ -1247,7 +1247,7 @@ fn render_preview_tokens(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn render_live_chat_preview_card(
+pub(crate) fn render_live_chat_preview_card(
     ui: &mut Ui<'_>,
     icon_cache: &mut IconCache,
     theme: &ResolvedTheme,
@@ -1256,7 +1256,7 @@ fn render_live_chat_preview_card(
     ui_text_scale: f32,
     lang: Language,
     narrow: bool,
-) {
+) -> cpui::Rect {
     let scale = ui_text_scale.max(0.5);
     let raw_fs = f32::from(app.font_size);
     let fs = raw_fs / scale;
@@ -1273,14 +1273,15 @@ fn render_live_chat_preview_card(
     let preview_h = if narrow { 240.0 } else { 320.0 };
 
     // Outer Preview Card (`bg(theme.surface) border(1, theme.border) rounded(12) p(16) gap(12)`)
-    ui.column()
+    let (_, card_resp) = ui
+        .column()
         .w_fill()
         .p(16)
         .gap(12)
         .rounded(12)
         .bg(theme.surface)
         .border(1, theme.border)
-        .children(|ui| {
+        .children_with_response(|ui| {
             // Top bar: Eye + PREVIEW left, green 4px dot + LIVE right
             ui.row()
                 .w_fill()
@@ -1520,6 +1521,7 @@ fn render_live_chat_preview_card(
                     }
                 });
         });
+    card_resp.rect()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
