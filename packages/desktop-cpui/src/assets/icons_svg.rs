@@ -140,6 +140,7 @@ impl UiIcon {
             Platform::YouTube => UiIcon::YouTube,
             Platform::Kick => UiIcon::Kick,
             Platform::VkPlay => UiIcon::VkPlay,
+            Platform::Plugin => UiIcon::Sliders,
         }
     }
 

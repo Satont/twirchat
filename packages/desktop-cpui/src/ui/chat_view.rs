@@ -95,7 +95,7 @@ pub fn render_chat_view(
             let mut total = 0usize;
             for src in sources {
                 if let Some(wc) = runtime.watched_channel_by_id(&src.channel_id) {
-                    let key = channel_buffer_key(wc.platform, &wc.channel_slug);
+                    let key = channel_buffer_key(wc.platform, &wc.buffer_channel_id());
                     let r = runtime.buffer_revision(&key);
                     rev_acc = rev_acc.wrapping_mul(31).wrapping_add(r.wrapping_add(1));
                     total += runtime.channel_messages.get(&key).map_or(0, |d| d.len());
@@ -238,7 +238,7 @@ pub fn render_chat_view(
                 let mut merged = Vec::new();
                 for src in sources {
                     if let Some(wc) = runtime.watched_channel_by_id(&src.channel_id) {
-                        let key = channel_buffer_key(wc.platform, &wc.channel_slug);
+                        let key = channel_buffer_key(wc.platform, &wc.buffer_channel_id());
                         if let Some(deque) = runtime.channel_messages.get(&key) {
                             merged.extend(deque.iter().filter(|r| filter_row(r)).cloned());
                         }
@@ -271,7 +271,7 @@ pub fn render_chat_view(
                     let mut merged = Vec::new();
                     for src in sources {
                         if let Some(wc) = runtime.watched_channel_by_id(&src.channel_id) {
-                            let key = channel_buffer_key(wc.platform, &wc.channel_slug);
+                            let key = channel_buffer_key(wc.platform, &wc.buffer_channel_id());
                             if let Some(deque) = runtime.channel_messages.get(&key) {
                                 merged.extend(deque.iter().cloned());
                             }

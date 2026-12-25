@@ -284,6 +284,7 @@ pub struct UiState {
 
     // Modal form state
     pub add_channel_platform: Platform,
+    pub add_channel_plugin_transport: Option<(String, String)>,
     pub add_channel_input: String,
     pub add_channel_error: Option<String>,
     pub tab_rename_title: String,
@@ -328,6 +329,7 @@ impl Default for UiState {
             pending_cache_trim: false,
             active_rendered_panes: HashSet::new(),
             add_channel_platform: Platform::Twitch,
+            add_channel_plugin_transport: None,
             add_channel_input: String::new(),
             add_channel_error: None,
             tab_rename_title: String::new(),
@@ -370,6 +372,10 @@ impl UiState {
         target_panel_id: Option<String>,
         split_direction: Option<SplitDirection>,
     ) {
+        self.add_channel_plugin_transport = None;
+        if self.add_channel_platform == Platform::Plugin {
+            self.add_channel_platform = Platform::Twitch;
+        }
         self.add_channel_input.clear();
         self.add_channel_error = None;
         self.modal = ModalKind::AddChannel {

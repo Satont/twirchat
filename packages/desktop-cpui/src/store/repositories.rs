@@ -840,6 +840,8 @@ impl WatchedChannelStore {
             display_name: display_name.to_string(),
             created_at,
             account_id: None,
+            plugin_platform: None,
+            transport_name: None,
         })
     }
 
@@ -889,6 +891,86 @@ impl WatchedChannelStore {
         )?;
         Ok(())
     }
+
+    pub fn find_all_plugin_channels(&self) -> Result<Vec<WatchedChannel>, StoreError> {
+        let conn = self.db.lock()?;
+        let mut stmt = conn.prepare(
+            "SELECT id, platform, channel_slug, transport_name, created_at
+             FROM plugin_watched_channels ORDER BY created_at ASC, rowid ASC",
+        )?;
+        let rows = stmt.query_map([], map_plugin_watched_channel_row)?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
+
+    pub fn upsert_plugin_channel(
+        &self,
+        plugin_platform: &str,
+        channel_slug: &str,
+        transport_name: &str,
+    ) -> Result<WatchedChannel, StoreError> {
+        let slug = channel_slug.trim().to_string();
+        let conn = self.db.lock()?;
+        if let Some(mut existing) = conn
+            .query_row(
+                "SELECT id, platform, channel_slug, transport_name, created_at
+                 FROM plugin_watched_channels WHERE platform = ?1 AND channel_slug = ?2",
+                [plugin_platform, slug.as_str()],
+                map_plugin_watched_channel_row,
+            )
+            .optional()?
+        {
+            conn.execute(
+                "UPDATE plugin_watched_channels SET transport_name = ?1 WHERE id = ?2",
+                params![transport_name, existing.id],
+            )?;
+            existing.transport_name = Some(transport_name.to_string());
+            return Ok(existing);
+        }
+
+        let id = Uuid::new_v4().to_string();
+        let created_at = Utc::now().timestamp();
+        conn.execute(
+            "INSERT INTO plugin_watched_channels (id, platform, channel_slug, transport_name, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![id, plugin_platform, slug, transport_name, created_at],
+        )?;
+        Ok(WatchedChannel {
+            id,
+            platform: Platform::Plugin,
+            channel_slug: slug.clone(),
+            display_name: slug,
+            created_at,
+            account_id: None,
+            plugin_platform: Some(plugin_platform.to_string()),
+            transport_name: Some(transport_name.to_string()),
+        })
+    }
+
+    pub fn remove_plugin_channel(&self, id: &str) -> Result<(), StoreError> {
+        let conn = self.db.lock()?;
+        conn.execute("DELETE FROM plugin_watched_channels WHERE id = ?1", [id])?;
+        Ok(())
+    }
+}
+
+fn map_plugin_watched_channel_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<WatchedChannel> {
+    let plugin_platform: String = row.get(1)?;
+    let channel_slug: String = row.get(2)?;
+    let transport_name: String = row.get(3)?;
+    Ok(WatchedChannel {
+        id: row.get(0)?,
+        platform: Platform::Plugin,
+        display_name: channel_slug.clone(),
+        channel_slug,
+        created_at: row.get::<_, Option<i64>>(4)?.unwrap_or(0),
+        account_id: None,
+        plugin_platform: Some(plugin_platform),
+        transport_name: Some(transport_name),
+    })
 }
 
 fn map_watched_channel_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<WatchedChannel> {
@@ -910,6 +992,8 @@ fn map_watched_channel_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<WatchedC
         display_name: row.get(3)?,
         created_at: row.get::<_, Option<i64>>(4)?.unwrap_or(0),
         account_id: row.get(5)?,
+        plugin_platform: None,
+        transport_name: None,
     })
 }
 

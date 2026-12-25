@@ -10,6 +10,7 @@ pub enum Platform {
     Kick,
     YouTube,
     VkPlay,
+    Plugin,
 }
 
 impl Platform {
@@ -26,6 +27,7 @@ impl Platform {
             Platform::Kick => "kick",
             Platform::YouTube => "youtube",
             Platform::VkPlay => "vkplay",
+            Platform::Plugin => "plugin",
         }
     }
 
@@ -35,13 +37,14 @@ impl Platform {
             Platform::Kick => "Kick",
             Platform::YouTube => "YouTube",
             Platform::VkPlay => "VK Play Live",
+            Platform::Plugin => "Plugin",
         }
     }
 
     /// Normalizes a channel identifier according to platform rules.
-    /// YouTube `UC...` channel IDs are case-sensitive and preserved verbatim.
+    /// YouTube `UC...` channel IDs and plugin transport identifiers are case-sensitive.
     pub fn normalize_channel_id(self, raw: &str) -> String {
-        if self == Platform::YouTube {
+        if matches!(self, Platform::YouTube | Platform::Plugin) {
             return raw.to_string();
         }
         let trimmed = raw.trim();
@@ -53,9 +56,9 @@ impl Platform {
     }
 
     /// Normalizes a watched channel slug stored in SQLite.
-    /// YouTube channel IDs are trimmed without lowercasing.
+    /// YouTube and plugin transport channel IDs are trimmed without lowercasing.
     pub fn normalize_channel_slug(self, raw: &str) -> String {
-        if self == Platform::YouTube {
+        if matches!(self, Platform::YouTube | Platform::Plugin) {
             raw.trim().to_string()
         } else {
             self.normalize_channel_id(raw)
@@ -82,6 +85,8 @@ impl FromStr for Platform {
             "kick" => Ok(Platform::Kick),
             "youtube" => Ok(Platform::YouTube),
             "vkplay" => Ok(Platform::VkPlay),
+            "plugin" => Ok(Platform::Plugin),
+            other if other.starts_with("plugin:") => Ok(Platform::Plugin),
             other => Err(ParsePlatformError(other.to_string())),
         }
     }

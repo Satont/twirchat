@@ -79,6 +79,27 @@ pub struct WatchedChannel {
     pub created_at: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub account_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plugin_platform: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transport_name: Option<String>,
+}
+
+impl WatchedChannel {
+    /// Returns the channel identifier used to key `channel_messages` buffers and
+    /// `NormalizedChatMessage.channel_id`. Built-in platforms use `channel_slug` directly;
+    /// plugin transports namespace by `plugin:<plugin_id>:<transport_id>/<channel_slug>`.
+    pub fn buffer_channel_id(&self) -> std::borrow::Cow<'_, str> {
+        if let Some(ref pp) = self.plugin_platform {
+            std::borrow::Cow::Owned(format!("{pp}/{}", self.channel_slug))
+        } else {
+            std::borrow::Cow::Borrowed(&self.channel_slug)
+        }
+    }
+
+    pub fn is_plugin_transport(&self) -> bool {
+        self.platform == Platform::Plugin && self.plugin_platform.is_some()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

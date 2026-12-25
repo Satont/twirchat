@@ -786,6 +786,9 @@ impl PlatformCoordinator {
                     "no active VK Play Live chat session for sending".to_string(),
                 ))
             }
+            Platform::Plugin => Err(NetError::NotFound(
+                "plugin channels are sent through PluginHost".to_string(),
+            )),
         }
     }
 
@@ -1049,6 +1052,9 @@ impl PlatformCoordinator {
                 )?;
                 Ok(ActiveAdapter::VkPlay(adapter))
             }
+            Platform::Plugin => Err(NetError::NotFound(
+                "plugin transports are managed by PluginHost".to_string(),
+            )),
         }
     }
 }

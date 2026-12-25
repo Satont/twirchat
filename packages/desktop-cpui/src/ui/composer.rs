@@ -201,7 +201,7 @@ pub fn render_composer(
     let buffer_key = if is_feed {
         selected_feed_ch
             .as_ref()
-            .map(|wc| channel_buffer_key(wc.platform, &wc.channel_slug))
+            .map(|wc| channel_buffer_key(wc.platform, &wc.buffer_channel_id()))
             .or(base_buffer_key)
     } else {
         base_buffer_key
@@ -235,8 +235,14 @@ pub fn render_composer(
         pane_account_id.as_deref(),
         watched_id.as_deref(),
     );
+    let plugin_can_send = watched_ch
+        .as_ref()
+        .and_then(|wc| wc.plugin_platform.as_deref())
+        .is_some_and(|pp| runtime.plugin_transport_can_send(pp));
     let can_send = if is_home {
         !send_targets.is_empty()
+    } else if target_platform == Platform::Plugin {
+        plugin_can_send && !target_channel_slug.is_empty()
     } else {
         sender_account.is_some() && !target_channel_slug.is_empty()
     };
@@ -995,6 +1001,38 @@ pub fn render_composer(
                     keep_input_on_send,
                     true,
                 );
+            } else if let Some(cmd_body) = wire_text.strip_prefix('/')
+                && let Some(cmd_name) = cmd_body.split_whitespace().next()
+                && runtime.has_plugin_command(cmd_name)
+            {
+                let args: Vec<String> = cmd_body
+                    .split_whitespace()
+                    .skip(1)
+                    .map(str::to_string)
+                    .collect();
+                let channel = if !target_channel_slug.is_empty() {
+                    let plat_str = watched_ch
+                        .as_ref()
+                        .and_then(|wc| wc.plugin_platform.clone())
+                        .unwrap_or_else(|| target_platform.as_str().to_string());
+                    let display = watched_ch
+                        .as_ref()
+                        .map(|wc| wc.display_name.clone())
+                        .unwrap_or_else(|| target_channel_slug.clone());
+                    Some(crate::integrations::PluginChannel {
+                        platform: plat_str,
+                        id: target_channel_slug.clone(),
+                        name: display,
+                        watched_channel_id: watched_id.clone(),
+                    })
+                } else {
+                    None
+                };
+                runtime.invoke_plugin_command(cmd_name, wire_text.clone(), args, channel);
+                let pane = ui_state.pane_mut(panel_id);
+                pane.composer
+                    .complete_send(&raw_draft, keep_input_on_send, true);
+                pane.reply_target = None;
             } else if can_send {
                 // Normalize composer text to wire_text before async send so `complete_send` matches
                 // cleanly even when multiline or outer whitespace was flattened.
@@ -1018,6 +1056,15 @@ pub fn render_composer(
                             keep_input_on_send,
                         );
                     }
+                } else if target_platform == Platform::Plugin {
+                    if let Some(wid) = watched_id.as_deref() {
+                        runtime.send_plugin_transport_message(
+                            panel_id.to_string(),
+                            wid,
+                            wire_text,
+                            keep_input_on_send,
+                        );
+                    }
                 } else {
                     runtime.send_chat_message(
                         panel_id.to_string(),
@@ -1030,6 +1077,16 @@ pub fn render_composer(
                         keep_input_on_send,
                     );
                 }
+            } else if target_platform == Platform::Plugin {
+                runtime.push_toast(
+                    tr(
+                        lang,
+                        "This plugin channel is read-only",
+                        "Этот канал плагина доступен только для чтения",
+                    )
+                    .to_string(),
+                    true,
+                );
             } else {
                 runtime.push_toast(
                     format!(

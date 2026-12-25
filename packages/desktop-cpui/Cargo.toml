@@ -64,6 +64,13 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 tray-icon = { version = "0.29", default-features = false, features = ["ksni"] }
 velopack = "1.3.39-g8d2844f"
+rquickjs = { version = "0.15", features = ["futures", "loader", "array-buffer"] }
+oxc_allocator = "0.146"
+oxc_codegen = "0.146"
+oxc_parser = "0.146"
+oxc_semantic = "0.146"
+oxc_span = "0.146"
+oxc_transformer = "0.146"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
