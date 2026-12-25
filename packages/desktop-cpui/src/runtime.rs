@@ -68,6 +68,7 @@ use crate::theme::{ResolvedTheme, clamp_app_font_size, resolve_theme_from_settin
 use crate::ui::drawers_modals::extract_image_preview_urls;
 use crate::ui::state::ActiveMainView;
 use crate::ui::widgets::{format_author_name, format_timestamp};
+use crate::updater::UpdateService;
 
 pub const HOME_TAB_ID: &str = "home";
 pub const KEY_OBS_PROFILES: &str = "obs_remote_profiles_v1";
@@ -692,6 +693,8 @@ pub struct AppRuntime {
     pub bot_client: BotIntegrationsClient,
     pub notifications: Arc<NotificationDispatcher>,
     pub plugin_host: Option<Arc<PluginHost>>,
+    pub updater: UpdateService,
+    last_updater_revision: u64,
 
     // Async -> UI bridge
     ui_tx: mpsc::UnboundedSender<RuntimeSignal>,
@@ -965,6 +968,23 @@ impl AppRuntime {
             }
         });
 
+        let updater = UpdateService::global();
+        if enable_network_services {
+            updater.configure_with_db(
+                config.profile_dir.clone(),
+                db.clone(),
+                None,
+                prefs.app_settings.auto_check_updates,
+            );
+            let flush_batch = batch_writer.flusher();
+            let flush_logs = file_logger.flusher();
+            updater.set_shutdown_hook(move || {
+                flush_batch();
+                flush_logs();
+            });
+        }
+        let last_updater_revision = updater.revision();
+
         let mut runtime = Self {
             config,
             tokio_rt,
@@ -1072,6 +1092,8 @@ impl AppRuntime {
             bot_client,
             notifications,
             plugin_host: Some(plugin_host),
+            updater,
+            last_updater_revision,
             ui_tx,
             ui_rx,
             waker,
@@ -1525,7 +1547,23 @@ impl AppRuntime {
     }
 
     pub fn set_waker(&self, waker: Waker) {
+        self.updater.set_waker(waker.clone());
         self.waker.set(waker);
+    }
+
+    pub fn set_updater(&mut self, updater: UpdateService) {
+        if let Some(waker) = self.clone_waker() {
+            updater.set_waker(waker);
+        }
+        self.last_updater_revision = updater.revision();
+        self.updater = updater;
+    }
+
+    fn sync_updater_auto_check(&self) {
+        if self.network_enabled {
+            self.updater
+                .set_auto_check_enabled(self.prefs.app_settings.auto_check_updates);
+        }
     }
 
     pub fn clone_waker(&self) -> Option<Waker> {
@@ -2043,6 +2081,12 @@ impl AppRuntime {
             && Instant::now() >= toast.expires_at
         {
             self.toast_notice = None;
+            visual_dirty = true;
+        }
+
+        let updater_rev = self.updater.revision();
+        if updater_rev != self.last_updater_revision {
+            self.last_updater_revision = updater_rev;
             visual_dirty = true;
         }
 
@@ -5857,6 +5901,7 @@ impl AppRuntime {
         self.theme_dirty = true;
         self.tab_bar_revision = self.tab_bar_revision.wrapping_add(1);
         self.sync_show_twitch_join_part_flag();
+        self.sync_updater_auto_check();
     }
 
     /// Returns whether `platform` is currently muted/disabled as a Home (`My channels`) send target.
@@ -6994,6 +7039,7 @@ impl AppRuntime {
         self.theme_dirty = true;
         self.tab_bar_revision = self.tab_bar_revision.wrapping_add(1);
         self.sync_show_twitch_join_part_flag();
+        self.sync_updater_auto_check();
         self.batch_writer.set_retention(HistoryRetention {
             max_messages: self.prefs.chat_logging.max_messages.max(100),
             max_age_days: self.prefs.chat_logging.max_age_days,
@@ -7015,6 +7061,7 @@ impl AppRuntime {
             self.readable_color_cache.clear();
             self.theme_dirty = true;
             self.sync_show_twitch_join_part_flag();
+            self.sync_updater_auto_check();
             self.batch_writer.set_retention(HistoryRetention {
                 max_messages: self.prefs.chat_logging.max_messages.max(100),
                 max_age_days: self.prefs.chat_logging.max_age_days,
@@ -7706,43 +7753,12 @@ impl AppRuntime {
     pub fn check_for_updates(&mut self) {
         if !self.network_enabled {
             self.push_toast(
-                format!("TwirChat v{} is up to date", env!("CARGO_PKG_VERSION")),
+                format!("TwirChat v{} is up to date", crate::config::app_version()),
                 false,
             );
             return;
         }
-        let tx = self.ui_tx.clone();
-        let waker = Arc::clone(&self.waker);
-        let current = env!("CARGO_PKG_VERSION").to_string();
-        self.tokio_rt.spawn(async move {
-            let http = crate::net::http::shared_http_client();
-            let msg = match http
-                .get("https://api.github.com/repos/Satont/twirchat/releases/latest")
-                .timeout(Duration::from_secs(8))
-                .header(reqwest::header::USER_AGENT, "TwirChat-CPUI")
-                .send()
-                .await
-            {
-                Ok(resp) if resp.status().is_success() => {
-                    let val: serde_json::Value =
-                        resp.json().await.unwrap_or(serde_json::Value::Null);
-                    let tag = val
-                        .get("tag_name")
-                        .and_then(serde_json::Value::as_str)
-                        .unwrap_or(&current);
-                    format!("Installed: v{current} · Latest release: {tag}")
-                }
-                _ => format!("Installed version: v{current} (up to date)"),
-            };
-            Self::emit_signal_from_task(
-                &tx,
-                &waker,
-                RuntimeSignal::Notice {
-                    text: msg,
-                    is_error: false,
-                },
-            );
-        });
+        self.updater.check_now(true);
     }
 
     // ── OBS Remote Controller ───────────────────────────────────────────────
@@ -7984,6 +8000,7 @@ impl AppRuntime {
 }
 
 /// Discovers installed OS font families using `fc-list : family` on Linux.
+#[cfg(target_os = "linux")]
 pub async fn discover_system_fonts_blocking() -> Vec<String> {
     let output = tokio::process::Command::new("fc-list")
         .args([":", "family"])
@@ -7995,6 +8012,13 @@ pub async fn discover_system_fonts_blocking() -> Vec<String> {
         }
         _ => Vec::new(),
     }
+}
+
+/// Discovers installed OS font families on non-Linux targets (returns empty list when `fc-list`
+/// is not available; bundled Inter/Manrope and System UI fonts remain available).
+#[cfg(not(target_os = "linux"))]
+pub async fn discover_system_fonts_blocking() -> Vec<String> {
+    Vec::new()
 }
 
 /// Parses and deduplicates sorted font family names from `fc-list : family` output.

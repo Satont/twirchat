@@ -12,6 +12,77 @@ pub const DEFAULT_PROD_BACKEND_URL: &str = "https://chat.twir.app";
 pub const DESKTOP_WEBSOCKET_PATH: &str = "/ws";
 pub const DESKTOP_CLIENT_SECRET_HEADER: &str = "X-Client-Secret";
 
+/// Raw compile-time application version (`RELEASE_VERSION` if set, else `CARGO_PKG_VERSION`).
+pub const RAW_APP_VERSION: &str = match option_env!("RELEASE_VERSION") {
+    Some(v) => v,
+    None => env!("CARGO_PKG_VERSION"),
+};
+
+/// Normalizes a raw version string by trimming whitespace and stripping a leading `v`/`V`.
+pub fn normalize_version_str(raw: &str) -> Option<&str> {
+    let trimmed = raw.trim();
+    let stripped = trimmed
+        .strip_prefix('v')
+        .or_else(|| trimmed.strip_prefix('V'))
+        .unwrap_or(trimmed)
+        .trim();
+    if stripped.is_empty() {
+        None
+    } else {
+        Some(stripped)
+    }
+}
+
+/// Returns the resolved application version baked at compile time via `RELEASE_VERSION`
+/// (with any leading `v` stripped), falling back to `CARGO_PKG_VERSION`.
+pub fn app_version() -> &'static str {
+    if let Some(raw) = option_env!("RELEASE_VERSION")
+        && let Some(normalized) = normalize_version_str(raw)
+    {
+        return normalized;
+    }
+    env!("CARGO_PKG_VERSION")
+}
+
+/// Returns the Velopack release channel name for the compiled target platform/architecture.
+pub const fn release_target_channel() -> &'static str {
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    {
+        "linux-x64"
+    }
+    #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+    {
+        "linux-arm64"
+    }
+    #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+    {
+        "win-x64"
+    }
+    #[cfg(all(target_os = "windows", target_arch = "aarch64"))]
+    {
+        "win-arm64"
+    }
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    {
+        "osx-arm64"
+    }
+    #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+    {
+        "osx-x64"
+    }
+    #[cfg(not(any(
+        all(target_os = "linux", target_arch = "x86_64"),
+        all(target_os = "linux", target_arch = "aarch64"),
+        all(target_os = "windows", target_arch = "x86_64"),
+        all(target_os = "windows", target_arch = "aarch64"),
+        all(target_os = "macos", target_arch = "aarch64"),
+        all(target_os = "macos", target_arch = "x86_64"),
+    )))]
+    {
+        std::env::consts::OS
+    }
+}
+
 pub const DEFAULT_TWITCH_IRC_WS_URL: &str = "wss://irc-ws.chat.twitch.tv:443";
 pub const DEFAULT_TWITCH_HELIX_URL: &str = "https://api.twitch.tv/helix";
 pub const DEFAULT_TWITCH_AUTH_URL: &str = "https://id.twitch.tv/oauth2";
@@ -49,6 +120,7 @@ pub struct UpstreamEndpoints {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct OAuthClientConfig {
     pub twitch_client_id: Option<String>,
+    pub kick_client_id: Option<String>,
     pub youtube_client_id: Option<String>,
     pub youtube_client_secret: Option<String>,
     pub vkplay_client_id: Option<String>,
@@ -73,7 +145,7 @@ pub struct AppConfig {
 
 impl AppConfig {
     pub fn from_env() -> Self {
-        let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("."));
+        let home = resolve_user_home_dir();
         Self::from_lookup(|key| std::env::var(key).ok(), &home)
     }
 
@@ -128,17 +200,23 @@ impl AppConfig {
             .and_then(|v| v.parse::<u16>().ok())
             .unwrap_or(DEFAULT_OVERLAY_SERVER_PORT.saturating_add(port_offset));
 
-        let backend_url = env_non_empty("CHATRIX_BACKEND_URL").unwrap_or_else(|| {
-            if is_dev {
-                DEFAULT_BACKEND_URL.to_string()
-            } else {
-                option_env!("TWIRCHAT_BACKEND_URL")
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .unwrap_or(DEFAULT_PROD_BACKEND_URL)
-                    .to_string()
-            }
-        });
+        let compile_opt = |opt: Option<&'static str>| -> Option<String> {
+            opt.map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+        };
+
+        let backend_url = env_non_empty("CHATRIX_BACKEND_URL")
+            .or_else(|| env_non_empty("TWIRCHAT_BACKEND_URL"))
+            .unwrap_or_else(|| {
+                if is_dev {
+                    DEFAULT_BACKEND_URL.to_string()
+                } else {
+                    compile_opt(option_env!("TWIRCHAT_BACKEND_URL"))
+                        .or_else(|| compile_opt(option_env!("CHATRIX_BACKEND_URL")))
+                        .unwrap_or_else(|| DEFAULT_PROD_BACKEND_URL.to_string())
+                }
+            });
         let backend_ws_url = env_non_empty("CHATRIX_BACKEND_WS_URL")
             .unwrap_or_else(|| derive_backend_ws_url(&backend_url));
 
@@ -171,12 +249,6 @@ impl AppConfig {
                 .unwrap_or_else(|| DEFAULT_FFZ_API_URL.to_string()),
         };
 
-        let compile_opt = |opt: Option<&'static str>| -> Option<String> {
-            opt.map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(str::to_string)
-        };
-
         let donationalerts_client_id = env_non_empty("TWIRCHAT_DONATIONALERTS_CLIENT_ID")
             .or_else(|| compile_opt(option_env!("TWIRCHAT_DONATIONALERTS_CLIENT_ID")))
             .filter(|v| {
@@ -191,12 +263,16 @@ impl AppConfig {
         let oauth_clients = OAuthClientConfig {
             twitch_client_id: env_non_empty("TWIRCHAT_TWITCH_CLIENT_ID")
                 .or_else(|| compile_opt(option_env!("TWIRCHAT_TWITCH_CLIENT_ID"))),
+            kick_client_id: env_non_empty("TWIRCHAT_KICK_CLIENT_ID")
+                .or_else(|| compile_opt(option_env!("TWIRCHAT_KICK_CLIENT_ID"))),
             youtube_client_id: env_non_empty("TWIRCHAT_YOUTUBE_CLIENT_ID")
                 .or_else(|| compile_opt(option_env!("TWIRCHAT_YOUTUBE_CLIENT_ID"))),
             youtube_client_secret: env_non_empty("TWIRCHAT_YOUTUBE_CLIENT_SECRET")
                 .or_else(|| compile_opt(option_env!("TWIRCHAT_YOUTUBE_CLIENT_SECRET"))),
             vkplay_client_id: env_non_empty("TWIRCHAT_VKPLAY_CLIENT_ID")
-                .or_else(|| compile_opt(option_env!("TWIRCHAT_VKPLAY_CLIENT_ID"))),
+                .or_else(|| env_non_empty("TWIRCHAT_VK_CLIENT_ID"))
+                .or_else(|| compile_opt(option_env!("TWIRCHAT_VKPLAY_CLIENT_ID")))
+                .or_else(|| compile_opt(option_env!("TWIRCHAT_VK_CLIENT_ID"))),
             donationalerts_client_id,
             donatex_client_id,
         };
@@ -214,6 +290,10 @@ impl AppConfig {
             endpoints,
             oauth_clients,
         }
+    }
+
+    pub fn backend_ws_url(&self) -> &str {
+        &self.endpoints.backend_ws_url
     }
 
     pub fn auth_callback_base(&self) -> String {
@@ -240,6 +320,23 @@ impl AppConfig {
             self.auth_server_port
         )
     }
+}
+
+/// Resolves the user's home directory matching `packages/desktop`'s `os.homedir()`
+/// (`$HOME` on Linux/macOS, `%USERPROFILE%` on Windows) so existing accounts and settings
+/// in `~/.twirchat/db.sqlite` survive cross-platform OTA updates.
+pub fn resolve_user_home_dir() -> PathBuf {
+    if let Some(dir) = dirs::home_dir() {
+        return dir;
+    }
+    #[cfg(target_os = "windows")]
+    if let Some(profile) = std::env::var_os("USERPROFILE").filter(|v| !v.is_empty()) {
+        return PathBuf::from(profile);
+    }
+    if let Some(home) = std::env::var_os("HOME").filter(|v| !v.is_empty()) {
+        return PathBuf::from(home);
+    }
+    PathBuf::from(".")
 }
 
 pub fn derive_backend_ws_url(backend_url: &str) -> String {

@@ -652,6 +652,28 @@ impl MessageBatchWriter {
         self.flush_with_mode(PruneMode::Throttled)
     }
 
+    /// Returns a thread-safe flusher callback suitable for process shutdown hooks (e.g. Velopack
+    /// restart before exit).
+    pub fn flusher(&self) -> impl Fn() + Send + Sync + 'static {
+        let tx = Mutex::new(self.tx.clone());
+        move || {
+            let sender = match tx.lock() {
+                Ok(guard) => guard.clone(),
+                Err(_) => return,
+            };
+            let (ack_tx, ack_rx) = mpsc::sync_channel(1);
+            if sender
+                .send(WriterCommand::Flush {
+                    prune: PruneMode::Throttled,
+                    ack: ack_tx,
+                })
+                .is_ok()
+            {
+                let _ = ack_rx.recv();
+            }
+        }
+    }
+
     fn flush_with_mode(&mut self, prune: PruneMode) -> Result<usize, StoreError> {
         let (ack_tx, ack_rx) = mpsc::sync_channel(1);
         if self
@@ -827,7 +849,7 @@ enum LogCommand {
 }
 
 pub struct ChatFileLogger {
-    tx: Option<mpsc::Sender<LogCommand>>,
+    tx: Arc<Mutex<Option<mpsc::Sender<LogCommand>>>>,
     worker: Option<JoinHandle<()>>,
     queued_count: Arc<AtomicUsize>,
     queued_bytes: Arc<AtomicUsize>,
@@ -847,7 +869,7 @@ impl ChatFileLogger {
             .to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
             .replace([':', '.'], "-");
         Self {
-            tx: None,
+            tx: Arc::new(Mutex::new(None)),
             worker: None,
             queued_count: Arc::new(AtomicUsize::new(0)),
             queued_bytes: Arc::new(AtomicUsize::new(0)),
@@ -856,23 +878,48 @@ impl ChatFileLogger {
         }
     }
 
-    fn ensure_worker(&mut self) -> Option<&mpsc::Sender<LogCommand>> {
-        if self.tx.is_none() {
-            let (tx, rx) = mpsc::channel::<LogCommand>();
-            let count_bg = Arc::clone(&self.queued_count);
-            let bytes_bg = Arc::clone(&self.queued_bytes);
-            let err_bg = Arc::clone(&self.last_error);
-            if let Ok(handle) = std::thread::Builder::new()
-                .name("twirchat-file-log".to_string())
-                .spawn(move || {
-                    run_file_logger_worker(rx, count_bg, bytes_bg, err_bg);
-                })
-            {
-                self.tx = Some(tx);
-                self.worker = Some(handle);
+    fn ensure_worker(&mut self) -> Option<mpsc::Sender<LogCommand>> {
+        if let Ok(guard) = self.tx.lock()
+            && let Some(existing) = guard.as_ref()
+        {
+            return Some(existing.clone());
+        }
+        let (tx, rx) = mpsc::channel::<LogCommand>();
+        let count_bg = Arc::clone(&self.queued_count);
+        let bytes_bg = Arc::clone(&self.queued_bytes);
+        let err_bg = Arc::clone(&self.last_error);
+        if let Ok(handle) = std::thread::Builder::new()
+            .name("twirchat-file-log".to_string())
+            .spawn(move || {
+                run_file_logger_worker(rx, count_bg, bytes_bg, err_bg);
+            })
+        {
+            if let Ok(mut guard) = self.tx.lock() {
+                *guard = Some(tx.clone());
+            }
+            self.worker = Some(handle);
+            return Some(tx);
+        }
+        None
+    }
+
+    /// Returns a thread-safe flusher callback suitable for process shutdown hooks (e.g. Velopack
+    /// restart before exit), even if the logger worker starts lazily later.
+    pub fn flusher(&self) -> impl Fn() + Send + Sync + 'static {
+        let tx_slot = Arc::clone(&self.tx);
+        move || {
+            let sender = match tx_slot.lock() {
+                Ok(guard) => guard.clone(),
+                Err(_) => None,
+            };
+            let Some(sender) = sender else {
+                return;
+            };
+            let (ack_tx, ack_rx) = mpsc::sync_channel(1);
+            if sender.send(LogCommand::Flush(ack_tx)).is_ok() {
+                let _ = ack_rx.recv();
             }
         }
-        self.tx.as_ref()
     }
 
     pub fn status(&self) -> FileLoggerStatus {
@@ -956,7 +1003,8 @@ impl ChatFileLogger {
     }
 
     pub fn flush(&mut self) -> Result<usize, StoreError> {
-        let Some(tx) = &self.tx else {
+        let tx = self.tx.lock().ok().and_then(|guard| guard.clone());
+        let Some(tx) = tx else {
             return Ok(0);
         };
         let (ack_tx, ack_rx) = mpsc::sync_channel(1);
@@ -972,7 +1020,8 @@ impl ChatFileLogger {
 
 impl Drop for ChatFileLogger {
     fn drop(&mut self) {
-        if let Some(tx) = self.tx.take() {
+        let tx = self.tx.lock().ok().and_then(|mut guard| guard.take());
+        if let Some(tx) = tx {
             let _ = tx.send(LogCommand::Shutdown);
         }
         if let Some(handle) = self.worker.take() {

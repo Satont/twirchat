@@ -58,36 +58,35 @@ jobs:
   package:
     name: ${{ matrix.runtime }} installer and updater
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 120
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
         include:
           - os: ubuntu-22.04
             runtime: linux-x64
-            native-target: linux-x64
+            rust-host: x86_64-unknown-linux-gnu
             main-exe: twirchat
             pack-dir: bin
           - os: windows-2025
             runtime: win-x64
-            native-target: win32-x64
+            rust-host: x86_64-pc-windows-msvc
             main-exe: twirchat.exe
             pack-dir: bin
           - os: macos-15
             runtime: osx-arm64
-            native-target: darwin-arm64
+            rust-host: aarch64-apple-darwin
             main-exe: TwirChat
             pack-dir: bin/TwirChat.app
           - os: macos-15-intel
             runtime: osx-x64
-            native-target: darwin-x64
+            rust-host: x86_64-apple-darwin
             main-exe: TwirChat
             pack-dir: bin/TwirChat.app
     defaults:
       run:
         shell: bash
     env:
-      CARGO_BUILD_JOBS: '2'
       MACOSX_DEPLOYMENT_TARGET: '13.0'
       RELEASE_VERSION: ${{ inputs.version }}
       BACKEND_URL: ${{ inputs.backend-url }}
@@ -95,9 +94,8 @@ jobs:
       MAIN_EXE: ${{ matrix.main-exe }}
       PACK_DIR: ${{ matrix.pack-dir }}
       SIGNING_ENABLED: ${{ inputs.release && inputs.signing }}
-      TWIRCHAT_NATIVE_CACHE: ${{ github.workspace }}/.native-cache
     steps:
-      - name: Preserve source and patch line endings on Windows
+      - name: Preserve source line endings on Windows
         if: runner.os == 'Windows'
         run: git config --global core.autocrlf false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -114,137 +112,87 @@ jobs:
           : "${TWIRCHAT_TWITCH_CLIENT_ID:?Set TWIRCHAT_TWITCH_CLIENT_ID as a GitHub Actions repository secret for the Twitch Public client}"
           : "${TWIRCHAT_YOUTUBE_CLIENT_ID:?Set TWIRCHAT_YOUTUBE_CLIENT_ID as a GitHub Actions repository secret for the Google Desktop client}"
           : "${TWIRCHAT_YOUTUBE_CLIENT_SECRET:?Set TWIRCHAT_YOUTUBE_CLIENT_SECRET as a GitHub Actions repository secret for the Google Desktop client}"
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version-file: .bun-version
+      - name: Validate and normalize release metadata
+        id: metadata
+        run: |
+          if ! [[ "$RELEASE_VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?$ ]]; then
+            echo "Invalid RELEASE_VERSION: $RELEASE_VERSION" >&2
+            exit 1
+          fi
+          backend_url="${BACKEND_URL:-https://chat.twir.app}"
+          backend_url="${backend_url%/}"
+          if ! [[ "$backend_url" =~ ^https?://[^/:@?#]+(:[0-9]+)?(/[^?#]*)?$ ]]; then
+            echo "Invalid BACKEND_URL: $backend_url" >&2
+            exit 1
+          fi
+          echo "backend-url=$backend_url" >> "$GITHUB_OUTPUT"
+          echo "Release metadata: version=$RELEASE_VERSION backend=$backend_url runtime=$RUNTIME"
+      - name: Install stable Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+      - name: Verify host architecture and Rust version
+        id: rust
+        env:
+          EXPECTED_RUST_HOST: ${{ matrix.rust-host }}
+        run: |
+          actual_host="$(rustc -vV | tr -d '\r' | awk '/^host:/{print $2}')"
+          if [ "$actual_host" != "$EXPECTED_RUST_HOST" ]; then
+            echo "Rust host mismatch: expected $EXPECTED_RUST_HOST, got $actual_host" >&2
+            exit 1
+          fi
+          version="$(rustc --version | tr -d '\r' | awk '{print $2}')"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Rust $version on $actual_host"
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           dotnet-version: 8.0.x
-      - name: Install lockfile dependencies
+      - name: Setup Bun for Linux isolated AppImage and updater QA
+        if: runner.os == 'Linux'
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: .bun-version
+      - name: Install lockfile dependencies for Linux QA scripts
+        if: runner.os == 'Linux'
         run: bun install --frozen-lockfile
-      - name: Verify host architecture
-        env:
-          EXPECTED_NATIVE_TARGET: ${{ matrix.native-target }}
-        run: bun -e 'if (`${process.platform}-${process.arch}` !== process.env.EXPECTED_NATIVE_TARGET) throw new Error("Native release architecture mismatch")'
-      - name: Read pinned native toolchain
-        id: native
-        run: |
-          toolchain="$(bun -e 'console.log(require("./packages/desktop/native/gpuix/source.json").rustToolchain)')"
-          echo "toolchain=$toolchain" >> "$GITHUB_OUTPUT"
-          rustup toolchain install "$toolchain" --profile minimal
-      - name: Install Linux native and AppImage dependencies
+      - name: Install Linux build, AppImage, and isolated GUI QA dependencies
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y gcc g++ clang cmake pkg-config libfuse2 \
-            libfontconfig-dev libwayland-dev libxkbcommon-x11-dev libx11-xcb-dev \
-            libssl-dev libzstd-dev libvulkan-dev libvulkan1 libxcb-shape0-dev \
-            bubblewrap xvfb xauth xdotool mesa-vulkan-drivers libegl1-mesa libgl1-mesa-dri
-      - name: Install Metal compiler
-        if: runner.os == 'macOS'
-        run: |
-          if ! xcrun metal --version; then xcodebuild -downloadComponent MetalToolchain; fi
-          xcrun metal --version
-      - name: Restore Cargo registry and git dependencies
+          sudo apt-get install -y gcc g++ pkg-config libfuse2 \
+            libfontconfig-dev libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev \
+            libx11-xcb-dev libxcb-shape0-dev libxcb-xfixes0-dev libssl-dev libzstd-dev \
+            fonts-dejavu-core bubblewrap xvfb xauth xdotool
+      - name: Restore Cargo and desktop-cpui build cache
         id: cargo-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
-          key: cargo-${{ matrix.os }}-${{ matrix.native-target }}-${{ steps.native.outputs.toolchain }}-${{ hashFiles('packages/desktop/native/gpuix/source.json') }}
-          restore-keys: cargo-${{ matrix.os }}-${{ matrix.native-target }}-${{ steps.native.outputs.toolchain }}-
-      - name: Restore pinned native artifact and build
-        id: native-cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            .native-cache
-            packages/desktop/dist/native
-          key: native-v1-macos13-${{ matrix.os }}-${{ matrix.native-target }}-${{ steps.native.outputs.toolchain }}-${{ hashFiles('packages/desktop/native/gpuix/source.json', 'packages/desktop/native/gpuix/patches/*.patch', 'packages/desktop/scripts/build-gpuix-native.ts', 'packages/desktop/scripts/native-source.ts', 'packages/desktop/src/services/native-runtime.ts') }}
-      - name: Find a trusted native artifact for this exact source revision
-        id: promoted-native
-        if: steps.native-cache.outputs.cache-hit != 'true'
+            packages/desktop-cpui/target
+          key: cpui-cargo-${{ matrix.os }}-${{ matrix.runtime }}-${{ steps.rust.outputs.version }}-${{ hashFiles('packages/desktop-cpui/Cargo.lock', 'packages/desktop-cpui/Cargo.toml') }}
+          restore-keys: |
+            cpui-cargo-${{ matrix.os }}-${{ matrix.runtime }}-${{ steps.rust.outputs.version }}-
+            cpui-cargo-${{ matrix.os }}-${{ matrix.runtime }}-
+      - name: Build desktop-cpui in release mode
         env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          sha="$(git rev-parse HEAD)"
-          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/workflows/quality.yml/runs?head_sha=$sha&event=push&status=success&per_page=100" \
-            --jq '.workflow_runs[] | [.id, .head_sha, .event, .head_repository.full_name, .repository.full_name, .head_branch, .path, .conclusion] | @tsv' > "$RUNNER_TEMP/native-source-runs.txt"
-          while IFS=$'\t' read -r run_id head_sha event head_repository repository branch path conclusion; do
-            test "$run_id" != "$GITHUB_RUN_ID" || continue
-            test "$head_sha" = "$sha" && test "$event" = push && test "$conclusion" = success || continue
-            test "$head_repository" = "$GITHUB_REPOSITORY" && test "$repository" = "$GITHUB_REPOSITORY" || continue
-            test "$branch" = main || test "$branch" = gpuix || continue
-            test "$path" = .github/workflows/quality.yml || continue
-            if ! gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id/artifacts?per_page=100" > "$RUNNER_TEMP/native-artifacts.json" 2> "$RUNNER_TEMP/native-artifacts-error.txt"; then
-              if grep -Fq '(HTTP 404)' "$RUNNER_TEMP/native-artifacts-error.txt"; then continue; fi
-              cat "$RUNNER_TEMP/native-artifacts-error.txt" >&2
-              exit 1
-            fi
-            artifact_id="$(jq -r --arg name "native-$RUNTIME" '.artifacts[] | select(.name == $name and .expired == false) | .id' "$RUNNER_TEMP/native-artifacts.json")"
-            if test -n "$artifact_id"; then
-              echo "run-id=$run_id" >> "$GITHUB_OUTPUT"
-              echo "artifact-id=$artifact_id" >> "$GITHUB_OUTPUT"
-              echo "Reusing native-$RUNTIME from successful trusted push run $run_id at $sha."
-              break
-            fi
-          done < "$RUNNER_TEMP/native-source-runs.txt"
-      - name: Download trusted native artifact
-        id: promoted-download
-        if: steps.promoted-native.outputs.run-id != ''
-        continue-on-error: true
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: native-${{ matrix.runtime }}
-          path: packages/desktop/dist/native
-          github-token: ${{ github.token }}
-          repository: ${{ github.repository }}
-          run-id: ${{ steps.promoted-native.outputs.run-id }}
-      - name: Fall back only when a promoted artifact expired or was removed
-        if: steps.promoted-download.outcome == 'failure'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          ARTIFACT_ID: ${{ steps.promoted-native.outputs.artifact-id }}
-          NATIVE_TARGET: ${{ matrix.native-target }}
-        run: |
-          if gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID" > "$RUNNER_TEMP/native-artifact.json" 2> "$RUNNER_TEMP/native-artifact-error.txt"; then
-            jq -e '.expired == true' "$RUNNER_TEMP/native-artifact.json" > /dev/null || { echo 'A live native artifact failed to download; refusing to hide an authentication, network or integrity failure'; exit 1; }
-          elif ! grep -Fq '(HTTP 404)' "$RUNNER_TEMP/native-artifact-error.txt"; then
-            cat "$RUNNER_TEMP/native-artifact-error.txt" >&2
-            exit 1
-          fi
-          rm -f "packages/desktop/dist/native/gpuix.$NATIVE_TARGET.node" "packages/desktop/dist/native/gpuix.$NATIVE_TARGET.node.json"
-          echo 'Promoted artifact is no longer available; building the pinned native source.'
-      - name: Build pinned native runtime
-        run: bun run --cwd packages/desktop build:native
-      - name: Preserve verified native runtime for main and tagged releases
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: native-${{ matrix.runtime }}
-          overwrite: true
-          path: |
-            packages/desktop/dist/native/*.node
-            packages/desktop/dist/native/*.node.json
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 14
-      - name: Save Cargo dependencies before packaging
-        if: steps.cargo-cache.outputs.cache-hit != 'true' && steps.promoted-download.outcome != 'success'
+          RELEASE_VERSION: ${{ inputs.version }}
+          TWIRCHAT_BACKEND_URL: ${{ steps.metadata.outputs.backend-url }}
+          TWIRCHAT_DONATIONALERTS_CLIENT_ID: ${{ secrets.TWIRCHAT_DONATIONALERTS_CLIENT_ID }}
+          TWIRCHAT_DONATEX_CLIENT_ID: ${{ secrets.TWIRCHAT_DONATEX_CLIENT_ID }}
+          TWIRCHAT_TWITCH_CLIENT_ID: ${{ secrets.TWIRCHAT_TWITCH_CLIENT_ID }}
+          TWIRCHAT_YOUTUBE_CLIENT_ID: ${{ secrets.TWIRCHAT_YOUTUBE_CLIENT_ID }}
+          TWIRCHAT_YOUTUBE_CLIENT_SECRET: ${{ secrets.TWIRCHAT_YOUTUBE_CLIENT_SECRET }}
+          TWIRCHAT_VKPLAY_CLIENT_ID: ${{ secrets.TWIRCHAT_VKPLAY_CLIENT_ID }}
+        run: cargo build --release --manifest-path packages/desktop-cpui/Cargo.toml --locked
+      - name: Save Cargo and desktop-cpui build cache
+        if: steps.cargo-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
+            packages/desktop-cpui/target
           key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
-      - name: Save native artifact and build before packaging
-        if: steps.native-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            .native-cache
-            packages/desktop/dist/native
-          key: ${{ steps.native-cache.outputs.cache-primary-key }}
       - name: Import macOS release signing identities
         if: inputs.release && inputs.signing && runner.os == 'macOS'
         env:
@@ -292,17 +240,66 @@ jobs:
           $certificates = @(Import-PfxCertificate -FilePath $certificatePath -CertStoreLocation Cert:\CurrentUser\My -Password $password | Where-Object HasPrivateKey)
           if ($certificates.Count -ne 1) { throw 'Expected one code signing certificate with a private key' }
           "WINDOWS_SIGN_THUMBPRINT=$($certificates[0].Thumbprint)" >> $env:GITHUB_ENV
-      - name: Build production application and verify compiled runtime
-        working-directory: packages/desktop
+      - name: Stage Linux Velopack pack directory
+        if: runner.os == 'Linux'
+        run: |
+          rm -rf packages/desktop/bin
+          mkdir -p packages/desktop/bin
+          cp packages/desktop-cpui/target/release/twirchat-cpui packages/desktop/bin/twirchat
+          chmod +x packages/desktop/bin/twirchat
+      - name: Stage Windows Velopack pack directory
+        if: runner.os == 'Windows'
+        run: |
+          rm -rf packages/desktop/bin
+          mkdir -p packages/desktop/bin
+          cp packages/desktop-cpui/target/release/twirchat-cpui.exe packages/desktop/bin/twirchat.exe
+      - name: Stage macOS application bundle
+        if: runner.os == 'macOS'
         env:
-          TWIRCHAT_DONATIONALERTS_CLIENT_ID: ${{ secrets.TWIRCHAT_DONATIONALERTS_CLIENT_ID }}
-          TWIRCHAT_DONATEX_CLIENT_ID: ${{ secrets.TWIRCHAT_DONATEX_CLIENT_ID }}
-          TWIRCHAT_TWITCH_CLIENT_ID: ${{ secrets.TWIRCHAT_TWITCH_CLIENT_ID }}
-          TWIRCHAT_YOUTUBE_CLIENT_ID: ${{ secrets.TWIRCHAT_YOUTUBE_CLIENT_ID }}
-          TWIRCHAT_YOUTUBE_CLIENT_SECRET: ${{ secrets.TWIRCHAT_YOUTUBE_CLIENT_SECRET }}
-          TWIRCHAT_VKPLAY_CLIENT_ID: ${{ secrets.TWIRCHAT_VKPLAY_CLIENT_ID }}
           MACOS_SIGN_APP_IDENTITY: ${{ inputs.release && inputs.signing && runner.os == 'macOS' && secrets.MACOS_SIGN_APP_IDENTITY || '' }}
-        run: bun scripts/build-release.ts "$RELEASE_VERSION" "$BACKEND_URL"
+        run: |
+          rm -rf packages/desktop/bin
+          app='packages/desktop/bin/TwirChat.app'
+          mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+          cp packages/desktop-cpui/target/release/twirchat-cpui "$app/Contents/MacOS/TwirChat"
+          chmod +x "$app/Contents/MacOS/TwirChat"
+          iconutil -c icns packages/desktop/assets/icon.iconset -o "$app/Contents/Resources/icon.icns"
+          bundle_version="${RELEASE_VERSION%%-*}"
+          cat > "$app/Contents/Info.plist" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleName</key>
+            <string>TwirChat</string>
+            <key>CFBundleDisplayName</key>
+            <string>TwirChat</string>
+            <key>CFBundleIdentifier</key>
+            <string>dev.twirchat.app</string>
+            <key>CFBundleExecutable</key>
+            <string>TwirChat</string>
+            <key>CFBundlePackageType</key>
+            <string>APPL</string>
+            <key>CFBundleVersion</key>
+            <string>${bundle_version}</string>
+            <key>CFBundleShortVersionString</key>
+            <string>${bundle_version}</string>
+            <key>CFBundleIconFile</key>
+            <string>icon.icns</string>
+            <key>NSHighResolutionCapable</key>
+            <true/>
+            <key>LSMinimumSystemVersion</key>
+            <string>13.0</string>
+          </dict>
+          </plist>
+          EOF
+          plutil -lint "$app/Contents/Info.plist"
+          if test "$SIGNING_ENABLED" = true; then
+            codesign --force --options runtime --timestamp \
+              --sign "$MACOS_SIGN_APP_IDENTITY" \
+              --keychain "$MACOS_KEYCHAIN_PATH" \
+              "$app/Contents/MacOS/TwirChat"
+          fi
       - name: Verify Windows executable description
         if: runner.os == 'Windows'
         working-directory: packages/desktop
@@ -312,21 +309,111 @@ jobs:
           if ($description -cne 'TwirChat') {
             throw "Expected twirchat.exe FileDescription to be 'TwirChat', found '$description'."
           }
-      - name: Verify Windows custom titlebar and DirectX rendering
-        if: runner.os == 'Windows'
-        working-directory: packages/desktop
-        shell: pwsh
-        run: |
-          $outDir = Join-Path $env:RUNNER_TEMP 'windows-render-qa'
-          $exePath = (Resolve-Path 'bin/twirchat.exe').Path
-          bun scripts/qa-windows-render.tsx --output $outDir --executable $exePath
       - name: Verify Linux glibc baseline
         if: runner.os == 'Linux'
         run: |
-          versions="$(objdump -T packages/desktop/dist/native/gpuix.linux-x64.node | sed -n 's/.*GLIBC_\([0-9.]*\).*/\1/p' | sort -Vu)"
+          versions="$(objdump -T packages/desktop/bin/twirchat | sed -n 's/.*GLIBC_\([0-9.]*\).*/\1/p' | sort -Vu)"
           test -n "$versions"
           printf 'Required glibc versions:\n%s\n' "$versions"
           test "$(printf '%s\n2.35\n' "$versions" | sort -V | tail -n 1)" = 2.35
+      - name: Verify staged binary release smoke (Linux and macOS)
+        if: runner.os != 'Windows'
+        env:
+          EXPECTED_BACKEND_URL: ${{ steps.metadata.outputs.backend-url }}
+        run: |
+          if [ "$RUNNER_OS" = "macOS" ]; then
+            staged_exe="$GITHUB_WORKSPACE/packages/desktop/bin/TwirChat.app/Contents/MacOS/TwirChat"
+          else
+            staged_exe="$GITHUB_WORKSPACE/packages/desktop/bin/twirchat"
+          fi
+          test -x "$staged_exe"
+          smoke_cwd="$(mktemp -d "$RUNNER_TEMP/twirchat-release-smoke.XXXXXX")"
+          trap 'rm -rf "$smoke_cwd"' EXIT
+          smoke_json="$(
+            cd "$smoke_cwd" && env \
+              -u CHATRIX_BACKEND_URL \
+              -u CHATRIX_BACKEND_WS_URL \
+              -u TWIRCHAT_BACKEND_URL \
+              -u TWIRCHAT_DEV \
+              -u NODE_ENV \
+              -u RELEASE_VERSION \
+              -u BACKEND_URL \
+              "$staged_exe" --twirchat-release-smoke
+          )"
+          printf 'Release smoke output:\n%s\n' "$smoke_json"
+          expected_ws_prefix='wss://'
+          if [[ "$EXPECTED_BACKEND_URL" == http://* ]]; then
+            expected_ws_prefix='ws://'
+          fi
+          jq -e \
+            --arg version "$RELEASE_VERSION" \
+            --arg backend_url "$EXPECTED_BACKEND_URL" \
+            --arg ws_prefix "$expected_ws_prefix" \
+            --arg target "$RUNTIME" \
+            '
+            .appId == "dev.twirchat.app"
+            and .version == $version
+            and .backendUrl == $backend_url
+            and (.backendWsUrl | type == "string" and startswith($ws_prefix) and endswith("/ws"))
+            and .environment == "production"
+            and .target == $target
+            and .velopackStartup == true
+            ' <<< "$smoke_json" > /dev/null
+      - name: Verify staged binary release smoke (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          EXPECTED_BACKEND_URL: ${{ steps.metadata.outputs.backend-url }}
+        run: |
+          $exePath = (Resolve-Path (Join-Path $env:GITHUB_WORKSPACE 'packages/desktop/bin/twirchat.exe')).Path
+          $smokeDir = Join-Path $env:RUNNER_TEMP ('twirchat-release-smoke-' + [guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory -Path $smokeDir -Force | Out-Null
+          try {
+            $psi = [System.Diagnostics.ProcessStartInfo]::new()
+            $psi.FileName = $exePath
+            $psi.Arguments = '--twirchat-release-smoke'
+            $psi.WorkingDirectory = $smokeDir
+            $psi.UseShellExecute = $false
+            $psi.RedirectStandardOutput = $true
+            $psi.RedirectStandardError = $true
+            foreach ($name in @(
+              'CHATRIX_BACKEND_URL',
+              'CHATRIX_BACKEND_WS_URL',
+              'TWIRCHAT_BACKEND_URL',
+              'TWIRCHAT_DEV',
+              'NODE_ENV',
+              'RELEASE_VERSION',
+              'BACKEND_URL'
+            )) {
+              $null = $psi.Environment.Remove($name)
+            }
+            $proc = [System.Diagnostics.Process]::Start($psi)
+            $stdoutTask = $proc.StandardOutput.ReadToEndAsync()
+            $stderrTask = $proc.StandardError.ReadToEndAsync()
+            if (-not $proc.WaitForExit(30000)) {
+              $proc.Kill($true)
+              throw 'twirchat.exe --twirchat-release-smoke timed out after 30 seconds.'
+            }
+            $stdout = $stdoutTask.GetAwaiter().GetResult().Trim()
+            $stderr = $stderrTask.GetAwaiter().GetResult().Trim()
+            if ($proc.ExitCode -ne 0) {
+              throw "twirchat.exe --twirchat-release-smoke failed ($($proc.ExitCode)): $stderr"
+            }
+            Write-Host "Release smoke output:`n$stdout"
+            $report = $stdout | ConvertFrom-Json
+            $expectedWsPrefix = if ($env:EXPECTED_BACKEND_URL.StartsWith('http://')) { 'ws://' } else { 'wss://' }
+            if ($report.appId -cne 'dev.twirchat.app') { throw "Unexpected appId: $($report.appId)" }
+            if ($report.version -cne $env:RELEASE_VERSION) { throw "Unexpected version: $($report.version)" }
+            if ($report.backendUrl -cne $env:EXPECTED_BACKEND_URL) { throw "Unexpected backendUrl: $($report.backendUrl)" }
+            if (-not ($report.backendWsUrl -is [string] -and $report.backendWsUrl.StartsWith($expectedWsPrefix) -and $report.backendWsUrl.EndsWith('/ws'))) {
+              throw "Unexpected backendWsUrl: $($report.backendWsUrl)"
+            }
+            if ($report.environment -cne 'production') { throw "Unexpected environment: $($report.environment)" }
+            if ($report.target -cne $env:RUNTIME) { throw "Unexpected target: $($report.target)" }
+            if ($report.velopackStartup -ne $true) { throw "Unexpected velopackStartup: $($report.velopackStartup)" }
+          } finally {
+            Remove-Item -LiteralPath $smokeDir -Recurse -Force -ErrorAction SilentlyContinue
+          }
       - name: Install matching Velopack CLI
         run: |
           dotnet tool install --global vpk --version 1.3.39-g8d2844f
@@ -351,7 +438,7 @@ jobs:
           MACOS_SIGN_APP_IDENTITY: ${{ inputs.release && inputs.signing && runner.os == 'macOS' && secrets.MACOS_SIGN_APP_IDENTITY || '' }}
           MACOS_SIGN_INSTALL_IDENTITY: ${{ inputs.release && inputs.signing && runner.os == 'macOS' && secrets.MACOS_SIGN_INSTALL_IDENTITY || '' }}
         run: |
-          printf 'TwirChat %s\n\nProduction GPUIX desktop build.\n' "$RELEASE_VERSION" > release-notes.md
+          printf 'TwirChat %s\n\nNative CPUI desktop build.\n' "$RELEASE_VERSION" > release-notes.md
           signing=()
           icon=()
           signature=unsigned
@@ -359,12 +446,10 @@ jobs:
           if test "$RUNNER_OS" = Windows; then icon+=(--icon assets/icon.ico); fi
           if test "$SIGNING_ENABLED" = true && test "$RUNNER_OS" = macOS; then
             signing+=(--signAppIdentity "$MACOS_SIGN_APP_IDENTITY" --signInstallIdentity "$MACOS_SIGN_INSTALL_IDENTITY"
-              --keychain "$MACOS_KEYCHAIN_PATH" --notaryProfile twirchat
-              --signEntitlements build/bun.entitlements --signDisableDeep)
+              --keychain "$MACOS_KEYCHAIN_PATH" --notaryProfile twirchat)
             signature='signed and notarized'
           elif test "$SIGNING_ENABLED" = true && test "$RUNNER_OS" = Windows; then
-            signing+=(--signParams "/sha1 $WINDOWS_SIGN_THUMBPRINT /fd SHA256 /tr http://timestamp.digicert.com /td SHA256"
-              --signExclude '\.node$')
+            signing+=(--signParams "/sha1 $WINDOWS_SIGN_THUMBPRINT /fd SHA256 /tr http://timestamp.digicert.com /td SHA256")
             signature=signed
           fi
           vpk pack --packId dev.twirchat.app --packVersion "$RELEASE_VERSION" \
@@ -374,6 +459,83 @@ jobs:
             --releaseNotes release-notes.md "${icon[@]}" "${signing[@]}"
           printf 'Platform: %s\nVersion: %s\nSigning: %s\n' "$RUNTIME" "$RELEASE_VERSION" "$signature" > "releases/signature-$RUNTIME.txt"
           test -s "releases/releases.$RUNTIME.json"
+      - name: Verify packaged Windows installer, feed, and nupkg binary smoke
+        if: runner.os == 'Windows'
+        working-directory: packages/desktop
+        shell: pwsh
+        env:
+          EXPECTED_BACKEND_URL: ${{ steps.metadata.outputs.backend-url }}
+        run: |
+          $setup = Join-Path $PWD 'releases/dev.twirchat.app-win-x64-Setup.exe'
+          $feed = Join-Path $PWD 'releases/releases.win-x64.json'
+          if (-not (Test-Path -LiteralPath $setup) -or (Get-Item -LiteralPath $setup).Length -le 0) {
+            throw "Missing or empty Windows installer: $setup"
+          }
+          if (-not (Test-Path -LiteralPath $feed) -or (Get-Item -LiteralPath $feed).Length -le 0) {
+            throw "Missing or empty Windows release feed: $feed"
+          }
+          $nupkg = Get-ChildItem -Path (Join-Path $PWD 'releases') -Filter "dev.twirchat.app-$($env:RELEASE_VERSION)-win-x64-full.nupkg" | Select-Object -First 1
+          if (-not $nupkg) {
+            throw "Missing full Windows Velopack package for version $($env:RELEASE_VERSION)"
+          }
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $extractDir = Join-Path $env:RUNNER_TEMP ('twirchat-win-nupkg-' + [guid]::NewGuid().ToString('N'))
+          $smokeDir = Join-Path $env:RUNNER_TEMP ('twirchat-win-packaged-smoke-' + [guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory -Path $extractDir, $smokeDir -Force | Out-Null
+          try {
+            [System.IO.Compression.ZipFile]::ExtractToDirectory($nupkg.FullName, $extractDir)
+            $packagedExe = Get-ChildItem -Path $extractDir -Filter 'twirchat.exe' -Recurse -File | Select-Object -First 1
+            if (-not $packagedExe) {
+              throw "twirchat.exe was not found inside $($nupkg.Name)"
+            }
+            $description = $packagedExe.VersionInfo.FileDescription
+            if ($description -cne 'TwirChat') {
+              throw "Expected packaged twirchat.exe FileDescription to be 'TwirChat', found '$description'."
+            }
+            $psi = [System.Diagnostics.ProcessStartInfo]::new()
+            $psi.FileName = $packagedExe.FullName
+            $psi.Arguments = '--twirchat-release-smoke'
+            $psi.WorkingDirectory = $smokeDir
+            $psi.UseShellExecute = $false
+            $psi.RedirectStandardOutput = $true
+            $psi.RedirectStandardError = $true
+            foreach ($name in @(
+              'CHATRIX_BACKEND_URL',
+              'CHATRIX_BACKEND_WS_URL',
+              'TWIRCHAT_BACKEND_URL',
+              'TWIRCHAT_DEV',
+              'NODE_ENV',
+              'RELEASE_VERSION',
+              'BACKEND_URL'
+            )) {
+              $null = $psi.Environment.Remove($name)
+            }
+            $proc = [System.Diagnostics.Process]::Start($psi)
+            $stdoutTask = $proc.StandardOutput.ReadToEndAsync()
+            $stderrTask = $proc.StandardError.ReadToEndAsync()
+            if (-not $proc.WaitForExit(30000)) {
+              $proc.Kill($true)
+              throw 'Packaged twirchat.exe --twirchat-release-smoke timed out after 30 seconds.'
+            }
+            $stdout = $stdoutTask.GetAwaiter().GetResult().Trim()
+            $stderr = $stderrTask.GetAwaiter().GetResult().Trim()
+            if ($proc.ExitCode -ne 0) {
+              throw "Packaged twirchat.exe --twirchat-release-smoke failed ($($proc.ExitCode)): $stderr"
+            }
+            $report = $stdout | ConvertFrom-Json
+            $expectedWsPrefix = if ($env:EXPECTED_BACKEND_URL.StartsWith('http://')) { 'ws://' } else { 'wss://' }
+            if ($report.appId -cne 'dev.twirchat.app') { throw "Unexpected appId: $($report.appId)" }
+            if ($report.version -cne $env:RELEASE_VERSION) { throw "Unexpected version: $($report.version)" }
+            if ($report.backendUrl -cne $env:EXPECTED_BACKEND_URL) { throw "Unexpected backendUrl: $($report.backendUrl)" }
+            if (-not ($report.backendWsUrl -is [string] -and $report.backendWsUrl.StartsWith($expectedWsPrefix) -and $report.backendWsUrl.EndsWith('/ws'))) {
+              throw "Unexpected backendWsUrl: $($report.backendWsUrl)"
+            }
+            if ($report.environment -cne 'production') { throw "Unexpected environment: $($report.environment)" }
+            if ($report.target -cne $env:RUNTIME) { throw "Unexpected target: $($report.target)" }
+            if ($report.velopackStartup -ne $true) { throw "Unexpected velopackStartup: $($report.velopackStartup)" }
+          } finally {
+            Remove-Item -LiteralPath $extractDir, $smokeDir -Recurse -Force -ErrorAction SilentlyContinue
+          }
       - name: Test the actual AppImage on an isolated virtual display
         if: runner.os == 'Linux'
         working-directory: packages/desktop
@@ -381,7 +543,7 @@ jobs:
           bun_executable="$(bun -e 'console.log(process.execPath)')"
           image="$PWD/releases/dev.twirchat.app-linux-x64.AppImage"
           test -x "$image"
-          bun run qa:gui --node-env production --artifacts "$RUNNER_TEMP/distribution-qa" \
+          bun run qa:gui --skip-native-runtime --node-env production --artifacts "$RUNNER_TEMP/distribution-qa" \
             --timeout 45 -- "$bun_executable" "$PWD/scripts/qa-distribution.ts" "$image"
       - name: Test Linux update and restart outside the original AppImage mount
         if: runner.os == 'Linux'
@@ -393,11 +555,14 @@ jobs:
           trap 'rm -rf "$extraction"' EXIT
           (
             cd "$extraction"
-            APPIMAGELAUNCHER_DISABLE=1 "$image" --appimage-extract usr/bin/UpdateNix > /dev/null
+            APPIMAGELAUNCHER_DISABLE=1 "$image" --appimage-extract usr/bin > /dev/null
           )
+          test -x "$extraction/squashfs-root/usr/bin/twirchat"
+          test -s "$extraction/squashfs-root/usr/bin/sq.version"
           updater="$extraction/squashfs-root/usr/bin/UpdateNix"
           test -x "$updater"
-          bun run qa:gui --node-env production --artifacts "$RUNNER_TEMP/linux-update-qa" \
+          "$updater" --help > /dev/null
+          bun run qa:gui --skip-native-runtime --node-env production --artifacts "$RUNNER_TEMP/linux-update-qa" \
             --timeout 30 -- "$bun_executable" "$PWD/scripts/qa-linux-update.ts" "$updater"
       - name: Preserve isolated distribution and update diagnostics
         if: always() && runner.os == 'Linux'
@@ -408,15 +573,6 @@ jobs:
           path: |
             ${{ runner.temp }}/distribution-qa
             ${{ runner.temp }}/linux-update-qa
-          if-no-files-found: ignore
-          retention-days: 7
-      - name: Preserve Windows render QA screenshots and report
-        if: always() && runner.os == 'Windows'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: windows-render-qa-${{ matrix.runtime }}
-          overwrite: true
-          path: ${{ runner.temp }}/windows-render-qa
           if-no-files-found: ignore
           retention-days: 7
       - name: Preserve installers and feeds

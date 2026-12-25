@@ -4,6 +4,7 @@ use cpui::{Color, CursorIcon, Ui};
 
 use crate::assets::UiIcon;
 use crate::assets::fonts::RegisteredFonts;
+use crate::config::app_version;
 use crate::i18n::{plural_ru, tr};
 use crate::model::{
     APP_FONT_SIZE_DEFAULT, APP_FONT_SIZE_MAX, APP_FONT_SIZE_MIN, CHAT_FONT_INHERIT, CustomPalette,
@@ -25,6 +26,7 @@ use crate::ui::widgets::{
     ActionButtonVariant, action_button, form_input, hairline_h, slider_bar, switch_toggle,
     toggle_group, ui_icon,
 };
+use crate::updater::UpdateStatus;
 
 fn default_custom_palette() -> CustomPalette {
     CustomPalette {
@@ -86,7 +88,10 @@ pub fn render_general_category(
     let theme = runtime.resolved_theme;
     let mut open_font: Option<(FontPickerTarget, String)> = None;
     let mut open_chat_appearance = false;
-    let mut check_updates = false;
+    let mut update_action: Option<UpdateUiAction> = None;
+
+    let updater = runtime.updater.clone();
+    let update_status = updater.status();
 
     let draft = settings_ui.ensure_draft(&runtime.prefs);
     let app = &mut draft.app_settings;
@@ -788,6 +793,12 @@ pub fn render_general_category(
         false,
         narrow,
         |ui, _| {
+            let is_checking = matches!(update_status, UpdateStatus::Checking);
+            let is_unpackaged = matches!(update_status, UpdateStatus::Unpackaged);
+            let is_busy = matches!(
+                update_status,
+                UpdateStatus::Checking | UpdateStatus::Downloading { .. }
+            );
             settings_row(
                 ui,
                 &theme,
@@ -807,25 +818,286 @@ pub fn render_general_category(
                             .bg(theme.surface2)
                             .border(1, theme.border)
                             .children(|ui| {
-                                ui.text(format!("v{}", env!("CARGO_PKG_VERSION")))
+                                ui.text(format!("v{}", app_version()))
                                     .text_size(12)
                                     .font_semibold()
                                     .text_color(theme.text);
                             });
+                        let check_label = if is_checking {
+                            tr(lang, "Checking…", "Проверка…")
+                        } else {
+                            tr(lang, "Check now", "Проверить обновления")
+                        };
+                        let check_disabled = is_busy || is_unpackaged;
                         if action_button(
                             ui,
                             &theme,
-                            tr(lang, "Check now", "Проверить обновления"),
+                            check_label,
                             ActionButtonVariant::Default,
-                            false,
+                            check_disabled,
                         )
                         .clicked()
+                            && !check_disabled
                         {
-                            check_updates = true;
+                            update_action = Some(UpdateUiAction::CheckNow);
                         }
                     });
                 },
             );
+
+            // Live updater status banner / interactive controls
+            match &update_status {
+                UpdateStatus::Idle => {}
+                UpdateStatus::Checking => {
+                    ui.row()
+                        .w_fill()
+                        .px(12)
+                        .py(8)
+                        .rounded(8)
+                        .bg(theme.surface2)
+                        .border(1, theme.border)
+                        .items_center()
+                        .children(|ui| {
+                            ui.text(tr(
+                                lang,
+                                "Checking for updates…",
+                                "Проверяем наличие обновлений…",
+                            ))
+                            .text_size(12)
+                            .text_color(theme.text2);
+                        });
+                }
+                UpdateStatus::UpToDate { checked_at_version } => {
+                    let msg = match lang {
+                        Language::En => format!("Up to date (v{checked_at_version})"),
+                        Language::Ru => {
+                            format!("Установлена актуальная версия (v{checked_at_version})")
+                        }
+                    };
+                    ui.row()
+                        .w_fill()
+                        .px(12)
+                        .py(8)
+                        .rounded(8)
+                        .bg(theme.surface2)
+                        .border(1, theme.border)
+                        .items_center()
+                        .children(|ui| {
+                            ui.text(msg)
+                                .text_size(12)
+                                .font_medium()
+                                .text_color(theme.success_text);
+                        });
+                }
+                UpdateStatus::Unpackaged => {
+                    ui.row()
+                        .w_fill()
+                        .px(12)
+                        .py(8)
+                        .rounded(8)
+                        .bg(theme.surface2)
+                        .border(1, theme.border)
+                        .items_center()
+                        .children(|ui| {
+                            ui.text(tr(
+                                lang,
+                                "Updates unavailable in unpackaged build",
+                                "Обновления недоступны в неупакованной сборке",
+                            ))
+                            .text_size(12)
+                            .text_color(theme.text2);
+                        });
+                }
+                UpdateStatus::Available {
+                    version,
+                    size_bytes,
+                    release_notes,
+                    ..
+                } => {
+                    let headline = match lang {
+                        Language::En => format!("Update v{version} available"),
+                        Language::Ru => format!("Доступно обновление v{version}"),
+                    };
+                    let size_label = format_update_size(*size_bytes);
+                    ui.column()
+                        .w_fill()
+                        .p(12)
+                        .gap(8)
+                        .rounded(8)
+                        .bg(theme.accent.tint12)
+                        .border(1, theme.accent.tint45)
+                        .children(|ui| {
+                            ui.row()
+                                .w_fill()
+                                .justify_between()
+                                .items_center()
+                                .gap(8)
+                                .children(|ui| {
+                                    ui.column().fill().gap(2).children(|ui| {
+                                        ui.row().gap(8).items_center().children(|ui| {
+                                            ui.text(&headline)
+                                                .text_size(13)
+                                                .font_semibold()
+                                                .text_color(theme.text);
+                                            if let Some(sz) = &size_label {
+                                                ui.text(sz).text_size(11).text_color(theme.text2);
+                                            }
+                                        });
+                                        if let Some(notes) = release_notes {
+                                            let preview: String = notes
+                                                .lines()
+                                                .next()
+                                                .unwrap_or("")
+                                                .chars()
+                                                .take(120)
+                                                .collect();
+                                            if !preview.is_empty() {
+                                                ui.text(preview)
+                                                    .text_size(11)
+                                                    .text_color(theme.text2)
+                                                    .truncate();
+                                            }
+                                        }
+                                    });
+                                    ui.row().gap(6).items_center().children(|ui| {
+                                        if action_button(
+                                            ui,
+                                            &theme,
+                                            tr(lang, "Download", "Скачать"),
+                                            ActionButtonVariant::Accent,
+                                            false,
+                                        )
+                                        .clicked()
+                                        {
+                                            update_action = Some(UpdateUiAction::Download);
+                                        }
+                                        if action_button(
+                                            ui,
+                                            &theme,
+                                            tr(lang, "Skip version", "Пропустить версию"),
+                                            ActionButtonVariant::Ghost,
+                                            false,
+                                        )
+                                        .clicked()
+                                        {
+                                            update_action = Some(UpdateUiAction::Skip);
+                                        }
+                                    });
+                                });
+                        });
+                }
+                UpdateStatus::Downloading {
+                    version,
+                    progress_percent,
+                } => {
+                    let headline = match lang {
+                        Language::En => {
+                            format!("Downloading v{version}… {progress_percent}%")
+                        }
+                        Language::Ru => {
+                            format!("Загрузка v{version}… {progress_percent}%")
+                        }
+                    };
+                    let track_w = 240.0_f32;
+                    let fill_w =
+                        (track_w * f32::from(*progress_percent) / 100.0).clamp(0.0, track_w);
+                    ui.column()
+                        .w_fill()
+                        .p(12)
+                        .gap(8)
+                        .rounded(8)
+                        .bg(theme.surface2)
+                        .border(1, theme.border)
+                        .children(|ui| {
+                            ui.text(headline)
+                                .text_size(12)
+                                .font_medium()
+                                .text_color(theme.text);
+                            ui.stack()
+                                .size(track_w, 6.0)
+                                .rounded_full()
+                                .bg(theme.fill)
+                                .overflow_hidden()
+                                .children(|ui| {
+                                    ui.row()
+                                        .absolute()
+                                        .left(0)
+                                        .top(0)
+                                        .w(fill_w)
+                                        .h(6)
+                                        .rounded_full()
+                                        .bg(theme.accent.primary);
+                                });
+                        });
+                }
+                UpdateStatus::ReadyToRestart { version } => {
+                    let headline = match lang {
+                        Language::En => format!("Ready to install v{version}"),
+                        Language::Ru => format!("Готово к установке v{version}"),
+                    };
+                    ui.row()
+                        .w_fill()
+                        .p(12)
+                        .gap(8)
+                        .rounded(8)
+                        .bg(theme.accent.tint12)
+                        .border(1, theme.accent.tint45)
+                        .justify_between()
+                        .items_center()
+                        .children(|ui| {
+                            ui.text(headline)
+                                .text_size(13)
+                                .font_semibold()
+                                .text_color(theme.text);
+                            if action_button(
+                                ui,
+                                &theme,
+                                tr(lang, "Restart & Update", "Перезапустить и обновить"),
+                                ActionButtonVariant::Accent,
+                                false,
+                            )
+                            .clicked()
+                            {
+                                update_action = Some(UpdateUiAction::ApplyAndRestart);
+                            }
+                        });
+                }
+                UpdateStatus::Error(err) => {
+                    ui.row()
+                        .w_fill()
+                        .p(12)
+                        .gap(8)
+                        .rounded(8)
+                        .bg(theme.semantic.error.alpha(0.10))
+                        .border(1, theme.semantic.error.alpha(0.35))
+                        .justify_between()
+                        .items_center()
+                        .children(|ui| {
+                            ui.column().fill().gap(2).children(|ui| {
+                                ui.text(tr(lang, "Update error", "Ошибка обновления"))
+                                    .text_size(12)
+                                    .font_semibold()
+                                    .text_color(theme.danger_text);
+                                ui.text(err)
+                                    .text_size(11)
+                                    .text_color(theme.text2)
+                                    .truncate();
+                            });
+                            if action_button(
+                                ui,
+                                &theme,
+                                tr(lang, "Retry", "Повторить"),
+                                ActionButtonVariant::Default,
+                                false,
+                            )
+                            .clicked()
+                            {
+                                update_action = Some(UpdateUiAction::Retry);
+                            }
+                        });
+                }
+            }
+
             hairline_h(ui, theme.border);
             settings_row(
                 ui,
@@ -858,8 +1130,36 @@ pub fn render_general_category(
         }
         *active_modal = ModalKind::FontPicker;
     }
-    if check_updates {
-        runtime.check_for_updates();
+    if let Some(action) = update_action {
+        match action {
+            UpdateUiAction::CheckNow => updater.check_now(true),
+            UpdateUiAction::Download => updater.download(),
+            UpdateUiAction::Skip => updater.skip_available_version(),
+            UpdateUiAction::ApplyAndRestart => updater.apply_and_restart(),
+            UpdateUiAction::Retry => updater.retry(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum UpdateUiAction {
+    CheckNow,
+    Download,
+    Skip,
+    ApplyAndRestart,
+    Retry,
+}
+
+fn format_update_size(size_bytes: u64) -> Option<String> {
+    if size_bytes == 0 {
+        return None;
+    }
+    let mb = size_bytes as f64 / (1024.0 * 1024.0);
+    if mb >= 1.0 {
+        Some(format!("{mb:.1} MB"))
+    } else {
+        let kb = size_bytes as f64 / 1024.0;
+        Some(format!("{kb:.0} KB"))
     }
 }
 

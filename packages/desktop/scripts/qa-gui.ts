@@ -34,6 +34,7 @@ interface Options {
   displayWidth?: number
   displayHeight?: number
   nodeEnv: 'development' | 'production'
+  skipNativeRuntime?: boolean
 }
 
 const commandResultSchema = z.object({ code: z.number().int() })
@@ -52,6 +53,10 @@ export function parseGuiQaArguments(args: string[]): Options {
     }
     if (argument === '--dbus') {
       options.dbus = true
+      continue
+    }
+    if (argument === '--skip-native-runtime') {
+      options.skipNativeRuntime = true
       continue
     }
     if (argument === '--weston-controls') {
@@ -194,8 +199,10 @@ async function guardedChild(args: string[]): Promise<number> {
     delete process.env.TWIRCHAT_QA_DBUS_REQUESTED
     return await privateBusSession(args)
   }
-  const { configureNativeRuntime } = await import('../src/services/native-runtime')
-  configureNativeRuntime()
+  if (process.env.TWIRCHAT_QA_SKIP_NATIVE_RUNTIME !== '1') {
+    const { configureNativeRuntime } = await import('../src/services/native-runtime')
+    configureNativeRuntime()
+  }
   const session = process.env.TWIRCHAT_QA_SESSION_DIR!
   await Bun.write(
     join(session, 'guard-passed.json'),
@@ -465,6 +472,7 @@ async function run(options: Options): Promise<number> {
   if (westonRoot) env.TWIRCHAT_QA_WESTON_ROOT = westonRoot
   if (westonControls) env.TWIRCHAT_QA_WESTON_CONTROLS = westonControls
   if (options.dbus) env.TWIRCHAT_QA_DBUS_REQUESTED = '1'
+  if (options.skipNativeRuntime) env.TWIRCHAT_QA_SKIP_NATIVE_RUNTIME = '1'
   const args = sandboxArguments(session, repository, process.execPath, command)
   if (westonRoot) args.push('--ro-bind', westonRoot, westonRoot)
   for (const [key, value] of Object.entries(env)) args.push('--setenv', key, value)

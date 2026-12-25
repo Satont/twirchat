@@ -13,7 +13,37 @@ use crate::model::{
 };
 
 pub const NOTIFICATION_CHANNEL_COOLDOWN: Duration = Duration::from_millis(1_500);
+#[cfg(target_os = "linux")]
 const DEFAULT_FREEDESKTOP_SOUND: &str = "/usr/share/sounds/freedesktop/stereo/message.oga";
+#[cfg(target_os = "macos")]
+const DEFAULT_MACOS_SOUND: &str = "/System/Library/Sounds/Glass.aiff";
+#[cfg(target_os = "windows")]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+/// Configures a child process command so that spawning helper binaries on Windows
+/// (under `windows_subsystem = "windows"`) never flashes a console window.
+fn configure_background_command(cmd: &mut Command) -> &mut Command {
+    #[cfg(target_os = "windows")]
+    {
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd
+}
+
+/// Escapes a string literal for safe embedding inside an AppleScript double-quoted string.
+pub fn escape_applescript_string(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for ch in input.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\r' | '\n' => out.push(' '),
+            c if c.is_control() => {}
+            c => out.push(c),
+        }
+    }
+    out
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum SystemIntegrationError {
@@ -58,17 +88,22 @@ pub fn validate_external_url(raw: &str) -> Result<Url, SystemIntegrationError> {
 }
 
 /// Opens a validated `http://` or `https://` URL using the platform default browser launcher
-/// (`open` on macOS, `cmd /C start` on Windows, `xdg-open` on Linux).
+/// (`open` on macOS, `rundll32.exe url.dll,FileProtocolHandler` on Windows, `xdg-open` on Linux).
 pub async fn open_external_url(raw_url: &str) -> Result<(), SystemIntegrationError> {
     let url = validate_external_url(raw_url)?;
     #[cfg(target_os = "macos")]
     let (program, args): (&str, Vec<&str>) = ("open", vec![url.as_str()]);
     #[cfg(target_os = "windows")]
-    let (program, args): (&str, Vec<&str>) = ("cmd", vec!["/C", "start", "", url.as_str()]);
+    let (program, args): (&str, Vec<&str>) = (
+        "rundll32.exe",
+        vec!["url.dll,FileProtocolHandler", url.as_str()],
+    );
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     let (program, args): (&str, Vec<&str>) = ("xdg-open", vec![url.as_str()]);
 
-    let mut child = Command::new(program)
+    let mut cmd = Command::new(program);
+    configure_background_command(&mut cmd);
+    let mut child = cmd
         .args(&args)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -147,7 +182,9 @@ pub async fn launch_external_player(
         let is_streamlink = Path::new(executable)
             .file_name()
             .and_then(|n| n.to_str())
-            .is_some_and(|n| n.eq_ignore_ascii_case("streamlink"));
+            .is_some_and(|n| {
+                n.eq_ignore_ascii_case("streamlink") || n.eq_ignore_ascii_case("streamlink.exe")
+            });
         if is_streamlink {
             args.insert(0, url.as_str().to_string());
         } else {
@@ -155,7 +192,9 @@ pub async fn launch_external_player(
         }
     }
 
-    let mut child = Command::new(executable)
+    let mut cmd = Command::new(executable);
+    configure_background_command(&mut cmd);
+    let mut child = cmd
         .args(&args)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -309,6 +348,7 @@ impl NotificationDispatcher {
     }
 }
 
+#[cfg(target_os = "linux")]
 pub async fn send_desktop_notification(
     title: &str,
     body: &str,
@@ -342,7 +382,95 @@ pub async fn send_desktop_notification(
     Ok(())
 }
 
-/// Plays a notification alert sound using `pw-play`, `paplay`, `aplay`, or `canberra-gtk-play`.
+#[cfg(target_os = "macos")]
+pub async fn send_desktop_notification(
+    title: &str,
+    body: &str,
+    _icon_path: Option<&Path>,
+) -> Result<(), SystemIntegrationError> {
+    let escaped_title = escape_applescript_string(title);
+    let escaped_body = escape_applescript_string(body);
+    let script = format!("display notification \"{escaped_body}\" with title \"{escaped_title}\"");
+    let status = Command::new("osascript")
+        .arg("-e")
+        .arg(script)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .await
+        .map_err(|e| SystemIntegrationError::SpawnFailed {
+            command: "osascript".to_string(),
+            error: e.to_string(),
+        })?;
+    if !status.success() {
+        return Err(SystemIntegrationError::HelperUnavailable);
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "windows")]
+pub async fn send_desktop_notification(
+    title: &str,
+    body: &str,
+    _icon_path: Option<&Path>,
+) -> Result<(), SystemIntegrationError> {
+    // Pass title/body via environment variables and XML-escape inside PowerShell so arbitrary
+    // chat text can never inject script commands.
+    let ps_script = concat!(
+        "[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] > $null; ",
+        "[Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] > $null; ",
+        "$t = [System.Security.SecurityElement]::Escape($env:TWIRCHAT_NOTIFY_TITLE); ",
+        "$b = [System.Security.SecurityElement]::Escape($env:TWIRCHAT_NOTIFY_BODY); ",
+        "$xml = New-Object Windows.Data.Xml.Dom.XmlDocument; ",
+        "$xml.LoadXml(\"<toast><visual><binding template='ToastText02'><text id='1'>$t</text><text id='2'>$b</text></binding></visual><audio silent='true'/></toast>\"); ",
+        "$toast = [Windows.UI.Notifications.ToastNotification]::new($xml); ",
+        "$notifier = [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('velopack.dev.twirchat.app'); ",
+        "$notifier.Show($toast);"
+    );
+
+    let mut cmd = Command::new("powershell.exe");
+    configure_background_command(&mut cmd);
+    let status = cmd
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-WindowStyle",
+            "Hidden",
+            "-Command",
+            ps_script,
+        ])
+        .env("TWIRCHAT_NOTIFY_TITLE", title)
+        .env("TWIRCHAT_NOTIFY_BODY", body)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .await
+        .map_err(|e| SystemIntegrationError::SpawnFailed {
+            command: "powershell.exe".to_string(),
+            error: e.to_string(),
+        })?;
+    if !status.success() {
+        return Err(SystemIntegrationError::HelperUnavailable);
+    }
+    Ok(())
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+pub async fn send_desktop_notification(
+    _title: &str,
+    _body: &str,
+    _icon_path: Option<&Path>,
+) -> Result<(), SystemIntegrationError> {
+    Err(SystemIntegrationError::HelperUnavailable)
+}
+
+/// Plays a notification alert sound using native OS audio helpers:
+/// - Linux: `pw-play`, `paplay`, `aplay`, or `canberra-gtk-play`
+/// - macOS: `afplay` (defaults to `/System/Library/Sounds/Glass.aiff`)
+/// - Windows: `powershell.exe` (`CREATE_NO_WINDOW`) via `Media.SoundPlayer` / `SystemSounds`
+#[cfg(target_os = "linux")]
 pub async fn play_notification_sound(
     custom_sound_path: Option<&str>,
 ) -> Result<(), SystemIntegrationError> {
@@ -379,5 +507,79 @@ pub async fn play_notification_sound(
             return Ok(());
         }
     }
+    Err(SystemIntegrationError::HelperUnavailable)
+}
+
+#[cfg(target_os = "macos")]
+pub async fn play_notification_sound(
+    custom_sound_path: Option<&str>,
+) -> Result<(), SystemIntegrationError> {
+    let sound_path = match custom_sound_path {
+        Some(path) => {
+            if !Path::new(path).exists() {
+                return Err(SystemIntegrationError::MissingSoundFile(path.to_string()));
+            }
+            path
+        }
+        None => DEFAULT_MACOS_SOUND,
+    };
+
+    let status = Command::new("afplay")
+        .arg(sound_path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .await
+        .map_err(|e| SystemIntegrationError::SpawnFailed {
+            command: "afplay".to_string(),
+            error: e.to_string(),
+        })?;
+    if !status.success() {
+        return Err(SystemIntegrationError::HelperUnavailable);
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "windows")]
+pub async fn play_notification_sound(
+    custom_sound_path: Option<&str>,
+) -> Result<(), SystemIntegrationError> {
+    let mut cmd = Command::new("powershell.exe");
+    configure_background_command(&mut cmd);
+    cmd.args(["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden"]);
+
+    if let Some(path) = custom_sound_path {
+        if !Path::new(path).exists() {
+            return Err(SystemIntegrationError::MissingSoundFile(path.to_string()));
+        }
+        cmd.arg("-Command")
+            .arg("(New-Object System.Media.SoundPlayer $env:TWIRCHAT_SOUND_PATH).PlaySync()")
+            .env("TWIRCHAT_SOUND_PATH", path);
+    } else {
+        cmd.arg("-Command")
+            .arg("[System.Media.SystemSounds]::Asterisk.Play()");
+    }
+
+    let status = cmd
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .await
+        .map_err(|e| SystemIntegrationError::SpawnFailed {
+            command: "powershell.exe".to_string(),
+            error: e.to_string(),
+        })?;
+    if !status.success() {
+        return Err(SystemIntegrationError::HelperUnavailable);
+    }
+    Ok(())
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+pub async fn play_notification_sound(
+    _custom_sound_path: Option<&str>,
+) -> Result<(), SystemIntegrationError> {
     Err(SystemIntegrationError::HelperUnavailable)
 }

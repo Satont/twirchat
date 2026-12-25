@@ -2,12 +2,13 @@ use std::sync::Once;
 
 static INIT_ALLOCATOR: Once = Once::new();
 
-/// Configures mimalloc for low steady-state desktop RSS:
+/// Configures mimalloc for low steady-state desktop RSS across Linux, macOS, and Windows:
 /// - `mi_option_purge_delay` (15) = 50 ms so freed segments return promptly to the OS
-/// - `mi_option_allow_thp` (43) = 0 so Linux Transparent Huge Pages do not inflate RSS
+/// - `mi_option_allow_thp` (43) = 0 on Linux so Transparent Huge Pages do not inflate RSS
 pub fn init_allocator() {
     INIT_ALLOCATOR.call_once(|| unsafe {
         libmimalloc_sys::mi_option_set(15, 50);
+        #[cfg(target_os = "linux")]
         libmimalloc_sys::mi_option_set(43, 0);
     });
 }

@@ -27,6 +27,7 @@ pub enum CryptoError {
     Utf8(#[from] std::string::FromUtf8Error),
 }
 
+#[cfg(unix)]
 pub fn system_hostname() -> String {
     let mut buf = [0u8; 256];
     // SAFETY: `gethostname` writes a NUL-terminated string up to `buf.len()` bytes into `buf`.
@@ -36,6 +37,43 @@ pub fn system_hostname() -> String {
     }
     let len = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
     String::from_utf8_lossy(&buf[..len]).into_owned()
+}
+
+#[cfg(windows)]
+pub fn system_hostname() -> String {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetComputerNameExW(name_type: u32, buffer: *mut u16, size: *mut u32) -> i32;
+    }
+
+    const COMPUTER_NAME_DNS_HOSTNAME: u32 = 1;
+    let mut len: u32 = 0;
+    // SAFETY: Passing null buffer with `len = 0` queries the required WCHAR length.
+    unsafe {
+        GetComputerNameExW(COMPUTER_NAME_DNS_HOSTNAME, std::ptr::null_mut(), &mut len);
+    }
+    if len > 1 {
+        let mut buf = vec![0u16; len as usize];
+        // SAFETY: `buf` has capacity for `len` WCHARs as reported by the first call.
+        let ok =
+            unsafe { GetComputerNameExW(COMPUTER_NAME_DNS_HOSTNAME, buf.as_mut_ptr(), &mut len) };
+        if ok != 0 {
+            let written = (len as usize).min(buf.len());
+            let name = String::from_utf16_lossy(&buf[..written]);
+            if !name.is_empty() {
+                return name;
+            }
+        }
+    }
+    std::env::var("COMPUTERNAME")
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+        .unwrap_or_else(|| "localhost".to_string())
+}
+
+#[cfg(not(any(unix, windows)))]
+pub fn system_hostname() -> String {
+    "localhost".to_string()
 }
 
 pub fn default_machine_key() -> String {

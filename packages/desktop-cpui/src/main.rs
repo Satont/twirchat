@@ -1,3 +1,10 @@
+#![cfg_attr(
+    all(target_os = "windows", not(debug_assertions)),
+    windows_subsystem = "windows"
+)]
+
+use std::io::Write;
+
 use cpui::{Appearance, Options, TextScale};
 use tracing_subscriber::EnvFilter;
 
@@ -6,14 +13,25 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 use twirchat_cpui::assets::app_window_icon;
 use twirchat_cpui::assets::fonts::build_registered_font_set;
-use twirchat_cpui::config::AppConfig;
+use twirchat_cpui::config::{AppConfig, app_version};
 use twirchat_cpui::i18n::cpui_locale;
 use twirchat_cpui::runtime::AppRuntime;
 use twirchat_cpui::theme::clamp_app_font_size;
 use twirchat_cpui::ui::TwirChatApp;
+use twirchat_cpui::updater::{UpdateService, build_release_smoke_json, run_velopack_startup_hook};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     twirchat_cpui::alloc::init_allocator();
+    run_velopack_startup_hook();
+
+    if std::env::args().any(|arg| arg == "--twirchat-release-smoke") {
+        let config = AppConfig::from_env();
+        let payload = build_release_smoke_json(&config);
+        let mut stdout = std::io::stdout().lock();
+        let _ = writeln!(stdout, "{payload}");
+        let _ = stdout.flush();
+        std::process::exit(0);
+    }
 
     tracing_subscriber::fmt()
         .with_env_filter(
@@ -35,6 +53,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
 
     tracing::info!(
+        version = app_version(),
         db_path = %config.db_path.display(),
         is_dev = config.is_dev,
         accounts = runtime.accounts.len(),
@@ -63,6 +82,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     let app = TwirChatApp::new(runtime, registered_fonts);
-    cpui::run(options, app)?;
+    let run_result = cpui::run(options, app);
+    UpdateService::global().shutdown();
+    run_result?;
     Ok(())
 }

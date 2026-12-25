@@ -1,8 +1,9 @@
 # Builds and releases
 
-The GPUIX desktop and backend are released together from stable `vX.Y.Z` Git tags.
-The first release of this distribution is `v1.0.0`. The tag identifies the exact source
-commit; the desktop version and backend image tag use the same version without `v`.
+The native Rust CPUI desktop (`packages/desktop-cpui`) and backend are released together from
+stable `vX.Y.Z` Git tags. The first release of this distribution is `v1.0.0`. The tag identifies
+the exact source commit; the desktop version and backend image tag use the same version without
+`v`.
 
 ## Pull requests
 
@@ -10,17 +11,28 @@ The `Quality` workflow validates pull requests and pushes to `main`:
 
 - TypeScript, Oxlint, Oxfmt, project quality rules and generated YouTube protocol consistency.
 - Bun tests, including the PostgreSQL account fixture in an isolated test container.
+- Rust desktop quality checks (`cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`,
+  and `cargo test --locked`) for `packages/desktop-cpui`.
 - Backend and landing Docker builds for `linux/amd64` and `linux/arm64`.
-- Native desktop compilation, runtime checks and Velopack packaging on each supported target.
+- Native Rust release compilation (`packages/desktop-cpui`), `--twirchat-release-smoke` runtime
+  verification, and Velopack packaging on each supported target.
 
 `Required checks` succeeds only after all prerequisite jobs succeed. Pull-request jobs have
 read-only repository access and do not publish packages or use signing credentials.
-Desktop checks run the compiled executable's headless release probe from a separate working
-directory, including updater loading and packaged runtime assets. They do not demonstrate an
-interactive installation or upgrade on a user's desktop.
-Linux additionally launches the actual AppImage with software Mesa OpenGL inside the isolated
-virtual display and requires a painted frame; a missing window, runtime error or blank frame fails
-the build. Screenshots and logs are retained as the separate `distribution-qa-linux-x64` artifact.
+On all four targets, desktop checks run the staged executable with `--twirchat-release-smoke`
+from an isolated temporary working directory with ambient backend and mode environment variables
+cleared, verifying compile-time `RELEASE_VERSION`, `TWIRCHAT_BACKEND_URL`, derived WebSocket URL,
+`appId` (`dev.twirchat.app`), `environment` (`production`), target architecture, and
+`velopackStartup: true`.
+Windows additionally verifies `VersionInfo.FileDescription == 'TwirChat'` and repeats the
+`--twirchat-release-smoke` probe against the `twirchat.exe` packaged inside the generated full
+`.nupkg` alongside checking `dev.twirchat.app-win-x64-Setup.exe` and `releases.win-x64.json`.
+Linux additionally enforces a `GLIBC <= 2.35` baseline via `objdump -T`, launches the packaged
+`.AppImage` (`APPIMAGE_EXTRACT_AND_RUN=1`) inside the isolated virtual X11 display (`qa:gui` with
+`Xvfb` and `bwrap`) requiring a painted frame and initialized SQLite profile database, and extracts
+the AppImage squashfs to verify `usr/bin/UpdateNix --help` and external `UpdateNix` + `sq.version`
+staging and atomic update/restart outside the AppImage mount (`qa-linux-update.ts`). Screenshots
+and logs are retained as the `distribution-qa-linux-x64` artifact.
 
 | Desktop target      | Native build runner | Installer/update channel |
 | ------------------- | ------------------- | ------------------------ |
@@ -29,11 +41,12 @@ the build. Screenshots and logs are retained as the separate `distribution-qa-li
 | macOS Apple Silicon | macOS 15 arm64      | `osx-arm64`              |
 | macOS Intel         | macOS 15 Intel      | `osx-x64`                |
 
-Linux builds use Ubuntu 22.04 as the glibc 2.35 baseline. The installed system still needs a
-working Vulkan driver and the platform libraries used by GPUI. macOS requires version 13 or
-newer. Native compilation runs on the target architecture rather than copying the developer's
-native addon. The source revisions, patch checksums and Rust toolchain are pinned in
-`packages/desktop/native/gpuix/source.json`; CI caches also distinguish the host OS and architecture.
+Linux builds use Ubuntu 22.04 as the glibc 2.35 baseline. CPUI renders on the CPU through
+`softbuffer` over X11 or Wayland and does not require a GPU or Vulkan driver. macOS requires
+version 13 or newer (`LSMinimumSystemVersion = 13.0`). Native compilation uses stable Rust
+(edition 2024, Rust >= 1.89) on the target architecture; CI caches `~/.cargo/registry`,
+`~/.cargo/git`, and `packages/desktop-cpui/target` keyed by host OS, runtime, Rust version,
+`packages/desktop-cpui/Cargo.lock`, and `packages/desktop-cpui/Cargo.toml`.
 
 Resource benchmarks are a separate acceptance workflow described in
 [the benchmark guide](benchmarks/README.md). They are not run automatically as part of release
@@ -41,12 +54,29 @@ packaging, and release builds do not replace measured performance evidence.
 
 ## Create a release
 
-For a local source build, run `bun run build` with the pinned Bun version. The desktop uses the
-same production compiler as CI and writes its executable and runtime assets to
-`packages/desktop/bin/` (`TwirChat.app` on macOS). Local metadata defaults to `0.0.1-local` and
-`http://127.0.0.1:3000`; `RELEASE_VERSION`, `BACKEND_URL` or `CHATRIX_BACKEND_URL` override these
-defaults. The backend executable is written to `packages/backend/.out/backend`. Published desktop
-versions always come from the release tag, rather than these local defaults.
+For a local native desktop source build, compile `packages/desktop-cpui` with Cargo:
+
+```bash
+RELEASE_VERSION=0.0.1-local \
+TWIRCHAT_BACKEND_URL=https://chat.twir.app \
+cargo build --release --manifest-path packages/desktop-cpui/Cargo.toml --locked
+```
+
+The release binary is written to `packages/desktop-cpui/target/release/twirchat-cpui`
+(`twirchat-cpui.exe` on Windows). Compile-time environment variables bake release metadata and
+desktop OAuth client configuration into the binary:
+
+- `RELEASE_VERSION` — release version embedded in the binary and reported by
+  `--twirchat-release-smoke` (must match `vpk pack --packVersion`).
+- `TWIRCHAT_BACKEND_URL` — production backend HTTP origin (defaults to `https://chat.twir.app` in
+  production and `http://127.0.0.1:3000` when `TWIRCHAT_DEV=1` or `NODE_ENV=development`; runtime
+  overrides `CHATRIX_BACKEND_URL` and `CHATRIX_BACKEND_WS_URL` remain supported).
+- `TWIRCHAT_TWITCH_CLIENT_ID`, `TWIRCHAT_YOUTUBE_CLIENT_ID`, `TWIRCHAT_YOUTUBE_CLIENT_SECRET`,
+  `TWIRCHAT_VKPLAY_CLIENT_ID`, `TWIRCHAT_DONATIONALERTS_CLIENT_ID`, and
+  `TWIRCHAT_DONATEX_CLIENT_ID` — desktop OAuth client credentials.
+
+Published desktop versions always come from the release tag rather than local defaults. The
+backend executable is built via `bun run build` and written to `packages/backend/.out/backend`.
 
 1. Merge a pull request after its required checks pass.
 2. Check that the repository `BACKEND_URL` variable identifies the intended public HTTPS backend.
@@ -66,8 +96,9 @@ versions always come from the release tag, rather than these local defaults.
    belong to `main`, runs validation, and determines the release scope by comparing the tagged
    commit against the latest published desktop GitHub Release:
    - **Full release** (default whenever anything outside the backend/deploy allowlist changed,
-     including `packages/desktop`, `packages/shared`, lockfiles, or release tooling): builds all
-     desktop and backend artifacts, publishes the GitHub Release, and deploys the backend.
+     including `packages/desktop-cpui`, `packages/desktop`, `packages/shared`, lockfiles, or release
+     tooling): builds all desktop and backend artifacts, publishes the GitHub Release, and deploys
+     the backend.
    - **Backend-only release** (automatic when every changed file since the latest desktop GitHub
      Release is inside `packages/backend/`, `packages/landing/`, `deploy/`, `docker/`,
      `docker-compose.yml`, `.dockerignore`, `.env.production.example`,
@@ -109,16 +140,23 @@ On macOS use `shasum -a 256 <downloaded-file>` and compare the result with `SHA2
 On Windows use `Get-FileHash -Algorithm SHA256 <downloaded-file>` in PowerShell. Checksums
 detect damaged or mismatched downloads; they are published alongside the files in GitHub.
 
-Linux uses a self-updating AppImage. Windows uses a Velopack Setup installer; portable archives
-are also release assets. macOS uses the installer or application archive for the selected CPU.
-Preserve the complete application directory when using an archive: the native addon, fonts,
-overlay and worker files are runtime dependencies.
+Each platform ships a single self-contained native Rust binary packaged with Velopack (no Bun
+runtime or external `.node` native addons):
 
-Velopack SDK and CLI are both pinned to `1.3.39-g8d2844f`. The package ID remains
-`dev.twirchat.app`. Each installed package records its architecture-specific channel, and the
-updater reads `releases.<channel>.json` from the public GitHub release. Automatic checks respect
-the app setting. Users can download an available update and restart to apply it; development
-and unpackaged runs do not use the installed-app updater.
+- **Linux (`linux-x64`)**: self-updating `dev.twirchat.app-linux-x64.AppImage` (`--mainExe twirchat`).
+  During self-update, `UpdateNix` and `sq.version` are staged outside the mounted AppImage squashfs
+  so the updater can replace the AppImage atomically and restart the updated binary cleanly.
+- **Windows (`win-x64`)**: Velopack `dev.twirchat.app-win-x64-Setup.exe` (`--mainExe twirchat.exe`)
+  and portable archive.
+- **macOS (`osx-arm64`, `osx-x64`)**: `dev.twirchat.app-osx-{arm64,x64}-Setup.pkg` containing
+  `TwirChat.app` (`Contents/MacOS/TwirChat`, `Contents/Resources/icon.icns`, `Contents/Info.plist`).
+
+Velopack CLI is pinned to `1.3.39-g8d2844f`. The package ID remains `dev.twirchat.app` and the
+channels remain `linux-x64`, `win-x64`, `osx-arm64`, and `osx-x64`, preserving 1-to-1 OTA upgrade
+compatibility for existing `dev.twirchat.app` installations. Each installed package records its
+architecture-specific channel, and the updater reads `releases.<channel>.json` from the public
+GitHub release. Automatic checks respect the app setting. Users can download an available update
+and restart to apply it; development and unpackaged runs do not use the installed-app updater.
 
 From the second release onward, packaging downloads the previous full package for the same
 channel before generating deltas. A previous feed JSON is not release notes and is not enough
@@ -126,23 +164,25 @@ to create a delta. Every published feed must refer to package files uploaded to 
 
 ### Migration from the old distribution
 
-The old release/tag history is being reset for the GPUIX distribution. Previous installers used
-the `linux`, `win` and `osx` feeds; the new feeds include CPU architecture. Install the new
-architecture-specific package manually once. Existing old clients cannot be assumed to discover
-it automatically after their old release/feed is removed. Back up the desktop profile before
-reinstalling. The normal production profile is `~/.twirchat`; preserve it to retain local data.
+The old release/tag history was reset when introducing architecture-specific feeds (`linux-x64`,
+`win-x64`, `osx-arm64`, `osx-x64`). Previous installers used `linux`, `win`, and `osx` feeds and
+must be replaced manually once. Existing installations on the architecture-specific
+`dev.twirchat.app` feeds update seamlessly to `packages/desktop-cpui` builds through Velopack.
+Back up the desktop profile before reinstalling. The normal production profile is `~/.twirchat`;
+preserve it to retain local data.
 
 ### Signing status
 
-The initial GPUIX installers are unsigned. macOS packages are not notarized. Windows SmartScreen
-and macOS Gatekeeper may therefore require additional user action. Release pages and CI logs
-must not label these artifacts as signed.
+Releases are unsigned unless `RELEASE_SIGNING=true` is configured. Unsigned macOS packages are not
+notarized, and Windows SmartScreen or macOS Gatekeeper may require additional user action. Release
+pages and CI logs must not label unsigned artifacts as signed.
 
 Public signing requires a Windows code-signing certificate or supported signing service, and
 Apple Developer ID Application/Installer identities plus notarization credentials for macOS.
-Bun also requires the JIT entitlements in `packages/desktop/build/bun.entitlements`. To enable
-optional release signing, set the repository variable `RELEASE_SIGNING=true` and configure the
-GitHub Actions secrets:
+Pure-Rust `desktop-cpui` binaries use standard macOS hardened runtime (`--options runtime`) without
+requiring Bun JIT entitlements, and Windows signing signs the native binary and installer directly
+without `.node` exclusions. To enable optional release signing, set the repository variable
+`RELEASE_SIGNING=true` and configure the GitHub Actions secrets:
 
 | Platform | Secrets                                                                                                                                                                    |
 | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -151,12 +191,8 @@ GitHub Actions secrets:
 
 The macOS P12 must include both Developer ID identities. Enabling signing requires complete
 credential sets; missing credentials fail the release job. With signing disabled, each artifact
-includes a `signature-<runtime>.txt` file explicitly recording unsigned output. macOS native files
-are signed before their integrity
-manifest hashes are refreshed and the application bundle is sealed/notarized. The build checks
-the final payload so code signing cannot silently invalidate native runtime verification.
-Windows packaging excludes native `.node` addons from signing to preserve their verified hashes.
-Do not add certificates or signing passwords to the source tree or release artifacts.
+includes a `signature-<runtime>.txt` file explicitly recording unsigned output. Do not add
+certificates or signing passwords to the source tree or release artifacts.
 
 ## Deploy the backend
 

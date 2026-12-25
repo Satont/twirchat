@@ -48,7 +48,7 @@ jobs:
             exit 0
           fi
 
-          if grep -Eq '^(packages/desktop/|packages/shared/|\.github/workflows/desktop-build\.yml|\.github/workflows/quality\.yml|\.github/scripts/|package\.json|bun\.lock|bunfig\.toml|tsconfig|\.oxlintrc|\.oxfmtrc)' /tmp/changed-files.txt; then
+          if grep -Eq '^(packages/desktop-cpui/|packages/desktop/|packages/shared/|\.github/workflows/desktop-build\.yml|\.github/workflows/quality\.yml|\.github/scripts/|package\.json|bun\.lock|bunfig\.toml|tsconfig|\.oxlintrc|\.oxfmtrc)' /tmp/changed-files.txt; then
             echo "desktop=true" >> "$GITHUB_OUTPUT"
           else
             echo "desktop=false" >> "$GITHUB_OUTPUT"
@@ -63,6 +63,49 @@ jobs:
   landing:
     uses: ./.github/workflows/landing-build.yml
 
+  desktop-rust:
+    name: Desktop Rust quality (fmt, clippy, test)
+    needs: changes
+    if: needs.changes.outputs.desktop == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Linux build dependencies for desktop-cpui
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc g++ pkg-config \
+            libfontconfig-dev libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev \
+            libx11-xcb-dev libxcb-shape0-dev libxcb-xfixes0-dev libssl-dev libzstd-dev
+      - name: Install stable Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - name: Record Rust toolchain version
+        id: rust
+        run: |
+          version="$(rustc --version | awk '{print $2}')"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Cache Cargo and desktop-cpui build artifacts
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            packages/desktop-cpui/target
+          key: cpui-quality-ubuntu-24.04-${{ steps.rust.outputs.version }}-${{ hashFiles('packages/desktop-cpui/Cargo.lock', 'packages/desktop-cpui/Cargo.toml') }}
+          restore-keys: |
+            cpui-quality-ubuntu-24.04-${{ steps.rust.outputs.version }}-
+            cpui-quality-ubuntu-24.04-
+      - name: Check Rust formatting
+        run: cargo fmt --manifest-path packages/desktop-cpui/Cargo.toml --check
+      - name: Run Clippy lints
+        run: cargo clippy --manifest-path packages/desktop-cpui/Cargo.toml --all-targets -- -D warnings
+      - name: Run Rust unit and integration tests
+        run: cargo test --manifest-path packages/desktop-cpui/Cargo.toml --locked
+
   desktop:
     needs: changes
     if: needs.changes.outputs.desktop == 'true'
@@ -74,7 +117,7 @@ jobs:
   required:
     name: Required checks
     if: always()
-    needs: [changes, validation, backend, landing, desktop]
+    needs: [changes, validation, backend, landing, desktop-rust, desktop]
     runs-on: ubuntu-24.04
     steps:
       - name: Require every validation and build
@@ -83,6 +126,7 @@ jobs:
           VALIDATION_RESULT: ${{ needs.validation.result }}
           BACKEND_RESULT: ${{ needs.backend.result }}
           LANDING_RESULT: ${{ needs.landing.result }}
+          DESKTOP_RUST_RESULT: ${{ needs.desktop-rust.result }}
           DESKTOP_RESULT: ${{ needs.desktop.result }}
           DESKTOP_REQUIRED: ${{ needs.changes.outputs.desktop }}
         run: |
@@ -92,8 +136,10 @@ jobs:
           test "$LANDING_RESULT" = success
 
           if [ "$DESKTOP_REQUIRED" = "true" ]; then
+            test "$DESKTOP_RUST_RESULT" = success
             test "$DESKTOP_RESULT" = success
           else
+            test "$DESKTOP_RUST_RESULT" = success || test "$DESKTOP_RUST_RESULT" = skipped
             test "$DESKTOP_RESULT" = success || test "$DESKTOP_RESULT" = skipped
           fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
