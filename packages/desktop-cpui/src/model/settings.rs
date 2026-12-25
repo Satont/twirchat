@@ -1,5 +1,6 @@
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
+use super::message::{EmoteProvider, InlineEmoteScale};
 use super::platform::Platform;
 use crate::config::DEFAULT_OVERLAY_SERVER_PORT;
 
@@ -10,6 +11,94 @@ pub const APP_FONT_SIZE_MAX: u16 = 20;
 pub const MAX_MODERATION_BUTTONS: usize = 16;
 pub const DEFAULT_WARN_REASON: &str = "Please follow channel rules";
 pub const DEFAULT_SELF_PING_COLOR: &str = "rgba(167, 139, 250, 0.15)";
+pub const AUTO_EMOTE_1X_MAX_PHYSICAL_HEIGHT: f32 = 32.0;
+
+/// User preference for inline chat emote asset resolution per provider.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum EmoteScalePreference {
+    /// Automatically uses `1x` on 1x displays at normal chat sizes (`<= 32px` physical height)
+    /// and upgrades to `2x` on HiDPI displays (`dpi_scale > 1.0`) or scaled-up emote heights.
+    #[default]
+    Auto,
+    #[serde(rename = "1x")]
+    Scale1x,
+    #[serde(rename = "2x")]
+    Scale2x,
+}
+
+/// Independent per-provider inline emote scale preferences persisted in `AppSettings`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EmoteScaleSettings {
+    #[serde(default)]
+    pub twitch: EmoteScalePreference,
+    #[serde(default)]
+    pub seventv: EmoteScalePreference,
+    #[serde(default)]
+    pub bttv: EmoteScalePreference,
+    #[serde(default)]
+    pub ffz: EmoteScalePreference,
+}
+
+impl EmoteScaleSettings {
+    pub const fn for_provider(&self, provider: EmoteProvider) -> EmoteScalePreference {
+        match provider {
+            EmoteProvider::Twitch => self.twitch,
+            EmoteProvider::SevenTv => self.seventv,
+            EmoteProvider::Bttv => self.bttv,
+            EmoteProvider::Ffz => self.ffz,
+        }
+    }
+
+    pub fn for_provider_mut(&mut self, provider: EmoteProvider) -> &mut EmoteScalePreference {
+        match provider {
+            EmoteProvider::Twitch => &mut self.twitch,
+            EmoteProvider::SevenTv => &mut self.seventv,
+            EmoteProvider::Bttv => &mut self.bttv,
+            EmoteProvider::Ffz => &mut self.ffz,
+        }
+    }
+
+    pub fn resolve_inline_scale(
+        &self,
+        provider: EmoteProvider,
+        dpi_scale: f32,
+        emote_height_logical: f32,
+    ) -> InlineEmoteScale {
+        resolve_emote_scale_preference(self.for_provider(provider), dpi_scale, emote_height_logical)
+    }
+}
+
+/// Resolves a single `EmoteScalePreference` into a concrete `InlineEmoteScale`.
+pub fn resolve_emote_scale_preference(
+    pref: EmoteScalePreference,
+    dpi_scale: f32,
+    emote_height_logical: f32,
+) -> InlineEmoteScale {
+    match pref {
+        EmoteScalePreference::Scale1x => InlineEmoteScale::Scale1x,
+        EmoteScalePreference::Scale2x => InlineEmoteScale::Scale2x,
+        EmoteScalePreference::Auto => {
+            let effective_dpi = if dpi_scale.is_finite() && dpi_scale > 0.0 {
+                dpi_scale
+            } else {
+                1.0
+            };
+            let logical_h = if emote_height_logical.is_finite() && emote_height_logical > 0.0 {
+                emote_height_logical
+            } else {
+                28.0
+            };
+            let physical_h = logical_h * effective_dpi;
+            if effective_dpi > 1.0 || physical_h > AUTO_EMOTE_1X_MAX_PHYSICAL_HEIGHT {
+                InlineEmoteScale::Scale2x
+            } else {
+                InlineEmoteScale::Scale1x
+            }
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -605,6 +694,8 @@ pub struct AppSettings {
     #[serde(default = "default_true")]
     pub emote_session_cache: bool,
     #[serde(default)]
+    pub emote_scale: EmoteScaleSettings,
+    #[serde(default)]
     pub platform_filter: PlatformFilter,
     #[serde(default)]
     pub hotkeys: HotkeyConfig,
@@ -667,6 +758,7 @@ impl Default for AppSettings {
             show_obs_remote_button: false,
             chat_header_actions: Vec::new(),
             emote_session_cache: true,
+            emote_scale: EmoteScaleSettings::default(),
             platform_filter: PlatformFilter::All,
             hotkeys: HotkeyConfig::default(),
             overlay: OverlayConfig::default(),

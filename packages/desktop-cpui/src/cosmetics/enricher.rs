@@ -119,6 +119,7 @@ impl RegistryInner {
         );
         if let Some(existing) = self.emote_intern_pool.get(&key).and_then(Weak::upgrade)
             && existing.image_url == entry.image_url
+            && existing.scale_urls == entry.scale_urls
             && existing.animated == entry.animated
             && existing.zero_width == entry.zero_width
             && existing.source == entry.source
@@ -731,6 +732,7 @@ impl CosmeticsRegistry {
                                     id: entry.id.clone(),
                                     name: entry.name.clone(),
                                     image_url: entry.image_url.clone(),
+                                    scale_urls: entry.scale_urls.clone(),
                                     positions: vec![span],
                                     aspect_ratio: entry.aspect_ratio,
                                     source: entry.source,
@@ -769,6 +771,7 @@ impl CosmeticsRegistry {
                             id: entry.id.clone(),
                             name: entry.name.clone(),
                             image_url: entry.image_url.clone(),
+                            scale_urls: entry.scale_urls.clone(),
                             positions: vec![span],
                             aspect_ratio: entry.aspect_ratio,
                             source: entry.source,

@@ -1,9 +1,13 @@
+use std::borrow::Cow;
 use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 
 use super::layout::{PanelContent, SplitDirection};
-use super::message::{EmoteProvider, EmoteSource};
+use super::message::{
+    EmoteProvider, EmoteScaleUrls, EmoteSource, InlineEmoteScale, infer_emote_provider_opt,
+    resolve_emote_hover_url, resolve_emote_inline_url,
+};
 use super::platform::Platform;
 
 const fn default_true() -> bool {
@@ -217,6 +221,8 @@ pub struct EmoteCatalogEntry {
     pub id: String,
     pub name: String,
     pub image_url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scale_urls: Option<Box<EmoteScaleUrls>>,
     #[serde(default)]
     pub animated: bool,
     #[serde(default)]
@@ -235,6 +241,20 @@ pub struct EmoteCatalogEntry {
     pub tier: Option<u8>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub twitch_emote_type: Option<String>,
+}
+
+impl EmoteCatalogEntry {
+    pub fn effective_provider(&self) -> Option<EmoteProvider> {
+        infer_emote_provider_opt(self.provider, self.source, &self.image_url)
+    }
+
+    pub fn inline_url(&self, scale: InlineEmoteScale) -> Cow<'_, str> {
+        resolve_emote_inline_url(&self.image_url, self.scale_urls.as_deref(), scale)
+    }
+
+    pub fn hover_preview_url(&self) -> Cow<'_, str> {
+        resolve_emote_hover_url(&self.image_url, self.scale_urls.as_deref())
+    }
 }
 
 fn default_emote_enabled() -> HashMap<EmoteProvider, bool> {

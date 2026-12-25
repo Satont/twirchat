@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::assets::emoji_shortcodes_sorted;
-use crate::model::{CustomCommand, EmoteCatalogEntry, Platform};
+use crate::model::{CustomCommand, EmoteCatalogEntry, EmoteProvider, EmoteScaleUrls, Platform};
 
 pub const LOCAL_COMMAND_DEFS: &[(&str, &str)] = &[
     (
@@ -140,6 +140,8 @@ pub enum AutocompleteSuggestion {
     Emote {
         label: String,
         image_url: String,
+        scale_urls: Option<Box<EmoteScaleUrls>>,
+        provider: Option<EmoteProvider>,
         animated: bool,
         emoji: Option<String>,
     },
@@ -395,6 +397,8 @@ pub fn suggest_emotes_and_emojis_with_favorites(
         .map(|item| AutocompleteSuggestion::Emote {
             label: item.name.clone(),
             image_url: item.image_url.clone(),
+            scale_urls: item.scale_urls.clone(),
+            provider: item.effective_provider(),
             animated: item.animated,
             emoji: None,
         })
@@ -411,6 +415,8 @@ pub fn suggest_emotes_and_emojis_with_favorites(
             out.push(AutocompleteSuggestion::Emote {
                 label: format!(":{shortcode}:"),
                 image_url: String::new(),
+                scale_urls: None,
+                provider: None,
                 animated: false,
                 emoji: Some(glyph.to_string()),
             });
@@ -808,6 +814,7 @@ mod tests {
             id: id.to_string(),
             name: name.to_string(),
             image_url: format!("https://cdn.example/{id}.png"),
+            scale_urls: None,
             animated: false,
             zero_width: false,
             aspect_ratio: None,

@@ -13,7 +13,8 @@ use crate::config::{
     DESKTOP_CLIENT_SECRET_HEADER,
 };
 use crate::model::{
-    ChatBadge, CommunityBadgePreferences, EmoteCatalogEntry, EmoteProvider, EmoteSource, Platform,
+    ChatBadge, CommunityBadgePreferences, EmoteCatalogEntry, EmoteProvider, EmoteScaleUrls,
+    EmoteSource, InlineEmoteScale, Platform,
 };
 use crate::store::{GLOBAL_TWITCH_BADGE_SCOPE, TwitchBadgeCatalogStore};
 
@@ -590,14 +591,20 @@ fn build_bttv_emotes(payload: BttvEmotesWire, global: bool) -> Vec<EmoteCatalogE
             }
             let animated = item.animated || item.image_type.as_deref() == Some("gif");
             let zero_width = is_bttv_zero_width(&code);
-            let image_url = format!(
-                "https://cdn.betterttv.net/emote/{}/3x.webp",
-                urlencoding::encode(&id)
-            );
+            let encoded_id = urlencoding::encode(&id);
+            let url_1x = format!("https://cdn.betterttv.net/emote/{encoded_id}/1x.webp");
+            let url_2x = format!("https://cdn.betterttv.net/emote/{encoded_id}/2x.webp");
+            let url_3x = format!("https://cdn.betterttv.net/emote/{encoded_id}/3x.webp");
+            let scale_urls = EmoteScaleUrls {
+                url_1x: Some(url_1x.clone()),
+                url_2x: Some(url_2x),
+                url_4x: Some(url_3x),
+            };
             Some(EmoteCatalogEntry {
                 id,
                 name: code,
-                image_url,
+                image_url: url_1x,
+                scale_urls: Some(Box::new(scale_urls)),
                 animated,
                 zero_width,
                 aspect_ratio: Some(clamp_aspect(item.width, item.height)),
@@ -707,6 +714,14 @@ impl FfzUrlsWire {
             .or(self.u2.as_deref())
             .or(self.u1.as_deref())
             .and_then(normalize_https)
+    }
+
+    fn to_scale_urls(&self) -> EmoteScaleUrls {
+        EmoteScaleUrls {
+            url_1x: self.u1.as_deref().and_then(normalize_https),
+            url_2x: self.u2.as_deref().and_then(normalize_https),
+            url_4x: self.u4.as_deref().and_then(normalize_https),
+        }
     }
 
     fn is_non_empty(&self) -> bool {
@@ -819,18 +834,25 @@ fn build_ffz_emotes(
                 .animated
                 .as_ref()
                 .is_some_and(FfzUrlsWire::is_non_empty);
-            let image_url = if has_animated {
-                emote.animated.as_ref().and_then(FfzUrlsWire::best_https)
+            let scale_urls = if has_animated {
+                emote.animated.as_ref().map(FfzUrlsWire::to_scale_urls)
             } else {
-                emote.urls.as_ref().and_then(FfzUrlsWire::best_https)
+                emote.urls.as_ref().map(FfzUrlsWire::to_scale_urls)
             };
-            let Some(image_url) = image_url else {
+            let Some(scale_urls) = scale_urls.filter(|u| !u.is_empty()) else {
+                continue;
+            };
+            let Some(image_url) = scale_urls
+                .url_for_inline(InlineEmoteScale::Scale1x)
+                .map(str::to_string)
+            else {
                 continue;
             };
             out.push(EmoteCatalogEntry {
                 id,
                 name,
                 image_url,
+                scale_urls: Some(Box::new(scale_urls)),
                 animated: has_animated,
                 zero_width: emote.modifier,
                 aspect_ratio: Some(clamp_aspect(emote.width, emote.height)),
@@ -1595,6 +1617,8 @@ struct TwitchHelixEmoteWire {
     #[serde(default)]
     format: Vec<String>,
     #[serde(default)]
+    scale: Vec<String>,
+    #[serde(default)]
     tier: Option<String>,
     #[serde(default)]
     emote_type: Option<String>,
@@ -1637,11 +1661,24 @@ fn build_twitch_helix_emotes(
             let name = item.name?;
             let animated = item.format.iter().any(|f| f == "animated");
             let format_str = if animated { "animated" } else { "static" };
-            let image_url = template
-                .replace("{{id}}", &id)
-                .replace("{{format}}", format_str)
-                .replace("{{theme_mode}}", "dark")
-                .replace("{{scale}}", "3.0");
+            let render_scale = |scale_str: &str| {
+                template
+                    .replace("{{id}}", &id)
+                    .replace("{{format}}", format_str)
+                    .replace("{{theme_mode}}", "dark")
+                    .replace("{{scale}}", scale_str)
+            };
+            let has_scale =
+                |target: &str| item.scale.is_empty() || item.scale.iter().any(|s| s == target);
+            let scale_urls = EmoteScaleUrls {
+                url_1x: has_scale("1.0").then(|| render_scale("1.0")),
+                url_2x: has_scale("2.0").then(|| render_scale("2.0")),
+                url_4x: has_scale("3.0").then(|| render_scale("3.0")),
+            };
+            let image_url = scale_urls
+                .url_for_inline(InlineEmoteScale::Scale1x)
+                .map(str::to_string)
+                .unwrap_or_else(|| render_scale("1.0"));
             let tier = item.tier.as_deref().and_then(|t| match t {
                 "1000" => Some(1),
                 "2000" => Some(2),
@@ -1657,6 +1694,7 @@ fn build_twitch_helix_emotes(
                     id,
                     name,
                     image_url,
+                    scale_urls: Some(Box::new(scale_urls)),
                     animated,
                     zero_width: false,
                     aspect_ratio: Some(1.0),

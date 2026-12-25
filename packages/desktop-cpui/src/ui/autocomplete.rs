@@ -7,7 +7,9 @@ use crate::domain::{
     match_prefixed_bot_commands, parse_token, suggest_commands,
     suggest_emotes_and_emojis_with_favorites, suggest_mentions,
 };
-use crate::model::Platform;
+use crate::model::{
+    EmoteScalePreference, Platform, resolve_emote_inline_url, resolve_emote_scale_preference,
+};
 use crate::runtime::AppRuntime;
 use crate::theme::color::parse_color;
 use crate::ui::composer::build_mention_candidates;
@@ -168,6 +170,8 @@ pub fn render_autocomplete_popup(
         .min(suggestions.len().saturating_sub(1));
     let frame_no = runtime.frame_no;
     let rt_handle = runtime.tokio_rt.handle().clone();
+    let dpi_scale = ui.scale_factor();
+    let emote_scale_settings = runtime.effective_app_settings().emote_scale;
 
     let prev_selected = ui.local((panel_id, "ac_prev_selected"), || usize::MAX);
     let list_h = (suggestions.len() as f32 * 36.0 + 8.0).min(238.0);
@@ -244,17 +248,39 @@ pub fn render_autocomplete_popup(
                             AutocompleteSuggestion::Emote {
                                 label,
                                 image_url,
+                                scale_urls,
+                                provider,
                                 emoji,
                                 ..
                             } => {
                                 if let Some(glyph) = emoji {
                                     ui.text(glyph).text_size(18);
-                                } else if let Some((bmp, aspect)) = runtime
-                                    .image_cache
-                                    .get_or_request(image_url, frame_no, Some(&rt_handle))
-                                {
-                                    let w = (24.0 * aspect).clamp(16.0, 48.0);
-                                    ui.image(&bmp).size(w, 24.0);
+                                } else {
+                                    let inline_scale = match provider {
+                                        Some(prov) => emote_scale_settings
+                                            .resolve_inline_scale(*prov, dpi_scale, 24.0),
+                                        None => resolve_emote_scale_preference(
+                                            EmoteScalePreference::Auto,
+                                            dpi_scale,
+                                            24.0,
+                                        ),
+                                    };
+                                    let resolved_url = resolve_emote_inline_url(
+                                        image_url,
+                                        scale_urls.as_deref(),
+                                        inline_scale,
+                                    );
+                                    if let Some((bmp, aspect)) =
+                                        runtime.image_cache.get_or_request_emote(
+                                            &resolved_url,
+                                            inline_scale,
+                                            frame_no,
+                                            Some(&rt_handle),
+                                        )
+                                    {
+                                        let w = (24.0 * aspect).clamp(16.0, 48.0);
+                                        ui.image(&bmp).size(w, 24.0);
+                                    }
                                 }
                                 ui.text(label)
                                     .text_size(12)

@@ -986,6 +986,7 @@ fn twirchat_app_scattered_animated_emotes_use_disjoint_damage_and_zero_main_thre
                 id: format!("e-{emote_idx}"),
                 name: code,
                 image_url: emote_urls[emote_idx].clone(),
+                scale_urls: None,
                 positions: vec![EmoteSpan { start, end }],
                 aspect_ratio: Some(1.0),
                 source: Some(EmoteSource::SevenTv),

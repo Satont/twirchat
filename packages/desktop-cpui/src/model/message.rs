@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::HashMap;
 
 use chrono::{DateTime, TimeZone, Utc};
@@ -54,12 +55,200 @@ impl EmoteProvider {
     ];
 }
 
+/// Concrete inline emote asset scale selected after applying display DPI, emote height,
+/// and per-provider user scale preferences.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum InlineEmoteScale {
+    Scale1x,
+    Scale2x,
+}
+
+/// Multi-resolution asset URLs for an emote (`1x`, `2x`, and `4x`/`3x` hover preview).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EmoteScaleUrls {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url_1x: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url_2x: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url_4x: Option<String>,
+}
+
+impl EmoteScaleUrls {
+    pub fn is_empty(&self) -> bool {
+        self.url_1x.is_none() && self.url_2x.is_none() && self.url_4x.is_none()
+    }
+
+    /// Selects the best available URL for inline rendering at `scale` with clean tier fallbacks.
+    pub fn url_for_inline(&self, scale: InlineEmoteScale) -> Option<&str> {
+        match scale {
+            InlineEmoteScale::Scale1x => self
+                .url_1x
+                .as_deref()
+                .filter(|s| !s.is_empty())
+                .or_else(|| self.url_2x.as_deref().filter(|s| !s.is_empty()))
+                .or_else(|| self.url_4x.as_deref().filter(|s| !s.is_empty())),
+            InlineEmoteScale::Scale2x => self
+                .url_2x
+                .as_deref()
+                .filter(|s| !s.is_empty())
+                .or_else(|| self.url_4x.as_deref().filter(|s| !s.is_empty()))
+                .or_else(|| self.url_1x.as_deref().filter(|s| !s.is_empty())),
+        }
+    }
+
+    /// Selects the highest available resolution URL for hover tooltip previews (`4x`/`3x` -> `2x` -> `1x`).
+    pub fn url_for_hover(&self) -> Option<&str> {
+        self.url_4x
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .or_else(|| self.url_2x.as_deref().filter(|s| !s.is_empty()))
+            .or_else(|| self.url_1x.as_deref().filter(|s| !s.is_empty()))
+    }
+}
+
+/// Infers an emote provider from explicit metadata or CDN URL when available.
+/// Returns `None` for non-standard platform emotes (e.g. Kick / VK Play) that do not belong
+/// to the 4 scale-configurable providers.
+pub fn infer_emote_provider_opt(
+    provider: Option<EmoteProvider>,
+    source: Option<EmoteSource>,
+    image_url: &str,
+) -> Option<EmoteProvider> {
+    if let Some(p) = provider {
+        return Some(p);
+    }
+    if matches!(source, Some(EmoteSource::SevenTv | EmoteSource::Personal))
+        || image_url.contains("7tv.")
+    {
+        return Some(EmoteProvider::SevenTv);
+    }
+    if source == Some(EmoteSource::Bttv) || image_url.contains("betterttv.") {
+        return Some(EmoteProvider::Bttv);
+    }
+    if source == Some(EmoteSource::Ffz) || image_url.contains("frankerfacez.") {
+        return Some(EmoteProvider::Ffz);
+    }
+    if image_url.contains("jtvnw.net/emoticons/") {
+        return Some(EmoteProvider::Twitch);
+    }
+    None
+}
+
+fn derive_provider_scale_url(
+    image_url: &str,
+    target_inline: Option<InlineEmoteScale>,
+) -> Option<String> {
+    let (prefix, tail) = image_url.rsplit_once('/')?;
+
+    if prefix.starts_with("https://static-cdn.jtvnw.net/emoticons/v2/")
+        && matches!(tail, "1.0" | "2.0" | "3.0")
+    {
+        let target = match target_inline {
+            Some(InlineEmoteScale::Scale1x) => "1.0",
+            Some(InlineEmoteScale::Scale2x) => "2.0",
+            None => "3.0",
+        };
+        if tail == target {
+            return None;
+        }
+        return Some(format!("{prefix}/{target}"));
+    }
+
+    if prefix.starts_with("https://cdn.betterttv.net/emote/")
+        && let Some((cur, ext)) = split_scale_filename(tail, &["1x", "2x", "3x"])
+    {
+        let target = match target_inline {
+            Some(InlineEmoteScale::Scale1x) => "1x",
+            Some(InlineEmoteScale::Scale2x) => "2x",
+            None => "3x",
+        };
+        if cur == target {
+            return None;
+        }
+        return Some(format!("{prefix}/{target}{ext}"));
+    }
+
+    if (prefix.starts_with("https://cdn.7tv.app/emote/")
+        || prefix.starts_with("https://cdn.7tv.io/emote/"))
+        && let Some((cur, ext)) = split_scale_filename(tail, &["1x", "2x", "3x", "4x"])
+        && !ext.is_empty()
+    {
+        let target = match target_inline {
+            Some(InlineEmoteScale::Scale1x) => "1x",
+            Some(InlineEmoteScale::Scale2x) => "2x",
+            None => "4x",
+        };
+        if cur == target {
+            return None;
+        }
+        return Some(format!("{prefix}/{target}{ext}"));
+    }
+
+    None
+}
+
+fn split_scale_filename<'a>(
+    filename: &'a str,
+    scales: &[&'static str],
+) -> Option<(&'static str, &'a str)> {
+    for &scale in scales {
+        if let Some(ext) = filename.strip_prefix(scale)
+            && (ext.is_empty()
+                || ext.eq_ignore_ascii_case(".webp")
+                || ext.eq_ignore_ascii_case(".gif")
+                || ext.eq_ignore_ascii_case(".png"))
+        {
+            return Some((scale, ext));
+        }
+    }
+    None
+}
+
+/// Resolves the inline emote URL for `scale` using explicit `scale_urls` when present,
+/// falling back to deterministic CDN scale rewrites for legacy entries without `scale_urls`.
+pub fn resolve_emote_inline_url<'a>(
+    image_url: &'a str,
+    scale_urls: Option<&'a EmoteScaleUrls>,
+    scale: InlineEmoteScale,
+) -> Cow<'a, str> {
+    if let Some(urls) = scale_urls
+        && let Some(url) = urls.url_for_inline(scale)
+    {
+        return Cow::Borrowed(url);
+    }
+    if let Some(rewritten) = derive_provider_scale_url(image_url, Some(scale)) {
+        return Cow::Owned(rewritten);
+    }
+    Cow::Borrowed(image_url)
+}
+
+/// Resolves the high-resolution (`4x`/`3x`) hover preview URL using explicit `scale_urls`
+/// when present, falling back to deterministic CDN rewrites for legacy entries.
+pub fn resolve_emote_hover_url<'a>(
+    image_url: &'a str,
+    scale_urls: Option<&'a EmoteScaleUrls>,
+) -> Cow<'a, str> {
+    if let Some(urls) = scale_urls
+        && let Some(url) = urls.url_for_hover()
+    {
+        return Cow::Borrowed(url);
+    }
+    if let Some(rewritten) = derive_provider_scale_url(image_url, None) {
+        return Cow::Owned(rewritten);
+    }
+    Cow::Borrowed(image_url)
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EmoteOccurrence {
     pub id: String,
     pub name: String,
     pub image_url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scale_urls: Option<Box<EmoteScaleUrls>>,
     #[serde(default)]
     pub positions: Vec<EmoteSpan>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -74,6 +263,20 @@ pub struct EmoteOccurrence {
     pub zero_width: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub modifier: Option<bool>,
+}
+
+impl EmoteOccurrence {
+    pub fn effective_provider(&self) -> Option<EmoteProvider> {
+        infer_emote_provider_opt(self.provider, self.source, &self.image_url)
+    }
+
+    pub fn inline_url(&self, scale: InlineEmoteScale) -> Cow<'_, str> {
+        resolve_emote_inline_url(&self.image_url, self.scale_urls.as_deref(), scale)
+    }
+
+    pub fn hover_preview_url(&self) -> Cow<'_, str> {
+        resolve_emote_hover_url(&self.image_url, self.scale_urls.as_deref())
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

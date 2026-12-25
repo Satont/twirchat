@@ -206,6 +206,7 @@ pub fn normalize_vkplay_message(msg: &VkPlayMessage, channel_slug: &str) -> Norm
                         id: id.to_string(),
                         name: name.to_string(),
                         image_url,
+                        scale_urls: None,
                         positions: vec![EmoteSpan {
                             start,
                             end: char_cursor - 1,
