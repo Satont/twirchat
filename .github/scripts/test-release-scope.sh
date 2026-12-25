@@ -100,6 +100,12 @@ git -C "$repo" checkout -q -b branch-docs "$base"
 c_docs="$(commit_files 'docs only' docs/releasing.md)"
 assert_scope full auto v1.0.0 "$c_docs" 'docs only'
 
+# Untagged desktop-cpui commit followed by backend-only commit -> full.
+git -C "$repo" checkout -q -b branch-mixed-cpui "$base"
+commit_files 'untagged desktop-cpui feature' packages/desktop-cpui/src/main.rs > /dev/null
+c_mixed_cpui_backend="$(commit_files 'subsequent backend fix after cpui' packages/backend/src/index.ts)"
+assert_scope full auto v1.0.0 "$c_mixed_cpui_backend" 'untagged desktop-cpui commit plus backend fix'
+
 # Untagged desktop commit followed by backend-only commit -> full (compared to last desktop release).
 git -C "$repo" checkout -q -b branch-mixed "$base"
 commit_files 'untagged desktop feature' packages/desktop/src/index.ts > /dev/null

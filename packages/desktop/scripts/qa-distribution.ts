@@ -1,7 +1,6 @@
-import { mkdir, readdir } from 'node:fs/promises'
+import { stat } from 'node:fs/promises'
 import { isAbsolute, join } from 'node:path'
 
-import { diagnosticLogDirectory } from '../src/services/diagnostic-log-files'
 import { assertGuiQaEnvironment } from '../src/services/gui-qa'
 import { captureGuiQaDisplay, decodeQaFramebuffer } from '../src/services/gui-qa-screenshot'
 import { distributionFrameHasPaint } from './qa-distribution-frame'
@@ -13,11 +12,9 @@ if (process.argv.length !== 3 || !executable || !isAbsolute(executable))
   throw new Error('Usage inside qa:gui: bun scripts/qa-distribution.ts /absolute/path.AppImage')
 const session = process.env.TWIRCHAT_QA_SESSION_DIR
 if (!session) throw new Error('Missing private GUI QA session directory.')
-const emptyVulkanDrivers = join(session, 'empty-vulkan-drivers')
-await mkdir(emptyVulkanDrivers, { mode: 0o700 })
 
 const runtimeFailurePattern =
-  /Invalid hook call|React render failed|Minified React error|Maximum update depth|cannot update GpuixView|panicked at|error while loading shared libraries|Segmentation fault|jsxDEV.*(?:not a function|not callable)/iu
+  /panicked at|error while loading shared libraries|Segmentation fault|fatal runtime error|SIGSEGV|SIGABRT/iu
 const log = Bun.file(join(session, 'distribution-app.log')).writer()
 let failure: Error | undefined
 let runtimeFailure = false
@@ -28,11 +25,7 @@ const child = Bun.spawn([executable], {
     ...process.env,
     APPIMAGE_EXTRACT_AND_RUN: '1',
     APPIMAGELAUNCHER_DISABLE: '1',
-    VK_ICD_FILENAMES: emptyVulkanDrivers,
-    VK_DRIVER_FILES: emptyVulkanDrivers,
-    LIBGL_ALWAYS_SOFTWARE: 'true',
-    GALLIUM_DRIVER: 'llvmpipe',
-    RUST_LOG: 'gpui_wgpu=info,wgpu_hal=info,wgpu_core=warn',
+    RUST_LOG: 'twirchat_cpui=info,cpui=warn',
   },
   detached: true,
   stdin: 'ignore',
@@ -116,15 +109,11 @@ try {
   )
   if (!distributionFrameHasPaint(settledFrame))
     throw new Error('Distribution became blank after its initial painted frame.')
-  const logDirectory = diagnosticLogDirectory()
-  const diagnosticFiles = (await readdir(logDirectory)).filter((name) =>
-    /^twirchat-.*\.log$/u.test(name),
-  )
-  const diagnostics = await Promise.all(
-    diagnosticFiles.map((name) => Bun.file(join(logDirectory, name)).text()),
-  )
-  if (!diagnostics.some((text) => text.includes('"msg":"GPUIX backend ready"')))
-    throw new Error('Distribution did not persist its startup diagnostics.')
+  const dbPath = process.env.DB_PATH
+  if (!dbPath) throw new Error('Missing isolated SQLite profile path in GUI QA session.')
+  const dbStat = await stat(dbPath).catch(() => undefined)
+  if (!dbStat?.isFile() || dbStat.size === 0)
+    throw new Error('Distribution did not initialize its isolated SQLite profile database.')
   closeNativeQaWindow('TwirChat')
   await Promise.race([child.exited, Bun.sleep(2000)])
 } catch (error) {
@@ -147,8 +136,7 @@ try {
   }
 }
 
-if (runtimeFailure)
-  failure ??= new Error('Distribution reported a JavaScript or native rendering failure.')
+if (runtimeFailure) failure ??= new Error('Distribution reported a native runtime failure.')
 if (failure)
   throw new Error(`${failure.message}\nDistribution logs:\n${output.slice(-12_000)}`, {
     cause: failure,

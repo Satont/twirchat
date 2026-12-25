@@ -1,0 +1,303 @@
+use std::collections::HashSet;
+
+use cpui::{Align, Color, CursorIcon, Place, Response, Scrollbar, Side, Ui};
+
+use crate::domain::{
+    AutocompleteMode, AutocompleteSuggestion, BotCommandSource, MentionCandidate,
+    match_prefixed_bot_commands, parse_token, suggest_commands,
+    suggest_emotes_and_emojis_with_favorites, suggest_mentions,
+};
+use crate::model::Platform;
+use crate::runtime::AppRuntime;
+use crate::theme::color::parse_color;
+use crate::ui::composer::build_mention_candidates;
+use crate::ui::state::UiState;
+
+const MAX_AUTOCOMPLETE_ITEMS: usize = 12;
+
+fn enabled_bot_command_sources(runtime: &AppRuntime) -> Vec<BotCommandSource> {
+    let app = &runtime.prefs.app_settings;
+    let mut sources = Vec::new();
+    if app.twir_integration_enabled {
+        sources.push(BotCommandSource::Twir);
+    }
+    if app.jeetbot_integration_enabled {
+        sources.push(BotCommandSource::Jeetbot);
+    }
+    if app.fossabot_integration_enabled {
+        sources.push(BotCommandSource::Fossabot);
+    }
+    if app.nightbot_integration_enabled {
+        sources.push(BotCommandSource::Nightbot);
+    }
+    if app.potat_integration_enabled {
+        sources.push(BotCommandSource::Potat);
+    }
+    if app.supibot_integration_enabled {
+        sources.push(BotCommandSource::Supibot);
+    }
+    sources
+}
+
+/// Computes live autocomplete suggestions for `@mention`, `:emote`, `/command`, or `!bot-cmd`.
+pub fn build_autocomplete_suggestions(
+    runtime: &AppRuntime,
+    draft: &str,
+    platform: Platform,
+    channel_slug: &str,
+    buffer_key: &str,
+    author_id: Option<&str>,
+) -> Vec<AutocompleteSuggestion> {
+    let parsed = parse_token(draft);
+    match parsed.mode {
+        None => Vec::new(),
+        Some(AutocompleteMode::Mention) => {
+            let mut candidates = build_mention_candidates(runtime, buffer_key);
+            let mut seen: HashSet<String> = candidates
+                .iter()
+                .map(|c| c.insert_label.to_ascii_lowercase())
+                .collect();
+
+            // Include the active channel broadcaster if not already in recent authors.
+            let trimmed_slug = channel_slug.trim().trim_start_matches('@');
+            if !trimmed_slug.is_empty() && seen.insert(trimmed_slug.to_ascii_lowercase()) {
+                let display = runtime
+                    .watched_channels
+                    .iter()
+                    .find(|wc| {
+                        wc.platform == platform
+                            && wc.channel_slug.eq_ignore_ascii_case(trimmed_slug)
+                    })
+                    .map(|wc| wc.display_name.clone())
+                    .unwrap_or_else(|| trimmed_slug.to_string());
+                candidates.push(MentionCandidate {
+                    platform,
+                    platform_user_id: String::new(),
+                    display_name: display,
+                    insert_label: trimmed_slug.to_string(),
+                    username: Some(trimmed_slug.to_string()),
+                    color: None,
+                    avatar_url: None,
+                    current_alias: None,
+                });
+            }
+
+            // Include signed-in own broadcasters as mention candidates too.
+            for (&acc_plat, acc) in &runtime.active_accounts {
+                let uname = acc.username.trim();
+                if !uname.is_empty() && seen.insert(uname.to_ascii_lowercase()) {
+                    candidates.push(MentionCandidate {
+                        platform: acc_plat,
+                        platform_user_id: acc.platform_user_id.clone(),
+                        display_name: acc.display_name.clone(),
+                        insert_label: uname.to_string(),
+                        username: Some(uname.to_string()),
+                        color: None,
+                        avatar_url: acc.avatar_url.clone(),
+                        current_alias: None,
+                    });
+                }
+            }
+
+            suggest_mentions(&candidates, &parsed.query, MAX_AUTOCOMPLETE_ITEMS)
+        }
+        Some(AutocompleteMode::Emote) => {
+            let catalog = runtime
+                .cosmetics
+                .merged_catalog(platform, channel_slug, author_id);
+            suggest_emotes_and_emojis_with_favorites(
+                &catalog,
+                &runtime.prefs.emote_preferences.favorites,
+                &parsed.query,
+                runtime.prefs.emote_preferences.emoji_completion,
+                MAX_AUTOCOMPLETE_ITEMS,
+            )
+        }
+        Some(AutocompleteMode::Command) => suggest_commands(
+            &parsed.query,
+            &runtime.prefs.custom_commands,
+            Some(platform),
+            MAX_AUTOCOMPLETE_ITEMS,
+        ),
+        Some(AutocompleteMode::BotCommand) => {
+            let Some(cmds) = runtime.bot_commands.get(buffer_key) else {
+                return Vec::new();
+            };
+            let sources = enabled_bot_command_sources(runtime);
+            let mut out = Vec::new();
+            let mut seen_labels = HashSet::new();
+            for source in sources {
+                for suggestion in match_prefixed_bot_commands(cmds, draft.trim(), source) {
+                    let key = match &suggestion {
+                        AutocompleteSuggestion::Command { label, .. } => label.to_lowercase(),
+                        _ => continue,
+                    };
+                    if seen_labels.insert(key) {
+                        out.push(suggestion);
+                    }
+                    if out.len() >= MAX_AUTOCOMPLETE_ITEMS {
+                        break;
+                    }
+                }
+                if out.len() >= MAX_AUTOCOMPLETE_ITEMS {
+                    break;
+                }
+            }
+            out
+        }
+    }
+}
+
+/// Renders the GPUIX `AutocompletePopup` anchored above the composer (`width: min(340, pane_w - 16)`,
+/// `max_h: 240`, `bg: theme.surface2`, `border: 1px theme.border`, `rounded(8)`), keeping the
+/// selected row scrolled into view.
+pub fn render_autocomplete_popup(
+    ui: &mut Ui<'_>,
+    runtime: &mut AppRuntime,
+    ui_state: &mut UiState,
+    panel_id: &str,
+    anchor: &Response,
+    suggestions: &[AutocompleteSuggestion],
+) -> Option<usize> {
+    let theme = runtime.resolved_theme;
+    let anchor_w = anchor.rect().w;
+    let card_w = 340.0_f32.min((anchor_w - 16.0).max(200.0));
+    let selected = ui_state
+        .pane_mut(panel_id)
+        .autocomplete_selected
+        .min(suggestions.len().saturating_sub(1));
+    let frame_no = runtime.frame_no;
+    let rt_handle = runtime.tokio_rt.handle().clone();
+
+    let prev_selected = ui.local((panel_id, "ac_prev_selected"), || usize::MAX);
+    let list_h = (suggestions.len() as f32 * 36.0 + 8.0).min(238.0);
+    let mut clicked_idx: Option<usize> = None;
+
+    let place = Place::Anchored {
+        anchor: anchor.rect(),
+        side: Side::Top,
+        align: Align::Start,
+    };
+
+    ui.overlay_for(anchor, place)
+        .w(card_w)
+        .max_h(240)
+        .p(4)
+        .bg(theme.surface2)
+        .border(1, theme.border)
+        .rounded(8)
+        .shadow_md()
+        .overflow_hidden()
+        .children(|ui| {
+            let list_resp = ui
+                .list(suggestions.len())
+                .estimated_row_height(36)
+                .scrollbar(Scrollbar::Hover)
+                .h(list_h)
+                .show(|ui, idx| {
+                    let item = &suggestions[idx];
+                    let is_selected = idx == selected;
+                    let row_bg = if is_selected {
+                        theme.accent.tint15
+                    } else {
+                        Color::hex(0x000000).alpha(0.0)
+                    };
+                    let row_h = match item {
+                        AutocompleteSuggestion::Emote { .. } => 36,
+                        _ => 32,
+                    };
+
+                    let (_, r) = ui
+                        .row()
+                        .w_fill()
+                        .h(row_h)
+                        .px(8)
+                        .py(4)
+                        .gap(8)
+                        .rounded(4)
+                        .bg(row_bg)
+                        .items_center()
+                        .hover(|s| s.bg(Color::hex(0xFFFFFF).alpha(0.05)))
+                        .children_with_response(|ui| match item {
+                            AutocompleteSuggestion::Mention {
+                                label,
+                                color,
+                                description,
+                                ..
+                            } => {
+                                let dot = color
+                                    .as_deref()
+                                    .and_then(parse_color)
+                                    .unwrap_or(theme.accent.primary);
+                                ui.row().size(12, 12).rounded_full().bg(dot);
+                                ui.text(format!("@{label}"))
+                                    .text_size(12)
+                                    .font_semibold()
+                                    .text_color(theme.text);
+                                if let Some(desc) = description {
+                                    ui.text(desc)
+                                        .text_size(11)
+                                        .text_color(theme.text2)
+                                        .truncate();
+                                }
+                            }
+                            AutocompleteSuggestion::Emote {
+                                label,
+                                image_url,
+                                emoji,
+                                ..
+                            } => {
+                                if let Some(glyph) = emoji {
+                                    ui.text(glyph).text_size(18);
+                                } else if let Some((bmp, aspect)) = runtime
+                                    .image_cache
+                                    .get_or_request(image_url, frame_no, Some(&rt_handle))
+                                {
+                                    let w = (24.0 * aspect).clamp(16.0, 48.0);
+                                    ui.image(&bmp).size(w, 24.0);
+                                }
+                                ui.text(label)
+                                    .text_size(12)
+                                    .font_medium()
+                                    .text_color(theme.text)
+                                    .truncate();
+                            }
+                            AutocompleteSuggestion::Command {
+                                label, description, ..
+                            }
+                            | AutocompleteSuggestion::Argument {
+                                label, description, ..
+                            } => {
+                                ui.text(label)
+                                    .text_size(12)
+                                    .font_bold()
+                                    .text_color(theme.link);
+                                if !description.is_empty() {
+                                    ui.text(description)
+                                        .text_size(11)
+                                        .text_color(theme.text2)
+                                        .truncate()
+                                        .w_fill();
+                                }
+                            }
+                        });
+                    if r.hovered() {
+                        ui.set_cursor(CursorIcon::Pointer);
+                    }
+                    if r.clicked() {
+                        clicked_idx = Some(idx);
+                    }
+                });
+
+            if prev_selected != selected {
+                ui.scroll_to_row(&list_resp, selected);
+                ui.local_mut(
+                    (panel_id, "ac_prev_selected"),
+                    || usize::MAX,
+                    |slot| *slot = selected,
+                );
+            }
+        });
+
+    clicked_idx
+}

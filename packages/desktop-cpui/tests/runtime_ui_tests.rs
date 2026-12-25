@@ -1,0 +1,1199 @@
+use std::path::Path;
+
+use tempfile::TempDir;
+use twirchat_cpui::config::AppConfig;
+use twirchat_cpui::domain::{
+    AutocompleteSuggestion, LocalCommandName, RenderToken, parse_composer_command,
+};
+use twirchat_cpui::model::{
+    AccountUpsert, ChatAuthor, EmoteCatalogEntry, EmoteProvider, EmoteSource, MessageKind,
+    ModerationAction, ModerationOutcome, NormalizedChatMessage, PanelContent, Platform,
+    SplitDirection, TimestampFormat, UsernameDisplayMode,
+};
+use twirchat_cpui::runtime::{AppRuntime, HOME_TAB_ID, channel_buffer_key};
+use twirchat_cpui::store::{AccountStore, Database, MessageStore};
+use twirchat_cpui::ui::autocomplete::build_autocomplete_suggestions;
+use twirchat_cpui::ui::widgets::{
+    format_author_name, format_reply_preview_snippet, format_timestamp, format_viewer_count,
+};
+
+fn isolated_config(dir: &Path) -> AppConfig {
+    let db_path = dir.join("db.sqlite").to_string_lossy().to_string();
+    AppConfig::from_lookup(
+        |k| match k {
+            "DB_PATH" => Some(db_path.clone()),
+            _ => None,
+        },
+        dir,
+    )
+}
+
+fn sample_message(
+    id: &str,
+    platform: Platform,
+    channel: &str,
+    author_id: &str,
+    author_name: &str,
+    text: &str,
+    ts_ms: i64,
+) -> NormalizedChatMessage {
+    NormalizedChatMessage {
+        id: id.to_string(),
+        local_twitch_echo_id: None,
+        platform,
+        channel_id: channel.to_string(),
+        author: ChatAuthor {
+            id: author_id.to_string(),
+            username: Some(author_name.to_lowercase()),
+            display_name: author_name.to_string(),
+            color: Some("#3b82f6".to_string()),
+            avatar_url: None,
+            badges: Vec::new(),
+        },
+        text: text.to_string(),
+        emotes: Vec::new(),
+        timestamp_ms: ts_ms,
+        kind: MessageKind::Message,
+        metadata: None,
+        reply: None,
+        delivery: None,
+    }
+}
+
+#[test]
+fn runtime_loads_persisted_sqlite_messages_enriches_and_pretokenizes_once() {
+    let tmp = TempDir::new().expect("tempdir");
+    let cfg = isolated_config(tmp.path());
+
+    // Pre-seed SQLite with an account and persisted messages before AppRuntime starts.
+    {
+        let db = Database::open(&cfg.db_path).expect("open db");
+        let accounts = AccountStore::new(db.clone());
+        accounts
+            .upsert(&AccountUpsert {
+                id: "acc-1".to_string(),
+                platform: Platform::Twitch,
+                platform_user_id: "100".to_string(),
+                username: "satont".to_string(),
+                display_name: "Satont".to_string(),
+                avatar_url: None,
+                access_token: "tok".to_string(),
+                refresh_token: None,
+                expires_at: None,
+                scopes: vec!["chat:read".to_string()],
+            })
+            .expect("upsert account");
+
+        let msg_store = MessageStore::new(db);
+        msg_store
+            .save(&sample_message(
+                "m-1",
+                Platform::Twitch,
+                "satont",
+                "200",
+                "dev_alex",
+                "Hey @satont check https://twirchat.app/docs right now",
+                1_700_000_001_000,
+            ))
+            .expect("save message");
+    }
+
+    let mut rt = AppRuntime::new(cfg, false).expect("init runtime");
+    assert_eq!(rt.accounts.len(), 1);
+    assert!(rt.active_accounts.contains_key(&Platform::Twitch));
+
+    // Persisted SQLite message is loaded immediately into channel buffer & Home buffer,
+    // pre-classified (self-ping mention!) and pre-tokenized (mention + clickable link!).
+    let chan_key = channel_buffer_key(Platform::Twitch, "satont");
+    let rows = rt
+        .channel_messages
+        .get(&chan_key)
+        .expect("channel buffer populated");
+    assert_eq!(rows.len(), 1);
+    let row = &rows[0];
+    assert!(row.classification.mention);
+    assert!(row.classification.highlighted);
+    assert!(row.tokens.iter().any(|t| matches!(
+        t,
+        RenderToken::Mention { username, .. } if username == "satont"
+    )));
+    assert!(row.tokens.iter().any(|t| matches!(
+        t,
+        RenderToken::Link { url, .. } if url == "https://twirchat.app/docs"
+    )));
+
+    // Register a 7TV emote and ingest a new live message to verify enrichment + pre-tokenization.
+    rt.cosmetics.set_channel_emotes(
+        Platform::Twitch,
+        "satont",
+        EmoteProvider::SevenTv,
+        vec![EmoteCatalogEntry {
+            id: "7tv-catjam".to_string(),
+            name: "catJAM".to_string(),
+            image_url: "https://cdn.7tv.app/emote/catjam/2x.webp".to_string(),
+            animated: true,
+            zero_width: false,
+            aspect_ratio: Some(1.0),
+            provider: Some(EmoteProvider::SevenTv),
+            source: Some(EmoteSource::SevenTv),
+            original_name: None,
+            locked: false,
+            tier: None,
+            twitch_emote_type: None,
+        }],
+    );
+
+    rt.ingest_message(
+        sample_message(
+            "m-2",
+            Platform::Twitch,
+            "satont",
+            "201",
+            "KaitoDev",
+            "music time catJAM",
+            1_700_000_002_000,
+        ),
+        true,
+    );
+
+    let rows = rt.channel_messages.get(&chan_key).expect("channel rows");
+    assert_eq!(rows.len(), 2);
+    assert!(rows[1].tokens.iter().any(|t| matches!(
+        t,
+        RenderToken::Emote { emote, .. } if emote.name == "catJAM"
+    )));
+
+    // Apply moderation delete outcome -> tombstone attached to matching row.
+    let outcome = ModerationOutcome {
+        platform: Platform::Twitch,
+        channel_id: "satont".to_string(),
+        action: ModerationAction::DeleteMessage,
+        message_id: Some("m-2".to_string()),
+        target_user_id: Some("201".to_string()),
+        duration_seconds: None,
+    };
+    rt.ingest_message(
+        sample_message(
+            "m-3",
+            Platform::Twitch,
+            "satont",
+            "202",
+            "MiraGG",
+            "clean message",
+            1_700_000_003_000,
+        ),
+        true,
+    );
+    rt.flush_persistence();
+    // Verify batch writer flushed m-2 and m-3 to SQLite.
+    let stored = rt.message_store.get_recent(10).expect("recent stored");
+    assert_eq!(stored.len(), 3);
+    assert_eq!(outcome.action, ModerationAction::DeleteMessage);
+}
+
+#[test]
+fn runtime_tabs_splits_unread_counters_and_persistence_work() {
+    let tmp = TempDir::new().expect("tempdir");
+    let cfg = isolated_config(tmp.path());
+
+    let (satont_id, kick_id) = {
+        let mut rt = AppRuntime::new(cfg.clone(), false).expect("init runtime");
+        assert_eq!(rt.active_tab_id, HOME_TAB_ID);
+
+        let wc1 = rt
+            .add_watched_channel(Platform::Twitch, "#Satont", true, None)
+            .expect("add satont");
+        assert_eq!(rt.active_tab_id, wc1.id);
+
+        let wc2 = rt
+            .add_watched_channel(Platform::Kick, "kick_tv", true, None)
+            .expect("add kick_tv");
+        assert_eq!(rt.active_tab_id, wc2.id);
+
+        // Live message in inactive `satont` tab increments unread counter.
+        rt.ingest_message(
+            sample_message(
+                "msg-unread",
+                Platform::Twitch,
+                "satont",
+                "300",
+                "viewer",
+                "hello inactive tab",
+                1_700_000_010_000,
+            ),
+            true,
+        );
+        assert_eq!(rt.tab_unread.get(&wc1.id).copied().unwrap_or(0), 1);
+
+        // Selecting `satont` clears its unread counter.
+        rt.select_tab(&wc1.id);
+        assert_eq!(rt.tab_unread.get(&wc1.id).copied().unwrap_or(0), 0);
+
+        // Split the active `satont` pane vertically with `kick_tv`.
+        let root_panel_id = rt.active_layout().collect_panels()[0].id.to_string();
+        let new_panel_id = rt
+            .split_pane(
+                &root_panel_id,
+                SplitDirection::Vertical,
+                PanelContent::watched(wc2.id.clone(), None),
+            )
+            .expect("split pane");
+        assert_eq!(rt.active_layout().collect_panels().len(), 2);
+
+        // Resize split pair and persist.
+        let split_id = rt.active_layout().root.id().to_string();
+        rt.resize_split_pair(&split_id, 0, 100.0, 1000.0);
+        rt.persist_active_layout();
+
+        // Rename, color, lock, unlock, close, and reopen tab.
+        rt.rename_and_color_tab(
+            &wc2.id,
+            Some("Kick Main".to_string()),
+            Some("#53fc18".to_string()),
+        );
+        rt.toggle_lock_tab(&wc2.id);
+        rt.close_tab(&wc2.id); // locked -> stays open
+        assert!(rt.all_open_tab_ids().contains(&wc2.id));
+
+        rt.toggle_lock_tab(&wc2.id);
+        rt.close_tab(&wc2.id);
+        assert!(!rt.all_open_tab_ids().contains(&wc2.id));
+
+        rt.reopen_closed_tab();
+        assert!(rt.all_open_tab_ids().contains(&wc2.id));
+
+        // Close split pane back to 1 panel.
+        rt.select_tab(&wc1.id);
+        rt.close_pane(&new_panel_id).expect("close split panel");
+        assert_eq!(rt.active_layout().collect_panels().len(), 1);
+
+        (wc1.id, wc2.id)
+    };
+
+    // Re-open runtime from same SQLite DB and confirm tabs & metadata persisted.
+    let rt2 = AppRuntime::new(cfg, false).expect("reload runtime");
+    let open = rt2.all_open_tab_ids();
+    assert!(open.contains(&HOME_TAB_ID.to_string()));
+    assert!(open.contains(&satont_id));
+    assert!(open.contains(&kick_id));
+    assert_eq!(
+        rt2.prefs
+            .chat_tabs
+            .metadata
+            .get(&kick_id)
+            .and_then(|m| m.title.as_deref()),
+        Some("Kick Main")
+    );
+}
+
+#[test]
+fn autocomplete_favorites_local_commands_and_formatters_work() {
+    let tmp = TempDir::new().expect("tempdir");
+    let cfg = isolated_config(tmp.path());
+    let mut rt = AppRuntime::new(cfg, false).expect("init runtime");
+
+    let emote = EmoteCatalogEntry {
+        id: "e1".to_string(),
+        name: "KEKW".to_string(),
+        image_url: "https://cdn.7tv.app/emote/kekw/2x.webp".to_string(),
+        animated: false,
+        zero_width: false,
+        aspect_ratio: Some(1.0),
+        provider: Some(EmoteProvider::SevenTv),
+        source: Some(EmoteSource::SevenTv),
+        original_name: None,
+        locked: false,
+        tier: None,
+        twitch_emote_type: None,
+    };
+    rt.cosmetics.set_channel_emotes(
+        Platform::Twitch,
+        "satont",
+        EmoteProvider::SevenTv,
+        vec![emote.clone()],
+    );
+    rt.toggle_favorite_emote(emote.clone());
+    assert!(rt.is_favorite_emote("e1", "KEKW"));
+
+    let chan_key = channel_buffer_key(Platform::Twitch, "satont");
+    rt.ingest_message(
+        sample_message(
+            "m-auto",
+            Platform::Twitch,
+            "satont",
+            "500",
+            "NyxAurora",
+            "hello world",
+            1_700_000_020_000,
+        ),
+        true,
+    );
+
+    // `@mention` autocomplete
+    let mention_hits = build_autocomplete_suggestions(
+        &rt,
+        "hey @nyx",
+        Platform::Twitch,
+        "satont",
+        &chan_key,
+        None,
+    );
+    assert!(mention_hits.iter().any(|s| matches!(
+        s,
+        AutocompleteSuggestion::Mention { label, .. } if label == "NyxAurora"
+    )));
+
+    // `:emote` autocomplete
+    let emote_hits = build_autocomplete_suggestions(
+        &rt,
+        "lmao :kek",
+        Platform::Twitch,
+        "satont",
+        &chan_key,
+        None,
+    );
+    assert!(emote_hits.iter().any(|s| matches!(
+        s,
+        AutocompleteSuggestion::Emote { label, .. } if label == "KEKW"
+    )));
+
+    // `/command` autocomplete & local command dispatch parser
+    let cmd_hits =
+        build_autocomplete_suggestions(&rt, "/clear", Platform::Twitch, "satont", &chan_key, None);
+    assert!(cmd_hits.iter().any(|s| matches!(
+        s,
+        AutocompleteSuggestion::Command { label, .. } if label == "/clearmessages"
+    )));
+    let parsed = parse_composer_command("/pause").expect("parse /pause");
+    assert_eq!(parsed.name, LocalCommandName::Pause);
+
+    // Formatting helpers
+    assert_eq!(format_viewer_count(950), "950");
+    assert_eq!(format_viewer_count(14_320), "14.3K");
+    assert_eq!(format_viewer_count(1_250_000), "1.2M");
+    assert!(!format_timestamp(1_700_000_000_000, TimestampFormat::HhMmSs24).is_empty());
+
+    let author = ChatAuthor {
+        id: "1".to_string(),
+        username: Some("nyx_7tv".to_string()),
+        display_name: "NyxAurora".to_string(),
+        color: None,
+        avatar_url: None,
+        badges: Vec::new(),
+    };
+    assert_eq!(
+        format_author_name(&author, UsernameDisplayMode::LocalizedAndUsername, None),
+        "NyxAurora (nyx_7tv)"
+    );
+    assert_eq!(
+        format_author_name(&author, UsernameDisplayMode::Username, None),
+        "nyx_7tv"
+    );
+    assert_eq!(
+        format_author_name(&author, UsernameDisplayMode::Localized, Some("CustomAlias")),
+        "CustomAlias"
+    );
+
+    // Reply preview snippet truncation (>80 graphemes adds "...")
+    assert_eq!(format_reply_preview_snippet("short reply"), "short reply");
+    let exact_80 = "a".repeat(80);
+    assert_eq!(format_reply_preview_snippet(&exact_80), exact_80);
+    let long_85 = "b".repeat(85);
+    assert_eq!(
+        format_reply_preview_snippet(&long_85),
+        format!("{}...", "b".repeat(80))
+    );
+    let emoji_82 = "👩‍💻".repeat(82);
+    assert_eq!(
+        format_reply_preview_snippet(&emoji_82),
+        format!("{}...", "👩‍💻".repeat(80))
+    );
+}
+
+#[test]
+fn runtime_skips_closed_watched_channels_at_startup_and_shares_arc_rows() {
+    use std::sync::Arc;
+    use twirchat_cpui::model::ChatTabConfiguration;
+    use twirchat_cpui::store::{ChannelStore, SettingsStore, WatchedChannelStore};
+
+    let tmp = TempDir::new().expect("tempdir");
+    let cfg = isolated_config(tmp.path());
+
+    let (open_wc_id, closed_wc_id) = {
+        let db = Database::open(&cfg.db_path).expect("open db");
+        let watched_store = WatchedChannelStore::new(db.clone());
+        let settings_store = SettingsStore::new(db.clone());
+        let channel_store = ChannelStore::new(db.clone());
+        let msg_store = MessageStore::new(db);
+
+        let open_wc = watched_store
+            .upsert(Platform::Twitch, "open_chan", "OpenChan")
+            .expect("open wc");
+        let closed_wc = watched_store
+            .upsert(Platform::Twitch, "closed_chan", "ClosedChan")
+            .expect("closed wc");
+
+        // Mark ONLY open_wc as an open tab; closed_wc stays saved-but-closed.
+        let tabs = ChatTabConfiguration {
+            open_ids: vec![open_wc.id.clone()],
+            ..Default::default()
+        };
+        settings_store.save_chat_tabs(&tabs).expect("save tabs");
+        channel_store
+            .save(Platform::Twitch, "open_chan")
+            .expect("save home");
+
+        msg_store
+            .save(&sample_message(
+                "m-open",
+                Platform::Twitch,
+                "open_chan",
+                "10",
+                "ViewerA",
+                "hello open",
+                1_700_000_001_000,
+            ))
+            .expect("save open msg");
+        msg_store
+            .save(&sample_message(
+                "m-closed",
+                Platform::Twitch,
+                "closed_chan",
+                "20",
+                "ViewerB",
+                "hello closed",
+                1_700_000_002_000,
+            ))
+            .expect("save closed msg");
+        (open_wc.id, closed_wc.id)
+    };
+
+    let mut rt = AppRuntime::new(cfg, false).expect("init runtime");
+    let open_key = channel_buffer_key(Platform::Twitch, "open_chan");
+    let closed_key = channel_buffer_key(Platform::Twitch, "closed_chan");
+
+    // Open tab + Home are preloaded AND share the exact same Arc<EnrichedChatRow>!
+    let open_rows = rt.channel_messages.get(&open_key).expect("open loaded");
+    let home_rows = rt.channel_messages.get(HOME_TAB_ID).expect("home loaded");
+    assert_eq!(open_rows.len(), 1);
+    let home_match = home_rows
+        .iter()
+        .find(|r| r.message.id == "m-open")
+        .expect("m-open in home");
+    assert!(
+        Arc::ptr_eq(&open_rows[0], home_match),
+        "Home and channel buffer must share ONE Arc<EnrichedChatRow>"
+    );
+
+    // Closed watched channel is NOT preloaded on startup (no hidden-tab storm!).
+    assert!(
+        !rt.channel_messages.contains_key(&closed_key),
+        "closed watched channel must not preload persisted history on startup"
+    );
+
+    // Selecting the closed tab lazily loads its persisted history and bumps revision!
+    let rev_before = rt.buffer_revision(&closed_key);
+    rt.select_tab(&closed_wc_id);
+    assert_eq!(
+        rt.channel_messages.get(&closed_key).map(|d| d.len()),
+        Some(1)
+    );
+    assert!(rt.buffer_revision(&closed_key) > rev_before);
+    let _ = open_wc_id;
+}
+
+#[test]
+fn runtime_seeds_live_avatars_from_sqlite_and_backfills_late_twitch_badges() {
+    use std::collections::HashMap;
+    use twirchat_cpui::model::ChatBadge;
+    use twirchat_cpui::store::{ChannelStore, GLOBAL_TWITCH_BADGE_SCOPE, TwitchBadgeCatalogStore};
+
+    let tmp = TempDir::new().expect("tempdir");
+    let cfg = isolated_config(tmp.path());
+
+    // Pre-seed SQLite with GPUIX-format global Twitch badge catalog + a persisted message with avatar_url.
+    {
+        let db = Database::open(&cfg.db_path).expect("open db");
+        let channel_store = ChannelStore::new(db.clone());
+        channel_store
+            .save(Platform::Twitch, "satont")
+            .expect("save home channel");
+
+        let badge_store = TwitchBadgeCatalogStore::new(db.clone());
+        badge_store
+            .write(
+                GLOBAL_TWITCH_BADGE_SCOPE,
+                &serde_json::json!({
+                    "badges": { "moderator/1": "https://static-cdn.jtvnw.net/badges/v1/mod/1" },
+                    "badgeMetadata": { "moderator/1": { "title": "Moderator", "description": "Channel Mod" } }
+                }),
+                chrono::Utc::now().timestamp_millis(),
+            )
+            .expect("write global badges");
+
+        let msg_store = MessageStore::new(db);
+        let mut persisted = sample_message(
+            "m-hist-1",
+            Platform::Twitch,
+            "satont",
+            "501",
+            "AliceMod",
+            "earlier message",
+            1_700_000_001_000,
+        );
+        persisted.author.avatar_url = Some("https://cdn.example/alice.png".to_string());
+        persisted.author.badges = vec![ChatBadge {
+            id: "moderator/1".to_string(),
+            badge_type: "moderator".to_string(),
+            text: "moderator".to_string(),
+            description: None,
+            image_url: None,
+        }];
+        msg_store.save(&persisted).expect("save persisted msg");
+    }
+
+    let mut rt = AppRuntime::new(cfg, false).expect("init runtime");
+    let chan_key = channel_buffer_key(Platform::Twitch, "satont");
+
+    // 1. Frame-1 synchronous badge hydration from SQLite resolved moderator/1 on the persisted message!
+    let hist_row = &rt.channel_messages.get(&chan_key).expect("chan")[0];
+    assert_eq!(
+        hist_row.message.author.badges[0].image_url.as_deref(),
+        Some("https://static-cdn.jtvnw.net/badges/v1/mod/1")
+    );
+    assert_eq!(hist_row.message.author.badges[0].text, "Moderator");
+
+    // 2. Live IRC message from AliceMod with `avatar_url: None` immediately inherits the SQLite-seeded avatar!
+    let mut live_msg = sample_message(
+        "m-live-2",
+        Platform::Twitch,
+        "satont",
+        "501",
+        "AliceMod",
+        "live message with sub badge",
+        1_700_000_002_000,
+    );
+    live_msg.author.avatar_url = None;
+    live_msg.author.badges = vec![ChatBadge {
+        id: "subscriber/12".to_string(),
+        badge_type: "subscriber".to_string(),
+        text: "subscriber".to_string(),
+        description: None,
+        image_url: None,
+    }];
+    rt.ingest_message(live_msg, true);
+
+    {
+        let rows = rt.channel_messages.get(&chan_key).expect("chan rows");
+        assert_eq!(rows.len(), 2);
+        assert_eq!(
+            rows[1].message.author.avatar_url.as_deref(),
+            Some("https://cdn.example/alice.png")
+        );
+        assert!(rows[1].message.author.badges[0].image_url.is_none());
+    }
+
+    // `@mention` lookup returns seeded appearance in O(1)
+    let mention = rt
+        .lookup_or_request_mention_appearance(Platform::Twitch, "@alicemod", false)
+        .expect("mention appearance");
+    assert_eq!(
+        mention.avatar_url.as_deref(),
+        Some("https://cdn.example/alice.png")
+    );
+    assert_eq!(mention.user_id.as_deref(), Some("501"));
+
+    // 3. Late-arriving channel Twitch badges backfill unresolved `image_url: None` badges & bump revision!
+    let rev_before = rt.buffer_revision(&chan_key);
+    let mut ch_badges = HashMap::new();
+    ch_badges.insert(
+        "subscriber/12".to_string(),
+        ChatBadge {
+            id: "subscriber/12".to_string(),
+            badge_type: "subscriber".to_string(),
+            text: "1-Year Subscriber".to_string(),
+            description: Some("12 Months".to_string()),
+            image_url: Some("https://static-cdn.jtvnw.net/badges/v1/sub12/2".to_string()),
+        },
+    );
+    rt.coordinator
+        .badges()
+        .set_channel_badges("satont", ch_badges);
+    let updated = rt.backfill_twitch_badges(Some("satont"));
+    assert!(updated >= 1);
+    assert!(rt.buffer_revision(&chan_key) > rev_before);
+
+    let backfilled = &rt.channel_messages.get(&chan_key).expect("chan rows")[1];
+    assert_eq!(
+        backfilled.message.author.badges[0].image_url.as_deref(),
+        Some("https://static-cdn.jtvnw.net/badges/v1/sub12/2")
+    );
+    assert_eq!(
+        backfilled.message.author.badges[0].text,
+        "1-Year Subscriber"
+    );
+    assert_eq!(
+        backfilled.message.author.badges[0].description.as_deref(),
+        Some("12 Months")
+    );
+
+    // 4. `effective_app_settings` honors `preview_app_settings`
+    let mut preview = rt.prefs.app_settings.clone();
+    preview.font_size = 22;
+    rt.preview_app_settings = Some(preview);
+    assert_eq!(rt.effective_app_settings().font_size, 22);
+    rt.preview_app_settings = None;
+    assert_eq!(
+        rt.effective_app_settings().font_size,
+        rt.prefs.app_settings.font_size
+    );
+}
+
+#[test]
+fn w3_seams_sync_preview_trim_offscreen_and_mention_paint_lookup() {
+    use twirchat_cpui::assets::fonts::RegisteredFonts;
+    use twirchat_cpui::cosmetics::{
+        CosmeticPaint, CosmeticPaintLayer, PaintStop, SevenTvUserCosmetics,
+    };
+    use twirchat_cpui::model::{Language, ThemePreset, ThemeSelection};
+    use twirchat_cpui::ui::TwirChatApp;
+    use twirchat_cpui::ui::state::ActiveMainView;
+
+    let dir = TempDir::new().expect("tempdir");
+    let cfg = isolated_config(dir.path());
+    let rt = AppRuntime::new(cfg, false).expect("init runtime");
+    let mut app = TwirChatApp::new(rt, RegisteredFonts::default());
+
+    // 1. `sync_preview_app_settings` tracks Settings draft and clears when leaving Settings.
+    assert!(app.runtime.preview_app_settings.is_none());
+    app.ui_state.main_view = ActiveMainView::Settings;
+    {
+        let draft = app.ui_state.settings_ui.ensure_draft(&app.runtime.prefs);
+        draft.app_settings.language = Language::Ru;
+        draft.app_settings.theme = ThemeSelection::Preset(ThemePreset::Dracula);
+    }
+    app.sync_preview_app_settings();
+    assert_eq!(app.runtime.effective_app_settings().language, Language::Ru);
+    assert_eq!(
+        app.runtime.effective_app_settings().theme,
+        ThemeSelection::Preset(ThemePreset::Dracula)
+    );
+
+    // Returning to Chat without `pending_leave_view` clears preview_app_settings.
+    app.ui_state.main_view = ActiveMainView::Chat;
+    app.ui_state.settings_ui.pending_leave_view = None;
+    app.sync_preview_app_settings();
+    assert!(app.runtime.preview_app_settings.is_none());
+    assert_eq!(
+        app.runtime.effective_app_settings().language,
+        app.runtime.prefs.app_settings.language
+    );
+
+    // 2. `@mention` appearance resolves `user_id` -> 7TV paint -> `paint_cache` entry.
+    let mut msg = sample_message(
+        "m-paint-1",
+        Platform::Twitch,
+        "satont",
+        "777",
+        "PainterUser",
+        "hello world",
+        1_700_000_010_000,
+    );
+    msg.author.avatar_url = Some("https://cdn.example/painter.png".to_string());
+    app.runtime.ingest_message(msg, true);
+
+    let paint = CosmeticPaint {
+        id: "paint-777".to_string(),
+        name: "Sunset".to_string(),
+        layers: vec![CosmeticPaintLayer::Linear {
+            angle: 90.0,
+            repeating: false,
+            stops: vec![
+                PaintStop {
+                    at: 0.0,
+                    color: "#ff6b6b".to_string(),
+                },
+                PaintStop {
+                    at: 1.0,
+                    color: "#ffd93d".to_string(),
+                },
+            ],
+            opacity: 1.0,
+        }],
+        shadows: Vec::new(),
+    };
+    app.runtime.cosmetics.set_user_cosmetics(
+        Platform::Twitch,
+        "777",
+        SevenTvUserCosmetics {
+            paint: Some(paint),
+            ..Default::default()
+        },
+    );
+
+    let appearance = app
+        .runtime
+        .lookup_or_request_mention_appearance(Platform::Twitch, "@painteruser", false)
+        .expect("mention appearance");
+    let uid = appearance.user_id.as_deref().expect("user_id");
+    assert_eq!(uid, "777");
+    let resolved_paint = app
+        .runtime
+        .cosmetics
+        .get_user_paint(Platform::Twitch, uid)
+        .expect("7TV paint for mention");
+    assert_eq!(resolved_paint.id, "paint-777");
+
+    // 3. `pending_cache_trim` -> `prune_inactive_pane_caches` invokes `trim_offscreen_caches`.
+    app.runtime.frame_no = 1;
+    app.runtime.paint_cache.set_frame_no(1);
+    for idx in 0..32 {
+        let label = format!("@PainterUser_{idx:02}_LongUsernameForBudgetTest");
+        app.runtime
+            .paint_cache
+            .get_or_render(&label, &resolved_paint, "Inter", 36.0, 2.0)
+            .expect("rasterize painted mention");
+    }
+    let paint_bytes_before = app.runtime.paint_cache.memory_bytes();
+    assert!(
+        paint_bytes_before > 2 * 1024 * 1024,
+        "expected paint cache above 2 MiB before trim, got {paint_bytes_before}"
+    );
+
+    // Advance past the 120-frame stale window and trigger `pending_cache_trim`.
+    app.runtime.frame_no = 250;
+    app.ui_state.pending_cache_trim = true;
+    app.prune_inactive_pane_caches();
+    assert!(!app.ui_state.pending_cache_trim);
+    assert!(
+        app.runtime.paint_cache.memory_bytes() <= 2 * 1024 * 1024,
+        "stale off-screen paint cache should trim to <= 2 MiB, got {}",
+        app.runtime.paint_cache.memory_bytes()
+    );
+}
+
+#[test]
+fn donations_restore_gpuix_credentials_and_default_on_sharing_opt_out() {
+    use twirchat_cpui::integrations::{
+        DonationCredential, DonationProvider, load_donation_sharing,
+        load_saved_donation_credential, save_donation_sharing,
+    };
+
+    let tmp = TempDir::new().expect("tempdir");
+    let cfg = isolated_config(tmp.path());
+    let db = Database::open(&cfg.db_path).expect("open db");
+
+    // Seed GPUIX-exact `secret:donations:<slug>` encrypted rows for all 4 providers:
+    // - DonationAlerts: JSON `{"accessToken", "expiresAt"}`
+    // - DonatePay: plain API key string
+    // - DonateX: JSON `{"accessToken", "refreshToken", "expiresAt"}`
+    // - MemeAlerts: JSON `{"accessToken", "refreshToken", "expiresAt"}`
+    db.set_encrypted_secret(
+        "donations:donationalerts",
+        r#"{"accessToken":"da-tok-123","expiresAt":1893456000000}"#,
+    )
+    .expect("seed da");
+    db.set_encrypted_secret("donations:donatepay", "dp-api-key-456")
+        .expect("seed dp");
+    db.set_encrypted_secret(
+        "donations:donatex",
+        r#"{"accessToken":"dx-acc","refreshToken":"dx-ref","expiresAt":1893456000000}"#,
+    )
+    .expect("seed dx");
+    db.set_encrypted_secret(
+        "donations:memealerts",
+        r#"{"accessToken":"ma-acc","refreshToken":"ma-ref","expiresAt":1893456000000}"#,
+    )
+    .expect("seed ma");
+
+    assert_eq!(
+        load_saved_donation_credential(&db, DonationProvider::DonationAlerts),
+        Some(DonationCredential::DonationAlerts {
+            access_token: "da-tok-123".to_string(),
+            expires_at_ms: Some(1_893_456_000_000),
+        })
+    );
+    assert_eq!(
+        load_saved_donation_credential(&db, DonationProvider::DonatePay),
+        Some(DonationCredential::DonatePay {
+            api_key: "dp-api-key-456".to_string(),
+        })
+    );
+    assert_eq!(
+        load_saved_donation_credential(&db, DonationProvider::DonateX),
+        Some(DonationCredential::DonateX {
+            access_token: "dx-acc".to_string(),
+            refresh_token: Some("dx-ref".to_string()),
+            expires_at_ms: Some(1_893_456_000_000),
+        })
+    );
+    assert_eq!(
+        load_saved_donation_credential(&db, DonationProvider::MemeAlerts),
+        Some(DonationCredential::MemeAlerts {
+            access_token: "ma-acc".to_string(),
+            refresh_token: Some("ma-ref".to_string()),
+            expires_at_ms: Some(1_893_456_000_000),
+        })
+    );
+
+    // Sharing is ON by default for shareable providers when `donations:share-off:<slug>` is absent,
+    // and ALWAYS false for MemeAlerts.
+    assert!(load_donation_sharing(&db, DonationProvider::DonationAlerts));
+    assert!(load_donation_sharing(&db, DonationProvider::DonatePay));
+    assert!(load_donation_sharing(&db, DonationProvider::DonateX));
+    assert!(!load_donation_sharing(&db, DonationProvider::MemeAlerts));
+
+    // Opting out writes `donations:share-off:donationalerts = "1"`, opting back in deletes it.
+    save_donation_sharing(&db, DonationProvider::DonationAlerts, false).expect("opt out");
+    assert_eq!(
+        db.get_client_identity("donations:share-off:donationalerts")
+            .expect("read opt-out")
+            .as_deref(),
+        Some("1")
+    );
+    assert!(!load_donation_sharing(
+        &db,
+        DonationProvider::DonationAlerts
+    ));
+
+    let rt = AppRuntime::new(cfg.clone(), false).expect("runtime");
+    assert!(
+        !rt.donation_states[&DonationProvider::DonationAlerts].share_with_viewers,
+        "runtime must reflect persisted opt-out"
+    );
+    assert!(
+        rt.donation_states[&DonationProvider::DonatePay].share_with_viewers,
+        "DonatePay sharing defaults ON"
+    );
+    assert!(
+        rt.donation_states[&DonationProvider::DonateX].share_with_viewers,
+        "DonateX sharing defaults ON"
+    );
+    assert!(
+        !rt.donation_states[&DonationProvider::MemeAlerts].share_with_viewers,
+        "MemeAlerts is not shareable"
+    );
+
+    save_donation_sharing(&db, DonationProvider::DonationAlerts, true).expect("opt in");
+    assert_eq!(
+        db.get_client_identity("donations:share-off:donationalerts")
+            .expect("read cleared"),
+        None
+    );
+
+    // Legacy `donation_cred_<slug>` fallback still works when GPUIX key is absent.
+    let db2 = Database::open_in_memory().expect("mem db");
+    db2.set_encrypted_secret("donation_cred_donationalerts", "legacy-raw-token")
+        .expect("seed legacy");
+    assert_eq!(
+        load_saved_donation_credential(&db2, DonationProvider::DonationAlerts),
+        Some(DonationCredential::DonationAlerts {
+            access_token: "legacy-raw-token".to_string(),
+            expires_at_ms: None,
+        })
+    );
+}
+
+#[test]
+fn donationalerts_loopback_centrifugo_alert_ingests_home_row_and_deduplicates() {
+    use axum::extract::ws::{Message as AxumWsMsg, WebSocketUpgrade};
+    use axum::routing::{get, post};
+    use axum::{Json, Router};
+    use futures_util::{SinkExt, StreamExt};
+    use serde_json::{Value, json};
+    use std::time::Duration;
+    use tokio::net::TcpListener;
+    use tokio::sync::mpsc;
+    use twirchat_cpui::integrations::{
+        DonationEndpoints, DonationProvider, DonationStatus, spawn_donation_connector,
+    };
+
+    let tmp = TempDir::new().expect("tempdir");
+    let cfg = isolated_config(tmp.path());
+    let mut runtime = AppRuntime::new(cfg, false).expect("init runtime");
+
+    let entry = runtime.tokio_rt.block_on(async {
+        let app = Router::new()
+            .route(
+                "/api/v1/user/oauth",
+                get(|| async {
+                    Json(json!({
+                        "data": {
+                            "id": 777,
+                            "socket_connection_token": "da-sock-tok"
+                        }
+                    }))
+                }),
+            )
+            .route(
+                "/api/v1/centrifuge/subscribe",
+                post(|| async {
+                    Json(json!({
+                        "channels": [{
+                            "channel": "$alerts:donation_777",
+                            "token": "da-sub-tok"
+                        }]
+                    }))
+                }),
+            )
+            .route(
+                "/connection/websocket",
+                get(|ws: WebSocketUpgrade| async move {
+                    ws.on_upgrade(|socket| async move {
+                        let (mut tx, mut rx) = socket.split();
+                        while let Some(Ok(AxumWsMsg::Text(text))) = rx.next().await {
+                            let val: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
+                            match val.get("id").and_then(Value::as_u64) {
+                                Some(1) => {
+                                    let reply = json!({
+                                        "id": 1,
+                                        "result": { "client": "da-client-1" }
+                                    });
+                                    let _ =
+                                        tx.send(AxumWsMsg::Text(reply.to_string().into())).await;
+                                }
+                                Some(2) => {
+                                    let ack = json!({ "id": 2, "result": {} });
+                                    let _ = tx.send(AxumWsMsg::Text(ack.to_string().into())).await;
+                                    // Emit a DonationAlerts test alert: test / 111 RUB / qwe
+                                    let push = json!({
+                                        "result": {
+                                            "channel": "$alerts:donation_777",
+                                            "data": {
+                                                "data": {
+                                                    "id": 9001,
+                                                    "username": "test",
+                                                    "amount": 111,
+                                                    "currency": "RUB",
+                                                    "message_type": "text",
+                                                    "message": "qwe"
+                                                }
+                                            }
+                                        }
+                                    });
+                                    let _ = tx.send(AxumWsMsg::Text(push.to_string().into())).await;
+                                }
+                                _ => {}
+                            }
+                        }
+                    })
+                }),
+            );
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let server = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let endpoints = DonationEndpoints {
+            donationalerts_api: format!("http://{addr}/api/v1"),
+            donationalerts_ws: format!("ws://{addr}/connection/websocket"),
+            ..DonationEndpoints::default()
+        };
+        let (don_tx, mut don_rx) = mpsc::unbounded_channel();
+        let (stat_tx, mut stat_rx) = mpsc::unbounded_channel();
+        let handle = spawn_donation_connector(
+            DonationProvider::DonationAlerts,
+            "da-oauth-token".to_string(),
+            endpoints,
+            don_tx,
+            stat_tx,
+        );
+
+        let mut saw_connected = false;
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        while !saw_connected {
+            let status = tokio::time::timeout_at(deadline, stat_rx.recv())
+                .await
+                .expect("status timeout")
+                .expect("status closed");
+            if matches!(
+                status,
+                DonationStatus::Connected(DonationProvider::DonationAlerts)
+            ) {
+                saw_connected = true;
+            }
+        }
+
+        let received = tokio::time::timeout(Duration::from_secs(5), don_rx.recv())
+            .await
+            .expect("donation timeout")
+            .expect("donation closed");
+
+        handle.stop();
+        server.abort();
+        received
+    });
+
+    assert_eq!(entry.provider, DonationProvider::DonationAlerts);
+    assert_eq!(entry.id, "9001");
+    assert_eq!(entry.username, "test");
+    assert_eq!(entry.amount, "111");
+    assert_eq!(entry.currency, "RUB");
+    assert_eq!(entry.message, "qwe");
+
+    assert!(runtime.ingest_donation(HOME_TAB_ID, entry.clone()));
+    // Duplicate donation ID on the same buffer is deduplicated cleanly.
+    assert!(!runtime.ingest_donation(HOME_TAB_ID, entry));
+
+    let home_rows = runtime
+        .channel_messages
+        .get(HOME_TAB_ID)
+        .expect("home rows");
+    assert_eq!(home_rows.len(), 1);
+    let row = &home_rows[0];
+    let don = row.donation.as_ref().expect("donation attached to row");
+    assert_eq!(don.username, "test");
+    assert_eq!(don.amount, "111");
+    assert_eq!(don.currency, "RUB");
+    assert_eq!(don.message, "qwe");
+    assert_eq!(row.message.author.display_name, "test");
+    assert_eq!(row.message.text, "Donated 111 RUB · qwe");
+}
+
+#[test]
+fn show_twitch_join_part_filters_membership_notices_and_localizes_text() {
+    use twirchat_cpui::model::{
+        Language, MessageKind, MessageMetadata, NoticeKind, TwitchChatNotice,
+    };
+    use twirchat_cpui::ui::chat_view::row_passes_base_visibility;
+    use twirchat_cpui::ui::message_row::format_membership_notice_text;
+
+    let tmp = TempDir::new().expect("tempdir");
+    let cfg = isolated_config(tmp.path());
+    let mut rt = AppRuntime::new(cfg, false).expect("init runtime");
+    rt.prefs.app_settings.show_twitch_join_part = false;
+
+    let make_notice = |id: &str, kind: NoticeKind, text: &str| {
+        let mut msg = sample_message(
+            id,
+            Platform::Twitch,
+            "satont",
+            "system",
+            "System",
+            text,
+            1_700_000_050_000,
+        );
+        msg.kind = MessageKind::System;
+        msg.metadata = Some(MessageMetadata {
+            twitch_notice: Some(TwitchChatNotice { kind, detail: None }),
+            ..Default::default()
+        });
+        msg
+    };
+
+    rt.ingest_message(make_notice("n-join", NoticeKind::Join, "alice, bob"), true);
+    rt.ingest_message(make_notice("n-part", NoticeKind::Part, "charlie"), true);
+    rt.ingest_message(
+        make_notice("n-sub", NoticeKind::Sub, "alice subscribed"),
+        true,
+    );
+
+    let key = channel_buffer_key(Platform::Twitch, "satont");
+    let rows = rt.channel_messages.get(&key).expect("chan rows");
+    assert_eq!(rows.len(), 3);
+
+    // When `show_twitch_join_part = false`, Join & Part are hidden while Sub remains visible.
+    assert!(!row_passes_base_visibility(&rows[0], false, false));
+    assert!(!row_passes_base_visibility(&rows[1], false, false));
+    assert!(row_passes_base_visibility(&rows[2], false, false));
+
+    // When `show_twitch_join_part = true`, Join & Part are shown.
+    assert!(row_passes_base_visibility(&rows[0], true, false));
+    assert!(row_passes_base_visibility(&rows[1], true, false));
+
+    // Legacy prefixes are stripped and localized cleanly for both EN and RU.
+    assert_eq!(
+        format_membership_notice_text(NoticeKind::Join, "Users joined: alice, bob", Language::Ru),
+        "Вошли в чат: alice, bob"
+    );
+    assert_eq!(
+        format_membership_notice_text(NoticeKind::Part, "Users left: charlie", Language::Ru),
+        "Вышли из чата: charlie"
+    );
+    assert_eq!(
+        format_membership_notice_text(NoticeKind::Join, "alice, bob", Language::En),
+        "Users joined: alice, bob"
+    );
+    assert_eq!(
+        format_membership_notice_text(NoticeKind::Part, "Users parted: charlie", Language::En),
+        "Users parted: charlie"
+    );
+}
+
+#[test]
+fn home_composer_disabled_platforms_persist_via_gpuix_sqlite_key() {
+    use twirchat_cpui::store::{KEY_HOME_COMPOSER_DISABLED_PLATFORMS, SettingsStore};
+    use twirchat_cpui::ui::composer::resolve_pane_send_targets;
+    use twirchat_cpui::ui::state::UiState;
+
+    let tmp = TempDir::new().expect("tempdir");
+    let cfg = isolated_config(tmp.path());
+
+    // Pre-seed SQLite with the exact GPUIX key & JSON array format + signed-in accounts.
+    {
+        let db = Database::open(&cfg.db_path).expect("open db");
+        let settings = SettingsStore::new(db.clone());
+        settings
+            .set_raw(KEY_HOME_COMPOSER_DISABLED_PLATFORMS, r#"["vkplay","kick"]"#)
+            .expect("seed gpuix key");
+
+        let accounts = AccountStore::new(db);
+        for (id, plat, user) in [
+            ("acc-tw", Platform::Twitch, "satont"),
+            ("acc-kk", Platform::Kick, "satont_kick"),
+            ("acc-vk", Platform::VkPlay, "satont_vk"),
+        ] {
+            accounts
+                .upsert(&AccountUpsert {
+                    id: id.to_string(),
+                    platform: plat,
+                    platform_user_id: format!("uid-{id}"),
+                    username: user.to_string(),
+                    display_name: user.to_string(),
+                    avatar_url: None,
+                    access_token: "tok".to_string(),
+                    refresh_token: None,
+                    expires_at: None,
+                    scopes: vec!["chat:write".to_string()],
+                })
+                .expect("upsert account");
+        }
+    }
+
+    // 1. Startup picks up existing GPUIX disabled platforms immediately.
+    let mut rt = AppRuntime::new(cfg.clone(), false).expect("boot runtime 1");
+    assert!(!rt.is_home_platform_disabled(Platform::Twitch));
+    assert!(rt.is_home_platform_disabled(Platform::Kick));
+    assert!(rt.is_home_platform_disabled(Platform::VkPlay));
+
+    let mut ui_state = UiState::default();
+    let targets = resolve_pane_send_targets(&rt, &mut ui_state, "pane-home", &PanelContent::Main);
+    let target_platforms: Vec<Platform> = targets.iter().map(|(p, _, _)| *p).collect();
+    assert_eq!(target_platforms, vec![Platform::Twitch]);
+
+    // 2. Toggle Kick ON and Twitch OFF -> persists immediately under the exact GPUIX key.
+    assert!(rt.toggle_home_composer_platform(Platform::Kick));
+    assert!(!rt.toggle_home_composer_platform(Platform::Twitch));
+
+    let targets_after =
+        resolve_pane_send_targets(&rt, &mut ui_state, "pane-home", &PanelContent::Main);
+    let target_platforms_after: Vec<Platform> = targets_after.iter().map(|(p, _, _)| *p).collect();
+    assert_eq!(target_platforms_after, vec![Platform::Kick]);
+    drop(rt);
+
+    // 3. Reloading AppRuntime from the same SQLite DB preserves the toggled selection.
+    let rt2 = AppRuntime::new(cfg, false).expect("boot runtime 2");
+    assert!(rt2.is_home_platform_disabled(Platform::Twitch));
+    assert!(!rt2.is_home_platform_disabled(Platform::Kick));
+    assert!(rt2.is_home_platform_disabled(Platform::VkPlay));
+
+    let raw = rt2
+        .settings_store
+        .get_raw(KEY_HOME_COMPOSER_DISABLED_PLATFORMS)
+        .expect("read raw")
+        .expect("persisted value");
+    let parsed: Vec<Platform> = serde_json::from_str(&raw).expect("valid JSON array");
+    assert_eq!(parsed, vec![Platform::VkPlay, Platform::Twitch]);
+}

@@ -12,6 +12,7 @@
   "ignorePatterns": [
     "**/node_modules/**",
     "**/dist/**",
+    "**/target/**",
     "**/.out/**",
     "**/.astro/**",
     "**/.nuxt/**",
