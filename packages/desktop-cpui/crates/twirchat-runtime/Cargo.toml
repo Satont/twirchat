@@ -1,0 +1,24 @@
+[package]
+name = "twirchat-runtime"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+chrono.workspace = true
+cpui.workspace = true
+image.workspace = true
+regex.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+twirchat-core.workspace = true
+twirchat-cosmetics.workspace = true
+twirchat-integrations.workspace = true
+twirchat-net.workspace = true
+twirchat-platforms.workspace = true
+twirchat-store.workspace = true
+url.workspace = true
+urlencoding.workspace = true
+uuid.workspace = true

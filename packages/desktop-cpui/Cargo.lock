@@ -4885,54 +4885,246 @@ dependencies = [
 ]
 
 [[package]]
+name = "twirchat-core"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "chrono",
+ "cpui",
+ "dirs",
+ "image",
+ "libmimalloc-sys",
+ "regex",
+ "resvg",
+ "rustls",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.24",
+ "tiny-skia",
+ "unicode-segmentation",
+ "url",
+ "uuid",
+]
+
+[[package]]
+name = "twirchat-cosmetics"
+version = "0.1.0"
+dependencies = [
+ "ab_glyph",
+ "chrono",
+ "cpui",
+ "futures-util",
+ "image",
+ "image-webp",
+ "rand 0.8.8",
+ "reqwest",
+ "resvg",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror 2.0.24",
+ "tokio",
+ "tokio-tungstenite 0.26.2",
+ "tracing",
+ "twirchat-core",
+ "twirchat-net",
+ "twirchat-store",
+ "url",
+ "urlencoding",
+]
+
+[[package]]
 name = "twirchat-cpui"
 version = "0.1.0"
 dependencies = [
  "ab_glyph",
- "aes-gcm",
  "axum",
  "base64 0.22.1",
  "chrono",
  "cpui",
  "dirs",
  "futures-util",
- "hmac",
  "image",
  "image-webp",
- "libc",
- "libmimalloc-sys",
  "mimalloc",
- "oxc_allocator",
- "oxc_codegen",
- "oxc_parser",
- "oxc_semantic",
- "oxc_span",
- "oxc_transformer",
- "pbkdf2",
- "rand 0.8.8",
  "regex",
  "reqwest",
- "resvg",
- "rquickjs",
  "rusqlite",
  "rustls",
  "serde",
  "serde_json",
  "sha2 0.10.9",
  "tempfile",
- "thiserror 2.0.24",
- "tiny-skia",
  "tokio",
  "tokio-tungstenite 0.26.2",
  "tracing",
  "tracing-subscriber",
- "tray-icon",
+ "twirchat-core",
+ "twirchat-cosmetics",
+ "twirchat-integrations",
+ "twirchat-net",
+ "twirchat-platforms",
+ "twirchat-runtime",
+ "twirchat-store",
+ "twirchat-ui-panels",
  "unicode-segmentation",
  "url",
  "urlencoding",
  "uuid",
  "velopack",
  "winresource",
+]
+
+[[package]]
+name = "twirchat-integrations"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "base64 0.22.1",
+ "chrono",
+ "cpui",
+ "dirs",
+ "futures-util",
+ "image",
+ "oxc_allocator",
+ "oxc_codegen",
+ "oxc_parser",
+ "oxc_semantic",
+ "oxc_span",
+ "oxc_transformer",
+ "rand 0.8.8",
+ "regex",
+ "reqwest",
+ "rquickjs",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror 2.0.24",
+ "tokio",
+ "tokio-tungstenite 0.26.2",
+ "tracing",
+ "tray-icon",
+ "twirchat-core",
+ "twirchat-net",
+ "twirchat-store",
+ "url",
+ "urlencoding",
+ "uuid",
+]
+
+[[package]]
+name = "twirchat-net"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "base64 0.22.1",
+ "chrono",
+ "cpui",
+ "futures-util",
+ "rand 0.8.8",
+ "reqwest",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror 2.0.24",
+ "tokio",
+ "tokio-tungstenite 0.26.2",
+ "tracing",
+ "twirchat-core",
+ "twirchat-store",
+ "url",
+ "urlencoding",
+ "uuid",
+ "velopack",
+]
+
+[[package]]
+name = "twirchat-platforms"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "futures-util",
+ "rand 0.8.8",
+ "regex",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tokio-tungstenite 0.26.2",
+ "tracing",
+ "twirchat-core",
+ "twirchat-net",
+ "twirchat-store",
+ "url",
+ "urlencoding",
+ "uuid",
+]
+
+[[package]]
+name = "twirchat-runtime"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "cpui",
+ "image",
+ "regex",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "twirchat-core",
+ "twirchat-cosmetics",
+ "twirchat-integrations",
+ "twirchat-net",
+ "twirchat-platforms",
+ "twirchat-store",
+ "url",
+ "urlencoding",
+ "uuid",
+]
+
+[[package]]
+name = "twirchat-store"
+version = "0.1.0"
+dependencies = [
+ "aes-gcm",
+ "base64 0.22.1",
+ "chrono",
+ "libc",
+ "pbkdf2",
+ "rand 0.8.8",
+ "regex",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror 2.0.24",
+ "twirchat-core",
+ "uuid",
+]
+
+[[package]]
+name = "twirchat-ui-panels"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "cpui",
+ "dirs",
+ "image",
+ "regex",
+ "serde_json",
+ "tokio",
+ "twirchat-core",
+ "twirchat-cosmetics",
+ "twirchat-integrations",
+ "twirchat-net",
+ "twirchat-runtime",
+ "twirchat-store",
+ "unicode-segmentation",
+ "url",
+ "urlencoding",
+ "uuid",
 ]
 
 [[package]]

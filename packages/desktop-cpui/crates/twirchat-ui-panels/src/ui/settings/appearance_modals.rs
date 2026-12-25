@@ -1247,7 +1247,8 @@ fn render_preview_tokens(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn render_live_chat_preview_card(
+#[doc(hidden)]
+pub fn render_live_chat_preview_card(
     ui: &mut Ui<'_>,
     icon_cache: &mut IconCache,
     theme: &ResolvedTheme,

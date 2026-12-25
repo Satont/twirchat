@@ -21,6 +21,7 @@ use crate::domain::{
     CompiledRulesEngine, FilterContext, MessageSimilarityClassifier, MessageSimilarityFlags,
     PrefixedBotCommand, RenderToken, RowClassification, TokenizeOptions, build_message_tokens,
 };
+use crate::domain::{extract_image_preview_urls, format_author_name, format_timestamp};
 use crate::i18n::tr;
 use crate::integrations::{
     BotIntegrationsClient, BotProvider, DonationChatEntry, DonationConnectorHandle,
@@ -39,6 +40,7 @@ use crate::integrations::{
     spawn_oauth_donation_connector, spawn_supervised_donation_connector,
     stage_remote_plugin_update, start_overlay_server, write_plugin_enabled_marker,
 };
+use crate::model::ActiveMainView;
 use crate::model::{
     Account, AppSettings, ChatAuthor, ChatBadge, ClosedTabEntry, ConnectionMode, EmoteCatalogEntry,
     EmoteOccurrence, EmoteProvider, EmoteSource, EmoteSpan, HighlightTarget, IgnoreAction,
@@ -73,9 +75,6 @@ use crate::store::{
 };
 use crate::theme::color::{color_to_rgba_u32, readable_color_on};
 use crate::theme::{ResolvedTheme, clamp_app_font_size, resolve_theme_from_settings};
-use crate::ui::drawers_modals::extract_image_preview_urls;
-use crate::ui::state::ActiveMainView;
-use crate::ui::widgets::{format_author_name, format_timestamp};
 use crate::updater::UpdateService;
 
 pub const HOME_TAB_ID: &str = "home";

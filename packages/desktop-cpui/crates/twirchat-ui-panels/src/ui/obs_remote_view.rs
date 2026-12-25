@@ -968,7 +968,8 @@ fn render_preview_and_stats_column(
     });
 }
 
-pub(crate) fn render_preview_frame_box(
+#[doc(hidden)]
+pub fn render_preview_frame_box(
     ui: &mut Ui<'_>,
     theme: &crate::theme::ResolvedTheme,
     lang: Language,

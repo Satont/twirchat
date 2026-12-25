@@ -5896,36 +5896,7 @@ pub fn render_composer_image_upload_bar(
     }
 }
 
-/// Extracts up to 2 direct image URLs from a message's text (ending in `.png`, `.jpg`, `.jpeg`,
-/// `.gif`, `.webp`, `.avif`, `.bmp`).
-pub fn extract_image_preview_urls(text: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    for word in text.split_whitespace() {
-        let trimmed = word.trim_matches(|c: char| {
-            matches!(
-                c,
-                '(' | ')' | '<' | '>' | '[' | ']' | '"' | '\'' | ',' | ';'
-            )
-        });
-        let Ok(url) = Url::parse(trimmed) else {
-            continue;
-        };
-        if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none() {
-            continue;
-        }
-        let path_low = url.path().to_ascii_lowercase();
-        let is_img = [".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif", ".bmp"]
-            .iter()
-            .any(|ext| path_low.ends_with(ext));
-        if is_img && !out.iter().any(|existing: &String| existing == trimmed) {
-            out.push(trimmed.to_string());
-            if out.len() >= 2 {
-                break;
-            }
-        }
-    }
-    out
-}
+pub use crate::domain::extract_image_preview_urls;
 
 /// Renders the full-size `ChatImageWindow` modal overlay when an inline chat thumbnail is clicked.
 pub fn render_image_preview_window(

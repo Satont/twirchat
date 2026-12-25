@@ -20,58 +20,7 @@ use crate::ui::platforms_view::PlatformsUiState;
 use crate::ui::settings_view::SettingsUiState;
 use crate::ui::window_chrome::{WindowChromeStyle, WindowControlRects};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum ActiveMainView {
-    #[default]
-    Chat,
-    Platforms,
-    Settings,
-    ObsRemote,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub enum ModalKind {
-    #[default]
-    None,
-    AddChannel {
-        target_panel_id: Option<String>,
-        split_direction: Option<SplitDirection>,
-    },
-    FeedSources {
-        panel_id: String,
-    },
-    TabSelector,
-    SearchAllChats,
-    ChatHistory {
-        platform: Option<Platform>,
-        channel_id: Option<String>,
-    },
-    UserCard {
-        platform: Platform,
-        user_id: String,
-        username: String,
-        display_name: String,
-        channel_id: String,
-    },
-    ChatAppearance,
-    FontPicker,
-    Chatters {
-        platform: Platform,
-        channel_id: String,
-    },
-    TwitchActivities {
-        channel_id: String,
-    },
-    Whispers,
-    TwitchDeviceCode,
-    TabRenameColor {
-        tab_id: String,
-    },
-    ConfirmCloseTab {
-        tab_id: String,
-    },
-    Diagnostics,
-}
+pub use crate::model::{ActiveMainView, ModalKind};
 
 #[derive(Debug, Clone)]
 pub struct ReplyTarget {

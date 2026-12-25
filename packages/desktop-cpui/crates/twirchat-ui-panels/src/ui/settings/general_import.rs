@@ -1752,7 +1752,8 @@ fn chatterino_category_label(cat: ChatterinoImportCategory, lang: Language) -> &
     }
 }
 
-pub(crate) fn render_typography_preview_cards(
+#[doc(hidden)]
+pub fn render_typography_preview_cards(
     ui: &mut Ui<'_>,
     app: &crate::model::AppSettings,
     registered_fonts: &RegisteredFonts,

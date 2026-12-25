@@ -1,0 +1,32 @@
+[package]
+name = "twirchat-net"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[features]
+default = []
+updater = ["dep:velopack"]
+
+[dependencies]
+axum.workspace = true
+base64.workspace = true
+chrono.workspace = true
+cpui.workspace = true
+futures-util.workspace = true
+rand.workspace = true
+reqwest.workspace = true
+rusqlite.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-tungstenite.workspace = true
+tracing.workspace = true
+twirchat-core.workspace = true
+twirchat-store.workspace = true
+url.workspace = true
+urlencoding.workspace = true
+uuid.workspace = true
+velopack = { workspace = true, optional = true }

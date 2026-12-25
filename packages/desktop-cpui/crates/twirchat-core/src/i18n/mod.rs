@@ -1,5 +1,5 @@
+use crate::domain::format_viewer_count;
 use crate::model::{EmoteScalePreference, Language};
-use crate::ui::widgets::format_viewer_count;
 
 /// Localized label for an inline emote scale option (`Auto (1x/2x)`, `1x`, `2x`).
 #[inline]

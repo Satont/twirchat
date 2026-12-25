@@ -9,3 +9,4 @@ mod plugins_tests;
 mod runtime_ui_tests;
 mod system_tray_tests;
 mod velopack_release_tests;
+mod windows_titlebar_tests;

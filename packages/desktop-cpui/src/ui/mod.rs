@@ -7,17 +7,15 @@ pub mod hotkeys;
 pub mod menus;
 pub mod message_row;
 pub mod nav;
-pub mod obs_remote_view;
 pub mod pane_header;
-pub mod platforms_view;
-pub mod settings;
 pub mod settings_view;
 pub mod splits;
 pub mod state;
 pub mod tab_bar;
 pub mod user_card;
-pub mod widgets;
 pub mod window_chrome;
+
+pub use twirchat_ui_panels::ui::{obs_remote_view, platforms_view, settings, widgets};
 
 use std::collections::HashSet;
 use std::time::{Duration, Instant};

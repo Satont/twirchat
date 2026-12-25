@@ -14,18 +14,19 @@ use tiny_skia::{Pixmap, Transform};
 pub use fonts::{INTER_VARIABLE_TTF, MANROPE_VARIABLE_TTF, build_font_set};
 pub use icons_svg::UiIcon;
 
-use crate::integrations::DonationProvider;
+use crate::model::DonationProvider;
 use crate::model::EmoteProvider;
 use crate::theme::color::color_to_rgba_u32;
 
-pub const APP_ICON_PNG: &[u8] = include_bytes!("../../assets/icon.png");
-pub const SEVENTV_LOGO_PNG: &[u8] = include_bytes!("../../assets/7tv_logo.png");
-pub const BTTV_LOGO_PNG: &[u8] = include_bytes!("../../assets/betterttv_logo.png");
-pub const FFZ_LOGO_PNG: &[u8] = include_bytes!("../../assets/ffz_logo.png");
+pub const APP_ICON_PNG: &[u8] = include_bytes!("../../../../assets/icon.png");
+pub const SEVENTV_LOGO_PNG: &[u8] = include_bytes!("../../../../assets/7tv_logo.png");
+pub const BTTV_LOGO_PNG: &[u8] = include_bytes!("../../../../assets/betterttv_logo.png");
+pub const FFZ_LOGO_PNG: &[u8] = include_bytes!("../../../../assets/ffz_logo.png");
 
-const DONATION_BRAND_MARKS_JSON: &str = include_str!("../../assets/donation-brand-marks.json");
-const KICK_BADGE_ICONS_JSON: &str = include_str!("../../assets/kick-badge-icons.json");
-const EMOJI_SHORTCODES_JSON: &str = include_str!("../../assets/emoji-shortcodes.json");
+const DONATION_BRAND_MARKS_JSON: &str =
+    include_str!("../../../../assets/donation-brand-marks.json");
+const KICK_BADGE_ICONS_JSON: &str = include_str!("../../../../assets/kick-badge-icons.json");
+const EMOJI_SHORTCODES_JSON: &str = include_str!("../../../../assets/emoji-shortcodes.json");
 
 #[derive(Debug, thiserror::Error)]
 pub enum AssetError {

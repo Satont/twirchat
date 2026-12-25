@@ -1,0 +1,28 @@
+[package]
+name = "twirchat-cosmetics"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+ab_glyph.workspace = true
+chrono.workspace = true
+cpui.workspace = true
+futures-util.workspace = true
+image.workspace = true
+image-webp.workspace = true
+rand.workspace = true
+reqwest.workspace = true
+resvg.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-tungstenite.workspace = true
+tracing.workspace = true
+twirchat-core.workspace = true
+twirchat-net.workspace = true
+twirchat-store.workspace = true
+url.workspace = true
+urlencoding.workspace = true

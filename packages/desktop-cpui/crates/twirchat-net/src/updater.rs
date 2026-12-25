@@ -536,8 +536,8 @@ impl UpdateService {
         wake_ui(waker);
     }
 
-    #[cfg(test)]
-    pub(crate) fn set_status_for_test(&self, next: UpdateStatus) {
+    #[doc(hidden)]
+    pub fn set_status_for_test(&self, next: UpdateStatus) {
         let waker = {
             let Ok(mut guard) = self.inner.state.lock() else {
                 return;
