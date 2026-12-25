@@ -4,17 +4,22 @@ import { useState } from 'react'
 import { Button } from '@/components/ui/buttons/Button'
 import { Card } from '@/components/ui/cards/Card'
 import { SectionHeader } from '@/components/ui/section-headers/SectionHeader'
-import { DOWNLOAD_TARGETS, type DownloadArchOption, type DownloadTarget } from '@/data/landing'
+import {
+  DOWNLOAD_TARGETS,
+  type DownloadPackageOption,
+  type DownloadTarget,
+  type LinuxPackageId,
+} from '@/data/landing'
 import { useDownloadCooldown } from '@/hooks/app/useDownloadCooldown'
 
 import { DownloadOsIcon } from './DownloadOsIcon'
 
 export function DownloadSection() {
-  const [selectedMacArch, setSelectedMacArch] = useState<'arm64' | 'x64'>('arm64')
+  const [selectedLinuxPkg, setSelectedLinuxPkg] = useState<LinuxPackageId>('appimage')
   const { isCoolingDown, handleDownloadClick } = useDownloadCooldown()
 
-  function activeArchOption(target: DownloadTarget): DownloadArchOption | undefined {
-    return target.archOptions?.find((opt) => opt.id === selectedMacArch)
+  function activePackageOption(target: DownloadTarget): DownloadPackageOption | undefined {
+    return target.packageOptions?.find((opt) => opt.id === selectedLinuxPkg)
   }
 
   return (
@@ -37,8 +42,8 @@ export function DownloadSection() {
 
         <div className="mt-12 grid grid-cols-1 gap-5 lg:grid-cols-3">
           {DOWNLOAD_TARGETS.map((target, idx) => {
-            const arch = activeArchOption(target)
-            const href = arch?.href ?? target.href
+            const option = activePackageOption(target)
+            const href = option?.href ?? target.href
             const cooling = isCoolingDown(target.id)
 
             return (
@@ -55,27 +60,28 @@ export function DownloadSection() {
                       <div className="min-w-0">
                         <h3 className="text-base font-semibold text-white">{target.os}</h3>
                         <p className="truncate text-xs text-ink-muted">
-                          {arch?.packageName ?? target.packageName}
+                          {option?.packageName ?? target.packageName}
                         </p>
                       </div>
                     </div>
 
-                    {target.archOptions ? (
+                    {target.packageOptions ? (
                       <div
                         className="inline-flex shrink-0 items-center rounded-lg border border-white/8 bg-surface-elevated p-0.5"
                         role="group"
-                        aria-label="macOS architecture"
+                        aria-label={target.packageOptionsLabel ?? 'Package format'}
                       >
-                        {target.archOptions.map((opt) => (
+                        {target.packageOptions.map((opt) => (
                           <button
                             key={opt.id}
                             type="button"
+                            aria-pressed={selectedLinuxPkg === opt.id}
                             className={`cursor-pointer rounded-md px-2 py-1 text-[11px] font-medium transition-colors ${
-                              selectedMacArch === opt.id
+                              selectedLinuxPkg === opt.id
                                 ? 'bg-white/12 text-white'
                                 : 'text-ink-muted hover:text-white'
                             }`}
-                            onClick={() => setSelectedMacArch(opt.id)}
+                            onClick={() => setSelectedLinuxPkg(opt.id)}
                           >
                             {opt.label}
                           </button>
@@ -107,7 +113,9 @@ export function DownloadSection() {
                     ) : (
                       <Download className="h-4 w-4 shrink-0" />
                     )}
-                    <span>{cooling ? 'Downloading...' : (arch?.ctaLabel ?? target.ctaLabel)}</span>
+                    <span>
+                      {cooling ? 'Downloading...' : (option?.ctaLabel ?? target.ctaLabel)}
+                    </span>
                   </Button>
                 </div>
               </Card>

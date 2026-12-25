@@ -3,7 +3,9 @@ set -euo pipefail
 
 directory="$(mktemp -d)"
 trap 'rm -rf "$directory"' EXIT
-verify="$(dirname "$0")/verify-release-assets.sh"
+script_dir="$(cd "$(dirname "$0")" && pwd)"
+repo_root="$(cd "$script_dir/../.." && pwd)"
+verify="$script_dir/verify-release-assets.sh"
 printf 'fixture package\n' > "$directory/package.nupkg"
 hash="$(sha256sum "$directory/package.nupkg")"
 hash="${hash%% *}"
@@ -12,7 +14,7 @@ jq -n --arg hash "$hash" --argjson size "$size" '{Assets: [{
   PackageId: "dev.twirchat.app", Version: "1.0.0", Type: "Full",
   FileName: "package.nupkg", SHA256: $hash, Size: $size
 }]}' > "$directory/valid.json"
-for runtime in linux-x64 win-x64 osx-arm64 osx-x64; do
+for runtime in linux-x64 win-x64 osx-arm64; do
   cp "$directory/valid.json" "$directory/releases.$runtime.json"
 done
 bash "$verify" "$directory" 1.0.0
@@ -39,15 +41,53 @@ for mutation in \
 done
 echo 'Release integrity checks reject missing, corrupted, mismatched and unsafe assets.'
 
-assemble="$(dirname "$0")/assemble-release-assets.sh"
+package_linux="$script_dir/package-linux-archives.sh"
+fixture_bin="$directory/twirchat"
+printf '#!/bin/sh\necho twirchat-fixture\n' > "$fixture_bin"
+chmod 755 "$fixture_bin"
+linux_out="$directory/linux-archives"
+SOURCE_DATE_EPOCH=1700000000 bash "$package_linux" \
+  "$fixture_bin" "$repo_root/packages/desktop-cpui/assets" 1.0.0 "$linux_out"
+test -s "$linux_out/dev.twirchat.app-linux-x64-Portable.tar.gz"
+test -s "$linux_out/dev.twirchat.app-linux-x64.pkg.tar.zst"
+
+portable_extract="$directory/portable-extract"
+mkdir -p "$portable_extract"
+tar -xzf "$linux_out/dev.twirchat.app-linux-x64-Portable.tar.gz" -C "$portable_extract"
+test -x "$portable_extract/twirchat/twirchat"
+grep -Fxq 'StartupWMClass=dev.twirchat.app' "$portable_extract/twirchat/dev.twirchat.app.desktop"
+test -s "$portable_extract/twirchat/icon.png"
+test -s "$portable_extract/twirchat/icon.svg"
+
+arch_extract="$directory/arch-extract"
+mkdir -p "$arch_extract"
+zstd -dc "$linux_out/dev.twirchat.app-linux-x64.pkg.tar.zst" | bsdtar -xf - -C "$arch_extract"
+grep -Fxq 'pkgname = twirchat' "$arch_extract/.PKGINFO"
+grep -Fxq 'pkgver = 1.0.0-1' "$arch_extract/.PKGINFO"
+grep -Fxq 'arch = x86_64' "$arch_extract/.PKGINFO"
+gzip -dc "$arch_extract/.MTREE" | head -n 1 | grep -Fxq '#mtree'
+test -x "$arch_extract/usr/bin/twirchat"
+grep -Fxq 'Exec=/usr/bin/twirchat %u' "$arch_extract/usr/share/applications/dev.twirchat.app.desktop"
+test -s "$arch_extract/usr/share/icons/hicolor/256x256/apps/dev.twirchat.app.png"
+test -s "$arch_extract/usr/share/icons/hicolor/scalable/apps/dev.twirchat.app.svg"
+if command -v pacman > /dev/null; then
+  pacman -Qpi "$linux_out/dev.twirchat.app-linux-x64.pkg.tar.zst" > /dev/null
+  pacman -Qpl "$linux_out/dev.twirchat.app-linux-x64.pkg.tar.zst" | grep -Fxq 'twirchat /usr/bin/twirchat'
+fi
+echo 'Linux portable tarball and Arch pacman package build and validate cleanly.'
+
+assemble="$script_dir/assemble-release-assets.sh"
 input="$directory/artifacts"
-for runtime in linux-x64 win-x64 osx-arm64 osx-x64; do
+for runtime in linux-x64 win-x64 osx-arm64; do
   mkdir -p "$input/desktop-$runtime"
   cp "$directory/package.nupkg" "$input/desktop-$runtime/package-$runtime.nupkg"
   jq --arg filename "package-$runtime.nupkg" '.Assets[0].FileName = $filename' \
     "$directory/valid.json" > "$input/desktop-$runtime/releases.$runtime.json"
   printf 'Signing: unsigned\n' > "$input/desktop-$runtime/signature-$runtime.txt"
 done
+cp "$linux_out/dev.twirchat.app-linux-x64-Portable.tar.gz" "$input/desktop-linux-x64/"
+cp "$linux_out/dev.twirchat.app-linux-x64.pkg.tar.zst" "$input/desktop-linux-x64/"
+
 bash "$assemble" "$input" "$directory/assembled" 1.0.0
 (cd "$directory/assembled" && sha256sum --check --status SHA256SUMS)
 expect_assembly_rejection() {
@@ -63,21 +103,28 @@ rm "$input/desktop-linux-x64/duplicate.txt" "$input/desktop-win-x64/duplicate.tx
 rm "$input/desktop-linux-x64/signature-linux-x64.txt"
 expect_assembly_rejection missing-signature
 printf 'Signing: unsigned\n' > "$input/desktop-linux-x64/signature-linux-x64.txt"
+rm "$input/desktop-linux-x64/dev.twirchat.app-linux-x64.pkg.tar.zst"
+expect_assembly_rejection missing-arch-package
+cp "$linux_out/dev.twirchat.app-linux-x64.pkg.tar.zst" "$input/desktop-linux-x64/"
+rm "$input/desktop-linux-x64/dev.twirchat.app-linux-x64-Portable.tar.gz"
+expect_assembly_rejection missing-portable-tarball
+cp "$linux_out/dev.twirchat.app-linux-x64-Portable.tar.gz" "$input/desktop-linux-x64/"
 printf 'unexpected checksum file\n' > "$input/desktop-linux-x64/SHA256SUMS"
 expect_assembly_rejection supplied-checksums
 rm "$input/desktop-linux-x64/SHA256SUMS"
 printf 'corruption' >> "$input/desktop-linux-x64/package-linux-x64.nupkg"
 expect_assembly_rejection corrupt-package
-echo 'Release assembly validates all four artifact directories and creates checked SHA256SUMS.'
+echo 'Release assembly validates all three target artifact directories and creates checked SHA256SUMS.'
 
-render_downloads="$(dirname "$0")/render-release-downloads.sh"
+render_downloads="$script_dir/render-release-downloads.sh"
 downloads="$directory/downloads"
 mkdir "$downloads"
 for installer in \
   dev.twirchat.app-win-x64-Setup.exe \
   dev.twirchat.app-osx-arm64-Setup.pkg \
-  dev.twirchat.app-osx-x64-Setup.pkg \
-  dev.twirchat.app-linux-x64.AppImage; do
+  dev.twirchat.app-linux-x64.AppImage \
+  dev.twirchat.app-linux-x64.pkg.tar.zst \
+  dev.twirchat.app-linux-x64-Portable.tar.gz; do
   printf 'fixture installer\n' > "$downloads/$installer"
 done
 repository_url=https://github.example.com/example/twirchat
@@ -89,12 +136,13 @@ diff -u - "$directory/downloads.md" <<'EXPECTED'
 | --- | --- |
 | Windows (x64) | [Installer (.exe)](https://github.example.com/example/twirchat/releases/download/v1.0.0/dev.twirchat.app-win-x64-Setup.exe) |
 | macOS (Apple Silicon) | [Installer (.pkg)](https://github.example.com/example/twirchat/releases/download/v1.0.0/dev.twirchat.app-osx-arm64-Setup.pkg) |
-| macOS (Intel) | [Installer (.pkg)](https://github.example.com/example/twirchat/releases/download/v1.0.0/dev.twirchat.app-osx-x64-Setup.pkg) |
 | Linux (x64) | [AppImage](https://github.example.com/example/twirchat/releases/download/v1.0.0/dev.twirchat.app-linux-x64.AppImage) |
+| Linux (Arch x86_64) | [Pacman package (.pkg.tar.zst)](https://github.example.com/example/twirchat/releases/download/v1.0.0/dev.twirchat.app-linux-x64.pkg.tar.zst) |
+| Linux (x64 Portable) | [Tarball (.tar.gz)](https://github.example.com/example/twirchat/releases/download/v1.0.0/dev.twirchat.app-linux-x64-Portable.tar.gz) |
 EXPECTED
-rm "$downloads/dev.twirchat.app-osx-x64-Setup.pkg"
+rm "$downloads/dev.twirchat.app-linux-x64.pkg.tar.zst"
 if bash "$render_downloads" "$downloads" "$repository_url" v1.0.0 > /dev/null 2>&1; then
   echo 'Release download table accepted a missing installer' >&2
   exit 1
 fi
-echo 'Release notes link to all four installers and reject missing downloads.'
+echo 'Release notes link to all desktop downloads and reject missing assets.'

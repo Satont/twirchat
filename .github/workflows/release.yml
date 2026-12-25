@@ -213,7 +213,7 @@ jobs:
           else
             {
               cat "$RUNNER_TEMP/release-downloads.md"
-              printf '\nNative CPUI desktop release for Linux x64, Windows x64, and macOS Apple Silicon/Intel.\n\n'
+              printf '\nNative CPUI desktop release for Linux x64, Windows x64, and macOS Apple Silicon.\n\n'
               printf 'Source: `%s`\n\n' "$RELEASE_SHA"
               printf 'Backend image: `ghcr.io/%s/backend@%s`\n\n' "${GITHUB_REPOSITORY,,}" "$BACKEND_DIGEST"
               printf 'Landing image: `ghcr.io/%s/landing@%s`\n\n' "${GITHUB_REPOSITORY,,}" "$LANDING_DIGEST"

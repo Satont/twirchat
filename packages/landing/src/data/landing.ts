@@ -1,5 +1,6 @@
 export type PlatformId = 'twitch' | 'kick' | 'vkplay' | 'youtube'
 export type OsId = 'linux' | 'windows' | 'macos'
+export type LinuxPackageId = 'appimage' | 'arch' | 'portable'
 
 export interface DesignTokenItem {
   name: string
@@ -51,8 +52,8 @@ export interface ThemePreset {
   }
 }
 
-export interface DownloadArchOption {
-  id: 'arm64' | 'x64'
+export interface DownloadPackageOption {
+  id: LinuxPackageId
   label: string
   packageName: string
   ctaLabel: string
@@ -66,7 +67,8 @@ export interface DownloadTarget {
   requirements: string[]
   ctaLabel: string
   href: string
-  archOptions?: DownloadArchOption[]
+  packageOptionsLabel?: string
+  packageOptions?: DownloadPackageOption[]
 }
 
 export interface BotIntegrationItem {
@@ -83,12 +85,14 @@ export const TWIR_APP_URL = 'https://twir.app'
 export const DOWNLOAD_URLS = {
   linux:
     'https://github.com/Satont/twirchat/releases/latest/download/dev.twirchat.app-linux-x64.AppImage',
+  linuxArch:
+    'https://github.com/Satont/twirchat/releases/latest/download/dev.twirchat.app-linux-x64.pkg.tar.zst',
+  linuxPortable:
+    'https://github.com/Satont/twirchat/releases/latest/download/dev.twirchat.app-linux-x64-Portable.tar.gz',
   windows:
     'https://github.com/Satont/twirchat/releases/latest/download/dev.twirchat.app-win-x64-Setup.exe',
   macosArm64:
     'https://github.com/Satont/twirchat/releases/latest/download/dev.twirchat.app-osx-arm64-Setup.pkg',
-  macosX64:
-    'https://github.com/Satont/twirchat/releases/latest/download/dev.twirchat.app-osx-x64-Setup.pkg',
 }
 
 export const BOT_INTEGRATIONS: BotIntegrationItem[] = [
@@ -392,9 +396,37 @@ export const DOWNLOAD_TARGETS: DownloadTarget[] = [
     id: 'linux',
     os: 'Linux',
     packageName: 'AppImage · x64',
-    requirements: ['glibc 2.35 or newer', 'Vulkan driver', 'FUSE 2 where needed'],
+    requirements: [
+      'glibc 2.35 or newer',
+      'CPU-rendered (no GPU required)',
+      'AppImage, Arch .pkg.tar.zst & .tar.gz',
+    ],
     ctaLabel: 'Download AppImage',
     href: DOWNLOAD_URLS.linux,
+    packageOptionsLabel: 'Linux package format',
+    packageOptions: [
+      {
+        id: 'appimage',
+        label: 'AppImage',
+        packageName: 'AppImage · x64',
+        ctaLabel: 'Download AppImage',
+        href: DOWNLOAD_URLS.linux,
+      },
+      {
+        id: 'arch',
+        label: 'Arch',
+        packageName: 'Arch (.pkg.tar.zst) · x86_64',
+        ctaLabel: 'Download .pkg.tar.zst',
+        href: DOWNLOAD_URLS.linuxArch,
+      },
+      {
+        id: 'portable',
+        label: '.tar.gz',
+        packageName: 'Portable (.tar.gz) · x64',
+        ctaLabel: 'Download .tar.gz',
+        href: DOWNLOAD_URLS.linuxPortable,
+      },
+    ],
   },
   {
     id: 'windows',
@@ -408,28 +440,8 @@ export const DOWNLOAD_TARGETS: DownloadTarget[] = [
     id: 'macos',
     os: 'macOS',
     packageName: 'Apple Silicon (arm64)',
-    requirements: [
-      'macOS 13 Ventura or newer',
-      'Apple Silicon (arm64) & Intel (x64)',
-      'Built-in auto-updates',
-    ],
+    requirements: ['macOS 13 Ventura or newer', 'Apple Silicon (arm64)', 'Built-in auto-updates'],
     ctaLabel: 'Download .pkg (Apple Silicon)',
     href: DOWNLOAD_URLS.macosArm64,
-    archOptions: [
-      {
-        id: 'arm64',
-        label: 'Apple Silicon',
-        packageName: 'Apple Silicon (arm64)',
-        ctaLabel: 'Download .pkg (Apple Silicon)',
-        href: DOWNLOAD_URLS.macosArm64,
-      },
-      {
-        id: 'x64',
-        label: 'Intel',
-        packageName: 'Intel (x64)',
-        ctaLabel: 'Download .pkg (Intel)',
-        href: DOWNLOAD_URLS.macosX64,
-      },
-    ],
   },
 ]
