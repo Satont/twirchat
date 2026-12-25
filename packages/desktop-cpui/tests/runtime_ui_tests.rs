@@ -136,6 +136,8 @@ fn runtime_loads_persisted_sqlite_messages_enriches_and_pretokenizes_once() {
             source: Some(EmoteSource::SevenTv),
             original_name: None,
             locked: false,
+            tier: None,
+            twitch_emote_type: None,
         }],
     );
 
@@ -299,6 +301,8 @@ fn autocomplete_favorites_local_commands_and_formatters_work() {
         source: Some(EmoteSource::SevenTv),
         original_name: None,
         locked: false,
+        tier: None,
+        twitch_emote_type: None,
     };
     rt.cosmetics.set_channel_emotes(
         Platform::Twitch,

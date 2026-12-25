@@ -11,7 +11,7 @@ use crate::model::{
 };
 use crate::runtime::{AppRuntime, EnrichedChatRow};
 use crate::theme::ResolvedTheme;
-use crate::theme::color::{color_to_hex, hex_mix, parse_color};
+use crate::theme::color::{color_to_hex, hex_mix, parse_color, readable_color_on};
 use crate::ui::drawers_modals::extract_image_preview_urls;
 use crate::ui::widgets::{
     avatar_circle, format_author_name, format_timestamp, hairline_h, platform_icon,
@@ -297,12 +297,11 @@ fn render_seventv_notice_row(
 
     let px = if compact { 12 } else { 14 };
     ui.column().w_fill().bg(row_bg).children(|ui| {
-        ui.flow()
+        ui.row()
             .w_fill()
             .py(3)
             .px(px)
-            .gap_x(6)
-            .gap_y(2)
+            .gap(8)
             .items_center()
             .children(|ui| {
                 if show_ts {
@@ -320,15 +319,22 @@ fn render_seventv_notice_row(
                             .font_bold()
                             .text_color(glyph_color);
                     });
-                render_token_flow_children(
-                    ui,
-                    runtime,
-                    &row.tokens,
-                    (font_size * 0.88).round(),
-                    21.0,
-                    theme.text2,
-                    &row.message,
-                );
+                ui.flow()
+                    .w_fill()
+                    .gap_x(3.5)
+                    .gap_y(2)
+                    .items_center()
+                    .children(|ui| {
+                        render_token_flow_children(
+                            ui,
+                            runtime,
+                            &row.tokens,
+                            (font_size * 0.88).round(),
+                            21.0,
+                            theme.text2,
+                            &row.message,
+                        );
+                    });
             });
         if show_borders {
             hairline_h(ui, theme.divider);
@@ -378,44 +384,49 @@ fn render_twitch_notice_row(
                     .absolute()
                     .left(0)
                     .inset_y(0)
-                    .w(2)
+                    .w(1)
                     .bg(tone.alpha(0.85));
 
-                ui.column()
+                ui.row()
                     .w_fill()
                     .py(5)
                     .pl(11)
                     .pr(12)
-                    .gap(3)
+                    .gap(8)
+                    .items_start()
                     .children(|ui| {
-                        ui.flow()
-                            .w_fill()
-                            .gap_x(6)
-                            .gap_y(2)
-                            .items_center()
-                            .children(|ui| {
-                                if show_ts {
-                                    let ts = format_timestamp(row.message.timestamp_ms, ts_fmt);
-                                    ui.text(ts).text_size(ts_size).text_color(theme.text2);
-                                }
-                                ui_icon(ui, &mut runtime.icon_cache, icon, 13.0, tone);
-                                ui.text(label)
-                                    .text_size((font_size * 0.85).round())
-                                    .font_semibold()
-                                    .text_color(tone);
-                                ui.text(&row.message.text)
-                                    .text_size(font_size)
-                                    .line_height(line_h)
-                                    .text_color(theme.text);
+                        if show_ts {
+                            let ts = format_timestamp(row.message.timestamp_ms, ts_fmt);
+                            ui.row().pt(2).children(|ui| {
+                                ui.text(ts).text_size(ts_size).text_color(theme.text2);
                             });
-                        if let Some(user_msg) = detail.filter(|s| !s.trim().is_empty()) {
-                            ui.row().pl(52).children(|ui| {
+                        }
+                        ui.row().pt(3).children(|ui| {
+                            ui_icon(ui, &mut runtime.icon_cache, icon, 13.0, tone);
+                        });
+                        ui.column().w_fill().gap(3).children(|ui| {
+                            ui.flow()
+                                .w_fill()
+                                .gap_x(8)
+                                .gap_y(2)
+                                .items_center()
+                                .children(|ui| {
+                                    ui.text(label)
+                                        .text_size((font_size * 0.85).round())
+                                        .font_bold()
+                                        .text_color(tone);
+                                    ui.text(&row.message.text)
+                                        .text_size(font_size)
+                                        .line_height(line_h)
+                                        .text_color(theme.text);
+                                });
+                            if let Some(user_msg) = detail.filter(|s| !s.trim().is_empty()) {
                                 ui.text(user_msg)
                                     .text_size(font_size)
                                     .line_height(line_h)
                                     .text_color(theme.text);
-                            });
-                        }
+                            }
+                        });
                     });
             });
             if show_borders {
@@ -437,12 +448,15 @@ fn render_announcement_row(
     revealed_message_id: Option<&str>,
 ) -> Option<RowAction> {
     let theme = runtime.resolved_theme;
+    let font_size = f32::from(runtime.prefs.app_settings.font_size.clamp(10, 28));
     let accent = match color_name.to_ascii_lowercase().as_str() {
         "blue" => Color::hex(0x1E69FF),
         "green" => Color::hex(0x00A86B),
         "orange" => Color::hex(0xFFB31A),
         _ => Color::hex(0x9146FF),
     };
+    let icon_color = readable_color_on(&color_to_hex(accent), theme.bg);
+    let icon_size = (font_size * 0.85).round().max(12.0);
     let bg_alpha = if theme.is_light { 0.12 } else { 0.20 };
     let mut out = None;
 
@@ -458,9 +472,15 @@ fn render_announcement_row(
                 .gap(5)
                 .items_center()
                 .children(|ui| {
-                    ui_icon(ui, &mut runtime.icon_cache, UiIcon::Twitch, 12.0, accent);
+                    ui_icon(
+                        ui,
+                        &mut runtime.icon_cache,
+                        UiIcon::Twitch,
+                        icon_size,
+                        icon_color,
+                    );
                     ui.text("Announcement")
-                        .text_size(12)
+                        .text_size(font_size)
                         .font_bold()
                         .text_color(theme.text);
                 });
@@ -611,7 +631,7 @@ fn render_standard_message_row(
 
                 ui.flow()
                     .w_fill()
-                    .gap_x(4)
+                    .gap_x(3.5)
                     .gap_y(2)
                     .items_center()
                     .children(|ui| {
@@ -669,29 +689,54 @@ fn render_standard_message_row(
                             );
                         }
 
-                        if show_badges {
-                            render_badges(ui, runtime, &row.message, badge_sz);
+                        if show_badges && !row.message.author.badges.is_empty() {
+                            ui.row().gap(3).items_center().children(|ui| {
+                                render_badges(ui, runtime, &row.message, badge_sz);
+                            });
                         }
 
-                        let author_with_sep = if row.message.kind == MessageKind::Action {
-                            author_label.clone()
+                        let is_action = row.message.kind == MessageKind::Action;
+                        if !is_action && !is_first_msg {
+                            ui.row().items_center().children(|ui| {
+                                if render_author_name_widget(
+                                    ui,
+                                    runtime,
+                                    &author_label,
+                                    author_color,
+                                    user_paint.as_ref(),
+                                    font_size,
+                                    line_h,
+                                ) {
+                                    action = Some(RowAction::OpenUserCard(row.message.clone()));
+                                }
+                                ui.text(":")
+                                    .text_size(font_size)
+                                    .line_height(line_h)
+                                    .text_color(theme.text);
+                            });
                         } else {
-                            format!("{author_label}:")
-                        };
-                        if render_author_name_widget(
-                            ui,
-                            runtime,
-                            &author_with_sep,
-                            author_color,
-                            user_paint.as_ref(),
-                            font_size,
-                            line_h,
-                        ) {
-                            action = Some(RowAction::OpenUserCard(row.message.clone()));
-                        }
+                            if render_author_name_widget(
+                                ui,
+                                runtime,
+                                &author_label,
+                                author_color,
+                                user_paint.as_ref(),
+                                font_size,
+                                line_h,
+                            ) {
+                                action = Some(RowAction::OpenUserCard(row.message.clone()));
+                            }
 
-                        if is_first_msg {
-                            render_first_message_badge(ui, font_size);
+                            if is_first_msg {
+                                render_first_message_badge(ui, font_size);
+                            }
+
+                            if !is_action {
+                                ui.text(":")
+                                    .text_size(font_size)
+                                    .line_height(line_h)
+                                    .text_color(theme.text);
+                            }
                         }
 
                         if let Some(tok_act) = render_token_flow_children(
@@ -852,7 +897,7 @@ fn render_standard_message_row(
                     // 3. Pre-tokenized message body (`ui.flow()`)
                     ui.flow()
                         .w_fill()
-                        .gap_x(4)
+                        .gap_x(3.5)
                         .gap_y(2)
                         .items_center()
                         .children(|ui| {
@@ -894,7 +939,7 @@ fn render_standard_message_row(
             ui.row()
                 .absolute()
                 .right(8)
-                .top(4)
+                .inset_y(0)
                 .gap(2)
                 .items_center()
                 .children(|ui| {
@@ -1039,7 +1084,7 @@ fn render_reply_preview(
         .gap(4)
         .py(1)
         .rounded(4)
-        .hover(|s| s.bg(theme.fill))
+        .hover(|s| s.bg(theme.fill_hover))
         .items_center()
         .overflow_hidden()
         .children_with_response(|ui| {
@@ -1047,7 +1092,7 @@ fn render_reply_preview(
             ui.text(&reply.parent_author.display_name)
                 .text_size(sub_sz)
                 .font_semibold()
-                .text_color(theme.text2);
+                .text_color(theme.text);
             ui.text(":").text_size(sub_sz).text_color(theme.text2);
             ui.text(snippet)
                 .text_size(sub_sz)
@@ -1139,10 +1184,10 @@ fn render_feed_chip(
 }
 
 fn render_first_message_badge(ui: &mut Ui<'_>, font_size: f32) {
-    let sz = (font_size * 0.72).round().max(10.0);
+    let sz = (font_size * 0.70).round().max(10.0);
     ui.row()
         .ml(4)
-        .px(5)
+        .px(4)
         .py(1)
         .rounded(6)
         .bg(Color::hex(0x422F16))
@@ -1373,10 +1418,14 @@ fn render_author_name_widget(
                 .paint_cache
                 .get_or_render(label, p, &font_family, font_size, scale)
     {
-        let (_, resp) = ui.row().children_with_response(|ui| {
-            ui.image(&painted.bitmap)
-                .size(painted.logical_w, painted.logical_h);
-        });
+        let (_, resp) = ui
+            .row()
+            .mx(-painted.pad_x)
+            .my(-painted.pad_y)
+            .children_with_response(|ui| {
+                ui.image(&painted.bitmap)
+                    .size(painted.logical_w, painted.logical_h);
+            });
         if resp.hovered() {
             ui.set_cursor(CursorIcon::Pointer);
         }
@@ -1557,6 +1606,8 @@ fn render_token_flow_children(
                         source: emote.source,
                         original_name: alias.clone(),
                         locked: false,
+                        tier: None,
+                        twitch_emote_type: None,
                     }));
                 }
 

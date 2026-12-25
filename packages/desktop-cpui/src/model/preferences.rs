@@ -231,6 +231,10 @@ pub struct EmoteCatalogEntry {
     pub original_name: Option<String>,
     #[serde(default)]
     pub locked: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tier: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub twitch_emote_type: Option<String>,
 }
 
 fn default_emote_enabled() -> HashMap<EmoteProvider, bool> {

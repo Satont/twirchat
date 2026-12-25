@@ -488,15 +488,15 @@ pub fn all_presets() -> &'static [presets::ThemePresetDefinition] {
 
 impl ResolvedTheme {
     pub fn to_cpui_theme(&self, app_font_size: f32) -> cpui::Theme {
+        let clamped_font =
+            app_font_size.clamp(f32::from(APP_FONT_SIZE_MIN), f32::from(APP_FONT_SIZE_MAX));
         let base = if self.is_light {
             cpui::Theme::light()
         } else {
             cpui::Theme::dark()
         }
         .with_accent(self.accent.primary)
-        .with_font_size(
-            app_font_size.clamp(f32::from(APP_FONT_SIZE_MIN), f32::from(APP_FONT_SIZE_MAX)),
-        )
+        .with_font_size(clamped_font)
         .with_radius(6.0);
 
         cpui::Theme {
@@ -523,6 +523,7 @@ impl ResolvedTheme {
             scrim: self.semantic.backdrop,
             tooltip: self.popover,
             tooltip_foreground: self.text,
+            font_size_sm: (clamped_font - 1.0).max(11.0),
             ..base
         }
     }

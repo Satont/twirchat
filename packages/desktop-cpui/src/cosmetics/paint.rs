@@ -409,7 +409,10 @@ pub fn rasterize_painted_text(
 
     let font = select_embedded_font(font_family)?;
     let px_size = font_size * scale_factor;
-    let scaled = font.as_scaled(PxScale::from(px_size));
+    let units_per_em = font.units_per_em().unwrap_or(2048.0);
+    let ab_px = px_size * (font.height_unscaled() / units_per_em);
+    let ab_scale = PxScale::from(ab_px);
+    let scaled = font.as_scaled(ab_scale);
 
     let pad_x_px = (PAINT_GLYPH_HORIZONTAL_PADDING * scale_factor).round();
     let pad_y_px = (PAINT_GLYPH_VERTICAL_PADDING * scale_factor).round();
@@ -429,10 +432,9 @@ pub fn rasterize_painted_text(
         if let Some(prev) = prev_id {
             cursor_x += scaled.kern(prev, gid);
         }
-        positioned.push(gid.with_scale_and_position(
-            PxScale::from(px_size),
-            point(pad_x_px + cursor_x, pad_y_px + ascent),
-        ));
+        positioned.push(
+            gid.with_scale_and_position(ab_scale, point(pad_x_px + cursor_x, pad_y_px + ascent)),
+        );
         cursor_x += scaled.h_advance(gid) + bold_shift * 0.45;
         prev_id = Some(gid);
     }

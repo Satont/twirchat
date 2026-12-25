@@ -40,7 +40,7 @@ pub fn render_app_header(ui: &mut Ui<'_>, runtime: &mut AppRuntime, ui_state: &m
             .pr(8)
             .gap_x(2)
             .gap_y(2)
-            .items_center()
+            .items_end()
             .children(|ui| {
                 render_app_navigation(ui, runtime, ui_state);
 
@@ -171,6 +171,7 @@ pub fn render_app_header(ui: &mut Ui<'_>, runtime: &mut AppRuntime, ui_state: &m
                 let (_, add_resp) = ui
                     .row()
                     .p(6)
+                    .mb(2)
                     .rounded(4)
                     .center()
                     .hover(|s| s.bg(theme.fill_hover))

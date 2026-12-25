@@ -1,4 +1,5 @@
-use cpui::{CursorIcon, Scrollbar, Ui};
+use cpui::{CursorIcon, Scrollbar, Style, Ui};
+use unicode_segmentation::UnicodeSegmentation;
 
 use crate::assets::UiIcon;
 use crate::domain::{FilterContext, SearchDetails};
@@ -169,7 +170,7 @@ pub fn render_chat_view(
             .list(visible_rows.len())
             .estimated_row_height(est_height)
             .scrollbar(Scrollbar::Hover)
-            .fill();
+            .style(Style::column().fill().justify_end());
         if !is_paused {
             list = list.stick_to_end();
         }
@@ -188,6 +189,26 @@ pub fn render_chat_view(
                 pending_actions.push(action);
             }
         });
+
+        // Subtle 5px `theme.scrollbar` thumb overlay whenever the feed overflows (idle state),
+        // yielding to CPUI's native interactive scrollbar on hover/drag.
+        if !list_resp.hovered()
+            && let Some(m) = ui.scroll_metrics(&list_resp)
+            && m.extent > m.viewport + 1.0
+            && m.viewport > 24.0
+        {
+            let track = (m.viewport - 4.0).max(24.0);
+            let thumb_h = ((m.viewport / m.extent) * track).clamp(24.0, track);
+            let thumb_y = 2.0 + (track - thumb_h) * m.progress();
+            ui.row()
+                .absolute()
+                .right(1)
+                .top(thumb_y)
+                .w(5)
+                .h(thumb_h)
+                .rounded_full()
+                .bg(theme.scrollbar);
+        }
 
         if scroll_to_end_next {
             ui.scroll_to_end(&list_resp);
@@ -284,7 +305,7 @@ pub fn render_chat_view(
                 pane.reply_target = Some(ReplyTarget {
                     message_id: msg.id.clone(),
                     author_name: msg.author.display_name.clone(),
-                    text_preview: msg.text.chars().take(120).collect(),
+                    text_preview: msg.text.graphemes(true).take(80).collect(),
                 });
                 pane.focus_composer_next = true;
             }

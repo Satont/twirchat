@@ -24,10 +24,19 @@ pub enum EmotePickerSectionKind {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct EmotePickerSubGroup {
+    pub label: String,
+    pub emotes: Vec<EmoteCatalogEntry>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct EmotePickerSection {
     pub kind: EmotePickerSectionKind,
     pub title: String,
     pub emotes: Vec<EmoteCatalogEntry>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sub_groups: Vec<EmotePickerSubGroup>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -403,8 +412,10 @@ impl CosmeticsRegistry {
         enriched
     }
 
-    /// Builds grouped `EmotePicker` sections (`Favorites`, `Channel`, `Global`, `7TV`, `BTTV`, `FFZ`)
-    /// with live case-insensitive search filtering (prefix matches ranked before substring matches).
+    /// Builds grouped `EmotePicker` sections in exact GPUIX order
+    /// (`Favorites` [if non-empty], `Channel` [if watched channel], `Global`, `7TV`, `FFZ`, `BTTV`)
+    /// with live case-insensitive search filtering (prefix matches ranked before substring matches)
+    /// and tier `sub_groups` for `Channel` emotes.
     pub fn picker_sections(
         &self,
         platform: Platform,
@@ -417,6 +428,7 @@ impl CosmeticsRegistry {
         };
         let prefs = &guard.preferences;
         let q = query.trim().to_ascii_lowercase();
+        let has_watched_channel = !channel_id.trim().is_empty();
         let chan_key = (platform, platform.normalize_channel_id(channel_id));
         let chan = guard.channels.get(&chan_key);
 
@@ -452,44 +464,50 @@ impl CosmeticsRegistry {
 
         let mut sections = Vec::new();
 
-        // Favorites
+        // 1. Favorites (only if non-empty)
         let favorites = filter_and_sort(prefs.favorites.clone());
         if !favorites.is_empty() {
             sections.push(EmotePickerSection {
                 kind: EmotePickerSectionKind::Favorites,
                 title: "Favorites".to_string(),
                 emotes: favorites,
+                sub_groups: Vec::new(),
             });
         }
 
-        // Channel (native Twitch/platform channel emotes)
-        if prefs
+        // 2. Channel (if watched channel has emotes or when channel is watched)
+        let twitch_enabled = prefs
             .enabled
             .get(&EmoteProvider::Twitch)
             .copied()
-            .unwrap_or(true)
-        {
-            if let Some(c) = chan {
-                let ch_emotes = filter_and_sort(c.twitch_channel.clone());
-                if !ch_emotes.is_empty() {
-                    sections.push(EmotePickerSection {
-                        kind: EmotePickerSectionKind::Channel,
-                        title: "Channel".to_string(),
-                        emotes: ch_emotes,
-                    });
-                }
-            }
-            let global_twitch = filter_and_sort(guard.global_twitch.clone());
-            if !global_twitch.is_empty() {
+            .unwrap_or(true);
+        if twitch_enabled && has_watched_channel {
+            let ch_emotes = chan
+                .map(|c| filter_and_sort(c.twitch_channel.clone()))
+                .unwrap_or_default();
+            if !ch_emotes.is_empty() {
+                let sub_groups = build_channel_sub_groups(&ch_emotes);
                 sections.push(EmotePickerSection {
-                    kind: EmotePickerSectionKind::Global,
-                    title: "Global".to_string(),
-                    emotes: global_twitch,
+                    kind: EmotePickerSectionKind::Channel,
+                    title: "Channel".to_string(),
+                    emotes: ch_emotes,
+                    sub_groups,
                 });
             }
         }
 
-        // 7TV (personal + channel + global)
+        // 3. Global (always included when Twitch is enabled)
+        if twitch_enabled {
+            let global_twitch = filter_and_sort(guard.global_twitch.clone());
+            sections.push(EmotePickerSection {
+                kind: EmotePickerSectionKind::Global,
+                title: "Global".to_string(),
+                emotes: global_twitch,
+                sub_groups: Vec::new(),
+            });
+        }
+
+        // 4. 7TV (personal + channel + global; always included when enabled)
         if prefs
             .enabled
             .get(&EmoteProvider::SevenTv)
@@ -508,38 +526,15 @@ impl CosmeticsRegistry {
             }
             items.extend(guard.global_seventv.iter().cloned());
             let filtered = filter_and_sort(items);
-            if !filtered.is_empty() {
-                sections.push(EmotePickerSection {
-                    kind: EmotePickerSectionKind::SevenTv,
-                    title: "7TV".to_string(),
-                    emotes: filtered,
-                });
-            }
+            sections.push(EmotePickerSection {
+                kind: EmotePickerSectionKind::SevenTv,
+                title: "7TV".to_string(),
+                emotes: filtered,
+                sub_groups: Vec::new(),
+            });
         }
 
-        // BTTV (channel + global)
-        if prefs
-            .enabled
-            .get(&EmoteProvider::Bttv)
-            .copied()
-            .unwrap_or(true)
-        {
-            let mut items = Vec::new();
-            if let Some(c) = chan {
-                items.extend(c.bttv_channel.iter().cloned());
-            }
-            items.extend(guard.global_bttv.iter().cloned());
-            let filtered = filter_and_sort(items);
-            if !filtered.is_empty() {
-                sections.push(EmotePickerSection {
-                    kind: EmotePickerSectionKind::Bttv,
-                    title: "BTTV".to_string(),
-                    emotes: filtered,
-                });
-            }
-        }
-
-        // FFZ (channel + global)
+        // 5. FFZ (channel + global; always included when enabled — exact GPUIX order before BTTV)
         if prefs
             .enabled
             .get(&EmoteProvider::Ffz)
@@ -552,17 +547,102 @@ impl CosmeticsRegistry {
             }
             items.extend(guard.global_ffz.iter().cloned());
             let filtered = filter_and_sort(items);
-            if !filtered.is_empty() {
-                sections.push(EmotePickerSection {
-                    kind: EmotePickerSectionKind::Ffz,
-                    title: "FFZ".to_string(),
-                    emotes: filtered,
-                });
+            sections.push(EmotePickerSection {
+                kind: EmotePickerSectionKind::Ffz,
+                title: "FFZ".to_string(),
+                emotes: filtered,
+                sub_groups: Vec::new(),
+            });
+        }
+
+        // 6. BTTV (channel + global; always included when enabled)
+        if prefs
+            .enabled
+            .get(&EmoteProvider::Bttv)
+            .copied()
+            .unwrap_or(true)
+        {
+            let mut items = Vec::new();
+            if let Some(c) = chan {
+                items.extend(c.bttv_channel.iter().cloned());
             }
+            items.extend(guard.global_bttv.iter().cloned());
+            let filtered = filter_and_sort(items);
+            sections.push(EmotePickerSection {
+                kind: EmotePickerSectionKind::Bttv,
+                title: "BTTV".to_string(),
+                emotes: filtered,
+                sub_groups: Vec::new(),
+            });
         }
 
         sections
     }
+}
+
+fn is_channel_points_emote(entry: &EmoteCatalogEntry) -> bool {
+    matches!(
+        entry
+            .twitch_emote_type
+            .as_deref()
+            .map(str::to_ascii_lowercase)
+            .as_deref(),
+        Some("channel_points" | "rewards" | "unlocked")
+    )
+}
+
+fn build_channel_sub_groups(entries: &[EmoteCatalogEntry]) -> Vec<EmotePickerSubGroup> {
+    let mut channel_points = Vec::new();
+    let mut no_tier = Vec::new();
+    let mut tier1 = Vec::new();
+    let mut tier2 = Vec::new();
+    let mut tier3 = Vec::new();
+
+    for entry in entries {
+        if !entry.locked && is_channel_points_emote(entry) {
+            channel_points.push(entry.clone());
+            continue;
+        }
+        match entry.tier {
+            Some(1) => tier1.push(entry.clone()),
+            Some(2) => tier2.push(entry.clone()),
+            Some(3) => tier3.push(entry.clone()),
+            _ => no_tier.push(entry.clone()),
+        }
+    }
+
+    let mut groups = Vec::new();
+    if !channel_points.is_empty() {
+        groups.push(EmotePickerSubGroup {
+            label: "CHANNEL POINTS".to_string(),
+            emotes: channel_points,
+        });
+    }
+    if !no_tier.is_empty() {
+        groups.push(EmotePickerSubGroup {
+            label: "NO TIER".to_string(),
+            emotes: no_tier,
+        });
+    }
+    if !tier1.is_empty() {
+        groups.push(EmotePickerSubGroup {
+            label: "TIER 1".to_string(),
+            emotes: tier1,
+        });
+    }
+    if !tier2.is_empty() {
+        groups.push(EmotePickerSubGroup {
+            label: "TIER 2".to_string(),
+            emotes: tier2,
+        });
+    }
+    if !tier3.is_empty() {
+        groups.push(EmotePickerSubGroup {
+            label: "TIER 3".to_string(),
+            emotes: tier3,
+        });
+    }
+    groups
 }
 
 fn merged_catalog_inner(

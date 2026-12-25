@@ -403,6 +403,8 @@ pub fn parse_seventv_active_emote(
         source: Some(source),
         original_name,
         locked: false,
+        tier: None,
+        twitch_emote_type: None,
     })
 }
 

@@ -487,6 +487,8 @@ async fn seventv_eventapi_v3_loopback_subscribe_and_dispatch() {
                 source: Some(EmoteSource::SevenTv),
                 original_name: None,
                 locked: false,
+                tier: None,
+                twitch_emote_type: None,
             },
             EmoteCatalogEntry {
                 id: "em-gone".to_string(),
@@ -499,6 +501,8 @@ async fn seventv_eventapi_v3_loopback_subscribe_and_dispatch() {
                 source: Some(EmoteSource::SevenTv),
                 original_name: None,
                 locked: false,
+                tier: None,
+                twitch_emote_type: None,
             },
         ],
     );
@@ -593,6 +597,8 @@ fn cosmetics_registry_precedence_personal_zero_width_badges_and_picker() {
         source: Some(EmoteSource::SevenTv),
         original_name: None,
         locked: false,
+        tier: None,
+        twitch_emote_type: None,
     });
     prefs.community_badges.dankchat = false;
 
@@ -612,6 +618,8 @@ fn cosmetics_registry_precedence_personal_zero_width_badges_and_picker() {
             source: Some(EmoteSource::Global),
             original_name: None,
             locked: false,
+            tier: None,
+            twitch_emote_type: None,
         }],
     );
     reg.set_channel_emotes(
@@ -630,6 +638,8 @@ fn cosmetics_registry_precedence_personal_zero_width_badges_and_picker() {
                 source: Some(EmoteSource::SevenTv),
                 original_name: None,
                 locked: false,
+                tier: None,
+                twitch_emote_type: None,
             },
             EmoteCatalogEntry {
                 id: "7tv-zw-hat".to_string(),
@@ -642,6 +652,8 @@ fn cosmetics_registry_precedence_personal_zero_width_badges_and_picker() {
                 source: Some(EmoteSource::SevenTv),
                 original_name: None,
                 locked: false,
+                tier: None,
+                twitch_emote_type: None,
             },
         ],
     );
@@ -660,6 +672,8 @@ fn cosmetics_registry_precedence_personal_zero_width_badges_and_picker() {
             source: Some(EmoteSource::Bttv),
             original_name: None,
             locked: false,
+            tier: None,
+            twitch_emote_type: None,
         }],
     );
 
@@ -678,6 +692,8 @@ fn cosmetics_registry_precedence_personal_zero_width_badges_and_picker() {
             source: Some(EmoteSource::Personal),
             original_name: None,
             locked: false,
+            tier: None,
+            twitch_emote_type: None,
         }],
     );
 
@@ -758,6 +774,108 @@ fn cosmetics_registry_precedence_personal_zero_width_badges_and_picker() {
     assert!(sections.iter().any(
         |s| s.kind == EmotePickerSectionKind::Bttv && s.emotes.iter().any(|e| e.name == "LULW")
     ));
+
+    // Verify exact GPUIX provider order `[Favorites, Channel, Global, SevenTv, Ffz, Bttv]`
+    // even when a provider has 0 loaded emotes, plus Channel tier `sub_groups`.
+    reg.set_channel_emotes(
+        Platform::Twitch,
+        "forsen",
+        EmoteProvider::Twitch,
+        vec![
+            EmoteCatalogEntry {
+                id: "ch-cp".to_string(),
+                name: "ChanPts".to_string(),
+                image_url: "https://example.invalid/cp.webp".to_string(),
+                animated: false,
+                zero_width: false,
+                aspect_ratio: Some(1.0),
+                provider: Some(EmoteProvider::Twitch),
+                source: Some(EmoteSource::Channel),
+                original_name: None,
+                locked: false,
+                tier: None,
+                twitch_emote_type: Some("channel_points".to_string()),
+            },
+            EmoteCatalogEntry {
+                id: "ch-notier".to_string(),
+                name: "NoTierEmote".to_string(),
+                image_url: "https://example.invalid/nt.webp".to_string(),
+                animated: false,
+                zero_width: false,
+                aspect_ratio: Some(1.0),
+                provider: Some(EmoteProvider::Twitch),
+                source: Some(EmoteSource::Channel),
+                original_name: None,
+                locked: false,
+                tier: None,
+                twitch_emote_type: None,
+            },
+            EmoteCatalogEntry {
+                id: "ch-t1".to_string(),
+                name: "TierOne".to_string(),
+                image_url: "https://example.invalid/t1.webp".to_string(),
+                animated: false,
+                zero_width: false,
+                aspect_ratio: Some(1.0),
+                provider: Some(EmoteProvider::Twitch),
+                source: Some(EmoteSource::Channel),
+                original_name: None,
+                locked: false,
+                tier: Some(1),
+                twitch_emote_type: Some("subscriptions".to_string()),
+            },
+            EmoteCatalogEntry {
+                id: "ch-t2".to_string(),
+                name: "TierTwo".to_string(),
+                image_url: "https://example.invalid/t2.webp".to_string(),
+                animated: false,
+                zero_width: false,
+                aspect_ratio: Some(1.0),
+                provider: Some(EmoteProvider::Twitch),
+                source: Some(EmoteSource::Channel),
+                original_name: None,
+                locked: false,
+                tier: Some(2),
+                twitch_emote_type: Some("subscriptions".to_string()),
+            },
+            EmoteCatalogEntry {
+                id: "ch-t3".to_string(),
+                name: "TierThree".to_string(),
+                image_url: "https://example.invalid/t3.webp".to_string(),
+                animated: false,
+                zero_width: false,
+                aspect_ratio: Some(1.0),
+                provider: Some(EmoteProvider::Twitch),
+                source: Some(EmoteSource::Channel),
+                original_name: None,
+                locked: false,
+                tier: Some(3),
+                twitch_emote_type: Some("subscriptions".to_string()),
+            },
+        ],
+    );
+    let all_sections = reg.picker_sections(Platform::Twitch, "forsen", Some("u-owner"), "");
+    let kinds: Vec<EmotePickerSectionKind> = all_sections.iter().map(|s| s.kind).collect();
+    assert_eq!(
+        kinds,
+        vec![
+            EmotePickerSectionKind::Favorites,
+            EmotePickerSectionKind::Channel,
+            EmotePickerSectionKind::Global,
+            EmotePickerSectionKind::SevenTv,
+            EmotePickerSectionKind::Ffz,
+            EmotePickerSectionKind::Bttv,
+        ]
+    );
+    let ch_sec = all_sections
+        .iter()
+        .find(|s| s.kind == EmotePickerSectionKind::Channel)
+        .expect("channel section");
+    let sub_labels: Vec<&str> = ch_sec.sub_groups.iter().map(|g| g.label.as_str()).collect();
+    assert_eq!(
+        sub_labels,
+        vec!["CHANNEL POINTS", "NO TIER", "TIER 1", "TIER 2", "TIER 3"]
+    );
 }
 
 // ============================================================

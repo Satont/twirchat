@@ -136,6 +136,8 @@ pub fn parse_bttv_emotes(value: &Value, global: bool) -> Vec<EmoteCatalogEntry> 
                 }),
                 original_name: None,
                 locked: false,
+                tier: None,
+                twitch_emote_type: None,
             })
         })
         .collect()
@@ -297,6 +299,8 @@ pub fn parse_ffz_emotes(value: &Value, global: bool) -> Vec<EmoteCatalogEntry> {
                 }),
                 original_name: None,
                 locked: false,
+                tier: None,
+                twitch_emote_type: None,
             });
         }
     }
@@ -798,9 +802,11 @@ pub fn parse_twitch_helix_emotes(
                     "3000" => Some(3),
                     _ => None,
                 });
-            let is_sub_emote = item.get("emote_type").and_then(Value::as_str)
-                == Some("subscriptions")
-                || tier.is_some();
+            let emote_type = item
+                .get("emote_type")
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            let is_sub_emote = emote_type.as_deref() == Some("subscriptions") || tier.is_some();
             let locked = is_sub_emote && unlocked_ids.is_some_and(|set| !set.contains(id));
 
             Some(TwitchSubEmoteEntry {
@@ -815,6 +821,8 @@ pub fn parse_twitch_helix_emotes(
                     source: Some(source),
                     original_name: None,
                     locked,
+                    tier,
+                    twitch_emote_type: emote_type,
                 },
                 tier,
             })

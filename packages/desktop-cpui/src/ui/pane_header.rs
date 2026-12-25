@@ -146,6 +146,9 @@ pub fn render_pane_header_and_subbars(
                                 && status.is_live
                             {
                                 if !hide_viewers && let Some(viewers) = status.viewer_count {
+                                    ui.text("·")
+                                        .text_size(11)
+                                        .text_color(theme.text2.alpha(0.6));
                                     ui.text(format_viewer_count(viewers))
                                         .text_size(11)
                                         .font_semibold()
@@ -157,10 +160,12 @@ pub fn render_pane_header_and_subbars(
                                     ui.text("·")
                                         .text_size(11)
                                         .text_color(theme.text2.alpha(0.6));
-                                    ui.text(cat)
-                                        .text_size(11)
-                                        .text_color(theme.text2)
-                                        .truncate();
+                                    ui.row().max_w(200).children(|ui| {
+                                        ui.text(cat)
+                                            .text_size(11)
+                                            .text_color(theme.text2)
+                                            .truncate();
+                                    });
                                 }
                                 if !status.title.is_empty() {
                                     ui.text("·")

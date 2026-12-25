@@ -142,7 +142,7 @@ pub fn render_platforms_view(
     ui.scroll()
         .fill()
         .bg(theme.bg)
-        .scrollbar(Scrollbar::Hover)
+        .scrollbar(Scrollbar::Auto)
         .children(|ui| {
             ui.column()
                 .w_fill()
@@ -150,7 +150,7 @@ pub fn render_platforms_view(
                 .py(if narrow { 20.0 } else { 28.0 })
                 .gap(24)
                 .children(|ui| {
-                    // 1. Header (`globe` 30px + `"Platforms"` 30px bold + underlined subtitle)
+                    // 1. Header (`globe` 30px + `"Platforms"` 30px bold + underlined 18px subtitle)
                     ui.column().pl(8).gap(4).children(|ui| {
                         ui.row().gap(10).items_center().children(|ui| {
                             ui_icon(ui, &mut runtime.icon_cache, UiIcon::Globe, 30.0, theme.text);
@@ -159,10 +159,13 @@ pub fn render_platforms_view(
                                 .font_bold()
                                 .text_color(theme.text);
                         });
-                        ui.text(
-                            "Connect accounts, manage multiple logins, and edit stream metadata",
-                        )
-                        .text_size(15)
+                        ui.rich_text::<()>(|t| {
+                            t.text(
+                                "Connect accounts, manage multiple logins, and edit stream metadata",
+                            )
+                            .underline();
+                        })
+                        .text_size(18)
                         .text_color(theme.text2);
                     });
 
@@ -176,7 +179,7 @@ pub fn render_platforms_view(
                     };
                     ui.column().w_fill().gap(16).children(|ui| {
                         for chunk in PLATFORM_ORDER.chunks(cols) {
-                            ui.row().w_fill().gap(16).items_start().children(|ui| {
+                            ui.row().w_fill().gap(16).items_stretch().children(|ui| {
                                 for &platform in chunk {
                                     let plat_saved: Vec<Account> = accounts
                                         .iter()
@@ -186,7 +189,7 @@ pub fn render_platforms_view(
                                     let active = active_accounts.get(&platform).cloned();
                                     let conn =
                                         find_platform_connection_state(&conn_states, platform);
-                                    ui.column().w_fill().children(|ui| {
+                                    ui.column().w_fill().h_fill().children(|ui| {
                                         ui.key(platform.as_str(), |ui| {
                                             render_platform_card(
                                                 ui,
@@ -279,6 +282,7 @@ fn render_platform_card(
 
     ui.column()
         .w_fill()
+        .h_fill()
         .bg(theme.surface)
         .border(1, theme.border)
         .rounded(14)
@@ -465,92 +469,87 @@ fn render_platform_card(
                 }
             } else {
                 // Add Account Body (default when no accounts, or when user collapsed card to add another)
-                ui.column()
-                    .w_fill()
-                    .p(16)
-                    .gap(14)
-                    .items_center()
-                    .children(|ui| {
-                        ui_icon(ui, &mut runtime.icon_cache, UiIcon::Link, 28.0, theme.text2);
-                        ui.text(if saved.is_empty() {
-                            format!(
-                                "Sign in with {} to send messages and moderate.",
-                                platform.display_name()
-                            )
-                        } else {
-                            format!(
-                                "Add another {} account to switch quickly.",
-                                platform.display_name()
-                            )
-                        })
-                        .text_size(12)
-                        .text_color(theme.text2);
+                ui.column().fill().p(16).gap(14).center().children(|ui| {
+                    ui_icon(ui, &mut runtime.icon_cache, UiIcon::Link, 28.0, theme.text2);
+                    ui.text(if saved.is_empty() {
+                        format!(
+                            "Sign in with {} to send messages and moderate.",
+                            platform.display_name()
+                        )
+                    } else {
+                        format!(
+                            "Add another {} account to switch quickly.",
+                            platform.display_name()
+                        )
+                    })
+                    .text_size(12)
+                    .text_color(theme.text2);
 
-                        // Split AddAccountButton (primary "Add account" + right chevron dropdown)
-                        ui.row()
-                            .w_fill()
-                            .rounded(8)
-                            .bg(theme.fill)
-                            .border(1, theme.border)
-                            .children(|ui| {
-                                let (_, primary_resp) = ui
-                                    .row()
-                                    .w_fill()
-                                    .px(14)
-                                    .py(9)
-                                    .gap(8)
-                                    .center()
-                                    .hover(|s| s.bg(theme.fill_hover))
-                                    .children_with_response(|ui| {
-                                        ui_icon(
-                                            ui,
-                                            &mut runtime.icon_cache,
-                                            UiIcon::Plus,
-                                            14.0,
-                                            theme.text,
-                                        );
-                                        ui.text("Add account")
-                                            .text_size(13)
-                                            .font_semibold()
-                                            .text_color(theme.text);
-                                    });
-                                if primary_resp.hovered() {
-                                    ui.set_cursor(CursorIcon::Pointer);
-                                }
-                                if primary_resp.clicked() {
-                                    actions.start_oauth = Some(platform);
-                                }
+                    // Split AddAccountButton (primary "Add account" + right chevron dropdown)
+                    ui.row()
+                        .w_fill()
+                        .rounded(8)
+                        .bg(theme.fill)
+                        .border(1, theme.border)
+                        .children(|ui| {
+                            let (_, primary_resp) = ui
+                                .row()
+                                .w_fill()
+                                .px(14)
+                                .py(9)
+                                .gap(8)
+                                .center()
+                                .hover(|s| s.bg(theme.fill_hover))
+                                .children_with_response(|ui| {
+                                    ui_icon(
+                                        ui,
+                                        &mut runtime.icon_cache,
+                                        UiIcon::Plus,
+                                        14.0,
+                                        theme.text,
+                                    );
+                                    ui.text("Add account")
+                                        .text_size(13)
+                                        .font_semibold()
+                                        .text_color(theme.text);
+                                });
+                            if primary_resp.hovered() {
+                                ui.set_cursor(CursorIcon::Pointer);
+                            }
+                            if primary_resp.clicked() {
+                                actions.start_oauth = Some(platform);
+                            }
 
-                                ui.column().w(1).h(34).bg(theme.border);
+                            ui.column().w(1).h(34).bg(theme.border);
 
-                                let (_, more_resp) = ui
-                                    .row()
-                                    .px(10)
-                                    .py(9)
-                                    .center()
-                                    .hover(|s| s.bg(theme.fill_hover))
-                                    .children_with_response(|ui| {
-                                        ui_icon(
-                                            ui,
-                                            &mut runtime.icon_cache,
-                                            UiIcon::ChevronDown,
-                                            12.0,
-                                            theme.text2,
-                                        );
-                                    });
-                                if more_resp.hovered() {
-                                    ui.set_cursor(CursorIcon::Pointer);
-                                }
-                                if more_resp.clicked() {
-                                    let rect = more_resp.rect();
-                                    platforms_ui.add_menu_platform = Some((
-                                        platform,
-                                        (rect.x - 190.0).max(8.0),
-                                        rect.y + rect.h + 4.0,
-                                    ));
-                                }
-                            });
-                    });
+                            let (_, more_resp) = ui
+                                .row()
+                                .px(10)
+                                .py(9)
+                                .center()
+                                .hover(|s| s.bg(theme.fill_hover))
+                                .children_with_response(|ui| {
+                                    ui_icon(
+                                        ui,
+                                        &mut runtime.icon_cache,
+                                        UiIcon::ChevronDown,
+                                        12.0,
+                                        theme.text2,
+                                    );
+                                });
+                            if more_resp.hovered() {
+                                ui.set_cursor(CursorIcon::Pointer);
+                            }
+                            if more_resp.clicked() {
+                                let rect = more_resp.rect();
+                                platforms_ui.add_menu_platform = Some((
+                                    platform,
+                                    (rect.x - 190.0).max(8.0),
+                                    rect.y + rect.h + 4.0,
+                                ));
+                            }
+                        });
+                });
             }
         });
 }
@@ -844,7 +843,7 @@ fn render_stream_editor(
                             ui.scroll()
                                 .w_fill()
                                 .max_h(172)
-                                .scrollbar(Scrollbar::Hover)
+                                .scrollbar(Scrollbar::Auto)
                                 .children(|ui| {
                                     for cat in categories {
                                         let (_, row_resp) = ui
@@ -1282,7 +1281,7 @@ pub fn render_account_selector_modal(
             ui.scroll()
                 .w_fill()
                 .max_h(500)
-                .scrollbar(Scrollbar::Hover)
+                .scrollbar(Scrollbar::Auto)
                 .children(|ui| {
                     ui.column().w_fill().p(16).children(|ui| {
                         render_saved_accounts_section(

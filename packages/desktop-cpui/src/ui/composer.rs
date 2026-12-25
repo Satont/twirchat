@@ -184,226 +184,232 @@ pub fn render_composer(
     let mut sender_btn_resp_opt: Option<Response> = None;
     let mut composer_frame_resp_opt: Option<Response> = None;
 
-    ui.column().w_fill().bg(composer_bg).children(|ui| {
-        // 1px top border (`theme.link` when focused, `theme.border` idle)
-        hairline_h(ui, top_border_color);
-
-        // Optional ComposerImageUpload confirmation / progress / retry / deletion-link bar
-        render_composer_image_upload_bar(ui, runtime, ui_state, panel_id);
-
-        // Optional Reply Preview Bar (`ref-paused-reply-picker.png`)
-        if let Some(reply) = &reply_preview {
-            ui.row()
-                .w_fill()
-                .py(5)
-                .pl(10)
-                .pr(8)
-                .gap(8)
-                .bg(theme.fill)
-                .items_center()
-                .children(|ui| {
-                    ui_icon(ui, &mut runtime.icon_cache, UiIcon::Reply, 13.0, theme.link);
-                    ui.text(format!(
-                        "Replying to {}: {}",
-                        reply.author_name, reply.text_preview
-                    ))
-                    .text_size(12)
-                    .text_color(theme.text2)
-                    .truncate()
-                    .w_fill();
-                    let (_, close_r) = ui
-                        .row()
-                        .size(20, 20)
-                        .rounded(4)
-                        .center()
-                        .hover(|s| s.bg(theme.fill_hover))
-                        .children_with_response(|ui| {
-                            ui_icon(
-                                ui,
-                                &mut runtime.icon_cache,
-                                UiIcon::Close,
-                                14.0,
-                                theme.text2,
-                            );
-                        });
-                    if close_r.hovered() {
-                        ui.set_cursor(CursorIcon::Pointer);
-                    }
-                    if close_r.clicked() {
-                        cancel_reply = true;
-                    }
-                });
-            hairline_h(ui, theme.divider);
-        }
-
-        // Main composer input row
-        let pad_left = if show_target_rail { 6 } else { 12 };
-        let (_, frame_resp) = ui
-            .row()
+    let (_, composer_outer_resp) =
+        ui.column()
             .w_fill()
-            .py(4)
-            .pl(pad_left)
-            .pr(6)
-            .gap(6)
-            .items_center()
+            .bg(composer_bg)
             .children_with_response(|ui| {
-                // Left Target Rail (`ChatAccountControl`)
-                if show_target_rail {
-                    ui.row().gap(4).pr(5).items_center().children(|ui| {
-                        let plat_color = theme.platform_colors.for_platform(target_platform);
-                        let (_, acc_btn) = ui
-                            .stack()
-                            .size(26, 28)
-                            .rounded(5)
-                            .bg(plat_color.alpha(0.16))
-                            .hover(|s| s.bg(plat_color.alpha(0.26)))
-                            .center()
-                            .children_with_response(|ui| {
-                                platform_icon(
-                                    ui,
-                                    &mut runtime.icon_cache,
-                                    &theme,
-                                    target_platform,
-                                    14.0,
-                                );
-                                if let Some(acc) = &sender_account {
-                                    ui.row()
-                                        .absolute()
-                                        .right(0)
-                                        .bottom(1)
-                                        .rounded_full()
-                                        .border(1, theme.bg)
-                                        .children(|ui| {
-                                            let rt_handle = runtime.tokio_rt.handle();
-                                            avatar_circle(
-                                                ui,
-                                                &mut runtime.image_cache,
-                                                Some(rt_handle),
-                                                acc.avatar_url.as_deref(),
-                                                &acc.display_name,
-                                                None,
-                                                12.0,
-                                            );
-                                        });
+                // 1px top border (`theme.link` when focused, `theme.border` idle)
+                hairline_h(ui, top_border_color);
+
+                // Optional ComposerImageUpload confirmation / progress / retry / deletion-link bar
+                render_composer_image_upload_bar(ui, runtime, ui_state, panel_id);
+
+                // Optional Reply Preview Bar (`ref-paused-reply-picker.png`)
+                if let Some(reply) = &reply_preview {
+                    ui.row()
+                        .w_fill()
+                        .py(5)
+                        .pl(10)
+                        .pr(8)
+                        .gap(8)
+                        .bg(theme.fill)
+                        .items_center()
+                        .children(|ui| {
+                            ui_icon(ui, &mut runtime.icon_cache, UiIcon::Reply, 13.0, theme.link);
+                            ui.text(format!(
+                                "Replying to {}: {}",
+                                reply.author_name, reply.text_preview
+                            ))
+                            .text_size(12)
+                            .text_color(theme.text2)
+                            .truncate()
+                            .w_fill();
+                            let (_, close_r) = ui
+                                .row()
+                                .size(20, 20)
+                                .rounded(4)
+                                .center()
+                                .hover(|s| s.bg(theme.fill_hover))
+                                .children_with_response(|ui| {
+                                    ui_icon(
+                                        ui,
+                                        &mut runtime.icon_cache,
+                                        UiIcon::Close,
+                                        16.0,
+                                        theme.text2,
+                                    );
+                                });
+                            if close_r.hovered() {
+                                ui.set_cursor(CursorIcon::Pointer);
+                            }
+                            if close_r.clicked() {
+                                cancel_reply = true;
+                            }
+                        });
+                    hairline_h(ui, theme.divider);
+                }
+
+                // Main composer input row
+                let pad_left = if show_target_rail { 6 } else { 12 };
+                let (_, frame_resp) = ui
+                    .row()
+                    .w_fill()
+                    .py(4)
+                    .pl(pad_left)
+                    .pr(6)
+                    .gap(6)
+                    .items_center()
+                    .children_with_response(|ui| {
+                        // Left Target Rail (`ChatAccountControl`)
+                        if show_target_rail {
+                            ui.row().gap(5).pr(5).items_center().children(|ui| {
+                                let plat_color =
+                                    theme.platform_colors.for_platform(target_platform);
+                                let (_, acc_btn) = ui
+                                    .stack()
+                                    .size(26, 28)
+                                    .rounded(5)
+                                    .bg(plat_color.alpha(0.16))
+                                    .hover(|s| s.bg(plat_color.alpha(0.26)))
+                                    .center()
+                                    .children_with_response(|ui| {
+                                        platform_icon(
+                                            ui,
+                                            &mut runtime.icon_cache,
+                                            &theme,
+                                            target_platform,
+                                            14.0,
+                                        );
+                                        if let Some(acc) = &sender_account {
+                                            ui.row()
+                                                .absolute()
+                                                .right(0)
+                                                .bottom(1)
+                                                .rounded_full()
+                                                .border(1, theme.bg)
+                                                .children(|ui| {
+                                                    let rt_handle = runtime.tokio_rt.handle();
+                                                    avatar_circle(
+                                                        ui,
+                                                        &mut runtime.image_cache,
+                                                        Some(rt_handle),
+                                                        acc.avatar_url.as_deref(),
+                                                        &acc.display_name,
+                                                        None,
+                                                        12.0,
+                                                    );
+                                                });
+                                        }
+                                    });
+                                if acc_btn.hovered() {
+                                    ui.set_cursor(CursorIcon::Pointer);
                                 }
+                                let tip = match &sender_account {
+                                    Some(acc) => format!(
+                                        "Sending as @{} ({})",
+                                        acc.username,
+                                        target_platform.display_name()
+                                    ),
+                                    None => format!(
+                                        "Read-only on {} (click to choose account)",
+                                        target_platform.display_name()
+                                    ),
+                                };
+                                ui.tooltip(&acc_btn, tip);
+                                if acc_btn.clicked() {
+                                    toggle_sender_menu = true;
+                                }
+                                sender_btn_resp_opt = Some(acc_btn);
+
+                                hairline_v(ui, 28.0, theme.border);
                             });
-                        if acc_btn.hovered() {
+                        }
+
+                        // Unframed native text_input
+                        let pane = ui_state.pane_mut(panel_id);
+                        let mut input_wrap = ui.row().w_fill().min_w(48).items_center();
+                        if !can_send {
+                            input_wrap = input_wrap.opacity(0.4);
+                        }
+                        input_wrap.children(|ui| {
+                            let placeholder = if can_send || runtime.accounts.is_empty() {
+                                "Typing message..."
+                            } else {
+                                "Sign in to send messages..."
+                            };
+                            let r = ui
+                                .text_input(&mut pane.composer.text)
+                                .placeholder(placeholder)
+                                .max_length(500)
+                                .small()
+                                .unframed()
+                                .w_fill()
+                                .response();
+                            input_resp_opt = Some(r);
+                        });
+
+                        // Optional ChannelPointsControl button next to smile on Twitch
+                        if target_platform == Platform::Twitch && !target_channel_slug.is_empty() {
+                            points_btn_resp_opt = render_channel_points_control(
+                                ui,
+                                runtime,
+                                ui_state,
+                                panel_id,
+                                &target_channel_slug,
+                            );
+                        }
+
+                        // Emote Picker button (`28x28`, `smile` 16px)
+                        let emote_bg = if emote_picker_open {
+                            theme.accent.tint15
+                        } else {
+                            Color::hex(0x000000).alpha(0.0)
+                        };
+                        let emote_fg = if emote_picker_open {
+                            theme.link
+                        } else {
+                            theme.text2
+                        };
+                        let mut emote_box = ui
+                            .row()
+                            .size(28, 28)
+                            .rounded(5)
+                            .bg(emote_bg)
+                            .center()
+                            .hover(|s| s.bg(theme.fill_hover));
+                        if !can_send {
+                            emote_box = emote_box.opacity(0.35);
+                        }
+                        let (_, emote_btn) = emote_box.children_with_response(|ui| {
+                            ui_icon(ui, &mut runtime.icon_cache, UiIcon::Smile, 16.0, emote_fg);
+                        });
+                        if emote_btn.hovered() {
                             ui.set_cursor(CursorIcon::Pointer);
                         }
-                        let tip = match &sender_account {
-                            Some(acc) => format!(
-                                "Sending as @{} ({})",
-                                acc.username,
-                                target_platform.display_name()
-                            ),
-                            None => format!(
-                                "Read-only on {} (click to choose account)",
-                                target_platform.display_name()
-                            ),
-                        };
-                        ui.tooltip(&acc_btn, tip);
-                        if acc_btn.clicked() {
-                            toggle_sender_menu = true;
+                        ui.tooltip(&emote_btn, "Emotes");
+                        if emote_btn.clicked() {
+                            toggle_emote_picker = true;
                         }
-                        sender_btn_resp_opt = Some(acc_btn);
+                        emote_btn_resp_opt = Some(emote_btn);
 
-                        hairline_v(ui, 22.0, theme.border);
+                        // Send button (`28x28`, `send` 15px)
+                        let has_text = !ui_state.pane_mut(panel_id).composer.text.trim().is_empty();
+                        let send_enabled = can_send && has_text;
+                        let send_fg = if send_enabled {
+                            theme.accent.primary
+                        } else {
+                            theme.text2
+                        };
+                        let mut send_box = ui.row().size(28, 28).rounded(6).center();
+                        if send_enabled {
+                            send_box = send_box.hover(|s| s.bg(theme.fill_hover));
+                        } else {
+                            send_box = send_box.opacity(0.45);
+                        }
+                        let (_, send_btn) = send_box.children_with_response(|ui| {
+                            ui_icon(ui, &mut runtime.icon_cache, UiIcon::Send, 15.0, send_fg);
+                        });
+                        if send_enabled && send_btn.hovered() {
+                            ui.set_cursor(CursorIcon::Pointer);
+                        }
+                        ui.tooltip(&send_btn, "Send message (Enter)");
+                        if send_enabled && send_btn.clicked() {
+                            trigger_submit = true;
+                        }
                     });
-                }
-
-                // Unframed native text_input
-                let pane = ui_state.pane_mut(panel_id);
-                let mut input_wrap = ui.row().w_fill().min_w(48).items_center();
-                if !can_send {
-                    input_wrap = input_wrap.opacity(0.4);
-                }
-                input_wrap.children(|ui| {
-                    let placeholder = if can_send || runtime.accounts.is_empty() {
-                        "Typing message..."
-                    } else {
-                        "Sign in to send messages..."
-                    };
-                    let r = ui
-                        .text_input(&mut pane.composer.text)
-                        .placeholder(placeholder)
-                        .max_length(500)
-                        .unframed()
-                        .w_fill()
-                        .response();
-                    input_resp_opt = Some(r);
-                });
-
-                // Optional ChannelPointsControl button next to smile on Twitch
-                if target_platform == Platform::Twitch && !target_channel_slug.is_empty() {
-                    points_btn_resp_opt = render_channel_points_control(
-                        ui,
-                        runtime,
-                        ui_state,
-                        panel_id,
-                        &target_channel_slug,
-                    );
-                }
-
-                // Emote Picker button (`28x28`, `smile` 16px)
-                let emote_bg = if emote_picker_open {
-                    theme.accent.tint15
-                } else {
-                    Color::hex(0x000000).alpha(0.0)
-                };
-                let emote_fg = if emote_picker_open {
-                    theme.link
-                } else {
-                    theme.text2
-                };
-                let mut emote_box = ui
-                    .row()
-                    .size(28, 28)
-                    .rounded(5)
-                    .bg(emote_bg)
-                    .center()
-                    .hover(|s| s.bg(theme.fill_hover));
-                if !can_send {
-                    emote_box = emote_box.opacity(0.35);
-                }
-                let (_, emote_btn) = emote_box.children_with_response(|ui| {
-                    ui_icon(ui, &mut runtime.icon_cache, UiIcon::Smile, 16.0, emote_fg);
-                });
-                if emote_btn.hovered() {
-                    ui.set_cursor(CursorIcon::Pointer);
-                }
-                ui.tooltip(&emote_btn, "Emotes");
-                if emote_btn.clicked() {
-                    toggle_emote_picker = true;
-                }
-                emote_btn_resp_opt = Some(emote_btn);
-
-                // Send button (`28x28`, `send` 15px)
-                let has_text = !ui_state.pane_mut(panel_id).composer.text.trim().is_empty();
-                let send_enabled = can_send && has_text;
-                let send_fg = if send_enabled {
-                    theme.accent.primary
-                } else {
-                    theme.text2
-                };
-                let mut send_box = ui.row().size(28, 28).rounded(6).center();
-                if send_enabled {
-                    send_box = send_box.hover(|s| s.bg(theme.fill_hover));
-                } else {
-                    send_box = send_box.opacity(0.45);
-                }
-                let (_, send_btn) = send_box.children_with_response(|ui| {
-                    ui_icon(ui, &mut runtime.icon_cache, UiIcon::Send, 15.0, send_fg);
-                });
-                if send_enabled && send_btn.hovered() {
-                    ui.set_cursor(CursorIcon::Pointer);
-                }
-                ui.tooltip(&send_btn, "Send message (Enter)");
-                if send_enabled && send_btn.clicked() {
-                    trigger_submit = true;
-                }
+                composer_frame_resp_opt = Some(frame_resp);
             });
-        composer_frame_resp_opt = Some(frame_resp);
-    });
 
     // Apply pending programmatic focus / insertion / paste / submit handling on `input_resp`.
     if let Some(input_resp) = &input_resp_opt {
@@ -548,7 +554,7 @@ pub fn render_composer(
         pane.focus_composer_next = true;
     }
 
-    // Render EmotePicker overlay anchored to the smile button (`Side::Top, Align::End`).
+    // Render EmotePicker overlay anchored 8px above the composer top edge (`Side::Top, Align::End`).
     if ui_state.pane_mut(panel_id).emote_picker_open
         && let Some(emote_btn) = &emote_btn_resp_opt
     {
@@ -557,6 +563,7 @@ pub fn render_composer(
             runtime,
             ui_state,
             panel_id,
+            &composer_outer_resp,
             emote_btn,
             target_platform,
             &target_channel_slug,

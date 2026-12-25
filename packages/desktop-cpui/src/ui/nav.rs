@@ -14,7 +14,7 @@ pub fn render_app_navigation(ui: &mut Ui<'_>, runtime: &mut AppRuntime, ui_state
     let streamer_mode_on = runtime.prefs.streamer_mode.mode == StreamerMode::On;
     let show_obs = runtime.prefs.app_settings.show_obs_remote_button;
 
-    ui.row().gap(4).pb(2).mr(6).items_center().children(|ui| {
+    ui.row().gap(4).mb(2).mr(6).items_center().children(|ui| {
         // 1. Chat
         if nav_button(
             ui,

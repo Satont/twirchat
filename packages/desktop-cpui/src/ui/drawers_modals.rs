@@ -585,7 +585,7 @@ pub fn render_feed_sources_modal(
                 ui.scroll()
                     .w_fill()
                     .h(250)
-                    .scrollbar(Scrollbar::Hover)
+                    .scrollbar(Scrollbar::Auto)
                     .children(|ui| {
                         ui.column()
                             .w_fill()
@@ -893,7 +893,7 @@ pub fn render_tab_selector_modal(
                 ui.scroll()
                     .w_fill()
                     .max_h(320)
-                    .scrollbar(Scrollbar::Hover)
+                    .scrollbar(Scrollbar::Auto)
                     .children(|ui| {
                         ui.column().w_fill().gap(2).children(|ui| {
                             for (idx, (tab_id, label, plat, is_live)) in entries.iter().enumerate()
@@ -1315,7 +1315,7 @@ pub fn render_search_all_chats_dialog(
                             let selected_idx = sa.selected_result;
                             ui.list(count)
                                 .estimated_row_height(68)
-                                .scrollbar(Scrollbar::Hover)
+                                .scrollbar(Scrollbar::Auto)
                                 .fill()
                                 .row_key(|i| sa.snapshot_entries[sa.filtered_indices[i]].row_key)
                                 .show(|ui, i| {
@@ -1686,7 +1686,7 @@ pub fn render_chat_history_panel(
                             ui.list(count)
                                 .estimated_row_height(42)
                                 .stick_to_end()
-                                .scrollbar(Scrollbar::Hover)
+                                .scrollbar(Scrollbar::Auto)
                                 .fill()
                                 .row_key(|i| ch.loaded_messages[i].identity_key())
                                 .show(|ui, i| {
@@ -2136,7 +2136,7 @@ pub fn render_chatters_dialog(
                 ui.scroll()
                     .w_fill()
                     .h(340)
-                    .scrollbar(Scrollbar::Hover)
+                    .scrollbar(Scrollbar::Auto)
                     .children(|ui| {
                         ui.column().w_fill().gap(14).children(|ui| {
                             if grouped.is_empty() {
@@ -2718,7 +2718,7 @@ pub fn render_twitch_activities_panel(
                     ui.scroll()
                         .w_fill()
                         .h((max_h - 115.0).max(240.0))
-                        .scrollbar(Scrollbar::Hover)
+                        .scrollbar(Scrollbar::Auto)
                         .children(|ui| {
                             ui.column().w_fill().p(16).gap(12).children(|ui| {
                                 if let Some(err) = &act.error {
@@ -3902,7 +3902,7 @@ fn render_activities_queue_tab(
             } else {
                 ui.list(filtered.len())
                     .estimated_row_height(56)
-                    .scrollbar(Scrollbar::Hover)
+                    .scrollbar(Scrollbar::Auto)
                     .fill()
                     .row_key(|i| filtered[i].id.clone())
                     .show(|ui, i| {
@@ -4000,7 +4000,7 @@ fn render_activities_following_tab(
             } else {
                 ui.list(rows.len())
                     .estimated_row_height(58)
-                    .scrollbar(Scrollbar::Hover)
+                    .scrollbar(Scrollbar::Auto)
                     .fill()
                     .row_key(|i| rows[i].follow.broadcaster_id.clone())
                     .show(|ui, i| {
@@ -4088,7 +4088,7 @@ fn render_activities_whispers_tab(
     ui.scroll()
         .w_fill()
         .h(260)
-        .scrollbar(Scrollbar::Hover)
+        .scrollbar(Scrollbar::Auto)
         .children(|ui| {
             ui.column()
                 .w_fill()
@@ -4592,7 +4592,7 @@ pub fn render_rewards_popup(
                 ui.scroll()
                     .w_fill()
                     .max_h(340)
-                    .scrollbar(Scrollbar::Hover)
+                    .scrollbar(Scrollbar::Auto)
                     .children(|ui| {
                         ui.grid_cols(2).w_fill().p(10).gap(8).children(|ui| {
                             for reward in &rewards {
@@ -4770,7 +4770,7 @@ pub fn render_chat_thread_drawer(
                 ui.list(reply_rows.len())
                     .estimated_row_height(42)
                     .stick_to_end()
-                    .scrollbar(Scrollbar::Hover)
+                    .scrollbar(Scrollbar::Auto)
                     .fill()
                     .row_key(|i| reply_rows[i].row_key)
                     .show(|ui, i| {
@@ -4944,7 +4944,7 @@ pub fn render_whisper_conversations_dialog(
                 ui.scroll()
                     .w_fill()
                     .max_h(380)
-                    .scrollbar(Scrollbar::Hover)
+                    .scrollbar(Scrollbar::Auto)
                     .children(|ui| {
                         ui.column().w_fill().gap(4).children(|ui| {
                             if contacts.is_empty() {
@@ -5110,7 +5110,7 @@ pub fn render_whisper_thread_drawer(
             ui.scroll()
                 .fill()
                 .stick_to_end()
-                .scrollbar(Scrollbar::Hover)
+                .scrollbar(Scrollbar::Auto)
                 .children(|ui| {
                     ui.column().w_fill().p(10).gap(6).children(|ui| {
                         if messages.is_empty() {
@@ -5665,7 +5665,7 @@ pub fn render_diagnostics_modal(ui: &mut Ui<'_>, runtime: &mut AppRuntime, ui_st
                 ui.scroll()
                     .w_fill()
                     .h(400)
-                    .scrollbar(Scrollbar::Hover)
+                    .scrollbar(Scrollbar::Auto)
                     .children(|ui| {
                         ui.column()
                             .w_fill()

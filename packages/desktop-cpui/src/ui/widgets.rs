@@ -209,7 +209,12 @@ pub fn switch_toggle(
     let track_bg = if *value {
         theme.accent.primary
     } else {
-        theme.surface2
+        theme.scrollbar
+    };
+    let knob_bg = if *value {
+        theme.accent.on_primary
+    } else {
+        theme.text2
     };
     let knob_x = if *value { w - knob - pad } else { pad };
     let (_, resp) = ui
@@ -217,14 +222,6 @@ pub fn switch_toggle(
         .size(w, h)
         .rounded_full()
         .bg(track_bg)
-        .border(
-            1,
-            if *value {
-                theme.accent.primary
-            } else {
-                theme.border
-            },
-        )
         .children_with_response(|ui| {
             ui.row()
                 .absolute()
@@ -232,7 +229,7 @@ pub fn switch_toggle(
                 .top(pad)
                 .size(knob, knob)
                 .rounded_full()
-                .bg(Color::hex(0xFFFFFF));
+                .bg(knob_bg);
         });
     if resp.hovered() {
         ui.set_cursor(CursorIcon::Pointer);
@@ -299,7 +296,7 @@ pub fn slider_bar(
     false
 }
 
-/// Segmented toggle group (`&[(value, label)]`).
+/// Segmented toggle group (`&[(value, label)]`) matching GPUIX `ToggleGroup`.
 pub fn toggle_group<T: Copy + PartialEq>(
     ui: &mut Ui<'_>,
     theme: &ResolvedTheme,
@@ -307,37 +304,44 @@ pub fn toggle_group<T: Copy + PartialEq>(
     options: &[(T, &str)],
 ) -> bool {
     let mut changed = false;
+    let count = options.len();
     ui.row()
-        .p(2)
-        .gap(2)
-        .rounded(7)
+        .rounded(8)
         .bg(theme.surface2)
         .border(1, theme.border)
+        .items_stretch()
         .children(|ui| {
-            for &(val, label) in options {
+            for (idx, &(val, label)) in options.iter().enumerate() {
+                if idx > 0 {
+                    ui.column().w(1).h_fill().bg(theme.border);
+                }
                 let active = *current == val;
                 let bg = if active {
                     theme.accent.tint20
                 } else {
                     Color::hex(0x000000).alpha(0.0)
                 };
-                let fg = if active { theme.link } else { theme.text2 };
-                let (_, resp) = ui
-                    .row()
-                    .px(10)
-                    .py(4)
-                    .rounded(5)
-                    .bg(bg)
-                    .hover(|s| {
-                        s.bg(if active {
-                            theme.accent.tint25
-                        } else {
-                            theme.fill_hover
-                        })
+                let fg = if active {
+                    theme.accent.primary
+                } else {
+                    theme.text2
+                };
+                let mut seg = ui.row().px(12).py(5).bg(bg).center().hover(|s| {
+                    s.bg(if active {
+                        theme.accent.tint25
+                    } else {
+                        theme.fill_hover
                     })
-                    .children_with_response(|ui| {
-                        ui.text(label).text_size(12).font_medium().text_color(fg);
-                    });
+                });
+                if idx == 0 {
+                    seg = seg.rounded_l(7);
+                }
+                if idx + 1 == count {
+                    seg = seg.rounded_r(7);
+                }
+                let (_, resp) = seg.children_with_response(|ui| {
+                    ui.text(label).text_size(12).font_medium().text_color(fg);
+                });
                 if resp.hovered() {
                     ui.set_cursor(CursorIcon::Pointer);
                 }

@@ -606,7 +606,7 @@ pub fn render_user_card_dialog(
             let (_, card_resp) = ui
                 .column()
                 .w(card_w)
-                .max_h(max_h)
+                .h(max_h)
                 .bg(theme.dialog)
                 .border(1, theme.dialog_border)
                 .rounded(14)
@@ -711,9 +711,8 @@ pub fn render_user_card_dialog(
 
                     // Scrollable Tab Content Body
                     ui.scroll()
-                        .w_fill()
-                        .h((max_h - 270.0).max(200.0))
-                        .scrollbar(Scrollbar::Hover)
+                        .fill()
+                        .scrollbar(Scrollbar::Auto)
                         .children(|ui| {
                             ui.column().w_fill().px(16).pb(16).gap(14).children(
                                 |ui| match ui_state.dialogs_ui.user_card.active_tab {
@@ -1030,22 +1029,12 @@ fn render_user_card_tabs(
         .children(|ui| {
             for tab in UserCardTab::ALL {
                 let active = *active_tab == tab;
-                let bg = if active {
-                    theme.accent.deep
-                } else {
-                    Color::hex(0x000000).alpha(0.0)
-                };
                 let fg = if active {
                     theme.accent.on_deep
                 } else {
                     theme.text2
                 };
-                let hover_bg = if active {
-                    theme.accent.deep_hover
-                } else {
-                    theme.fill_hover
-                };
-                let (_, resp) = ui
+                let mut tab_el = ui
                     .row()
                     .w_fill()
                     .min_h(34)
@@ -1053,17 +1042,28 @@ fn render_user_card_tabs(
                     .py(7)
                     .gap(6)
                     .rounded(9)
-                    .bg(bg)
-                    .center()
-                    .hover(|s| s.bg(hover_bg))
-                    .children_with_response(|ui| {
-                        ui_icon(ui, icon_cache, tab.icon(), 14.0, fg);
-                        ui.text(tab.label())
-                            .text_size(12)
-                            .font_semibold()
-                            .text_color(fg)
-                            .truncate();
-                    });
+                    .center();
+                if active {
+                    tab_el = tab_el
+                        .bg_gradient(Gradient::linear(
+                            135.0,
+                            theme.accent.deep,
+                            theme.accent.primary,
+                        ))
+                        .shadow_sm();
+                } else {
+                    tab_el = tab_el
+                        .bg(Color::hex(0x000000).alpha(0.0))
+                        .hover(|s| s.bg(theme.fill_hover));
+                }
+                let (_, resp) = tab_el.children_with_response(|ui| {
+                    ui_icon(ui, icon_cache, tab.icon(), 14.0, fg);
+                    ui.text(tab.label())
+                        .text_size(12)
+                        .font_semibold()
+                        .text_color(fg)
+                        .truncate();
+                });
                 if resp.hovered() {
                     ui.set_cursor(CursorIcon::Pointer);
                 }
@@ -1177,8 +1177,14 @@ fn render_profile_tab(
                         .py(8)
                         .justify_between()
                         .items_center()
+                        .gap(12)
                         .children(|ui| {
-                            ui.text("Chat color").text_size(12).text_color(theme.text2);
+                            ui.row().w(128).children(|ui| {
+                                ui.text("Chat color")
+                                    .text_size(12)
+                                    .text_color(theme.text2)
+                                    .truncate();
+                            });
                             ui.row().gap(6).items_center().children(|ui| {
                                 if let Some(c) = color_swatch {
                                     ui.row()
@@ -1290,8 +1296,13 @@ fn render_profile_tab(
                                 14.0,
                                 scale,
                             ) {
-                                ui.image(&painted.bitmap)
-                                    .size(painted.logical_w, painted.logical_h);
+                                ui.row()
+                                    .mx(-painted.pad_x)
+                                    .my(-painted.pad_y)
+                                    .children(|ui| {
+                                        ui.image(&painted.bitmap)
+                                            .size(painted.logical_w, painted.logical_h);
+                                    });
                             } else {
                                 ui.text(&paint.name)
                                     .text_size(13)
@@ -2531,7 +2542,7 @@ fn render_history_tab(
                             .list(count)
                             .estimated_row_height(34)
                             .stick_to_end()
-                            .scrollbar(Scrollbar::Hover)
+                            .scrollbar(Scrollbar::Auto)
                             .fill()
                             .row_key(|i| card.history_messages[i].id.clone())
                             .show(|ui, i| {
@@ -2653,17 +2664,27 @@ fn profile_detail_row(
         .items_center()
         .gap(12)
         .children(|ui| {
-            ui.text(label).text_size(12).text_color(theme.text2);
-            ui.row().gap(6).items_center().children(|ui| {
-                ui.text(value)
+            ui.row().w(128).children(|ui| {
+                ui.text(label)
                     .text_size(12)
-                    .font_semibold()
-                    .text_color(value_color)
+                    .text_color(theme.text2)
                     .truncate();
-                if let Some(t) = trailing {
-                    ui.text(t).text_size(11).text_color(theme.text2);
-                }
             });
+            ui.row()
+                .fill()
+                .gap(6)
+                .justify_end()
+                .items_center()
+                .children(|ui| {
+                    ui.text(value)
+                        .text_size(12)
+                        .font_semibold()
+                        .text_color(value_color)
+                        .truncate();
+                    if let Some(t) = trailing {
+                        ui.text(t).text_size(11).text_color(theme.text2);
+                    }
+                });
         });
 }
 

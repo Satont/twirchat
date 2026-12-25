@@ -7,15 +7,16 @@ use crate::runtime::AppRuntime;
 use crate::ui::state::UiState;
 use crate::ui::widgets::{hairline_h, ui_icon};
 
-/// Renders the GPUIX `EmotePicker` popup anchored `Side::Top, Align::End` above the composer's
-/// smile button (`ref-paused-reply-picker.png`).
+/// Renders the GPUIX `EmotePicker` popup anchored 8px above the top of the composer
+/// (`Side::Top, Align::End`, 8px right margin, matching `ref-paused-reply-picker.png`).
 #[allow(clippy::too_many_arguments)]
 pub fn render_emote_picker(
     ui: &mut Ui<'_>,
     runtime: &mut AppRuntime,
     ui_state: &mut UiState,
     panel_id: &str,
-    anchor: &Response,
+    composer_anchor: &Response,
+    toggle_button: &Response,
     platform: Platform,
     channel_slug: &str,
     author_id: Option<&str>,
@@ -39,17 +40,29 @@ pub fn render_emote_picker(
         active_section = sections.first().map(|s| s.kind);
     }
 
+    let anchor_rect = composer_anchor.rect();
     let place = Place::Anchored {
-        anchor: anchor.rect(),
+        anchor: anchor_rect,
         side: Side::Top,
         align: Align::End,
     };
+    // CPUI `Place::Anchored` uses `FLOAT_GAP = 4.0` from both the anchor and window edges.
+    // Offset by `dx` to enforce an exact 8px right margin from the pane/window edge, and
+    // `dy = -4.0` so the popup sits 8px clear above the top of the composer (or reply bar).
+    let raw_x = anchor_rect.x + anchor_rect.w - popup_w;
+    let clamped_x = raw_x.min(win_w - 4.0 - popup_w).max(4.0);
+    let target_x = (anchor_rect.x + anchor_rect.w - 8.0 - popup_w)
+        .min(win_w - 8.0 - popup_w)
+        .max(8.0);
+    let offset_x = target_x - clamped_x;
+    let offset_y = -4.0_f32;
 
     let frame_no = runtime.frame_no;
     let rt_handle = runtime.tokio_rt.handle().clone();
 
     let (_, card_resp) = ui
-        .overlay_for(anchor, place)
+        .overlay_for(toggle_button, place)
+        .offset(offset_x, offset_y)
         .w(popup_w)
         .max_h(max_h)
         .bg(theme.surface2)
@@ -75,6 +88,7 @@ pub fn render_emote_picker(
                     );
                     ui.text_input(&mut search_query)
                         .placeholder("Search emotes...")
+                        .small()
                         .unframed()
                         .w_fill();
                 });
@@ -82,22 +96,20 @@ pub fn render_emote_picker(
 
             // Two-column body: 58px left category rail + 340px right emote grid
             ui.row().w_fill().h(340).items_stretch().children(|ui| {
-                // Left Category Tab Rail (`58px` wide)
+                // Left Category Tab Rail (`58px` wide, `p(8)`, `gap(2)`)
                 ui.column()
                     .w(58)
                     .h_fill()
-                    .py(8)
-                    .px(10)
-                    .gap(4)
+                    .p(8)
+                    .gap(2)
                     .items_center()
                     .children(|ui| {
                         let rail_kinds: Vec<EmotePickerSectionKind> = if sections.is_empty() {
                             vec![
-                                EmotePickerSectionKind::Channel,
                                 EmotePickerSectionKind::Global,
                                 EmotePickerSectionKind::SevenTv,
-                                EmotePickerSectionKind::Bttv,
                                 EmotePickerSectionKind::Ffz,
+                                EmotePickerSectionKind::Bttv,
                             ]
                         } else {
                             sections.iter().map(|s| s.kind).collect()
@@ -110,25 +122,27 @@ pub fn render_emote_picker(
                             } else {
                                 Color::hex(0x000000).alpha(0.0)
                             };
-                            let mut tab_box = ui
+                            let hover_bg = if selected {
+                                theme.accent.tint15
+                            } else {
+                                theme.fill_hover
+                            };
+                            let (_, r) = ui
                                 .row()
                                 .size(34, 34)
                                 .rounded(6)
                                 .bg(bg)
                                 .center()
-                                .hover(|s| s.bg(theme.fill_hover));
-                            if selected {
-                                tab_box = tab_box.border(1, theme.accent.tint45);
-                            }
-                            let (_, r) = tab_box.children_with_response(|ui| {
-                                render_section_rail_icon(
-                                    ui,
-                                    &mut runtime.icon_cache,
-                                    &theme,
-                                    kind,
-                                    selected,
-                                );
-                            });
+                                .hover(|s| s.bg(hover_bg))
+                                .children_with_response(|ui| {
+                                    render_section_rail_icon(
+                                        ui,
+                                        &mut runtime.icon_cache,
+                                        &theme,
+                                        kind,
+                                        selected,
+                                    );
+                                });
                             if r.hovered() {
                                 ui.set_cursor(CursorIcon::Pointer);
                             }
@@ -142,30 +156,35 @@ pub fn render_emote_picker(
                 // Vertical 1px border between rail and grid
                 ui.column().w(1).h_fill().bg(theme.border);
 
-                // Right scrollable emote grid (`5` columns of `38x38` cells)
+                // Right scrollable emote grid (`5` columns of `38x38` cells, `gap(8)`)
                 ui.scroll()
                     .w_fill()
                     .h_fill()
-                    .scrollbar(Scrollbar::Hover)
+                    .scrollbar(Scrollbar::Auto)
                     .children(|ui| {
-                        if sections.is_empty() {
-                            ui.column().w_fill().py(32).center().gap(6).children(|ui| {
-                                ui.text("No emotes found")
-                                    .text_size(12)
-                                    .text_color(theme.text2);
-                            });
-                            return;
-                        }
-
-                        // When searching, show all matching sections; otherwise show active section
-                        let display_sections: Vec<_> = if !search_query.trim().is_empty() {
-                            sections.iter().collect()
+                        let is_searching = !search_query.trim().is_empty();
+                        let display_sections: Vec<_> = if is_searching {
+                            sections.iter().filter(|s| !s.emotes.is_empty()).collect()
                         } else {
                             sections
                                 .iter()
                                 .filter(|s| Some(s.kind) == active_section)
                                 .collect()
                         };
+
+                        let has_any_emotes = display_sections.iter().any(|s| !s.emotes.is_empty());
+                        if !has_any_emotes {
+                            ui.column().w_fill().py(32).center().gap(6).children(|ui| {
+                                ui.text(if is_searching {
+                                    "No emotes found"
+                                } else {
+                                    "No emotes in this category"
+                                })
+                                .text_size(12)
+                                .text_color(theme.text2);
+                            });
+                            return;
+                        }
 
                         for section in display_sections {
                             // Section heading (`UPPERCASE`, `11px bold text2`)
@@ -176,73 +195,44 @@ pub fn render_emote_picker(
                                     .text_color(theme.text2);
                             });
 
-                            // 5-column rows of 38x38 cells
-                            for chunk in section.emotes.chunks(5) {
-                                ui.row()
-                                    .w_fill()
-                                    .py(2)
-                                    .px(6)
-                                    .gap(6)
-                                    .items_center()
-                                    .children(|ui| {
-                                        for emote in chunk {
-                                            let cached = runtime.image_cache.get_or_request(
-                                                &emote.image_url,
-                                                frame_no,
-                                                Some(&rt_handle),
-                                            );
-                                            let mut cell = ui
-                                                .row()
-                                                .size(38, 38)
-                                                .rounded(6)
-                                                .bg(theme.accent.tint06)
-                                                .center()
-                                                .hover(|s| s.bg(theme.accent.tint10));
-                                            if emote.locked {
-                                                cell = cell.opacity(0.45);
-                                            }
-                                            let (_, cell_resp) =
-                                                cell.children_with_response(|ui| {
-                                                    if let Some((bmp, aspect)) = &cached {
-                                                        let (w, h) = if *aspect >= 1.0 {
-                                                            (
-                                                                32.0,
-                                                                (32.0 / aspect).clamp(14.0, 32.0),
-                                                            )
-                                                        } else {
-                                                            (
-                                                                (32.0 * aspect).clamp(14.0, 32.0),
-                                                                32.0,
-                                                            )
-                                                        };
-                                                        ui.image(bmp).size(w, h);
-                                                    } else {
-                                                        let short: String =
-                                                            emote.name.chars().take(4).collect();
-                                                        ui.text(short)
-                                                            .text_size(9)
-                                                            .text_color(theme.text2);
-                                                    }
-                                                });
-                                            if cell_resp.hovered() {
-                                                ui.set_cursor(CursorIcon::Pointer);
-                                            }
-                                            ui.tooltip(&cell_resp, &emote.name);
-                                            if cell_resp.clicked() && !emote.locked {
-                                                insert_emote = Some((
-                                                    format!("{} ", emote.name),
-                                                    ui.input().shift,
-                                                ));
-                                            }
-                                        }
+                            if !section.sub_groups.is_empty() {
+                                for sub in &section.sub_groups {
+                                    if sub.emotes.is_empty() {
+                                        continue;
+                                    }
+                                    ui.row().w_fill().pt(6).pb(4).px(10).children(|ui| {
+                                        ui.text(sub.label.to_uppercase())
+                                            .text_size(10)
+                                            .font_semibold()
+                                            .text_color(theme.text2);
                                     });
+                                    render_emote_grid_rows(
+                                        ui,
+                                        runtime,
+                                        &theme,
+                                        &sub.emotes,
+                                        frame_no,
+                                        &rt_handle,
+                                        &mut insert_emote,
+                                    );
+                                }
+                            } else {
+                                render_emote_grid_rows(
+                                    ui,
+                                    runtime,
+                                    &theme,
+                                    &section.emotes,
+                                    frame_no,
+                                    &rt_handle,
+                                    &mut insert_emote,
+                                );
                             }
                         }
                     });
             });
         });
 
-    if ui.input().pressed && !card_resp.hovered() && !anchor.hovered() {
+    if ui.input().pressed && !card_resp.hovered() && !toggle_button.hovered() {
         close_picker = true;
     }
 
@@ -260,6 +250,64 @@ pub fn render_emote_picker(
     }
 }
 
+fn render_emote_grid_rows(
+    ui: &mut Ui<'_>,
+    runtime: &mut AppRuntime,
+    theme: &crate::theme::ResolvedTheme,
+    emotes: &[crate::model::EmoteCatalogEntry],
+    frame_no: u64,
+    rt_handle: &tokio::runtime::Handle,
+    insert_emote: &mut Option<(String, bool)>,
+) {
+    for chunk in emotes.chunks(5) {
+        ui.row()
+            .w_fill()
+            .py(2)
+            .px(6)
+            .gap(8)
+            .items_center()
+            .children(|ui| {
+                for emote in chunk {
+                    let cached = runtime.image_cache.get_or_request(
+                        &emote.image_url,
+                        frame_no,
+                        Some(rt_handle),
+                    );
+                    let mut cell = ui
+                        .row()
+                        .size(38, 38)
+                        .rounded(6)
+                        .bg(theme.accent.tint06)
+                        .center()
+                        .hover(|s| s.bg(theme.accent.tint10));
+                    if emote.locked {
+                        cell = cell.opacity(0.45);
+                    }
+                    let (_, cell_resp) = cell.children_with_response(|ui| {
+                        if let Some((bmp, aspect)) = &cached {
+                            let (w, h) = if *aspect >= 1.0 {
+                                (32.0, (32.0 / aspect).clamp(14.0, 32.0))
+                            } else {
+                                ((32.0 * aspect).clamp(14.0, 32.0), 32.0)
+                            };
+                            ui.image(bmp).size(w, h);
+                        } else {
+                            let short: String = emote.name.chars().take(4).collect();
+                            ui.text(short).text_size(9).text_color(theme.text2);
+                        }
+                    });
+                    if cell_resp.hovered() {
+                        ui.set_cursor(CursorIcon::Pointer);
+                    }
+                    ui.tooltip(&cell_resp, &emote.name);
+                    if cell_resp.clicked() && !emote.locked {
+                        *insert_emote = Some((format!("{} ", emote.name), ui.input().shift));
+                    }
+                }
+            });
+    }
+}
+
 fn render_section_rail_icon(
     ui: &mut Ui<'_>,
     icon_cache: &mut crate::assets::IconCache,
@@ -267,16 +315,20 @@ fn render_section_rail_icon(
     kind: EmotePickerSectionKind,
     selected: bool,
 ) {
-    let fg = if selected { theme.link } else { theme.text2 };
+    let fg = if selected {
+        theme.accent.primary
+    } else {
+        theme.text2
+    };
     match kind {
         EmotePickerSectionKind::Favorites => {
-            ui_icon(ui, icon_cache, UiIcon::Star, 18.0, theme.warning_text);
+            ui_icon(ui, icon_cache, UiIcon::Star, 20.0, theme.warning_text);
         }
         EmotePickerSectionKind::Channel => {
-            ui_icon(ui, icon_cache, UiIcon::Users, 18.0, fg);
+            ui_icon(ui, icon_cache, UiIcon::Users, 20.0, fg);
         }
         EmotePickerSectionKind::Global => {
-            ui_icon(ui, icon_cache, UiIcon::Globe, 18.0, fg);
+            ui_icon(ui, icon_cache, UiIcon::Globe, 20.0, fg);
         }
         EmotePickerSectionKind::SevenTv => {
             if let Some(bmp) =

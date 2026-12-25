@@ -906,7 +906,7 @@ pub fn render_settings_view(
                 ui.scroll()
                     .w(190)
                     .h_fill()
-                    .scrollbar(Scrollbar::Hover)
+                    .scrollbar(Scrollbar::Auto)
                     .children(|ui| {
                         ui.column().w_fill().p(12).gap(4).children(|ui| {
                             for &cat in &matching_cats {
@@ -1034,146 +1034,157 @@ fn render_settings_content_pane(
     let theme = runtime.resolved_theme;
     ui.scroll()
         .fill()
-        .scrollbar(Scrollbar::Hover)
+        .scrollbar(Scrollbar::Auto)
         .children(|ui| {
-            ui.column()
-                .w_fill()
-                .max_w(760)
-                .px(if narrow { 12.0 } else { 24.0 })
-                .pt(if narrow { 12.0 } else { 24.0 })
-                .pb(48)
-                .gap(12)
-                .children(|ui| {
-                    if matching_cats.is_empty() {
-                        ui.column()
-                            .w_fill()
-                            .p(28)
-                            .gap(8)
-                            .rounded(14)
-                            .bg(theme.surface)
-                            .border(1, theme.border)
-                            .items_center()
-                            .children(|ui| {
-                                ui_icon(
-                                    ui,
-                                    &mut runtime.icon_cache,
-                                    UiIcon::Search,
-                                    24.0,
-                                    theme.text2,
-                                );
-                                ui.text("No matching settings")
-                                    .text_size(15)
-                                    .font_semibold()
-                                    .text_color(theme.text);
-                                ui.text(format!(
+            ui.row().w_fill().justify_center().children(|ui| {
+                ui.column()
+                    .w_fill()
+                    .max_w(760)
+                    .px(if narrow { 12.0 } else { 24.0 })
+                    .pt(if narrow { 12.0 } else { 24.0 })
+                    .pb(48)
+                    .gap(12)
+                    .children(|ui| {
+                        if matching_cats.is_empty() {
+                            ui.column()
+                                .w_fill()
+                                .p(28)
+                                .gap(8)
+                                .rounded(14)
+                                .bg(theme.surface)
+                                .border(1, theme.border)
+                                .items_center()
+                                .children(|ui| {
+                                    ui_icon(
+                                        ui,
+                                        &mut runtime.icon_cache,
+                                        UiIcon::Search,
+                                        24.0,
+                                        theme.text2,
+                                    );
+                                    ui.text("No matching settings")
+                                        .text_size(15)
+                                        .font_semibold()
+                                        .text_color(theme.text);
+                                    ui.text(format!(
                                     "Nothing matched \"{}\". Try another keyword or clear search.",
                                     settings_ui.search_query
                                 ))
                                 .text_size(12)
                                 .text_color(theme.text2);
-                            });
-                        return;
-                    }
-
-                    let cat = settings_ui.active_category;
-                    let is_dirty = dirty_cats.contains(&cat);
-                    match cat {
-                        SettingsCategory::General => general_import::render_general_category(
-                            ui,
-                            runtime,
-                            settings_ui,
-                            active_modal,
-                            is_dirty,
-                            narrow,
-                        ),
-                        SettingsCategory::Import => {
-                            general_import::render_import_category(ui, runtime, settings_ui, narrow)
+                                });
+                            return;
                         }
-                        SettingsCategory::Chat => chat_sections::render_chat_category(
-                            ui,
-                            runtime,
-                            settings_ui,
-                            is_dirty,
-                            narrow,
-                        ),
-                        SettingsCategory::Emotes => other_sections::render_emotes_category(
-                            ui,
-                            runtime,
-                            settings_ui,
-                            is_dirty,
-                            narrow,
-                        ),
-                        SettingsCategory::Privacy => other_sections::render_privacy_category(
-                            ui,
-                            runtime,
-                            settings_ui,
-                            is_dirty,
-                            narrow,
-                        ),
-                        SettingsCategory::Translation => {
-                            other_sections::render_translation_category(
+
+                        let cat = settings_ui.active_category;
+                        let is_dirty = dirty_cats.contains(&cat);
+                        match cat {
+                            SettingsCategory::General => general_import::render_general_category(
+                                ui,
+                                runtime,
+                                settings_ui,
+                                active_modal,
+                                is_dirty,
+                                narrow,
+                            ),
+                            SettingsCategory::Import => general_import::render_import_category(
+                                ui,
+                                runtime,
+                                settings_ui,
+                                narrow,
+                            ),
+                            SettingsCategory::Chat => chat_sections::render_chat_category(
                                 ui,
                                 runtime,
                                 settings_ui,
                                 is_dirty,
                                 narrow,
-                            )
+                            ),
+                            SettingsCategory::Emotes => other_sections::render_emotes_category(
+                                ui,
+                                runtime,
+                                settings_ui,
+                                is_dirty,
+                                narrow,
+                            ),
+                            SettingsCategory::Privacy => other_sections::render_privacy_category(
+                                ui,
+                                runtime,
+                                settings_ui,
+                                is_dirty,
+                                narrow,
+                            ),
+                            SettingsCategory::Translation => {
+                                other_sections::render_translation_category(
+                                    ui,
+                                    runtime,
+                                    settings_ui,
+                                    is_dirty,
+                                    narrow,
+                                )
+                            }
+                            SettingsCategory::Moderation => {
+                                other_sections::render_moderation_category(
+                                    ui,
+                                    runtime,
+                                    settings_ui,
+                                    is_dirty,
+                                    narrow,
+                                )
+                            }
+                            SettingsCategory::Commands => other_sections::render_commands_category(
+                                ui,
+                                runtime,
+                                settings_ui,
+                                is_dirty,
+                                narrow,
+                            ),
+                            SettingsCategory::Twir => other_sections::render_twir_category(
+                                ui,
+                                runtime,
+                                settings_ui,
+                                is_dirty,
+                                narrow,
+                            ),
+                            SettingsCategory::Plugins => other_sections::render_plugins_category(
+                                ui,
+                                runtime,
+                                settings_ui,
+                                narrow,
+                            ),
+                            SettingsCategory::Integrations => {
+                                other_sections::render_integrations_category(ui, runtime, narrow)
+                            }
+                            SettingsCategory::Donations => {
+                                other_sections::render_donations_category(
+                                    ui,
+                                    runtime,
+                                    settings_ui,
+                                    narrow,
+                                )
+                            }
+                            SettingsCategory::Overlay => other_sections::render_overlay_category(
+                                ui,
+                                runtime,
+                                settings_ui,
+                                is_dirty,
+                                narrow,
+                            ),
+                            SettingsCategory::Shortcuts => {
+                                other_sections::render_shortcuts_category(
+                                    ui,
+                                    runtime,
+                                    settings_ui,
+                                    is_dirty,
+                                    narrow,
+                                )
+                            }
+                            SettingsCategory::TwitchSession => {
+                                other_sections::render_twitch_session_category(ui, runtime, narrow)
+                            }
                         }
-                        SettingsCategory::Moderation => other_sections::render_moderation_category(
-                            ui,
-                            runtime,
-                            settings_ui,
-                            is_dirty,
-                            narrow,
-                        ),
-                        SettingsCategory::Commands => other_sections::render_commands_category(
-                            ui,
-                            runtime,
-                            settings_ui,
-                            is_dirty,
-                            narrow,
-                        ),
-                        SettingsCategory::Twir => other_sections::render_twir_category(
-                            ui,
-                            runtime,
-                            settings_ui,
-                            is_dirty,
-                            narrow,
-                        ),
-                        SettingsCategory::Plugins => other_sections::render_plugins_category(
-                            ui,
-                            runtime,
-                            settings_ui,
-                            narrow,
-                        ),
-                        SettingsCategory::Integrations => {
-                            other_sections::render_integrations_category(ui, runtime, narrow)
-                        }
-                        SettingsCategory::Donations => other_sections::render_donations_category(
-                            ui,
-                            runtime,
-                            settings_ui,
-                            narrow,
-                        ),
-                        SettingsCategory::Overlay => other_sections::render_overlay_category(
-                            ui,
-                            runtime,
-                            settings_ui,
-                            is_dirty,
-                            narrow,
-                        ),
-                        SettingsCategory::Shortcuts => other_sections::render_shortcuts_category(
-                            ui,
-                            runtime,
-                            settings_ui,
-                            is_dirty,
-                            narrow,
-                        ),
-                        SettingsCategory::TwitchSession => {
-                            other_sections::render_twitch_session_category(ui, runtime, narrow)
-                        }
-                    }
-                });
+                    });
+            });
         });
 }
 
@@ -1205,8 +1216,8 @@ pub fn settings_section_card(
                     ui_icon(ui, icon_cache, ic, 16.0, theme.text2);
                 }
                 ui.text(title.to_uppercase())
-                    .text_size(14)
-                    .font_bold()
+                    .text_size(16)
+                    .font_black()
                     .text_color(theme.text2);
                 if dirty {
                     ui.row().gap(5).ml(6).items_center().children(|ui| {
