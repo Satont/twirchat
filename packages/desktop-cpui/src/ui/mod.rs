@@ -27,6 +27,7 @@ use cpui::{
 };
 
 use crate::assets::fonts::RegisteredFonts;
+use crate::cosmetics::MIN_ANIMATION_REPAINT_INTERVAL;
 use crate::i18n::cpui_locale;
 use crate::model::{Language, ThemeSelection};
 use crate::runtime::{AppRuntime, ToastNotice, UiRuntimeCallback};
@@ -48,6 +49,7 @@ pub struct TwirChatApp {
     applied_app_font_size: u16,
     applied_language: Language,
     applied_font_tuple: (String, String, Option<String>),
+    applied_text_antialias: Option<TextAntialias>,
     last_active_tab_id: String,
     last_main_view: ActiveMainView,
 }
@@ -74,6 +76,7 @@ impl TwirChatApp {
             applied_app_font_size,
             applied_language,
             applied_font_tuple,
+            applied_text_antialias: None,
             last_active_tab_id,
             last_main_view,
         }
@@ -96,7 +99,7 @@ impl TwirChatApp {
         }
     }
 
-    fn sync_text_antialias(&self, ui: &mut Ui<'_>) {
+    fn sync_text_antialias(&mut self, ui: &mut Ui<'_>) {
         let antialias = if ui.scale_factor() < 1.75
             && self.runtime.resolved_theme.window_background.is_none()
         {
@@ -104,7 +107,10 @@ impl TwirChatApp {
         } else {
             TextAntialias::System
         };
-        ui.set_text_antialias(antialias);
+        if self.applied_text_antialias != Some(antialias) {
+            ui.set_text_antialias(antialias);
+            self.applied_text_antialias = Some(antialias);
+        }
     }
 
     fn sync_live_appearance_preview(&mut self, ui: &mut Ui<'_>) -> bool {
@@ -452,22 +458,34 @@ impl cpui::App for TwirChatApp {
 
         // 6. Sync live appearance preview after Settings/modals handled clicks this frame so any
         //    theme, font size, or language change repaints immediately on the next frame.
-        if self.sync_live_appearance_preview(ui) {
+        if (self.ui_state.main_view == ActiveMainView::Settings
+            || self.ui_state.settings_ui.pending_leave_view.is_some()
+            || matches!(
+                self.ui_state.modal,
+                ModalKind::FontPicker | ModalKind::ChatAppearance
+            )
+            || self.runtime.theme_dirty)
+            && self.sync_live_appearance_preview(ui)
+        {
             ui.request_repaint();
         }
 
         // 7. Optimal frame pacing: schedule next repaint ONLY for visible animated emotes or toast
         //    expiry so an idle window with no visible animations uses 0% CPU.
-        //    Clamp repaints to 16ms (60 FPS max) regardless of focus; truly occluded/off-workspace
-        //    windows stop painting at the compositor/cpui layer.
+        //    Cap animated emote wakeups to `MIN_ANIMATION_REPAINT_INTERVAL` (~30 FPS) with
+        //    coalesced advancing so multiple staggered emotes lock in phase instead of driving
+        //    continuous 60+ FPS full-UI passes; truly occluded windows sleep at 0% CPU in cpui.
         let after_now = Instant::now();
         let mut next_delay = self
             .runtime
             .image_cache
             .next_due_repaint_delay(after_now, self.runtime.frame_no)
-            .map(|d| d.max(Duration::from_millis(16)));
+            .map(|d| d.max(MIN_ANIMATION_REPAINT_INTERVAL));
         if let Some(toast) = &self.runtime.toast_notice {
-            let rem = toast.expires_at.saturating_duration_since(after_now);
+            let rem = toast
+                .expires_at
+                .saturating_duration_since(after_now)
+                .max(Duration::from_millis(16));
             next_delay = Some(match next_delay {
                 Some(prev) => prev.min(rem),
                 None => rem,
@@ -487,7 +505,7 @@ impl cpui::App for TwirChatApp {
             });
         }
         if let Some(delay) = next_delay {
-            ui.request_repaint_after(delay.max(Duration::from_millis(16)));
+            ui.request_repaint_after(delay);
         }
     }
 }
@@ -860,6 +878,175 @@ mod tests {
         assert!(
             runtime.toast_notice.is_none(),
             "Saving settings should update inline header status without emitting a floating toast"
+        );
+    }
+
+    #[test]
+    fn idle_chat_frame_has_zero_repaint_zero_damage_and_no_wake() {
+        use crate::assets::fonts::build_registered_font_set;
+        use crate::model::{
+            AccountUpsert, ChatAuthor, ChatBadge, ChatTheme, MessageKind, NormalizedChatMessage,
+            Platform,
+        };
+
+        let (_dir, mut runtime) = isolated_test_runtime();
+        runtime.prefs.app_settings.chat_theme = ChatTheme::Compact;
+        runtime.prefs.app_settings.chat_font_family = "Segoe UI Variable Static Text".to_string();
+        runtime.prefs.app_settings.font_size = 16;
+        runtime.prefs.app_settings.show_avatars = true;
+        runtime.prefs.app_settings.show_badges = true;
+        runtime.prefs.app_settings.show_timestamp = true;
+        runtime
+            .account_store
+            .upsert(&AccountUpsert {
+                id: "acc-1".to_string(),
+                platform: Platform::Twitch,
+                platform_user_id: "100".to_string(),
+                username: "satont".to_string(),
+                display_name: "Satont".to_string(),
+                avatar_url: None,
+                access_token: "tok".to_string(),
+                refresh_token: None,
+                expires_at: None,
+                scopes: vec!["chat:read".to_string()],
+            })
+            .expect("upsert");
+        let acc = runtime
+            .account_store
+            .find_by_id("acc-1")
+            .expect("find")
+            .expect("account");
+        runtime.accounts.push(acc.clone());
+        runtime.active_accounts.insert(Platform::Twitch, acc);
+
+        for i in 0..30 {
+            runtime.ingest_message(
+                NormalizedChatMessage {
+                    id: format!("m-{i}"),
+                    local_twitch_echo_id: None,
+                    platform: Platform::Twitch,
+                    channel_id: "satont".to_string(),
+                    author: ChatAuthor {
+                        id: format!("u-{}", i % 5),
+                        username: Some(format!("user_{}", i % 5)),
+                        display_name: format!("User{}", i % 5),
+                        color: Some("#ff5555".to_string()),
+                        avatar_url: None,
+                        badges: vec![ChatBadge {
+                            id: "mod/1".to_string(),
+                            badge_type: "moderator".to_string(),
+                            text: "Moderator".to_string(),
+                            description: Some("Channel Moderator".to_string()),
+                            image_url: None,
+                        }],
+                    },
+                    text: format!("Hey @satont idle message number {i} without animated emotes"),
+                    emotes: Vec::new(),
+                    timestamp_ms: 1_700_000_000_000 + i as i64 * 1000,
+                    kind: MessageKind::Message,
+                    metadata: None,
+                    reply: None,
+                    delivery: None,
+                },
+                false,
+            );
+        }
+
+        let (font_set, reg_fonts) = build_registered_font_set(
+            &runtime.prefs.app_settings.font_family,
+            &runtime.prefs.app_settings.chat_font_family,
+        );
+        let mut app = TwirChatApp::new(runtime, reg_fonts);
+        let mut target = cpui::Offscreen::new(1280.0, 800.0, 1.0).expect("offscreen");
+        let mut ctx = cpui::Context::new(app.runtime.resolved_theme.to_cpui_theme(14.0));
+        ctx.set_fonts(font_set);
+
+        // Warmup layout frames settle initial rects and theme/AA state.
+        let _ = ctx.frame(&mut target, &mut app);
+        let _ = ctx.frame(&mut target, &mut app);
+
+        let steady = ctx.frame(&mut target, &mut app);
+        assert!(steady.drawn, "steady frame should report drawn");
+        assert!(
+            !steady.repaint,
+            "idle TwirChatApp frame must not request continuous repaint"
+        );
+        assert_eq!(
+            steady.damaged, 0.0,
+            "idle TwirChatApp frame must report 0 damaged pixels"
+        );
+        assert!(
+            steady.wake.is_none(),
+            "idle TwirChatApp with no visible animations or toast must schedule no timer wake: {:?}",
+            steady.wake
+        );
+    }
+
+    #[test]
+    fn animated_emotes_coalesce_staggered_ticks_and_pace_at_30fps() {
+        use crate::cosmetics::{ImageCache, encode_animated_gif};
+
+        let dir = tempfile::TempDir::new().expect("tempdir");
+        let mut cache = ImageCache::new(dir.path().to_path_buf());
+        cache.set_frame_no(1);
+
+        let make_gif = |delay_ms: u32| {
+            let f0 = vec![255u8; 4 * 4 * 4];
+            let f1 = vec![100u8; 4 * 4 * 4];
+            encode_animated_gif(&[(4, 4, f0, delay_ms), (4, 4, f1, delay_ms)]).expect("gif")
+        };
+
+        let t0 = Instant::now();
+        // Emote A due at t0 + 30ms, Emote B due at t0 + 40ms (10ms apart, within 12ms coalesce window).
+        cache
+            .insert_bytes("https://cdn.example/a.gif", make_gif(30), t0)
+            .expect("insert a");
+        cache
+            .insert_bytes("https://cdn.example/b.gif", make_gif(40), t0)
+            .expect("insert b");
+
+        // Mark both visible on frame 1.
+        assert!(
+            cache
+                .get_or_request("https://cdn.example/a.gif", 1, None)
+                .is_some()
+        );
+        assert!(
+            cache
+                .get_or_request("https://cdn.example/b.gif", 1, None)
+                .is_some()
+        );
+
+        // Unrelated event at t0 + 22ms (neither due yet): must NOT prematurely advance either emote.
+        cache.advance_animations(t0 + Duration::from_millis(22), 2);
+        assert_eq!(
+            cache.animated_frame_decodes("https://cdn.example/a.gif"),
+            Some(1)
+        );
+        assert_eq!(
+            cache.animated_frame_decodes("https://cdn.example/b.gif"),
+            Some(1)
+        );
+
+        // At t0 + 30ms Emote A is due and Emote B is only 10ms away (<= 12ms): BOTH advance together!
+        cache.advance_animations(t0 + Duration::from_millis(30), 3);
+        assert_eq!(
+            cache.animated_frame_decodes("https://cdn.example/a.gif"),
+            Some(2)
+        );
+        assert_eq!(
+            cache.animated_frame_decodes("https://cdn.example/b.gif"),
+            Some(2),
+            "nearly-due staggered emote should coalesce into the same repaint tick"
+        );
+
+        // Next due delay is now >= 30ms instead of waking again 10ms later!
+        let next = cache
+            .next_due_repaint_delay(t0 + Duration::from_millis(30), 3)
+            .expect("next delay");
+        assert!(
+            next >= Duration::from_millis(30),
+            "coalesced emotes should defer next wakeup to >= 30ms, got {next:?}"
         );
     }
 }

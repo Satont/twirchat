@@ -1121,3 +1121,79 @@ fn show_twitch_join_part_filters_membership_notices_and_localizes_text() {
         "Users parted: charlie"
     );
 }
+
+#[test]
+fn home_composer_disabled_platforms_persist_via_gpuix_sqlite_key() {
+    use twirchat_cpui::store::{KEY_HOME_COMPOSER_DISABLED_PLATFORMS, SettingsStore};
+    use twirchat_cpui::ui::composer::resolve_pane_send_targets;
+    use twirchat_cpui::ui::state::UiState;
+
+    let tmp = TempDir::new().expect("tempdir");
+    let cfg = isolated_config(tmp.path());
+
+    // Pre-seed SQLite with the exact GPUIX key & JSON array format + signed-in accounts.
+    {
+        let db = Database::open(&cfg.db_path).expect("open db");
+        let settings = SettingsStore::new(db.clone());
+        settings
+            .set_raw(KEY_HOME_COMPOSER_DISABLED_PLATFORMS, r#"["vkplay","kick"]"#)
+            .expect("seed gpuix key");
+
+        let accounts = AccountStore::new(db);
+        for (id, plat, user) in [
+            ("acc-tw", Platform::Twitch, "satont"),
+            ("acc-kk", Platform::Kick, "satont_kick"),
+            ("acc-vk", Platform::VkPlay, "satont_vk"),
+        ] {
+            accounts
+                .upsert(&AccountUpsert {
+                    id: id.to_string(),
+                    platform: plat,
+                    platform_user_id: format!("uid-{id}"),
+                    username: user.to_string(),
+                    display_name: user.to_string(),
+                    avatar_url: None,
+                    access_token: "tok".to_string(),
+                    refresh_token: None,
+                    expires_at: None,
+                    scopes: vec!["chat:write".to_string()],
+                })
+                .expect("upsert account");
+        }
+    }
+
+    // 1. Startup picks up existing GPUIX disabled platforms immediately.
+    let mut rt = AppRuntime::new(cfg.clone(), false).expect("boot runtime 1");
+    assert!(!rt.is_home_platform_disabled(Platform::Twitch));
+    assert!(rt.is_home_platform_disabled(Platform::Kick));
+    assert!(rt.is_home_platform_disabled(Platform::VkPlay));
+
+    let mut ui_state = UiState::default();
+    let targets = resolve_pane_send_targets(&rt, &mut ui_state, "pane-home", &PanelContent::Main);
+    let target_platforms: Vec<Platform> = targets.iter().map(|(p, _, _)| *p).collect();
+    assert_eq!(target_platforms, vec![Platform::Twitch]);
+
+    // 2. Toggle Kick ON and Twitch OFF -> persists immediately under the exact GPUIX key.
+    assert!(rt.toggle_home_composer_platform(Platform::Kick));
+    assert!(!rt.toggle_home_composer_platform(Platform::Twitch));
+
+    let targets_after =
+        resolve_pane_send_targets(&rt, &mut ui_state, "pane-home", &PanelContent::Main);
+    let target_platforms_after: Vec<Platform> = targets_after.iter().map(|(p, _, _)| *p).collect();
+    assert_eq!(target_platforms_after, vec![Platform::Kick]);
+    drop(rt);
+
+    // 3. Reloading AppRuntime from the same SQLite DB preserves the toggled selection.
+    let rt2 = AppRuntime::new(cfg, false).expect("boot runtime 2");
+    assert!(rt2.is_home_platform_disabled(Platform::Twitch));
+    assert!(!rt2.is_home_platform_disabled(Platform::Kick));
+    assert!(rt2.is_home_platform_disabled(Platform::VkPlay));
+
+    let raw = rt2
+        .settings_store
+        .get_raw(KEY_HOME_COMPOSER_DISABLED_PLATFORMS)
+        .expect("read raw")
+        .expect("persisted value");
+    let parsed: Vec<Platform> = serde_json::from_str(&raw).expect("valid JSON array");
+    assert_eq!(parsed, vec![Platform::VkPlay, Platform::Twitch]);
+}

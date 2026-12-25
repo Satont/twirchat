@@ -45,6 +45,8 @@ pub struct Text {
     spec: TextSpec,
     heading: bool,
     selectable: bool,
+    track_rect: bool,
+    interactive: bool,
 }
 
 impl<'a> Ui<'a> {
@@ -95,6 +97,8 @@ impl<'a> Ui<'a> {
             spec,
             heading: false,
             selectable: false,
+            track_rect: false,
+            interactive: false,
         };
         Element::new(self, text)
     }
@@ -554,6 +558,18 @@ impl Element<'_, '_, Text> {
         self.w(Sizing::FILL)
     }
 
+    /// Records this text node's laid-out bounds for [`Response::rect`] on the next frame
+    /// without wrapping in a container or intercepting pointer events.
+    pub fn track_rect(self) -> Self {
+        self.with(|t| t.track_rect = true)
+    }
+
+    /// Registers this text node directly as a pointer widget so [`Response::hovered`],
+    /// [`Response::clicked`], and [`Response::rect`] work without an extra wrapper container.
+    pub fn interactive(self) -> Self {
+        self.with(|t| t.interactive = true)
+    }
+
     pub(super) fn node(self) -> u32 {
         let node = self.ui.ctx.tree.nodes.len() as u32;
         self.response();
@@ -576,6 +592,10 @@ impl Widget for Text {
             if ctx.hot == Some(self.id) || ctx.active == Some(self.id) {
                 ctx.cursor = CursorIcon::Text;
             }
+        } else if self.interactive {
+            ui.widget(self.id, node, false);
+        } else if self.track_rect {
+            ui.ctx.tooltip_labels.push((self.id, node));
         }
         let role = if self.heading {
             Role::Heading

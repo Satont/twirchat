@@ -416,6 +416,27 @@ impl<'a> Ui<'a> {
         }
     }
 
+    /// Returns whether `trigger`'s hover card is currently hovered, focused, open, or fading out.
+    /// Callers with heavy hover-card setup can skip allocating its arguments when this is `false`.
+    pub fn hover_card_active(&self, trigger: &Response) -> bool {
+        let id = trigger.id.with("hover card");
+        trigger.hovered
+            || (self.ctx.has_focus(trigger.id) && self.ctx.focus_visible)
+            || self.ctx.popups.contains_key(&id)
+            || self.ctx.has_anim(id.with("shown"), 0)
+    }
+
+    /// Returns whether `trigger`'s tooltip is currently hovered, focused, dismissing, or fading out.
+    /// Callers with dynamic tooltip strings can skip formatting when this is `false`.
+    pub fn tooltip_active(&self, trigger: &Response) -> bool {
+        let closer = trigger.id.with("tooltip");
+        trigger.hovered
+            || self.ctx.hot_tooltip == Some(trigger.id)
+            || (self.ctx.focus_visible && self.ctx.has_focus(trigger.id))
+            || self.ctx.tooltip_hidden == Some(closer)
+            || self.ctx.has_anim(closer.with("shown"), 0)
+    }
+
     /// A menu below `trigger`, toggled by pressing it: the actions behind a "More" button.
     /// [`side`](DropdownMenu::side) and [`align`](DropdownMenu::align) place it elsewhere around
     /// the trigger.

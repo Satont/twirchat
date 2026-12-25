@@ -53,7 +53,6 @@ pub fn resolve_pane_send_targets(
                 .reply_target
                 .as_ref()
                 .and_then(|r| find_message_platform(runtime, &r.message_id));
-            let disabled = ui_state.pane_mut(panel_id).home_disabled_platforms.clone();
 
             if let Some(rp) = reply_platform {
                 let slug = resolve_home_target_channel(runtime, rp);
@@ -65,7 +64,9 @@ pub fn resolve_pane_send_targets(
 
             let mut out = Vec::new();
             for plat in HOME_PLATFORM_ORDER {
-                if runtime.active_accounts.contains_key(&plat) && !disabled.contains(&plat) {
+                if runtime.active_accounts.contains_key(&plat)
+                    && !runtime.is_home_platform_disabled(plat)
+                {
                     let slug = resolve_home_target_channel(runtime, plat);
                     if !slug.is_empty() {
                         out.push((plat, slug, None));
@@ -411,7 +412,7 @@ pub fn render_composer(
     let emote_picker_open = ui_state.pane_mut(panel_id).emote_picker_open;
     let sender_menu_open = ui_state.pane_mut(panel_id).sender_menu_open;
     let feed_menu_open = ui_state.pane_mut(panel_id).feed_target_menu_open;
-    let home_disabled = ui_state.pane_mut(panel_id).home_disabled_platforms.clone();
+    let home_disabled = runtime.prefs.home_composer_disabled_platforms.clone();
 
     let composer_bg = theme
         .chat_input_background
@@ -552,36 +553,38 @@ pub fn render_composer(
                                         if !constrained && chip_r.hovered() {
                                             ui.set_cursor(CursorIcon::Pointer);
                                         }
-                                        let slug = resolve_home_target_channel(runtime, plat);
-                                        let tip = match lang {
-                                            Language::En => {
-                                                if enabled {
-                                                    format!(
-                                                        "Sending to #{slug} ({}) — click to toggle",
-                                                        plat.display_name()
-                                                    )
-                                                } else {
-                                                    format!(
-                                                        "Muted #{slug} ({}) — click to enable",
-                                                        plat.display_name()
-                                                    )
+                                        if ui.tooltip_active(&chip_r) {
+                                            let slug = resolve_home_target_channel(runtime, plat);
+                                            let tip = match lang {
+                                                Language::En => {
+                                                    if enabled {
+                                                        format!(
+                                                            "Sending to #{slug} ({}) — click to toggle",
+                                                            plat.display_name()
+                                                        )
+                                                    } else {
+                                                        format!(
+                                                            "Muted #{slug} ({}) — click to enable",
+                                                            plat.display_name()
+                                                        )
+                                                    }
                                                 }
-                                            }
-                                            Language::Ru => {
-                                                if enabled {
-                                                    format!(
-                                                        "Отправка в #{slug} ({}) — нажмите для переключения",
-                                                        plat.display_name()
-                                                    )
-                                                } else {
-                                                    format!(
-                                                        "Отключено #{slug} ({}) — нажмите чтобы включить",
-                                                        plat.display_name()
-                                                    )
+                                                Language::Ru => {
+                                                    if enabled {
+                                                        format!(
+                                                            "Отправка в #{slug} ({}) — нажмите для переключения",
+                                                            plat.display_name()
+                                                        )
+                                                    } else {
+                                                        format!(
+                                                            "Отключено #{slug} ({}) — нажмите чтобы включить",
+                                                            plat.display_name()
+                                                        )
+                                                    }
                                                 }
-                                            }
-                                        };
-                                        ui.tooltip(&chip_r, tip);
+                                            };
+                                            ui.tooltip(&chip_r, tip);
+                                        }
                                         if !constrained && chip_r.clicked() {
                                             toggle_home_chip = Some(plat);
                                         }
@@ -842,14 +845,11 @@ pub fn render_composer(
                 });
             });
 
-    // Apply Home platform chip toggle
+    // Apply Home platform chip toggle (persisted immediately to SQLite for GPUIX parity)
     if let Some(plat) = toggle_home_chip {
-        let pane = ui_state.pane_mut(panel_id);
-        if pane.home_disabled_platforms.contains(&plat) {
-            pane.home_disabled_platforms.remove(&plat);
-            pane.home_send_platform = plat;
-        } else {
-            pane.home_disabled_platforms.insert(plat);
+        let now_enabled = runtime.toggle_home_composer_platform(plat);
+        if now_enabled {
+            ui_state.pane_mut(panel_id).home_send_platform = plat;
         }
     }
 
@@ -859,11 +859,13 @@ pub fn render_composer(
         if focused_now && !modal_open {
             ui_state.focused_pane_id = Some(panel_id.to_string());
         }
-        ui.local_mut(
-            (panel_id, "composer_focused"),
-            || false,
-            |slot| *slot = focused_now,
-        );
+        if focused_now != was_focused {
+            ui.local_mut(
+                (panel_id, "composer_focused"),
+                || false,
+                |slot| *slot = focused_now,
+            );
+        }
 
         let pane = ui_state.pane_mut(panel_id);
         pane.composer_has_text_selection = focused_now

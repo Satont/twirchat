@@ -2224,6 +2224,10 @@ impl Context {
     }
 
     /// Like [`Self::fade`], following the theme's preference for `effect`.
+    pub(crate) fn has_anim(&self, id: Id, slot: u8) -> bool {
+        self.anims.contains_key(&(id, slot))
+    }
+
     pub(crate) fn fade_effect(
         &mut self,
         id: Id,

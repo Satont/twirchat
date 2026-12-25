@@ -175,6 +175,7 @@ pub struct SelectionFrameCtx {
     pub is_dragging: bool,
     pub has_active_selection: bool,
     pub frame_units: Vec<HitUnit>,
+    pub prev_units: Vec<HitUnit>,
     pub frame_excluded: Vec<Rect>,
 }
 
@@ -185,8 +186,16 @@ impl SelectionFrameCtx {
     }
 
     #[inline]
-    pub fn record_unit(&mut self, unit: HitUnit) {
+    pub fn record_unit(&mut self, mut unit: HitUnit) {
         if unit.rect.w > 0.0 && unit.rect.h > 0.0 {
+            self.frame_units.push(unit);
+        } else if !self.prev_units.is_empty()
+            && let Some(prev) = self
+                .prev_units
+                .iter()
+                .find(|u| u.row_idx == unit.row_idx && u.unit == unit.unit)
+        {
+            unit.rect = prev.rect;
             self.frame_units.push(unit);
         }
     }
@@ -583,6 +592,13 @@ pub fn begin_pane_selection_frame(
     let has_active_selection = active_range.is_some();
 
     // Reuse backing buffers from last frame with zero heap allocation after warmup.
+    // Preserve previous rects only when an active selection may transition a unit between
+    // bare `ui.text()` and a highlight-backed `ui.stack()`.
+    let prev_units = if has_active_selection {
+        state.frame_units.clone()
+    } else {
+        Vec::new()
+    };
     let mut frame_units = std::mem::take(&mut state.frame_units);
     frame_units.clear();
     let mut frame_excluded = std::mem::take(&mut state.frame_excluded);
@@ -613,6 +629,7 @@ pub fn begin_pane_selection_frame(
             is_dragging,
             has_active_selection,
             frame_units,
+            prev_units,
             frame_excluded,
         },
         edge_scroll_delta,

@@ -36,6 +36,7 @@ pub const KEY_SKIPPED_UPDATE_SHA256: &str = "gpuix_ui_skipped_update_sha256";
 pub const KEY_TRANSLATION_SETTINGS: &str = "translation_settings_v1";
 pub const KEY_CHAT_PAUSE: &str = "gpuix_ui_chat_pause_v1";
 pub const KEY_IMAGE_UPLOADER: &str = "gpuix_ui_image_uploader_v1";
+pub const KEY_HOME_COMPOSER_DISABLED_PLATFORMS: &str = "gpuix_ui_ui.homeComposerDisabledPlatforms";
 
 pub const MAX_USER_NOTE_CHARS: usize = 50_000;
 pub const GLOBAL_TWITCH_BADGE_SCOPE: &str = "global";
@@ -317,6 +318,7 @@ pub struct AllPreferences {
     pub chat_pause: ChatPausePreferences,
     pub image_uploader: ImageUploaderSettings,
     pub skipped_update_sha256: Option<String>,
+    pub home_composer_disabled_platforms: Vec<Platform>,
 }
 
 #[derive(Clone)]
@@ -529,6 +531,30 @@ impl SettingsStore {
         }
     }
 
+    pub fn load_home_composer_disabled_platforms(&self) -> Result<Vec<Platform>, StoreError> {
+        let raw: Vec<Platform> = self.load_json_or_default(KEY_HOME_COMPOSER_DISABLED_PLATFORMS)?;
+        let mut deduped = Vec::with_capacity(raw.len());
+        for platform in raw {
+            if !deduped.contains(&platform) {
+                deduped.push(platform);
+            }
+        }
+        Ok(deduped)
+    }
+
+    pub fn save_home_composer_disabled_platforms(
+        &self,
+        platforms: &[Platform],
+    ) -> Result<(), StoreError> {
+        let mut deduped = Vec::with_capacity(platforms.len());
+        for &platform in platforms {
+            if !deduped.contains(&platform) {
+                deduped.push(platform);
+            }
+        }
+        self.save_json(KEY_HOME_COMPOSER_DISABLED_PLATFORMS, &deduped)
+    }
+
     pub fn load_all(&self) -> Result<AllPreferences, StoreError> {
         Ok(AllPreferences {
             app_settings: self.load_app_settings()?,
@@ -548,6 +574,7 @@ impl SettingsStore {
             chat_pause: self.load_chat_pause()?,
             image_uploader: self.load_image_uploader()?,
             skipped_update_sha256: self.load_skipped_update_sha256()?,
+            home_composer_disabled_platforms: self.load_home_composer_disabled_platforms()?,
         })
     }
 

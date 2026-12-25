@@ -5078,6 +5078,52 @@ impl AppRuntime {
         self.theme_dirty = true;
     }
 
+    /// Returns whether `platform` is currently muted/disabled as a Home (`My channels`) send target.
+    pub fn is_home_platform_disabled(&self, platform: Platform) -> bool {
+        self.prefs
+            .home_composer_disabled_platforms
+            .contains(&platform)
+    }
+
+    /// Toggles `platform` in the persisted Home (`My channels`) composer disabled-platforms list
+    /// (`gpuix_ui_ui.homeComposerDisabledPlatforms`) and saves immediately to SQLite.
+    /// Returns `true` if `platform` is now enabled for sending, or `false` if disabled.
+    pub fn toggle_home_composer_platform(&mut self, platform: Platform) -> bool {
+        let now_enabled = if let Some(pos) = self
+            .prefs
+            .home_composer_disabled_platforms
+            .iter()
+            .position(|&p| p == platform)
+        {
+            self.prefs.home_composer_disabled_platforms.remove(pos);
+            true
+        } else {
+            self.prefs.home_composer_disabled_platforms.push(platform);
+            false
+        };
+        let _ = self
+            .settings_store
+            .save_home_composer_disabled_platforms(&self.prefs.home_composer_disabled_platforms);
+        now_enabled
+    }
+
+    /// Replaces and immediately persists the Home (`My channels`) composer disabled platforms.
+    pub fn set_home_composer_disabled_platforms(
+        &mut self,
+        platforms: Vec<Platform>,
+    ) -> Result<(), crate::store::StoreError> {
+        let mut deduped = Vec::with_capacity(platforms.len());
+        for platform in platforms {
+            if !deduped.contains(&platform) {
+                deduped.push(platform);
+            }
+        }
+        self.settings_store
+            .save_home_composer_disabled_platforms(&deduped)?;
+        self.prefs.home_composer_disabled_platforms = deduped;
+        Ok(())
+    }
+
     pub fn current_cpui_theme(&self) -> cpui::Theme {
         let app_font_size = f32::from(clamp_app_font_size(self.prefs.app_settings.app_font_size));
         self.resolved_theme.to_cpui_theme(app_font_size)

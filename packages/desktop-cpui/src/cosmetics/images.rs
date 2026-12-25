@@ -17,6 +17,8 @@ use crate::assets::{kick_badge_svg, rasterize_color_svg};
 
 pub const MIN_FRAME_DELAY_MS: u64 = 20;
 pub const MAX_FRAME_DELAY_MS: u64 = 2_000;
+pub const ANIMATION_COALESCE_WINDOW: Duration = Duration::from_millis(12);
+pub const MIN_ANIMATION_REPAINT_INTERVAL: Duration = Duration::from_millis(33);
 pub const ANIMATION_VISIBILITY_WINDOW_FRAMES: u64 = 4;
 pub const ANIMATION_HIBERNATE_FRAMES: u64 = 90;
 const MAX_IMAGE_DOWNLOAD_BYTES: usize = 16 * 1024 * 1024;
@@ -474,9 +476,21 @@ impl StreamingAnimatedImage {
     /// Advances to the next frame if `now >= next_frame_at` and this image was drawn within the
     /// last 4 frames (`ANIMATION_VISIBILITY_WINDOW_FRAMES`). Loops seamlessly on EOF.
     pub fn advance(&mut self, now: Instant, current_frame_no: u64) -> bool {
+        self.advance_with_lookahead(now, current_frame_no, Duration::ZERO)
+    }
+
+    /// Advances to the next frame if `next_frame_at <= now + lookahead` and this image was drawn
+    /// within the last 4 frames (`ANIMATION_VISIBILITY_WINDOW_FRAMES`).
+    pub fn advance_with_lookahead(
+        &mut self,
+        now: Instant,
+        current_frame_no: u64,
+        lookahead: Duration,
+    ) -> bool {
+        let cutoff = now.checked_add(lookahead).unwrap_or(now);
         if self.is_hibernated()
             || !self.is_recently_drawn(current_frame_no)
-            || now < self.next_frame_at
+            || cutoff < self.next_frame_at
         {
             return false;
         }
@@ -1230,6 +1244,7 @@ impl ImageCache {
         let mut wake_delta: isize = 0;
 
         if let Some(entry) = self.entries.get_mut(url) {
+            let prev_frame = entry.last_drawn_frame();
             let out = match entry {
                 CachedEntry::Static {
                     bitmap,
@@ -1261,7 +1276,9 @@ impl ImageCache {
                     .current_memory_bytes
                     .saturating_add(wake_delta as usize);
             }
-            self.touch_entry(url);
+            if prev_frame == 0 || prev_frame.saturating_add(16) < current_frame_no {
+                self.touch_entry(url);
+            }
             if let (Some(path), Some(handle)) = (wake_disk_path, runtime) {
                 self.schedule_animated_wake(url, path, handle);
             }
@@ -1311,9 +1328,12 @@ impl ImageCache {
         let key = (url.to_string(), d);
         let frame_no = self.current_frame_no;
         if let Some(entry) = self.avatars.get_mut(&key) {
+            let prev_frame = entry.last_drawn_frame;
             entry.last_drawn_frame = frame_no;
             let bmp = entry.bitmap.clone();
-            self.touch_avatar(&key);
+            if prev_frame == 0 || prev_frame.saturating_add(16) < frame_no {
+                self.touch_avatar(&key);
+            }
             return bmp;
         }
         if let Some(handle) = runtime {
@@ -1392,11 +1412,14 @@ impl ImageCache {
     }
 
     /// Advances all visible animated WebP/GIF decoders whose `last_drawn_frame` is within
-    /// 4 frames of `current_frame_no`, and hibernates any animated decoder not drawn within
-    /// the last 90 frames (`ANIMATION_HIBERNATE_FRAMES`).
+    /// 4 frames of `current_frame_no`, coalescing nearly-due staggered emotes (within
+    /// `ANIMATION_COALESCE_WINDOW`) whenever at least one emote is due so multiple emotes lock in
+    /// phase instead of waking the UI thread a few milliseconds apart. Hibernates any animated
+    /// decoder not drawn within the last 90 frames (`ANIMATION_HIBERNATE_FRAMES`).
     pub fn advance_animations(&mut self, now: Instant, current_frame_no: u64) -> Option<Duration> {
         let mut earliest: Option<Duration> = None;
         let mut freed_total = 0usize;
+        let mut any_due = false;
 
         for entry in self.entries.values_mut() {
             if let CachedEntry::Animated(anim) = entry {
@@ -1414,7 +1437,26 @@ impl ImageCache {
                 if anim.is_hibernated() || !anim.is_recently_drawn(current_frame_no) {
                     continue;
                 }
-                anim.advance(now, current_frame_no);
+                if now >= anim.next_frame_at() {
+                    any_due = true;
+                }
+            }
+        }
+
+        let lookahead = if any_due {
+            ANIMATION_COALESCE_WINDOW
+        } else {
+            Duration::ZERO
+        };
+
+        for entry in self.entries.values_mut() {
+            if let CachedEntry::Animated(anim) = entry {
+                if anim.is_hibernated() || !anim.is_recently_drawn(current_frame_no) {
+                    continue;
+                }
+                if any_due {
+                    anim.advance_with_lookahead(now, current_frame_no, lookahead);
+                }
                 let remaining = anim.next_frame_at().saturating_duration_since(now);
                 earliest = Some(match earliest {
                     Some(prev) => prev.min(remaining),

@@ -388,46 +388,7 @@ fn render_selectable_text(
         None
     };
 
-    let mut stack = ui.stack();
-    if mr > 0.0 {
-        stack = stack.mr(mr);
-    }
-
-    let (_, resp) = stack.children_with_response(|ui| {
-        if let Some((sel_s, sel_e, continues_right)) = sel_range {
-            let bg = sel_ctx.selection_bg;
-            if sel_s == 0 && sel_e == text.len() {
-                if mr > 0.0 && continues_right {
-                    let w = ui.font_system().measure(font, text).ceil() + mr;
-                    ui.row().absolute().left(0).top(0).w(w).h_fill().bg(bg);
-                } else {
-                    ui.row().absolute().inset(0).bg(bg);
-                }
-            } else {
-                let s = floor_char_boundary(text, sel_s);
-                let e = ceil_char_boundary(text, sel_e);
-                let mut spans: Vec<(f32, f32)> = Vec::new();
-                ui.font_system()
-                    .selection_spans(font, text, TextDirection::Ltr, s..e, |l, r| {
-                        spans.push((l, r));
-                    });
-                for (l, r) in spans {
-                    let extra = if mr > 0.0 && continues_right && e == text.len() {
-                        mr
-                    } else {
-                        0.0
-                    };
-                    ui.row()
-                        .absolute()
-                        .left(l)
-                        .top(0)
-                        .w((r - l + extra).max(1.0))
-                        .h_fill()
-                        .bg(bg);
-                }
-            }
-        }
-
+    let resp = if sel_range.is_none() && mr <= 0.0 {
         let mut el = ui
             .text(text)
             .text_size(font_size)
@@ -437,8 +398,70 @@ fn render_selectable_text(
         if tabular_nums {
             el = el.tabular_nums(true);
         }
-        let _ = el;
-    });
+        if is_interactive {
+            el.interactive().response()
+        } else {
+            el.track_rect().response()
+        }
+    } else {
+        let mut stack = ui.stack();
+        if mr > 0.0 {
+            stack = stack.mr(mr);
+        }
+
+        let (_, resp) = stack.children_with_response(|ui| {
+            if let Some((sel_s, sel_e, continues_right)) = sel_range {
+                let bg = sel_ctx.selection_bg;
+                if sel_s == 0 && sel_e == text.len() {
+                    if mr > 0.0 && continues_right {
+                        let w = ui.font_system().measure(font, text).ceil() + mr;
+                        ui.row().absolute().left(0).top(0).w(w).h_fill().bg(bg);
+                    } else {
+                        ui.row().absolute().inset(0).bg(bg);
+                    }
+                } else {
+                    let s = floor_char_boundary(text, sel_s);
+                    let e = ceil_char_boundary(text, sel_e);
+                    let mut spans: Vec<(f32, f32)> = Vec::new();
+                    ui.font_system().selection_spans(
+                        font,
+                        text,
+                        TextDirection::Ltr,
+                        s..e,
+                        |l, r| {
+                            spans.push((l, r));
+                        },
+                    );
+                    for (l, r) in spans {
+                        let extra = if mr > 0.0 && continues_right && e == text.len() {
+                            mr
+                        } else {
+                            0.0
+                        };
+                        ui.row()
+                            .absolute()
+                            .left(l)
+                            .top(0)
+                            .w((r - l + extra).max(1.0))
+                            .h_fill()
+                            .bg(bg);
+                    }
+                }
+            }
+
+            let mut el = ui
+                .text(text)
+                .text_size(font_size)
+                .line_height(line_h)
+                .font_weight(weight)
+                .text_color(color);
+            if tabular_nums {
+                el = el.tabular_nums(true);
+            }
+            let _ = el;
+        });
+        resp
+    };
 
     sel_ctx.record_unit(HitUnit {
         row_idx,
@@ -1386,7 +1409,6 @@ fn render_standard_message_row(
     let reply_on_double_click = eff.reply_on_double_click;
     let show_chat_image_previews = eff.show_chat_image_previews;
     let self_ping_enabled = eff.self_ping.enabled;
-    let self_ping_color = eff.self_ping.color.clone();
     let show_avatar = eff.show_avatars;
     let show_platform_icon = show_platform_context && eff.show_platform_icon;
     let show_stripe = show_platform_context && eff.show_platform_color_stripe;
@@ -1394,7 +1416,11 @@ fn render_standard_message_row(
     let show_ts = eff.show_timestamp;
     let show_mod_btns = pane_mod_mode && eff.show_moderation_buttons;
     let show_feed_chip = is_feed && eff.feed_source_indicator != FeedSourceIndicator::Hidden;
-    let mod_buttons_cfg = eff.moderation_buttons.clone();
+    let mod_buttons_cfg = if show_mod_btns {
+        eff.moderation_buttons.clone()
+    } else {
+        Vec::new()
+    };
 
     let is_first_msg = row
         .message
@@ -1417,7 +1443,7 @@ fn render_standard_message_row(
                 .map(|c| c.alpha(0.16))
                 .unwrap_or(theme.accent.tint15)
         } else if self_ping_enabled {
-            parse_color(&self_ping_color).unwrap_or(theme.accent.tint15)
+            parse_color(&eff.self_ping.color).unwrap_or(theme.accent.tint15)
         } else {
             theme.accent.tint15
         }
@@ -2116,11 +2142,13 @@ fn render_standard_message_row(
 
     // Remember hover state for next frame's HoverActions overlay without layout shift.
     let hovered_now = row_resp.hovered();
-    ui.local_mut(
-        (row.row_key, "row_hover"),
-        || false,
-        |slot| *slot = hovered_now,
-    );
+    if hovered_now != was_hovered {
+        ui.local_mut(
+            (row.row_key, "row_hover"),
+            || false,
+            |slot| *slot = hovered_now,
+        );
+    }
 
     if action.is_none() {
         // `cpui::Container` does not propagate `secondary_clicked()` from child `stack`s, so
@@ -2513,35 +2541,39 @@ fn render_badges(
         };
 
         // Rich BadgeTooltip with human provider labels and deduplicated description
-        let title = if badge.text.trim().is_empty() {
-            badge.badge_type.clone()
-        } else {
-            badge.text.trim().to_string()
-        };
-        let provider = badge_provider_label(&badge.badge_type, message.platform);
-        let desc = badge
-            .description
-            .as_deref()
-            .map(str::trim)
-            .filter(|d| !d.is_empty() && *d != title.as_str())
-            .map(str::to_string);
+        // Built lazily only while hovered/focused/fading to avoid per-badge allocations and
+        // accessibility-list scans on steady-state animation frames.
+        if ui.tooltip_active(&resp) {
+            let title = if badge.text.trim().is_empty() {
+                badge.badge_type.clone()
+            } else {
+                badge.text.trim().to_string()
+            };
+            let provider = badge_provider_label(&badge.badge_type, message.platform);
+            let desc = badge
+                .description
+                .as_deref()
+                .map(str::trim)
+                .filter(|d| !d.is_empty() && *d != title.as_str())
+                .map(str::to_string);
 
-        ui.tooltip_with(&resp, &title)
-            .side(Side::Top)
-            .align(Align::Center)
-            .delay(Duration::from_millis(150))
-            .children(|ui| {
-                ui.column().gap(3).children(|ui| {
-                    ui.text(&title)
-                        .text_size(13)
-                        .font_semibold()
-                        .text_color(theme.text);
-                    ui.text(provider).text_size(11).text_color(theme.text2);
-                    if let Some(d) = &desc {
-                        ui.text(d).text_size(12).text_color(theme.text);
-                    }
+            ui.tooltip_with(&resp, &title)
+                .side(Side::Top)
+                .align(Align::Center)
+                .delay(Duration::from_millis(150))
+                .children(|ui| {
+                    ui.column().gap(3).children(|ui| {
+                        ui.text(&title)
+                            .text_size(13)
+                            .font_semibold()
+                            .text_color(theme.text);
+                        ui.text(provider).text_size(11).text_color(theme.text2);
+                        if let Some(d) = &desc {
+                            ui.text(d).text_size(12).text_color(theme.text);
+                        }
+                    });
                 });
-            });
+        }
     }
 }
 
@@ -2571,63 +2603,66 @@ fn render_author_name_widget(
     line_h: f32,
     sel_ctx: &mut SelectionFrameCtx,
 ) -> AuthorInteraction {
-    let dpi_scale = ui.scale_factor();
-    let paint_font = effective_paint_font_family(runtime.effective_app_settings()).to_string();
     let font = exact_font(ui, chat_font, font_size, FontWeight::BOLD, false);
 
-    if let Some(p) = paint
-        && let Ok(painted) =
+    if let Some(p) = paint {
+        let dpi_scale = ui.scale_factor();
+        let paint_font = effective_paint_font_family(runtime.effective_app_settings()).to_string();
+        if let Ok(painted) =
             runtime
                 .paint_cache
                 .get_or_render(label, p, &paint_font, raw_font_size, dpi_scale)
-    {
-        let is_selected = sel_ctx.row_selected(row_idx)
-            && sel_ctx
-                .active_range
-                .and_then(|r| selected_byte_range(r, row_idx, UnitId::Author, label.len()))
-                .is_some();
-        let (_, resp) = ui
-            .stack()
-            .mx(-painted.pad_x)
-            .my(-painted.pad_y)
-            .children_with_response(|ui| {
-                ui.image(&painted.bitmap)
-                    .size(painted.logical_w, painted.logical_h);
-                if is_selected {
-                    ui.row()
-                        .absolute()
-                        .left(painted.pad_x)
-                        .top(painted.pad_y)
-                        .w((painted.logical_w - painted.pad_x * 2.0).max(1.0))
-                        .h((painted.logical_h - painted.pad_y * 2.0).max(1.0))
-                        .rounded(2)
-                        .bg(sel_ctx.selection_bg);
-                }
+        {
+            let is_selected = sel_ctx.row_selected(row_idx)
+                && sel_ctx
+                    .active_range
+                    .and_then(|r| selected_byte_range(r, row_idx, UnitId::Author, label.len()))
+                    .is_some();
+            let (_, resp) = ui
+                .stack()
+                .mx(-painted.pad_x)
+                .my(-painted.pad_y)
+                .children_with_response(|ui| {
+                    ui.image(&painted.bitmap)
+                        .size(painted.logical_w, painted.logical_h);
+                    if is_selected {
+                        ui.row()
+                            .absolute()
+                            .left(painted.pad_x)
+                            .top(painted.pad_y)
+                            .w((painted.logical_w - painted.pad_x * 2.0).max(1.0))
+                            .h((painted.logical_h - painted.pad_y * 2.0).max(1.0))
+                            .rounded(2)
+                            .bg(sel_ctx.selection_bg);
+                    }
+                });
+            let raw_rect = resp.rect();
+            let trimmed_rect = cpui::Rect::new(
+                raw_rect.x + painted.pad_x,
+                raw_rect.y + painted.pad_y,
+                (raw_rect.w - painted.pad_x * 2.0).max(1.0),
+                (raw_rect.h - painted.pad_y * 2.0).max(1.0),
+            );
+            sel_ctx.record_unit(HitUnit {
+                row_idx,
+                unit: UnitId::Author,
+                rect: trimmed_rect,
+                font,
+                atomic: true,
+                text_len: label.len(),
+                is_link: false,
+                is_interactive: true,
             });
-        let raw_rect = resp.rect();
-        let trimmed_rect = cpui::Rect::new(
-            raw_rect.x + painted.pad_x,
-            raw_rect.y + painted.pad_y,
-            (raw_rect.w - painted.pad_x * 2.0).max(1.0),
-            (raw_rect.h - painted.pad_y * 2.0).max(1.0),
-        );
-        sel_ctx.record_unit(HitUnit {
-            row_idx,
-            unit: UnitId::Author,
-            rect: trimmed_rect,
-            font,
-            atomic: true,
-            text_len: label.len(),
-            is_link: false,
-            is_interactive: true,
-        });
-        if resp.hovered() && !sel_ctx.is_dragging {
-            ui.set_cursor(CursorIcon::Pointer);
+            if resp.hovered() && !sel_ctx.is_dragging {
+                ui.set_cursor(CursorIcon::Pointer);
+            }
+            return AuthorInteraction {
+                left_clicked: resp.clicked() && !sel_ctx.suppress_click,
+                right_clicked: resp.hovered()
+                    && ui.input().secondary
+                    && !sel_ctx.has_active_selection,
+            };
         }
-        return AuthorInteraction {
-            left_clicked: resp.clicked() && !sel_ctx.suppress_click,
-            right_clicked: resp.hovered() && ui.input().secondary && !sel_ctx.has_active_selection,
-        };
     }
 
     let resp = render_selectable_text(
@@ -2830,42 +2865,49 @@ fn render_token_flow_children(
                     ui.set_cursor(CursorIcon::Pointer);
                 }
 
-                let catalog_entry = EmoteCatalogEntry {
-                    id: emote.id.clone(),
-                    name: emote.name.clone(),
-                    image_url: emote.image_url.clone(),
-                    animated: emote.animated.unwrap_or(false),
-                    zero_width: emote.zero_width.unwrap_or(false),
-                    aspect_ratio: Some(aspect),
-                    provider: emote.provider,
-                    source: emote.source,
-                    original_name: alias.clone(),
-                    locked: false,
-                    tier: None,
-                    twitch_emote_type: None,
-                };
+                let shift_fav_clicked =
+                    emote_resp.clicked() && ui.input().shift && !sel_ctx.suppress_click;
+                let hover_card_needed = ui.hover_card_active(&emote_resp);
 
-                // Shift+click toggles favorite directly
-                if emote_resp.clicked() && ui.input().shift && !sel_ctx.suppress_click {
-                    action = Some(RowAction::ToggleFavoriteEmote(catalog_entry.clone()));
-                }
+                if shift_fav_clicked || hover_card_needed {
+                    let catalog_entry = EmoteCatalogEntry {
+                        id: emote.id.clone(),
+                        name: emote.name.clone(),
+                        image_url: emote.image_url.clone(),
+                        animated: emote.animated.unwrap_or(false),
+                        zero_width: emote.zero_width.unwrap_or(false),
+                        aspect_ratio: Some(aspect),
+                        provider: emote.provider,
+                        source: emote.source,
+                        original_name: alias.clone(),
+                        locked: false,
+                        tier: None,
+                        twitch_emote_type: None,
+                    };
 
-                // Interactive `ui.hover_card` emote tooltip (56x56 preview, provider/scope,
-                // modifiers, clickable "View on 7TV/BTTV/FFZ" + "Add/Remove favorite")
-                let disp_name = alias.as_deref().unwrap_or(&emote.name);
-                let preview_bmp = cached.as_ref().map(|(b, _)| b);
-                if let Some(fav_entry) = render_emote_hover_card(
-                    ui,
-                    runtime,
-                    &emote_resp,
-                    &catalog_entry,
-                    disp_name,
-                    preview_bmp,
-                    aspect,
-                    modifiers,
-                    lang,
-                ) {
-                    action = Some(RowAction::ToggleFavoriteEmote(fav_entry));
+                    if shift_fav_clicked {
+                        action = Some(RowAction::ToggleFavoriteEmote(catalog_entry.clone()));
+                    }
+
+                    // Interactive `ui.hover_card` emote tooltip (56x56 preview, provider/scope,
+                    // modifiers, clickable "View on 7TV/BTTV/FFZ" + "Add/Remove favorite")
+                    if hover_card_needed {
+                        let disp_name = alias.as_deref().unwrap_or(&emote.name);
+                        let preview_bmp = cached.as_ref().map(|(b, _)| b);
+                        if let Some(fav_entry) = render_emote_hover_card(
+                            ui,
+                            runtime,
+                            &emote_resp,
+                            &catalog_entry,
+                            disp_name,
+                            preview_bmp,
+                            aspect,
+                            modifiers,
+                            lang,
+                        ) {
+                            action = Some(RowAction::ToggleFavoriteEmote(fav_entry));
+                        }
+                    }
                 }
             }
         }
@@ -2909,11 +2951,11 @@ fn render_mention_token(
     } else {
         None
     };
-    let dpi_scale = ui.scale_factor();
-    let paint_font = effective_paint_font_family(runtime.effective_app_settings()).to_string();
     let trimmed = text.trim_end();
     let trailing_ws = &text[trimmed.len()..];
     let painted_mention = paint.as_ref().and_then(|p| {
+        let dpi_scale = ui.scale_factor();
+        let paint_font = effective_paint_font_family(runtime.effective_app_settings()).to_string();
         runtime
             .paint_cache
             .get_or_render(trimmed, p, &paint_font, raw_font_size, dpi_scale)

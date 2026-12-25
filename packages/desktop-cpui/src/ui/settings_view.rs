@@ -36,6 +36,7 @@ mod tests {
             chat_pause: Default::default(),
             image_uploader: Default::default(),
             skipped_update_sha256: None,
+            home_composer_disabled_platforms: Vec::new(),
         }
     }
 
