@@ -969,6 +969,35 @@ pub fn render_translation_category(
                                     };
                                 }
                             });
+                            let mut out_mode: i8 = match ov.outgoing_mode {
+                                None => 0,
+                                Some(OutgoingTranslationMode::Off) => 1,
+                                Some(OutgoingTranslationMode::Preview) => 2,
+                                Some(OutgoingTranslationMode::Send) => 3,
+                            };
+                            ui.row().gap(8).items_center().children(|ui| {
+                                ui.text(tr(lang, "Outgoing", "Исходящие"))
+                                    .text_size(11)
+                                    .text_color(theme.text2);
+                                if toggle_group(
+                                    ui,
+                                    &theme,
+                                    &mut out_mode,
+                                    &[
+                                        (0, tr(lang, "Inherit", "По умолчанию")),
+                                        (1, tr(lang, "Off", "Выкл")),
+                                        (2, tr(lang, "Preview", "Предпросмотр")),
+                                        (3, tr(lang, "Send", "Отправка")),
+                                    ],
+                                ) {
+                                    ov.outgoing_mode = match out_mode {
+                                        1 => Some(OutgoingTranslationMode::Off),
+                                        2 => Some(OutgoingTranslationMode::Preview),
+                                        3 => Some(OutgoingTranslationMode::Send),
+                                        _ => None,
+                                    };
+                                }
+                            });
                             let mut src_buf = ov.source_language.clone().unwrap_or_default();
                             let mut tgt_buf = ov.target_language.clone().unwrap_or_default();
                             ui.row().gap(8).items_center().children(|ui| {
@@ -2814,7 +2843,7 @@ pub fn render_shortcuts_category(
     let captured_chord: Option<String> = if settings_ui.recording_legacy_hotkey.is_some()
         || settings_ui.new_binding_form.recording
     {
-        if ui.key_pressed(Key::Escape) && !ui.input().command && !ui.input().shift {
+        if ui.take_key(Key::Escape) && !ui.input().command && !ui.input().shift {
             settings_ui.recording_legacy_hotkey = None;
             settings_ui.new_binding_form.recording = false;
             None
@@ -3194,17 +3223,19 @@ pub fn render_shortcuts_category(
             }
 
             let mut remove_idx: Option<usize> = None;
-            for (idx, b) in ab.bindings.iter().enumerate() {
+            for (idx, b) in ab.bindings.iter_mut().enumerate() {
                 ui.row()
                     .w_fill()
                     .px(10)
                     .py(8)
+                    .gap(10)
                     .rounded(7)
                     .bg(theme.surface2)
                     .border(1, theme.border)
                     .justify_between()
                     .items_center()
                     .children(|ui| {
+                        switch_toggle(ui, &theme, &mut b.enabled, true);
                         ui.column().fill().gap(2).children(|ui| {
                             ui.row().gap(6).items_center().children(|ui| {
                                 ui.text(&b.name)

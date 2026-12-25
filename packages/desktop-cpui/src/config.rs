@@ -171,24 +171,32 @@ impl AppConfig {
                 .unwrap_or_else(|| DEFAULT_FFZ_API_URL.to_string()),
         };
 
-        let donationalerts_client_id =
-            env_non_empty("TWIRCHAT_DONATIONALERTS_CLIENT_ID").filter(|v| {
+        let compile_opt = |opt: Option<&'static str>| -> Option<String> {
+            opt.map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+        };
+
+        let donationalerts_client_id = env_non_empty("TWIRCHAT_DONATIONALERTS_CLIENT_ID")
+            .or_else(|| compile_opt(option_env!("TWIRCHAT_DONATIONALERTS_CLIENT_ID")))
+            .filter(|v| {
                 !v.is_empty() && !v.starts_with('0') && v.bytes().all(|b| b.is_ascii_digit())
             });
-        let donatex_client_id = env_non_empty("TWIRCHAT_DONATEX_CLIENT_ID").filter(|v| {
-            !v.is_empty() && v.len() <= 256 && v.bytes().all(|b| (0x21..=0x7e).contains(&b))
-        });
+        let donatex_client_id = env_non_empty("TWIRCHAT_DONATEX_CLIENT_ID")
+            .or_else(|| compile_opt(option_env!("TWIRCHAT_DONATEX_CLIENT_ID")))
+            .filter(|v| {
+                !v.is_empty() && v.len() <= 256 && v.bytes().all(|b| (0x21..=0x7e).contains(&b))
+            });
 
         let oauth_clients = OAuthClientConfig {
-            twitch_client_id: env_non_empty("TWIRCHAT_TWITCH_CLIENT_ID").or_else(|| {
-                option_env!("TWIRCHAT_TWITCH_CLIENT_ID")
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_string)
-            }),
-            youtube_client_id: env_non_empty("TWIRCHAT_YOUTUBE_CLIENT_ID"),
-            youtube_client_secret: env_non_empty("TWIRCHAT_YOUTUBE_CLIENT_SECRET"),
-            vkplay_client_id: env_non_empty("TWIRCHAT_VKPLAY_CLIENT_ID"),
+            twitch_client_id: env_non_empty("TWIRCHAT_TWITCH_CLIENT_ID")
+                .or_else(|| compile_opt(option_env!("TWIRCHAT_TWITCH_CLIENT_ID"))),
+            youtube_client_id: env_non_empty("TWIRCHAT_YOUTUBE_CLIENT_ID")
+                .or_else(|| compile_opt(option_env!("TWIRCHAT_YOUTUBE_CLIENT_ID"))),
+            youtube_client_secret: env_non_empty("TWIRCHAT_YOUTUBE_CLIENT_SECRET")
+                .or_else(|| compile_opt(option_env!("TWIRCHAT_YOUTUBE_CLIENT_SECRET"))),
+            vkplay_client_id: env_non_empty("TWIRCHAT_VKPLAY_CLIENT_ID")
+                .or_else(|| compile_opt(option_env!("TWIRCHAT_VKPLAY_CLIENT_ID"))),
             donationalerts_client_id,
             donatex_client_id,
         };

@@ -2,12 +2,14 @@ use std::time::{Duration, Instant};
 
 use cpui::{Key, KeyCode, Mods, Shortcut, Ui};
 
+use crate::domain::parse_token;
 use crate::integrations::{channel_stream_url, launch_custom_player, launch_streamlink};
 use crate::model::{
     ActionBinding, ActionCategory, ActionKind, ModerationAction, OutgoingTranslationMode,
     PanelContent, Platform, SplitDirection, StreamerMode,
 };
 use crate::runtime::{AppRuntime, HOME_TAB_ID, channel_buffer_key};
+use crate::ui::composer::{flatten_composer_message, resolve_pane_send_targets};
 use crate::ui::drawers_modals::ActivitiesTab;
 use crate::ui::pane_header::resolve_panel_channel;
 use crate::ui::state::{ActiveMainView, ModalKind, UiState};
@@ -250,6 +252,14 @@ fn eval_sequence(
 
 /// Top-level per-frame keyboard & `Ctrl+Wheel` shortcut handler called from `TwirChatApp::ui`.
 pub fn handle_global_hotkeys(ui: &mut Ui<'_>, runtime: &mut AppRuntime, ui_state: &mut UiState) {
+    // Do not fire global shortcuts while the user is recording a keybinding in Settings.
+    if ui_state.main_view == ActiveMainView::Settings
+        && (ui_state.settings_ui.recording_legacy_hotkey.is_some()
+            || ui_state.settings_ui.new_binding_form.recording)
+    {
+        return;
+    }
+
     let now = Instant::now();
 
     // 1. Ctrl+Wheel / Pinch chat font size step (`50ms` interval) when in Chat view without modal.
@@ -325,13 +335,36 @@ pub fn handle_global_hotkeys(ui: &mut Ui<'_>, runtime: &mut AppRuntime, ui_state
     let legacy_nav = runtime.prefs.action_bindings.legacy_navigation;
     let legacy_cfg = runtime.prefs.app_settings.hotkeys.clone();
 
-    // Escape layered dismissal: cancel reply -> close topmost popup/drawer/modal -> clear reveal
-    if ui.key_pressed(Key::Escape) && handle_escape_layered(ui_state) {
+    // Consuming Escape layered dismissal in strict topmost z-order so a single Escape never
+    // double-dismisses two layers in the same frame.
+    if has_escape_layer(ui_state) && ui.take_key(Key::Escape) {
+        let _ = handle_escape_layered_with_runtime(Some(runtime), ui_state);
         return;
     }
 
     if has_modal_or_popup {
         return;
+    }
+
+    // Copy active chat text selection before focused TextInput consumes Key::Copy, unless a
+    // focused composer or search input currently holds a non-empty text selection of its own.
+    if ui_state.main_view == ActiveMainView::Chat
+        && crate::ui::chat_view::selection::has_active_selection().is_some()
+    {
+        let input_has_text_selection = ui_state
+            .panes
+            .values()
+            .any(|p| p.composer_has_text_selection || p.search_has_text_selection);
+        let copy_pressed = ui.key_pressed(Key::Copy)
+            || ui.shortcut_pressed(Shortcut::command('c'))
+            || ui.shortcut_pressed(Shortcut::command('с'));
+        if copy_pressed
+            && !input_has_text_selection
+            && crate::ui::chat_view::selection::copy_active_selection(ui)
+        {
+            let _ = ui.take_key(Key::Copy);
+            return;
+        }
     }
 
     // Check legacy configured chords (or standard defaults)
@@ -345,12 +378,15 @@ pub fn handle_global_hotkeys(ui: &mut Ui<'_>, runtime: &mut AppRuntime, ui_state
                 return;
             }
             if NormalizedChord::parse(&legacy_cfg.next_tab).as_ref() == Some(&chord) {
+                let _ = ui.take_key(Key::Tab);
                 runtime.cycle_tab(1);
                 ui_state.pending_cache_trim = true;
                 ui_state.main_view = ActiveMainView::Chat;
                 return;
             }
             if NormalizedChord::parse(&legacy_cfg.prev_tab).as_ref() == Some(&chord) {
+                let _ = ui.take_key(Key::Tab);
+                let _ = ui.take_key(Key::Left);
                 runtime.cycle_tab(-1);
                 ui_state.pending_cache_trim = true;
                 ui_state.main_view = ActiveMainView::Chat;
@@ -387,16 +423,57 @@ pub fn handle_global_hotkeys(ui: &mut Ui<'_>, runtime: &mut AppRuntime, ui_state
         ui_state.open_add_channel(None, None);
         return;
     }
+    if ui.shortcut_pressed(Shortcut::command(Key::Tab).shift()) {
+        let _ = ui.take_key(Key::Tab);
+        runtime.cycle_tab(-1);
+        ui_state.pending_cache_trim = true;
+        ui_state.main_view = ActiveMainView::Chat;
+        return;
+    }
     if ui.shortcut_pressed(Shortcut::command(Key::Tab)) {
+        let _ = ui.take_key(Key::Tab);
         runtime.cycle_tab(1);
         ui_state.pending_cache_trim = true;
         ui_state.main_view = ActiveMainView::Chat;
         return;
     }
-    if ui.shortcut_pressed(Shortcut::new(Key::Left).alt()) {
+    if shortcuts.iter().any(|s| {
+        s.mods.alt
+            && !s.mods.ctrl
+            && !s.mods.cmd
+            && !s.mods.shift
+            && s.key == KeyCode::Named(Key::Left)
+    }) {
+        let _ = ui.take_key(Key::Left);
         runtime.cycle_tab(-1);
         ui_state.pending_cache_trim = true;
         ui_state.main_view = ActiveMainView::Chat;
+        return;
+    }
+    // Alt+1..9 direct tab switching
+    if let Some(digit) = shortcuts.iter().find_map(|s| {
+        if s.mods.alt
+            && !s.mods.ctrl
+            && !s.mods.cmd
+            && !s.mods.shift
+            && let KeyCode::Char(c @ '1'..='9') = s.key
+        {
+            return Some(c);
+        }
+        None
+    }) {
+        let tabs = runtime.all_open_tab_ids();
+        let idx = (digit as usize) - ('1' as usize);
+        let target = if digit == '9' {
+            tabs.get(8).or_else(|| tabs.last())
+        } else {
+            tabs.get(idx)
+        };
+        if let Some(tid) = target {
+            runtime.select_tab(tid);
+            ui_state.pending_cache_trim = true;
+            ui_state.main_view = ActiveMainView::Chat;
+        }
         return;
     }
     if ui.shortcut_pressed(Shortcut::command('h').shift())
@@ -440,24 +517,133 @@ pub fn handle_global_hotkeys(ui: &mut Ui<'_>, runtime: &mut AppRuntime, ui_state
     {
         let pane = ui_state.pane_mut(&pid);
         pane.search_open = !pane.search_open;
-        if !pane.search_open {
+        if pane.search_open {
+            pane.focus_search_next = true;
+        } else {
             pane.update_search_query(String::new());
         }
     }
 }
 
-/// Layered `Escape` handling:
-/// 1. Cancel reply in focused composer
-/// 2. Close topmost popup (context menu, message menu, emote picker, sender menu, more menu, rewards popup)
-/// 3. Close pane-anchored thread or whisper drawer
-/// 4. Close image preview window or modal
-/// 5. Clear revealed message / search in focused pane
-pub fn handle_escape_layered(ui_state: &mut UiState) -> bool {
-    if let Some(pid) = ui_state.focused_pane_id.clone()
-        && let Some(pane) = ui_state.panes.get_mut(&pid)
-        && pane.reply_target.is_some()
+fn has_escape_layer(ui_state: &UiState) -> bool {
+    if ui_state.tab_drag.is_some()
+        || ui_state.pane_drag.is_some()
+        || ui_state.divider_drag.is_some()
+        || ui_state.settings_ui.pending_leave_view.is_some()
+        || ui_state.obs_ui.confirm_action.is_some()
+        || ui_state.obs_ui.profile_editor.open
+        || ui_state.obs_ui.profiles_menu_open
+        || ui_state.obs_ui.collections_menu_open
+        || ui_state.platforms_ui.add_menu_platform.is_some()
+        || ui_state.platforms_ui.account_menu.is_some()
+        || ui_state
+            .platforms_ui
+            .stream_editors
+            .values()
+            .any(|e| e.dropdown_open)
+        || ui_state.dialogs_ui.image_preview_window.is_some()
+        || ui_state.tab_context_menu.is_some()
+        || ui_state.message_menu.is_some()
+        || !matches!(ui_state.modal, ModalKind::None)
     {
-        pane.reply_target = None;
+        return true;
+    }
+    if ui_state.main_view == ActiveMainView::Chat {
+        if crate::ui::chat_view::selection::has_active_selection().is_some() {
+            return true;
+        }
+        if ui_state.panes.values().any(|p| {
+            p.emote_picker_open
+                || p.sender_menu_open
+                || p.feed_target_menu_open
+                || p.more_menu_open
+                || p.rewards_popup_open
+                || p.open_thread.is_some()
+                || p.open_whisper.is_some()
+        }) {
+            return true;
+        }
+        if let Some(pid) = &ui_state.focused_pane_id
+            && let Some(pane) = ui_state.panes.get(pid)
+            && (pane.reply_target.is_some()
+                || pane.revealed_message_id.is_some()
+                || pane.search_open
+                || (!pane.autocomplete_dismissed
+                    && pane.composer.history_index.is_none()
+                    && parse_token(&pane.composer.text).mode.is_some()))
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// Layered `Escape` handling in strict topmost z-order:
+/// 1. Active drags (tab, pane, split divider with flex revert)
+/// 2. `SettingsLeaveDialog` -> `ObsConfirmModal` -> `ObsProfileEditor`
+/// 3. Platforms & OBS dropdown menus
+/// 4. `ChatImageWindow` -> Context menus (`TabContextMenu`, `MessageActionsMenu`)
+/// 5. Active `ModalKind` (`FontPicker` returns to `ChatAppearance` if opened from there;
+///    `UserCard` closes `warn_dropdown_open` first; `TwitchDeviceCode` cancels auth;
+///    `SearchAllChats` resets snapshot)
+/// 6. Only in `ActiveMainView::Chat`: pane popups (`autocomplete` -> `emote_picker` ->
+///    `sender_menu` -> `feed_target_menu` -> `more_menu` -> `rewards_popup`) -> `reply_target` ->
+///    `open_thread` / `open_whisper` -> `revealed_message_id` / `search_open`.
+pub fn handle_escape_layered(ui_state: &mut UiState) -> bool {
+    handle_escape_layered_with_runtime(None, ui_state)
+}
+
+pub fn handle_escape_layered_with_runtime(
+    runtime: Option<&mut AppRuntime>,
+    ui_state: &mut UiState,
+) -> bool {
+    if ui_state.tab_drag.take().is_some() {
+        return true;
+    }
+    if ui_state.pane_drag.take().is_some() {
+        return true;
+    }
+    if let Some(drag) = ui_state.divider_drag.take() {
+        if let Some(rt) = runtime
+            && let Some(crate::model::LayoutNode::Split { children, .. }) =
+                rt.active_layout_mut().root.find_node_mut(&drag.split_id)
+        {
+            for (child, &orig_flex) in children.iter_mut().zip(drag.start_flexes.iter()) {
+                child.set_flex(orig_flex);
+            }
+        }
+        return true;
+    }
+
+    if ui_state.settings_ui.pending_leave_view.is_some() {
+        ui_state.settings_ui.pending_leave_view = None;
+        return true;
+    }
+    if ui_state.obs_ui.confirm_action.is_some() {
+        ui_state.obs_ui.confirm_action = None;
+        return true;
+    }
+    if ui_state.obs_ui.profile_editor.open {
+        ui_state.obs_ui.profile_editor.open = false;
+        return true;
+    }
+    if ui_state.platforms_ui.add_menu_platform.take().is_some()
+        || ui_state.platforms_ui.account_menu.take().is_some()
+        || ui_state.obs_ui.profiles_menu_open
+        || ui_state.obs_ui.collections_menu_open
+    {
+        ui_state.obs_ui.profiles_menu_open = false;
+        ui_state.obs_ui.collections_menu_open = false;
+        return true;
+    }
+    for ed in ui_state.platforms_ui.stream_editors.values_mut() {
+        if ed.dropdown_open {
+            ed.dropdown_open = false;
+            return true;
+        }
+    }
+
+    if ui_state.dialogs_ui.image_preview_window.take().is_some() {
         return true;
     }
 
@@ -467,18 +653,111 @@ pub fn handle_escape_layered(ui_state: &mut UiState) -> bool {
         return true;
     }
 
+    if !matches!(ui_state.modal, ModalKind::None) {
+        match ui_state.modal {
+            ModalKind::FontPicker => {
+                ui_state.modal = if ui_state.settings_ui.font_picker_return_to_appearance {
+                    ModalKind::ChatAppearance
+                } else {
+                    ModalKind::None
+                };
+                return true;
+            }
+            ModalKind::UserCard { .. } => {
+                if ui_state.dialogs_ui.user_card.warn_dropdown_open {
+                    ui_state.dialogs_ui.user_card.warn_dropdown_open = false;
+                    return true;
+                }
+                ui_state.dialogs_ui.user_card.history_messages.clear();
+                ui_state
+                    .dialogs_ui
+                    .user_card
+                    .history_messages
+                    .shrink_to_fit();
+                ui_state.pending_cache_trim = true;
+                ui_state.modal = ModalKind::None;
+                return true;
+            }
+            ModalKind::TwitchDeviceCode => {
+                if let Some(rt) = runtime {
+                    rt.cancel_twitch_auth();
+                }
+                ui_state.modal = ModalKind::None;
+                return true;
+            }
+            ModalKind::SearchAllChats => {
+                ui_state.dialogs_ui.search_all.snapshot_taken = false;
+                ui_state.modal = ModalKind::None;
+                return true;
+            }
+            ModalKind::ChatHistory { .. } => {
+                ui_state.dialogs_ui.chat_history.initialized_scope = None;
+                ui_state.dialogs_ui.chat_history.loaded_messages.clear();
+                ui_state
+                    .dialogs_ui
+                    .chat_history
+                    .loaded_messages
+                    .shrink_to_fit();
+                ui_state.pending_cache_trim = true;
+                ui_state.modal = ModalKind::None;
+                return true;
+            }
+            _ => {
+                ui_state.modal = ModalKind::None;
+                return true;
+            }
+        }
+    }
+
+    if ui_state.main_view != ActiveMainView::Chat {
+        return false;
+    }
+
+    // Pane popups: autocomplete -> emote_picker -> sender_menu -> feed_target_menu -> more_menu -> rewards_popup
+    if let Some(pid) = ui_state.focused_pane_id.clone()
+        && let Some(pane) = ui_state.panes.get_mut(&pid)
+        && !pane.autocomplete_dismissed
+        && pane.composer.history_index.is_none()
+        && parse_token(&pane.composer.text).mode.is_some()
+    {
+        pane.autocomplete_dismissed = true;
+        pane.autocomplete_selected = 0;
+        return true;
+    }
+
     for pane in ui_state.panes.values_mut() {
-        if pane.emote_picker_open
-            || pane.sender_menu_open
-            || pane.more_menu_open
-            || pane.rewards_popup_open
-        {
+        if pane.emote_picker_open {
             pane.emote_picker_open = false;
+            return true;
+        }
+        if pane.sender_menu_open {
             pane.sender_menu_open = false;
+            return true;
+        }
+        if pane.feed_target_menu_open {
+            pane.feed_target_menu_open = false;
+            return true;
+        }
+        if pane.more_menu_open {
             pane.more_menu_open = false;
+            return true;
+        }
+        if pane.rewards_popup_open {
             pane.rewards_popup_open = false;
             return true;
         }
+    }
+
+    if crate::ui::chat_view::selection::clear_active_selection() {
+        return true;
+    }
+
+    if let Some(pid) = ui_state.focused_pane_id.clone()
+        && let Some(pane) = ui_state.panes.get_mut(&pid)
+        && pane.reply_target.is_some()
+    {
+        pane.reply_target = None;
+        return true;
     }
 
     for pane in ui_state.panes.values_mut() {
@@ -490,34 +769,6 @@ pub fn handle_escape_layered(ui_state: &mut UiState) -> bool {
             pane.open_whisper = None;
             return true;
         }
-    }
-
-    if ui_state.dialogs_ui.image_preview_window.is_some() {
-        ui_state.dialogs_ui.image_preview_window = None;
-        return true;
-    }
-
-    if !matches!(ui_state.modal, ModalKind::None) {
-        if matches!(ui_state.modal, ModalKind::ChatHistory { .. }) {
-            ui_state.dialogs_ui.chat_history.initialized_scope = None;
-            ui_state.dialogs_ui.chat_history.loaded_messages.clear();
-            ui_state
-                .dialogs_ui
-                .chat_history
-                .loaded_messages
-                .shrink_to_fit();
-            ui_state.pending_cache_trim = true;
-        } else if matches!(ui_state.modal, ModalKind::UserCard { .. }) {
-            ui_state.dialogs_ui.user_card.history_messages.clear();
-            ui_state
-                .dialogs_ui
-                .user_card
-                .history_messages
-                .shrink_to_fit();
-            ui_state.pending_cache_trim = true;
-        }
-        ui_state.modal = ModalKind::None;
-        return true;
     }
 
     if let Some(pid) = ui_state.focused_pane_id.clone()
@@ -913,7 +1164,9 @@ fn execute_split_action(
         ActionKind::ShowSearch => {
             let p = ui_state.pane_mut(&pid);
             p.search_open = !p.search_open;
-            if !p.search_open {
+            if p.search_open {
+                p.focus_search_next = true;
+            } else {
                 p.update_search_query(String::new());
             }
             true
@@ -1082,11 +1335,17 @@ fn execute_split_input_action(
             true
         }
         ActionKind::NextMessage => {
-            ui_state.pane_mut(&pid).composer.browse_history(1);
+            let _ = ui.take_key(Key::Down);
+            let p = ui_state.pane_mut(&pid);
+            p.composer.browse_history(1);
+            p.move_caret_to_end_next = true;
             true
         }
         ActionKind::PreviousMessage => {
-            ui_state.pane_mut(&pid).composer.browse_history(-1);
+            let _ = ui.take_key(Key::Up);
+            let p = ui_state.pane_mut(&pid);
+            p.composer.browse_history(-1);
+            p.move_caret_to_end_next = true;
             true
         }
         ActionKind::OpenEmotesPopup => {
@@ -1123,6 +1382,10 @@ fn execute_split_input_action(
             true
         }
         ActionKind::Copy => {
+            if crate::ui::chat_view::selection::copy_active_selection(ui) {
+                let _ = ui.take_key(Key::Copy);
+                return true;
+            }
             let text = ui_state.pane_mut(&pid).composer.text.clone();
             if !text.is_empty() {
                 ui.copy_text(&text);
@@ -1136,26 +1399,34 @@ fn execute_split_input_action(
             let (draft, reply_id) = {
                 let p = ui_state.pane_mut(&pid);
                 (
-                    p.composer.text.trim().to_string(),
+                    flatten_composer_message(&p.composer.text),
                     p.reply_target.as_ref().map(|r| r.message_id.clone()),
                 )
             };
-            if !draft.is_empty()
-                && let Some(wc) = &watched_ch
-            {
-                runtime.send_chat_message(
-                    pid.clone(),
-                    wc.platform,
-                    wc.channel_slug.clone(),
-                    draft,
-                    reply_id,
-                    pane_acc_id,
-                    Some(wc.id.clone()),
-                    keep,
-                );
-                ui_state.pane_mut(&pid).reply_target = None;
+            let targets = resolve_pane_send_targets(runtime, ui_state, &pid, &content);
+            if !draft.is_empty() && !targets.is_empty() {
+                {
+                    let p = ui_state.pane_mut(&pid);
+                    if !keep && p.composer.text != draft {
+                        p.composer.text = draft.clone();
+                    }
+                    p.reply_target = None;
+                }
+                for (plat, slug, wid) in targets {
+                    runtime.send_chat_message(
+                        pid.clone(),
+                        plat,
+                        slug,
+                        draft.clone(),
+                        reply_id.clone(),
+                        pane_acc_id.clone(),
+                        wid,
+                        keep,
+                    );
+                }
                 return true;
             }
+            let _ = watched_ch;
             false
         }
         ActionKind::Paste
@@ -1444,7 +1715,7 @@ mod tests {
     }
 
     #[test]
-    fn layered_escape_dismisses_reply_then_drawer_then_modal() {
+    fn layered_escape_dismisses_modal_then_reply_then_drawer() {
         let mut ui_state = UiState {
             focused_pane_id: Some("p1".to_string()),
             ..Default::default()
@@ -1464,18 +1735,19 @@ mod tests {
         });
         ui_state.modal = ModalKind::Diagnostics;
 
-        // 1st Escape cancels reply
+        // 1st Escape closes topmost modal first
+        assert!(handle_escape_layered(&mut ui_state));
+        assert!(matches!(ui_state.modal, ModalKind::None));
+        assert!(ui_state.pane_mut("p1").reply_target.is_some());
+        assert!(ui_state.pane_mut("p1").open_thread.is_some());
+
+        // 2nd Escape cancels reply in focused pane
         assert!(handle_escape_layered(&mut ui_state));
         assert!(ui_state.pane_mut("p1").reply_target.is_none());
         assert!(ui_state.pane_mut("p1").open_thread.is_some());
 
-        // 2nd Escape closes thread drawer
+        // 3rd Escape closes thread drawer
         assert!(handle_escape_layered(&mut ui_state));
         assert!(ui_state.pane_mut("p1").open_thread.is_none());
-        assert!(matches!(ui_state.modal, ModalKind::Diagnostics));
-
-        // 3rd Escape closes modal
-        assert!(handle_escape_layered(&mut ui_state));
-        assert!(matches!(ui_state.modal, ModalKind::None));
     }
 }

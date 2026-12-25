@@ -1,9 +1,12 @@
 use reqwest::{Client, Method};
 use serde::{Deserialize, Serialize};
+use tracing::warn;
 
 use crate::model::{Platform, StreamStatus};
+use crate::net::auth::TwitchAuth;
 use crate::net::error::NetError;
-use crate::net::http::build_http_client;
+use crate::net::http::{build_http_client, now_unix_secs};
+use crate::store::AccountStore;
 
 #[derive(Debug, Clone)]
 pub struct TwitchHelixCredentials {
@@ -259,6 +262,8 @@ struct Pagination {
 pub struct TwitchHelixClient {
     base_url: String,
     http: Client,
+    accounts: Option<AccountStore>,
+    twitch_auth: Option<TwitchAuth>,
 }
 
 impl TwitchHelixClient {
@@ -266,11 +271,69 @@ impl TwitchHelixClient {
         Ok(Self {
             base_url: base_url.trim_end_matches('/').to_string(),
             http: build_http_client()?,
+            accounts: None,
+            twitch_auth: None,
         })
+    }
+
+    pub fn with_auth(mut self, accounts: AccountStore, twitch_auth: Option<TwitchAuth>) -> Self {
+        self.accounts = Some(accounts);
+        self.twitch_auth = twitch_auth;
+        self
     }
 
     pub fn base_url(&self) -> &str {
         &self.base_url
+    }
+
+    fn resolve_account_id_for_user(&self, user_id: &str) -> Option<String> {
+        let store = self.accounts.as_ref()?;
+        let direct = format!("twitch:{user_id}");
+        if store.find_by_id(&direct).ok().flatten().is_some() {
+            return Some(direct);
+        }
+        store
+            .find_all()
+            .ok()?
+            .into_iter()
+            .find(|a| a.platform == Platform::Twitch && a.platform_user_id == user_id)
+            .map(|a| a.id)
+    }
+
+    async fn resolve_effective_token(
+        &self,
+        creds: &TwitchHelixCredentials,
+        account_id: Option<&str>,
+        force_refresh: bool,
+    ) -> Result<String, NetError> {
+        let Some(acc_id) = account_id else {
+            return Ok(creds.access_token.clone());
+        };
+        let Some(store) = &self.accounts else {
+            return Ok(creds.access_token.clone());
+        };
+        let Ok(Some(tokens)) = store.get_tokens(acc_id) else {
+            return Ok(creds.access_token.clone());
+        };
+        let expiring_soon = tokens
+            .expires_at
+            .is_some_and(|exp| exp <= now_unix_secs() + 300);
+        if (force_refresh || expiring_soon)
+            && let Some(auth) = &self.twitch_auth
+        {
+            match auth.refresh_token(acc_id).await {
+                Ok(fresh) => return Ok(fresh),
+                Err(err) if force_refresh => return Err(err),
+                Err(err) => {
+                    warn!(account_id = acc_id, error = %err, "proactive Helix token refresh failed");
+                }
+            }
+        }
+        if !tokens.access_token.is_empty() {
+            Ok(tokens.access_token)
+        } else {
+            Ok(creds.access_token.clone())
+        }
     }
 
     async fn request_json<T: for<'de> Deserialize<'de>>(
@@ -307,15 +370,36 @@ impl TwitchHelixClient {
         body: Option<&serde_json::Value>,
     ) -> Result<String, NetError> {
         let url = format!("{}{}", self.base_url, path_and_query);
+        let account_id = self.resolve_account_id_for_user(&creds.user_id);
+        let mut token = self
+            .resolve_effective_token(creds, account_id.as_deref(), false)
+            .await?;
+
         let mut req = self
             .http
-            .request(method, &url)
-            .header("Authorization", format!("Bearer {}", creds.access_token))
+            .request(method.clone(), &url)
+            .header("Authorization", format!("Bearer {token}"))
             .header("Client-Id", &creds.client_id);
         if let Some(json_body) = body {
             req = req.json(json_body);
         }
-        let resp = req.send().await?;
+        let mut resp = req.send().await?;
+
+        if resp.status().as_u16() == 401 && self.twitch_auth.is_some() && account_id.is_some() {
+            token = self
+                .resolve_effective_token(creds, account_id.as_deref(), true)
+                .await?;
+            let mut retry = self
+                .http
+                .request(method, &url)
+                .header("Authorization", format!("Bearer {token}"))
+                .header("Client-Id", &creds.client_id);
+            if let Some(json_body) = body {
+                retry = retry.json(json_body);
+            }
+            resp = retry.send().await?;
+        }
+
         let status = resp.status();
         let text = resp.text().await?;
         if status.as_u16() == 401 {
@@ -1172,13 +1256,32 @@ impl TwitchHelixClient {
             #[serde(default)]
             is_gift: bool,
         }
-        let path = format!(
+        let broadcaster_path = format!(
+            "/subscriptions?broadcaster_id={}&user_id={}",
+            urlencoding::encode(broadcaster_id),
+            urlencoding::encode(user_id)
+        );
+        match self
+            .request_json::<DataEnvelope<SubEntry>>(Method::GET, &broadcaster_path, creds, None)
+            .await
+        {
+            Ok(env) => return Ok(env.data.into_iter().next().map(|s| (s.tier, s.is_gift))),
+            Err(NetError::HttpStatus { status: 404, .. }) => return Ok(None),
+            Err(NetError::HttpStatus {
+                status: 401 | 403, ..
+            })
+            | Err(NetError::AuthRequired(_))
+                if broadcaster_id != creds.user_id => {}
+            Err(err) => return Err(err),
+        }
+
+        let user_path = format!(
             "/subscriptions/user?broadcaster_id={}&user_id={}",
             urlencoding::encode(broadcaster_id),
             urlencoding::encode(user_id)
         );
         match self
-            .request_json::<DataEnvelope<SubEntry>>(Method::GET, &path, creds, None)
+            .request_json::<DataEnvelope<SubEntry>>(Method::GET, &user_path, creds, None)
             .await
         {
             Ok(env) => Ok(env.data.into_iter().next().map(|s| (s.tier, s.is_gift))),

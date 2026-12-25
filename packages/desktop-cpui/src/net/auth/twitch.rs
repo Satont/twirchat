@@ -1,8 +1,9 @@
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, RwLock as StdRwLock};
 use std::time::{Duration, Instant};
 
 use reqwest::Client;
+use rusqlite::OptionalExtension;
 use serde::{Deserialize, Serialize};
 use tokio::sync::{Mutex, watch};
 use tracing::{info, warn};
@@ -22,6 +23,9 @@ pub const TWITCH_POINTS_SCOPES: &str = "channel:read:redemptions channel:manage:
 pub const TWITCH_DEVICE_GRANT_TYPE: &str = "urn:ietf:params:oauth:grant-type:device_code";
 pub const SECRET_TWITCH_WEB_SESSION: &str = "twitch_web_session";
 pub const SECRET_TWITCH_POINTS_SESSION: &str = "twitch_points_session";
+pub const LEGACY_SECRET_TWITCH_WEB_SESSION_PREFIX: &str = "twitch-web-session";
+pub const LEGACY_SECRET_TWITCH_POINTS_SESSION_PREFIX: &str = "twitch-points-session";
+pub const KEY_TWITCH_OAUTH_CLIENT_ID: &str = "twitch_oauth_client_id";
 
 pub const TWITCH_SCOPES: [&str; 44] = [
     "chat:read",
@@ -163,7 +167,7 @@ struct HelixUserEntry {
 pub struct TwitchAuth {
     auth_base_url: String,
     helix_base_url: String,
-    client_id: Option<String>,
+    client_id: Arc<StdRwLock<Option<String>>>,
     http: Client,
     db: Database,
     accounts: AccountStore,
@@ -173,8 +177,59 @@ pub struct TwitchAuth {
     poll_min_interval: Option<Duration>,
 }
 
+/// Reads the persisted Twitch OAuth client ID from SQLite `client_identity`, if any.
+pub fn load_persisted_twitch_client_id(db: &Database) -> Option<String> {
+    let conn = db.lock().ok()?;
+    conn.query_row(
+        "SELECT value FROM client_identity WHERE key = ?1",
+        [KEY_TWITCH_OAUTH_CLIENT_ID],
+        |row| row.get::<_, String>(0),
+    )
+    .optional()
+    .ok()
+    .flatten()
+    .map(|v| v.trim().to_string())
+    .filter(|v| !v.is_empty())
+}
+
+/// Persists a discovered Twitch OAuth client ID into SQLite `client_identity` so refreshes
+/// continue working across restarts even when `TWIRCHAT_TWITCH_CLIENT_ID` is unset.
+pub fn persist_twitch_client_id(db: &Database, client_id: &str) {
+    let trimmed = client_id.trim();
+    if trimmed.is_empty() || trimmed == TWITCH_WEB_CLIENT_ID || trimmed == TWITCH_TV_CLIENT_ID {
+        return;
+    }
+    if let Ok(conn) = db.lock() {
+        let _ = conn.execute(
+            "INSERT INTO client_identity (key, value) VALUES (?1, ?2)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            [KEY_TWITCH_OAUTH_CLIENT_ID, trimmed],
+        );
+    }
+}
+
 impl TwitchAuth {
     pub fn new(config: &AppConfig, db: Database) -> Result<Self, NetError> {
+        let initial_client_id = config
+            .oauth_clients
+            .twitch_client_id
+            .clone()
+            .or_else(|| load_persisted_twitch_client_id(&db));
+        Self::with_shared_client_id(config, db, Arc::new(StdRwLock::new(initial_client_id)))
+    }
+
+    pub fn with_shared_client_id(
+        config: &AppConfig,
+        db: Database,
+        client_id: Arc<StdRwLock<Option<String>>>,
+    ) -> Result<Self, NetError> {
+        // Hydrate the shared slot from persisted client_identity if still empty.
+        if client_id.read().ok().and_then(|g| g.clone()).is_none()
+            && let Some(persisted) = load_persisted_twitch_client_id(&db)
+            && let Ok(mut guard) = client_id.write()
+        {
+            *guard = Some(persisted);
+        }
         let http = build_http_client()?;
         let accounts = AccountStore::new(db.clone());
         let channels = ChannelStore::new(db.clone());
@@ -189,7 +244,7 @@ impl TwitchAuth {
                 .twitch_helix_url
                 .trim_end_matches('/')
                 .to_string(),
-            client_id: config.oauth_clients.twitch_client_id.clone(),
+            client_id,
             http,
             db,
             accounts,
@@ -206,16 +261,32 @@ impl TwitchAuth {
         self
     }
 
-    pub fn client_id(&self) -> Result<&str, NetError> {
-        self.client_id.as_deref().ok_or_else(|| {
-            NetError::OAuth(
-                "TWIRCHAT_TWITCH_CLIENT_ID is not configured for Twitch OAuth".to_string(),
-            )
-        })
+    pub fn client_id(&self) -> Result<String, NetError> {
+        self.client_id
+            .read()
+            .ok()
+            .and_then(|guard| guard.clone())
+            .filter(|id| !id.trim().is_empty())
+            .ok_or_else(|| {
+                NetError::OAuth(
+                    "TWIRCHAT_TWITCH_CLIENT_ID is not configured for Twitch OAuth".to_string(),
+                )
+            })
+    }
+
+    pub fn set_client_id(&self, client_id: &str) {
+        let trimmed = client_id.trim();
+        if trimmed.is_empty() || trimmed == TWITCH_WEB_CLIENT_ID || trimmed == TWITCH_TV_CLIENT_ID {
+            return;
+        }
+        if let Ok(mut guard) = self.client_id.write() {
+            *guard = Some(trimmed.to_string());
+        }
+        persist_twitch_client_id(&self.db, trimmed);
     }
 
     pub async fn request_device_code(&self) -> Result<TwitchDeviceAttempt, NetError> {
-        let client_id = self.client_id()?.to_string();
+        let client_id = self.client_id()?;
         let scopes = TWITCH_SCOPES.join(" ");
         self.request_device_code_inner(&client_id, &scopes, DeviceCodePurpose::TwitchMain, false)
             .await
@@ -360,15 +431,53 @@ impl TwitchAuth {
     }
 
     pub fn load_points_session(&self) -> Result<Option<TwitchWebSession>, NetError> {
-        let Some(raw) = self.db.get_encrypted_secret(SECRET_TWITCH_POINTS_SESSION)? else {
-            return Ok(None);
-        };
-        Ok(Some(serde_json::from_str(&raw)?))
+        let active_uid = self
+            .accounts
+            .find_by_platform(Platform::Twitch)
+            .ok()
+            .flatten()
+            .map(|a| a.platform_user_id);
+        self.load_points_session_for_user(active_uid.as_deref())
+    }
+
+    pub fn load_points_session_for_user(
+        &self,
+        user_id: Option<&str>,
+    ) -> Result<Option<TwitchWebSession>, NetError> {
+        if let Some(raw) = self.db.get_encrypted_secret(SECRET_TWITCH_POINTS_SESSION)? {
+            return Ok(Some(serde_json::from_str(&raw)?));
+        }
+        if let Some(uid) = user_id.filter(|s| !s.is_empty()) {
+            let scoped = format!(
+                "{LEGACY_SECRET_TWITCH_POINTS_SESSION_PREFIX}:{}",
+                urlencoding::encode(uid)
+            );
+            if let Some(raw) = self.db.get_encrypted_secret(&scoped)? {
+                return Ok(Some(serde_json::from_str(&raw)?));
+            }
+        }
+        if let Some(raw) = self
+            .db
+            .get_encrypted_secret(LEGACY_SECRET_TWITCH_POINTS_SESSION_PREFIX)?
+        {
+            return Ok(Some(serde_json::from_str(&raw)?));
+        }
+        Ok(None)
     }
 
     pub fn clear_points_session(&self) -> Result<(), NetError> {
         self.db
             .delete_encrypted_secret(SECRET_TWITCH_POINTS_SESSION)?;
+        let _ = self
+            .db
+            .delete_encrypted_secret(LEGACY_SECRET_TWITCH_POINTS_SESSION_PREFIX);
+        if let Ok(Some(acc)) = self.accounts.find_by_platform(Platform::Twitch) {
+            let scoped = format!(
+                "{LEGACY_SECRET_TWITCH_POINTS_SESSION_PREFIX}:{}",
+                urlencoding::encode(&acc.platform_user_id)
+            );
+            let _ = self.db.delete_encrypted_secret(&scoped);
+        }
         Ok(())
     }
 
@@ -489,14 +598,52 @@ impl TwitchAuth {
     }
 
     pub fn load_web_session(&self) -> Result<Option<TwitchWebSession>, NetError> {
-        let Some(raw) = self.db.get_encrypted_secret(SECRET_TWITCH_WEB_SESSION)? else {
-            return Ok(None);
-        };
-        Ok(Some(serde_json::from_str(&raw)?))
+        let active_uid = self
+            .accounts
+            .find_by_platform(Platform::Twitch)
+            .ok()
+            .flatten()
+            .map(|a| a.platform_user_id);
+        self.load_web_session_for_user(active_uid.as_deref())
+    }
+
+    pub fn load_web_session_for_user(
+        &self,
+        user_id: Option<&str>,
+    ) -> Result<Option<TwitchWebSession>, NetError> {
+        if let Some(raw) = self.db.get_encrypted_secret(SECRET_TWITCH_WEB_SESSION)? {
+            return Ok(Some(serde_json::from_str(&raw)?));
+        }
+        if let Some(uid) = user_id.filter(|s| !s.is_empty()) {
+            let scoped = format!(
+                "{LEGACY_SECRET_TWITCH_WEB_SESSION_PREFIX}:{}",
+                urlencoding::encode(uid)
+            );
+            if let Some(raw) = self.db.get_encrypted_secret(&scoped)? {
+                return Ok(Some(serde_json::from_str(&raw)?));
+            }
+        }
+        if let Some(raw) = self
+            .db
+            .get_encrypted_secret(LEGACY_SECRET_TWITCH_WEB_SESSION_PREFIX)?
+        {
+            return Ok(Some(serde_json::from_str(&raw)?));
+        }
+        Ok(None)
     }
 
     pub fn clear_web_session(&self) -> Result<(), NetError> {
         self.db.delete_encrypted_secret(SECRET_TWITCH_WEB_SESSION)?;
+        let _ = self
+            .db
+            .delete_encrypted_secret(LEGACY_SECRET_TWITCH_WEB_SESSION_PREFIX);
+        if let Ok(Some(acc)) = self.accounts.find_by_platform(Platform::Twitch) {
+            let scoped = format!(
+                "{LEGACY_SECRET_TWITCH_WEB_SESSION_PREFIX}:{}",
+                urlencoding::encode(&acc.platform_user_id)
+            );
+            let _ = self.db.delete_encrypted_secret(&scoped);
+        }
         Ok(())
     }
 
@@ -524,7 +671,19 @@ impl TwitchAuth {
                 body,
             });
         }
-        serde_json::from_str(&body).map_err(NetError::from)
+        let validation: TwitchTokenValidation = serde_json::from_str(&body)?;
+        // Persist any discovered desktop OAuth client_id so refreshes survive restarts even
+        // when TWIRCHAT_TWITCH_CLIENT_ID is not set in the environment.
+        let cid = validation.client_id.trim();
+        if !cid.is_empty() && cid != TWITCH_WEB_CLIENT_ID && cid != TWITCH_TV_CLIENT_ID {
+            persist_twitch_client_id(&self.db, cid);
+            if let Ok(mut guard) = self.client_id.write()
+                && guard.is_none()
+            {
+                *guard = Some(cid.to_string());
+            }
+        }
+        Ok(validation)
     }
 
     /// Single-flight per-account Twitch OAuth `refresh_token` refresh.
@@ -560,7 +719,7 @@ impl TwitchAuth {
             .http
             .post(&url)
             .form(&[
-                ("client_id", client_id),
+                ("client_id", client_id.as_str()),
                 ("grant_type", "refresh_token"),
                 ("refresh_token", refresh_token.as_str()),
             ])

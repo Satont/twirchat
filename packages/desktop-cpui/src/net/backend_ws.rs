@@ -27,6 +27,22 @@ const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(30);
 pub struct SevenTvChannelRef {
     pub platform: Platform,
     pub channel_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub platform_user_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DonationShareChannel {
+    pub platform: Platform,
+    pub channel: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DonationShareIdentity {
+    pub platform: Platform,
+    pub access_token: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -37,6 +53,8 @@ pub enum DesktopToBackendMessage {
     SeventvSubscribe {
         platform: Platform,
         channel_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        platform_user_id: Option<String>,
     },
     #[serde(rename_all = "camelCase")]
     SeventvUnsubscribe {
@@ -45,32 +63,32 @@ pub enum DesktopToBackendMessage {
     },
     #[serde(rename_all = "camelCase")]
     SeventvResubscribe {
-        channels: Vec<SevenTvChannelRef>,
+        subscriptions: Vec<SevenTvChannelRef>,
     },
     #[serde(rename_all = "camelCase")]
     YoutubeChatSubscribe {
         subscription_id: String,
         channel_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        video_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        page_token: Option<String>,
     },
     #[serde(rename_all = "camelCase")]
     YoutubeChatUnsubscribe {
         subscription_id: String,
     },
     #[serde(rename_all = "camelCase")]
+    DonationShareIdentities {
+        identities: Vec<DonationShareIdentity>,
+    },
+    #[serde(rename_all = "camelCase")]
     DonationShare {
-        channel_id: String,
-        platform: Platform,
-        payload: serde_json::Value,
+        donation: serde_json::Value,
     },
     #[serde(rename_all = "camelCase")]
     DonationWatch {
-        channel_id: String,
-        platform: Platform,
-    },
-    #[serde(rename_all = "camelCase")]
-    DonationUnwatch {
-        channel_id: String,
-        platform: Platform,
+        channels: Vec<DonationShareChannel>,
     },
 }
 
@@ -78,6 +96,10 @@ pub enum DesktopToBackendMessage {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum BackendToDesktopMessage {
     Pong,
+    #[serde(rename_all = "camelCase")]
+    Error {
+        message: String,
+    },
     #[serde(rename_all = "camelCase")]
     SeventvEmoteSet {
         platform: Platform,
@@ -110,20 +132,44 @@ pub enum BackendToDesktopMessage {
         action: String,
         #[serde(default)]
         emote: Option<serde_json::Value>,
-        #[serde(default)]
+        #[serde(default, alias = "actorName")]
         actor: Option<String>,
+        #[serde(default)]
+        old_alias: Option<String>,
+        #[serde(default)]
+        set_name: Option<String>,
+        #[serde(default)]
+        old_name: Option<String>,
+        #[serde(default)]
+        new_name: Option<String>,
     },
     #[serde(rename_all = "camelCase")]
     YoutubeChatEvent {
-        subscription_id: String,
+        #[serde(default)]
+        subscription_id: Option<String>,
         event: serde_json::Value,
     },
-    #[serde(rename_all = "camelCase")]
-    DonationSharedEvent {
-        platform: Platform,
-        channel_id: String,
-        payload: serde_json::Value,
+    #[serde(rename = "shared_donation", rename_all = "camelCase")]
+    SharedDonation {
+        channel: DonationShareChannel,
+        donation: serde_json::Value,
     },
+}
+
+impl BackendToDesktopMessage {
+    /// Extracts the YouTube relay `subscriptionId` whether placed at top-level or nested inside `event`.
+    pub fn youtube_subscription_id(&self) -> Option<&str> {
+        match self {
+            BackendToDesktopMessage::YoutubeChatEvent {
+                subscription_id,
+                event,
+            } => subscription_id
+                .as_deref()
+                .filter(|s| !s.is_empty())
+                .or_else(|| event.get("subscriptionId").and_then(|v| v.as_str())),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -177,8 +223,152 @@ pub struct TwitchHistoryApiResponse {
 pub struct CategorySearchResult {
     pub id: String,
     pub name: String,
-    #[serde(default)]
+    #[serde(default, alias = "thumbnailUrl")]
     pub box_art_url: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackendUserProfileLive {
+    pub title: String,
+    pub category: String,
+    pub viewers: u64,
+    pub started_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackendUserProfileNameHistory {
+    pub login: String,
+    #[serde(default)]
+    pub first_seen: Option<String>,
+    #[serde(default)]
+    pub last_seen: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackendUserProfileRoles {
+    #[serde(default)]
+    pub broadcaster: Option<bool>,
+    #[serde(default)]
+    pub moderator: Option<bool>,
+    #[serde(default)]
+    pub vip: Option<bool>,
+    #[serde(default)]
+    pub editor: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackendUserProfileSectionError {
+    pub section: String,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackendUserProfileSnapshot {
+    pub id: String,
+    #[serde(default)]
+    pub login: Option<String>,
+    #[serde(default)]
+    pub display_name: Option<String>,
+    #[serde(default)]
+    pub avatar_url: Option<String>,
+    #[serde(default)]
+    pub banner_url: Option<String>,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub color: Option<String>,
+    #[serde(default)]
+    pub broadcaster_type: Option<String>,
+    #[serde(default)]
+    pub live: Option<BackendUserProfileLive>,
+    #[serde(default)]
+    pub last_live: Option<String>,
+    #[serde(default)]
+    pub followers: Option<u64>,
+    #[serde(default)]
+    pub pronouns: Option<String>,
+    #[serde(default)]
+    pub name_history: Vec<BackendUserProfileNameHistory>,
+    #[serde(default)]
+    pub roles: Option<BackendUserProfileRoles>,
+    #[serde(default)]
+    pub errors: Vec<BackendUserProfileSectionError>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackendUserCardMetadataRequest {
+    pub platform: Platform,
+    pub platform_user_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub username: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub channel_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub channel_slug: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackendUserCardAccountAgeField {
+    pub status: String,
+    #[serde(default)]
+    pub created_at: Option<String>,
+    #[serde(default)]
+    pub message: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackendUserCardFollowAgeField {
+    pub status: String,
+    #[serde(default)]
+    pub followed_at: Option<String>,
+    #[serde(default)]
+    pub message: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackendUserCardSubDurationField {
+    pub status: String,
+    #[serde(default)]
+    pub currently_subscribed: Option<bool>,
+    #[serde(default)]
+    pub tier: Option<String>,
+    #[serde(default)]
+    pub is_gift: Option<bool>,
+    #[serde(default)]
+    pub gifter_display_name: Option<String>,
+    #[serde(default)]
+    pub message: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackendUserCardSubAgeField {
+    pub status: String,
+    #[serde(default)]
+    pub months: Option<u32>,
+    #[serde(default)]
+    pub message: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackendUserCardMetadataResponse {
+    pub platform: Platform,
+    pub platform_user_id: String,
+    pub fetched_at: i64,
+    pub account_age: BackendUserCardAccountAgeField,
+    pub follow_age: BackendUserCardFollowAgeField,
+    pub subscription_duration: BackendUserCardSubDurationField,
+    pub sub_age: BackendUserCardSubAgeField,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -344,20 +534,27 @@ impl BackendClient {
                             let (mut writer, mut reader) = ws_stream.split();
 
                             // Replay 7TV subscriptions and donation watches on every connect.
-                            let channels: Vec<SevenTvChannelRef> =
+                            let subscriptions: Vec<SevenTvChannelRef> =
                                 seventv_subs.read().await.iter().cloned().collect();
-                            if !channels.is_empty() {
-                                let msg = DesktopToBackendMessage::SeventvResubscribe { channels };
+                            if !subscriptions.is_empty() {
+                                let msg =
+                                    DesktopToBackendMessage::SeventvResubscribe { subscriptions };
                                 if let Ok(text) = serde_json::to_string(&msg) {
                                     let _ = writer.send(WsMessage::Text(text.into())).await;
                                 }
                             }
-                            let watches: Vec<(Platform, String)> =
-                                donation_watches.read().await.iter().cloned().collect();
-                            for (platform, channel_id) in watches {
+                            let watch_channels: Vec<DonationShareChannel> = donation_watches
+                                .read()
+                                .await
+                                .iter()
+                                .map(|(platform, channel)| DonationShareChannel {
+                                    platform: *platform,
+                                    channel: channel.clone(),
+                                })
+                                .collect();
+                            if !watch_channels.is_empty() {
                                 let msg = DesktopToBackendMessage::DonationWatch {
-                                    channel_id,
-                                    platform,
+                                    channels: watch_channels,
                                 };
                                 if let Ok(text) = serde_json::to_string(&msg) {
                                     let _ = writer.send(WsMessage::Text(text.into())).await;
@@ -459,6 +656,7 @@ impl BackendClient {
             DesktopToBackendMessage::SeventvSubscribe {
                 platform,
                 channel_id,
+                platform_user_id,
             } => {
                 self.seventv_subscriptions
                     .write()
@@ -466,6 +664,7 @@ impl BackendClient {
                     .insert(SevenTvChannelRef {
                         platform: *platform,
                         channel_id: channel_id.clone(),
+                        platform_user_id: platform_user_id.clone(),
                     });
             }
             DesktopToBackendMessage::SeventvUnsubscribe {
@@ -475,35 +674,21 @@ impl BackendClient {
                 self.seventv_subscriptions
                     .write()
                     .await
-                    .remove(&SevenTvChannelRef {
-                        platform: *platform,
-                        channel_id: channel_id.clone(),
-                    });
+                    .retain(|ch| !(ch.platform == *platform && ch.channel_id == *channel_id));
             }
-            DesktopToBackendMessage::SeventvResubscribe { channels } => {
+            DesktopToBackendMessage::SeventvResubscribe { subscriptions } => {
                 let mut set = self.seventv_subscriptions.write().await;
                 set.clear();
-                for ch in channels {
+                for ch in subscriptions {
                     set.insert(ch.clone());
                 }
             }
-            DesktopToBackendMessage::DonationWatch {
-                channel_id,
-                platform,
-            } => {
-                self.donation_watches
-                    .write()
-                    .await
-                    .insert((*platform, channel_id.clone()));
-            }
-            DesktopToBackendMessage::DonationUnwatch {
-                channel_id,
-                platform,
-            } => {
-                self.donation_watches
-                    .write()
-                    .await
-                    .remove(&(*platform, channel_id.clone()));
+            DesktopToBackendMessage::DonationWatch { channels } => {
+                let mut set = self.donation_watches.write().await;
+                set.clear();
+                for ch in channels {
+                    set.insert((ch.platform, ch.channel.clone()));
+                }
             }
             _ => {}
         }
@@ -522,15 +707,16 @@ impl BackendClient {
         self.send_ws(DesktopToBackendMessage::SeventvSubscribe {
             platform,
             channel_id: channel_id.to_string(),
+            platform_user_id: None,
         })
         .await
     }
 
     pub async fn resubscribe_seventv(
         &self,
-        channels: Vec<SevenTvChannelRef>,
+        subscriptions: Vec<SevenTvChannelRef>,
     ) -> Result<(), NetError> {
-        self.send_ws(DesktopToBackendMessage::SeventvResubscribe { channels })
+        self.send_ws(DesktopToBackendMessage::SeventvResubscribe { subscriptions })
             .await
     }
 
@@ -542,6 +728,8 @@ impl BackendClient {
         self.send_ws(DesktopToBackendMessage::YoutubeChatSubscribe {
             subscription_id: subscription_id.to_string(),
             channel_id: channel_id.to_string(),
+            video_id: None,
+            page_token: None,
         })
         .await
     }
@@ -553,18 +741,17 @@ impl BackendClient {
         .await
     }
 
-    pub async fn share_donation(
+    pub async fn share_donation(&self, donation: serde_json::Value) -> Result<(), NetError> {
+        self.send_ws(DesktopToBackendMessage::DonationShare { donation })
+            .await
+    }
+
+    pub async fn set_donation_watches(
         &self,
-        platform: Platform,
-        channel_id: &str,
-        payload: serde_json::Value,
+        channels: Vec<DonationShareChannel>,
     ) -> Result<(), NetError> {
-        self.send_ws(DesktopToBackendMessage::DonationShare {
-            channel_id: channel_id.to_string(),
-            platform,
-            payload,
-        })
-        .await
+        self.send_ws(DesktopToBackendMessage::DonationWatch { channels })
+            .await
     }
 
     pub async fn watch_donations(
@@ -572,9 +759,23 @@ impl BackendClient {
         platform: Platform,
         channel_id: &str,
     ) -> Result<(), NetError> {
+        let mut set = self.donation_watches.write().await;
+        set.insert((platform, channel_id.to_string()));
+        let channels = set
+            .iter()
+            .map(|(p, c)| DonationShareChannel {
+                platform: *p,
+                channel: c.clone(),
+            })
+            .collect();
+        drop(set);
+        self.send_ws(DesktopToBackendMessage::DonationWatch { channels })
+            .await
+    }
+
+    pub async fn unwatch_all_donations(&self) -> Result<(), NetError> {
         self.send_ws(DesktopToBackendMessage::DonationWatch {
-            channel_id: channel_id.to_string(),
-            platform,
+            channels: Vec::new(),
         })
         .await
     }
@@ -672,18 +873,62 @@ impl BackendClient {
         &self,
         channels: &[ChannelStatusQuery],
     ) -> Result<Vec<StreamStatus>, NetError> {
+        // Backend `/api/channels-status` only accepts `twitch` and `kick` and rejects others with 400.
+        let supported: Vec<&ChannelStatusQuery> = channels
+            .iter()
+            .filter(|q| matches!(q.platform, Platform::Twitch | Platform::Kick))
+            .collect();
+        if supported.is_empty() {
+            return Ok(Vec::new());
+        }
+
         #[derive(Serialize)]
         struct Body<'a> {
-            channels: &'a [ChannelStatusQuery],
+            channels: &'a [&'a ChannelStatusQuery],
+        }
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct BackendChannelStatusWire {
+            platform: Platform,
+            #[serde(alias = "channelId")]
+            channel_login: String,
+            is_live: bool,
+            #[serde(default)]
+            title: String,
+            #[serde(default)]
+            category_id: Option<String>,
+            #[serde(default)]
+            category_name: Option<String>,
+            #[serde(default)]
+            viewer_count: Option<u64>,
         }
         #[derive(Deserialize)]
         struct Resp {
-            statuses: Vec<StreamStatus>,
+            #[serde(default, alias = "statuses")]
+            channels: Vec<BackendChannelStatusWire>,
         }
+
         let resp: Resp = self
-            .post_json("/api/channels-status", &Body { channels })
+            .post_json(
+                "/api/channels-status",
+                &Body {
+                    channels: &supported,
+                },
+            )
             .await?;
-        Ok(resp.statuses)
+        Ok(resp
+            .channels
+            .into_iter()
+            .map(|c| StreamStatus {
+                platform: c.platform,
+                channel_id: c.channel_login,
+                is_live: c.is_live,
+                title: c.title,
+                category_id: c.category_id,
+                category_name: c.category_name,
+                viewer_count: c.viewer_count,
+            })
+            .collect())
     }
 
     pub async fn fetch_stream_status(
@@ -691,16 +936,39 @@ impl BackendClient {
         platform: Platform,
         channel_id: &str,
     ) -> Result<StreamStatus, NetError> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct BackendStreamStatusWire {
+            is_live: bool,
+            #[serde(default)]
+            title: String,
+            #[serde(default)]
+            category_id: Option<String>,
+            #[serde(default)]
+            category_name: Option<String>,
+            #[serde(default)]
+            viewer_count: Option<u64>,
+        }
         let path = format!(
             "/api/stream-status?platform={}&channelId={}",
             platform.as_str(),
             urlencoding::encode(channel_id)
         );
-        self.get_json(&path).await
+        let wire: BackendStreamStatusWire = self.get_json(&path).await?;
+        Ok(StreamStatus {
+            platform,
+            channel_id: channel_id.to_string(),
+            is_live: wire.is_live,
+            title: wire.title,
+            category_id: wire.category_id,
+            category_name: wire.category_name,
+            viewer_count: wire.viewer_count,
+        })
     }
 
     pub async fn search_categories(
         &self,
+        platform: Platform,
         query: &str,
     ) -> Result<Vec<CategorySearchResult>, NetError> {
         #[derive(Deserialize)]
@@ -708,9 +976,88 @@ impl BackendClient {
             #[serde(default)]
             categories: Vec<CategorySearchResult>,
         }
-        let path = format!("/api/search-categories?q={}", urlencoding::encode(query));
+        let path = format!(
+            "/api/search-categories?platform={}&query={}",
+            platform.as_str(),
+            urlencoding::encode(query)
+        );
         let resp: Resp = self.get_json(&path).await?;
         Ok(resp.categories)
+    }
+
+    pub async fn update_kick_stream(
+        &self,
+        channel_id: &str,
+        user_access_token: &str,
+        title: Option<&str>,
+        category_id: Option<&str>,
+    ) -> Result<(), NetError> {
+        #[derive(Serialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Body<'a> {
+            platform: &'static str,
+            channel_id: &'a str,
+            user_access_token: &'a str,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            title: Option<&'a str>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            category_id: Option<&'a str>,
+        }
+        #[derive(Deserialize)]
+        struct Resp {
+            #[serde(default)]
+            ok: bool,
+        }
+        let resp: Resp = self
+            .post_json(
+                "/api/update-stream",
+                &Body {
+                    platform: "kick",
+                    channel_id,
+                    user_access_token,
+                    title,
+                    category_id,
+                },
+            )
+            .await?;
+        if !resp.ok {
+            return Err(NetError::Protocol(
+                "backend /api/update-stream returned ok=false".to_string(),
+            ));
+        }
+        Ok(())
+    }
+
+    pub async fn fetch_user_profile(
+        &self,
+        platform: Platform,
+        platform_user_id: &str,
+        channel_slug: Option<&str>,
+    ) -> Result<BackendUserProfileSnapshot, NetError> {
+        #[derive(Serialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Body<'a> {
+            platform: Platform,
+            platform_user_id: &'a str,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            channel_slug: Option<&'a str>,
+        }
+        self.post_json(
+            "/api/user-profile",
+            &Body {
+                platform,
+                platform_user_id,
+                channel_slug: channel_slug.filter(|s| !s.trim().is_empty()),
+            },
+        )
+        .await
+    }
+
+    pub async fn fetch_user_card_metadata(
+        &self,
+        req: &BackendUserCardMetadataRequest,
+    ) -> Result<BackendUserCardMetadataResponse, NetError> {
+        self.post_json("/api/user-card-metadata", req).await
     }
 
     pub async fn fetch_kick_chatroom(&self, slug: &str) -> Result<KickChatroomInfo, NetError> {

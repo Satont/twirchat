@@ -57,17 +57,25 @@ pub fn validate_external_url(raw: &str) -> Result<Url, SystemIntegrationError> {
     Ok(parsed)
 }
 
-/// Opens a validated `http://` or `https://` URL using `xdg-open` on Linux.
+/// Opens a validated `http://` or `https://` URL using the platform default browser launcher
+/// (`open` on macOS, `cmd /C start` on Windows, `xdg-open` on Linux).
 pub async fn open_external_url(raw_url: &str) -> Result<(), SystemIntegrationError> {
     let url = validate_external_url(raw_url)?;
-    let mut child = Command::new("xdg-open")
-        .arg(url.as_str())
+    #[cfg(target_os = "macos")]
+    let (program, args): (&str, Vec<&str>) = ("open", vec![url.as_str()]);
+    #[cfg(target_os = "windows")]
+    let (program, args): (&str, Vec<&str>) = ("cmd", vec!["/C", "start", "", url.as_str()]);
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    let (program, args): (&str, Vec<&str>) = ("xdg-open", vec![url.as_str()]);
+
+    let mut child = Command::new(program)
+        .args(&args)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
         .map_err(|e| SystemIntegrationError::SpawnFailed {
-            command: "xdg-open".to_string(),
+            command: program.to_string(),
             error: e.to_string(),
         })?;
     tokio::spawn(async move {

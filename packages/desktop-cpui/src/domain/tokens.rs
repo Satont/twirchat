@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::sync::OnceLock;
 
 use regex::Regex;
@@ -27,10 +28,12 @@ pub enum RenderToken {
     Mention {
         text: String,
         username: String,
+        joined_to_prev: bool,
     },
     Link {
         text: String,
         url: String,
+        joined_to_prev: bool,
     },
     Emote {
         emote: EmoteOccurrence,
@@ -38,6 +41,59 @@ pub enum RenderToken {
         overlays: Vec<EmoteOccurrence>,
         modifiers: Vec<EmoteModifier>,
     },
+}
+
+impl RenderToken {
+    /// Returns the plain text copied when this token is part of a chat text selection.
+    ///
+    /// For `Emote` tokens, returns the alias (falling back to `emote.name`) followed by
+    /// space-separated zero-width overlay names.
+    pub fn copy_text(&self) -> Cow<'_, str> {
+        match self {
+            RenderToken::Text(s) => Cow::Borrowed(s.as_str()),
+            RenderToken::Mention { text, .. } => Cow::Borrowed(text.as_str()),
+            RenderToken::Link { text, .. } => Cow::Borrowed(text.as_str()),
+            RenderToken::Emote {
+                emote,
+                alias,
+                overlays,
+                ..
+            } => {
+                let base = alias.as_deref().unwrap_or(emote.name.as_str()).trim();
+                if overlays.is_empty() {
+                    Cow::Borrowed(base)
+                } else {
+                    let mut out = String::from(base);
+                    for ov in overlays {
+                        let ov_name = ov.name.trim();
+                        if !ov_name.is_empty() {
+                            if !out.is_empty() {
+                                out.push(' ');
+                            }
+                            out.push_str(ov_name);
+                        }
+                    }
+                    Cow::Owned(out)
+                }
+            }
+        }
+    }
+
+    pub fn is_zero_space_emote(&self) -> bool {
+        matches!(
+            self,
+            RenderToken::Emote { modifiers, .. }
+                if modifiers.contains(&EmoteModifier::ZeroSpace)
+        )
+    }
+
+    pub fn joined_to_prev(&self) -> bool {
+        match self {
+            RenderToken::Mention { joined_to_prev, .. }
+            | RenderToken::Link { joined_to_prev, .. } => *joined_to_prev,
+            RenderToken::Text(_) | RenderToken::Emote { .. } => false,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -123,7 +179,9 @@ pub fn build_message_tokens(
         }
     }
 
-    // Donate leading whitespace after link/mention/emote so wrapping doesn't indent new lines.
+    // Normalize whitespace at token boundaries: a text token following a non-text token
+    // (link/mention/emote) donates its leading whitespace to link/mention (emotes use `mr(4)`),
+    // so spacing survives line wrapping without a leading indent and punctuation stays attached.
     let mut normalized: Vec<RenderToken> = Vec::with_capacity(raw_tokens.len());
     for token in raw_tokens {
         if let RenderToken::Text(ref text) = token
@@ -137,6 +195,14 @@ pub fn build_message_tokens(
                 .map(|(i, c)| i + c.len_utf8())
                 .unwrap_or(0);
             if ws_len > 0 {
+                let ws = &text[..ws_len];
+                match prev {
+                    RenderToken::Link { text: prev_t, .. }
+                    | RenderToken::Mention { text: prev_t, .. } => {
+                        prev_t.push_str(ws);
+                    }
+                    RenderToken::Emote { .. } | RenderToken::Text(_) => {}
+                }
                 let rest = &text[ws_len..];
                 if !rest.is_empty() {
                     normalized.push(RenderToken::Text(rest.to_string()));
@@ -147,7 +213,7 @@ pub fn build_message_tokens(
         normalized.push(token);
     }
 
-    // Drop pure-whitespace text tokens directly following an emote (cpui gap handles spacing).
+    // Drop pure-whitespace text tokens directly following an emote (emote `mr` handles spacing).
     let mut filtered: Vec<RenderToken> = Vec::with_capacity(normalized.len());
     for token in normalized {
         if let RenderToken::Text(ref t) = token
@@ -332,10 +398,11 @@ fn push_links_and_mentions(out: &mut Vec<RenderToken>, segment: &str) {
             push_mentions(out, &segment[cursor..mat.start()]);
         }
         let url_str = mat.as_str();
-        for chunk in chunk_word_graphemes(url_str) {
+        for (idx, chunk) in chunk_word_graphemes(url_str).into_iter().enumerate() {
             out.push(RenderToken::Link {
                 text: chunk,
                 url: url_str.to_string(),
+                joined_to_prev: idx > 0,
             });
         }
         cursor = mat.end();
@@ -361,10 +428,11 @@ fn push_mentions(out: &mut Vec<RenderToken>, segment: &str) {
             push_text_words(out, &segment[cursor..full.start()]);
         }
         let username = user.as_str().to_string();
-        for chunk in chunk_word_graphemes(full.as_str()) {
+        for (idx, chunk) in chunk_word_graphemes(full.as_str()).into_iter().enumerate() {
             out.push(RenderToken::Mention {
                 text: chunk,
                 username: username.clone(),
+                joined_to_prev: idx > 0,
             });
         }
         cursor = full.end();
@@ -374,10 +442,52 @@ fn push_mentions(out: &mut Vec<RenderToken>, segment: &str) {
     }
 }
 
+/// Splits text into `\S+\s*|\s+` runs, preserving real trailing spaces inside each token so
+/// `ui.flow().gap_x(0)` uses exact font-metric space advances and keeps punctuation attached.
 fn push_text_words(out: &mut Vec<RenderToken>, segment: &str) {
-    for word in segment.split_whitespace() {
-        for chunk in chunk_word_graphemes(word) {
-            out.push(RenderToken::Text(chunk));
+    let mut cursor = 0usize;
+    while cursor < segment.len() {
+        let rest = &segment[cursor..];
+        let first = match rest.chars().next() {
+            Some(c) => c,
+            None => break,
+        };
+        if first.is_whitespace() {
+            let ws_len = rest
+                .char_indices()
+                .take_while(|&(_, c)| c.is_whitespace())
+                .last()
+                .map(|(i, c)| i + c.len_utf8())
+                .unwrap_or(0);
+            let run = &rest[..ws_len];
+            out.push(RenderToken::Text(run.to_string()));
+            cursor += ws_len;
+        } else {
+            let word_len = rest
+                .char_indices()
+                .take_while(|&(_, c)| !c.is_whitespace())
+                .last()
+                .map(|(i, c)| i + c.len_utf8())
+                .unwrap_or(0);
+            let after_word = &rest[word_len..];
+            let ws_len = after_word
+                .char_indices()
+                .take_while(|&(_, c)| c.is_whitespace())
+                .last()
+                .map(|(i, c)| i + c.len_utf8())
+                .unwrap_or(0);
+            let word = &rest[..word_len];
+            let trailing_ws = &after_word[..ws_len];
+            let mut chunks = chunk_word_graphemes(word);
+            if !trailing_ws.is_empty()
+                && let Some(last) = chunks.last_mut()
+            {
+                last.push_str(trailing_ws);
+            }
+            for chunk in chunks {
+                out.push(RenderToken::Text(chunk));
+            }
+            cursor += word_len + ws_len;
         }
     }
 }
@@ -408,4 +518,137 @@ pub fn sanitize_display_text(text: &str) -> String {
             )
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{ChatAuthor, EmoteSpan, MessageKind, Platform};
+
+    fn test_message(text: &str) -> NormalizedChatMessage {
+        NormalizedChatMessage {
+            id: "m1".to_string(),
+            local_twitch_echo_id: None,
+            platform: Platform::Twitch,
+            channel_id: "satont".to_string(),
+            author: ChatAuthor {
+                id: "u1".to_string(),
+                username: Some("alice".to_string()),
+                display_name: "Alice".to_string(),
+                color: None,
+                avatar_url: None,
+                badges: Vec::new(),
+            },
+            text: text.to_string(),
+            emotes: Vec::new(),
+            timestamp_ms: 1_700_000_000_000,
+            kind: MessageKind::Message,
+            metadata: None,
+            reply: None,
+            delivery: None,
+        }
+    }
+
+    #[test]
+    fn preserves_trailing_spaces_and_attaches_punctuation() {
+        let msg = test_message("@satont, привет мир! (https://x.com)");
+        let tokens = build_message_tokens(&msg, TokenizeOptions::default());
+        assert_eq!(
+            tokens,
+            vec![
+                RenderToken::Mention {
+                    text: "@satont".to_string(),
+                    username: "satont".to_string(),
+                    joined_to_prev: false,
+                },
+                RenderToken::Text(", ".to_string()),
+                RenderToken::Text("привет ".to_string()),
+                RenderToken::Text("мир! ".to_string()),
+                RenderToken::Text("(".to_string()),
+                RenderToken::Link {
+                    text: "https://x.com".to_string(),
+                    url: "https://x.com".to_string(),
+                    joined_to_prev: false,
+                },
+                RenderToken::Text(")".to_string()),
+            ]
+        );
+        let rejoined: String = tokens.iter().map(|t| t.copy_text()).collect();
+        assert_eq!(rejoined, "@satont, привет мир! (https://x.com)");
+    }
+
+    #[test]
+    fn donates_trailing_space_after_mention_and_link() {
+        let msg = test_message("@satont https://twirchat.app hello");
+        let tokens = build_message_tokens(&msg, TokenizeOptions::default());
+        assert_eq!(
+            tokens,
+            vec![
+                RenderToken::Mention {
+                    text: "@satont ".to_string(),
+                    username: "satont".to_string(),
+                    joined_to_prev: false,
+                },
+                RenderToken::Link {
+                    text: "https://twirchat.app ".to_string(),
+                    url: "https://twirchat.app".to_string(),
+                    joined_to_prev: false,
+                },
+                RenderToken::Text("hello".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn marks_joined_to_prev_on_chunked_long_url_and_preserves_copy_text() {
+        let long_url = "https://example.com/very/long/path/segment/exceeding/28/graphemes";
+        let msg = test_message(&format!("{long_url} ok"));
+        let tokens = build_message_tokens(&msg, TokenizeOptions::default());
+        let link_tokens: Vec<&RenderToken> = tokens
+            .iter()
+            .filter(|t| matches!(t, RenderToken::Link { .. }))
+            .collect();
+        assert!(link_tokens.len() >= 2);
+        assert!(!link_tokens[0].joined_to_prev());
+        for tok in &link_tokens[1..] {
+            assert!(tok.joined_to_prev());
+        }
+        let rejoined: String = tokens.iter().map(|t| t.copy_text()).collect();
+        assert_eq!(rejoined, format!("{long_url} ok"));
+    }
+
+    #[test]
+    fn emote_copy_text_includes_alias_overlays_and_zero_space_flag() {
+        let mut msg = test_message("z! KappaAlias Hat");
+        msg.emotes = vec![
+            EmoteOccurrence {
+                id: "e1".to_string(),
+                name: "Kappa".to_string(),
+                image_url: "https://cdn/kappa.webp".to_string(),
+                positions: vec![EmoteSpan { start: 3, end: 12 }],
+                aspect_ratio: Some(1.0),
+                source: Some(EmoteSource::SevenTv),
+                provider: Some(EmoteProvider::SevenTv),
+                animated: Some(false),
+                zero_width: Some(false),
+                modifier: Some(false),
+            },
+            EmoteOccurrence {
+                id: "e2".to_string(),
+                name: "Hat".to_string(),
+                image_url: "https://cdn/hat.webp".to_string(),
+                positions: vec![EmoteSpan { start: 14, end: 16 }],
+                aspect_ratio: Some(1.0),
+                source: Some(EmoteSource::SevenTv),
+                provider: Some(EmoteProvider::SevenTv),
+                animated: Some(false),
+                zero_width: Some(true),
+                modifier: Some(false),
+            },
+        ];
+        let tokens = build_message_tokens(&msg, TokenizeOptions::default());
+        assert_eq!(tokens.len(), 1);
+        assert!(tokens[0].is_zero_space_emote());
+        assert_eq!(tokens[0].copy_text(), "KappaAlias Hat");
+    }
 }

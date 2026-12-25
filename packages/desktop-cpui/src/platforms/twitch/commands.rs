@@ -63,6 +63,80 @@ impl TwitchCommandDispatcher {
         Self { helix }
     }
 
+    /// Returns `true` when `raw_input` is a recognized Helix slash command that must NEVER
+    /// fall through to IRC `PRIVMSG` (even when `twitch_client_id` is missing).
+    pub fn is_helix_slash_command(raw_input: &str) -> bool {
+        let trimmed = raw_input.trim();
+        let Some(without_slash) = trimmed.strip_prefix('/') else {
+            return false;
+        };
+        let cmd = without_slash
+            .split_whitespace()
+            .next()
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        matches!(
+            cmd.as_str(),
+            "ban"
+                | "timeout"
+                | "unban"
+                | "untimeout"
+                | "delete"
+                | "clear"
+                | "slow"
+                | "slowoff"
+                | "followers"
+                | "followersoff"
+                | "subscribers"
+                | "subscribersoff"
+                | "emoteonly"
+                | "emoteonlyoff"
+                | "uniquechat"
+                | "r9kbeta"
+                | "uniquechatoff"
+                | "r9kbetaoff"
+                | "announce"
+                | "announceblue"
+                | "announcegreen"
+                | "announceorange"
+                | "announcepurple"
+                | "warn"
+                | "shield"
+                | "shieldoff"
+                | "blockedterms"
+                | "blockterm"
+                | "unblockterm"
+                | "automodallow"
+                | "automoddeny"
+                | "restrict"
+                | "monitor"
+                | "unrestrict"
+                | "unmonitor"
+                | "mod"
+                | "unmod"
+                | "mods"
+                | "vip"
+                | "unvip"
+                | "vips"
+                | "raid"
+                | "unraid"
+                | "shoutout"
+                | "commercial"
+                | "clip"
+                | "marker"
+                | "title"
+                | "category"
+                | "game"
+                | "uptime"
+                | "color"
+                | "usercolor"
+                | "block"
+                | "unblock"
+                | "w"
+                | "whisper"
+        )
+    }
+
     pub async fn execute(
         &self,
         creds: &TwitchHelixCredentials,

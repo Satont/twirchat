@@ -383,6 +383,41 @@ pub fn form_input(
     input_resp.expect("form_input always renders text_input")
 }
 
+/// Framed GPUIX `FormInput` with `.autofocus()` and optional one-shot focus trigger on open.
+pub fn form_input_autofocus(
+    ui: &mut Ui<'_>,
+    theme: &ResolvedTheme,
+    value: &mut String,
+    placeholder: &str,
+    focus_now: &mut bool,
+) -> Response {
+    let mut input_resp: Option<Response> = None;
+    ui.row()
+        .w_fill()
+        .px(10)
+        .py(6)
+        .rounded(6)
+        .bg(theme.surface2)
+        .border(1, theme.border)
+        .focus_within(|s| s.border(1, theme.link))
+        .children(|ui| {
+            let r = ui
+                .text_input(value)
+                .placeholder(placeholder)
+                .autofocus()
+                .unframed()
+                .w_fill()
+                .response();
+            input_resp = Some(r);
+        });
+    let resp = input_resp.expect("form_input_autofocus always renders text_input");
+    if *focus_now {
+        *focus_now = false;
+        ui.focus(&resp);
+    }
+    resp
+}
+
 /// Swatch + hex input color picker widget for tab colors, highlights, and custom themes.
 pub fn color_picker_widget(
     ui: &mut Ui<'_>,
@@ -462,7 +497,7 @@ pub fn modal_backdrop_and_card(
     icon_cache: &mut IconCache,
     body: impl FnOnce(&mut Ui<'_>, &mut IconCache),
 ) -> bool {
-    let mut dismissed = ui.key_pressed(Key::Escape);
+    let mut dismissed = ui.take_key(Key::Escape);
     let (win_w, win_h) = ui.window_size();
     let card_w = width.min((win_w - 32.0).max(260.0));
     let max_h = (win_h * 0.85).max(200.0);
@@ -529,6 +564,19 @@ pub fn menu_item_row(
     label: &str,
     danger: bool,
 ) -> Response {
+    menu_item_row_enabled(ui, icon_cache, theme, icon, label, danger, true)
+}
+
+/// Reusable context/dropdown menu item row with explicit enabled/disabled state.
+pub fn menu_item_row_enabled(
+    ui: &mut Ui<'_>,
+    icon_cache: &mut IconCache,
+    theme: &ResolvedTheme,
+    icon: Option<UiIcon>,
+    label: &str,
+    danger: bool,
+    enabled: bool,
+) -> Response {
     let fg = if danger {
         theme.danger_text
     } else {
@@ -544,22 +592,26 @@ pub fn menu_item_row(
     } else {
         theme.fill_hover
     };
-    let (_, resp) = ui
+    let mut row = ui
         .row()
         .w_fill()
         .px(10)
         .py(6)
         .gap(8)
         .rounded(4)
-        .items_center()
-        .hover(|s| s.bg(hover_bg))
-        .children_with_response(|ui| {
-            if let Some(ic) = icon {
-                ui_icon(ui, icon_cache, ic, 14.0, icon_fg);
-            }
-            ui.text(label).text_size(12).text_color(fg).truncate();
-        });
-    if resp.hovered() {
+        .items_center();
+    if enabled {
+        row = row.hover(|s| s.bg(hover_bg));
+    } else {
+        row = row.opacity(0.4);
+    }
+    let (_, resp) = row.children_with_response(|ui| {
+        if let Some(ic) = icon {
+            ui_icon(ui, icon_cache, ic, 14.0, icon_fg);
+        }
+        ui.text(label).text_size(12).text_color(fg).truncate();
+    });
+    if enabled && resp.hovered() {
         ui.set_cursor(CursorIcon::Pointer);
     }
     resp

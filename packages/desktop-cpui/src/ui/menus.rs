@@ -3,7 +3,7 @@ use cpui::{Key, Place, Scrollbar, Ui};
 use crate::assets::UiIcon;
 use crate::i18n::tr;
 use crate::integrations::channel_stream_url;
-use crate::model::ModerationAction;
+use crate::model::{IgnoreTarget, ModerationAction};
 use crate::runtime::AppRuntime;
 use crate::ui::drawers_modals::{
     render_add_channel_modal, render_chat_history_panel, render_chatters_dialog,
@@ -13,8 +13,9 @@ use crate::ui::drawers_modals::{
 use crate::ui::state::{ModalKind, ReplyTarget, UiState};
 use crate::ui::user_card::render_user_card_dialog;
 use crate::ui::widgets::{
-    ActionButtonVariant, action_button, clicked_outside_rects, color_picker_widget, form_input,
-    format_reply_preview_snippet, hairline_h, menu_item_row, modal_backdrop_and_card,
+    ActionButtonVariant, action_button, clicked_outside_rects, color_picker_widget,
+    form_input_autofocus, format_reply_preview_snippet, format_timestamp, hairline_h,
+    menu_item_row, menu_item_row_enabled, modal_backdrop_and_card,
 };
 
 const TAB_COLOR_PRESETS: &[&str] = &[
@@ -22,7 +23,7 @@ const TAB_COLOR_PRESETS: &[&str] = &[
     "#22c55e", "#ef4444",
 ];
 
-/// Renders the full 17-item `MessageActionsMenu` when a user right-clicks a message or clicks its
+/// Renders the full `MessageActionsMenu` when a user right-clicks a message or clicks its
 /// `moreVertical` hover action.
 pub fn render_message_actions_menu(
     ui: &mut Ui<'_>,
@@ -34,13 +35,44 @@ pub fn render_message_actions_menu(
     };
     let theme = runtime.resolved_theme;
     let lang = ui_state.effective_language(&runtime.prefs.app_settings);
-    let mut close = ui.key_pressed(Key::Escape);
+    let (win_w, win_h) = ui.window_size();
+    let menu_w = 236.0;
+    let menu_max_h = 460.0_f32.min((win_h - 16.0).max(160.0));
+    let clamped_x = target.anchor_x.clamp(8.0, (win_w - menu_w - 8.0).max(8.0));
+    let clamped_y = target
+        .anchor_y
+        .clamp(8.0, (win_h - menu_max_h - 8.0).max(8.0));
+
+    let msg_plat = target.message.platform;
+    let msg_uid = target.message.author.id.clone();
+    let msg_uname = target
+        .message
+        .author
+        .username
+        .clone()
+        .unwrap_or_else(|| target.message.author.display_name.clone());
+    let can_moderate = runtime.active_accounts.contains_key(&msg_plat);
+    let is_ignored = runtime.prefs.chat_rules.ignores.iter().any(|r| {
+        r.enabled
+            && r.target == IgnoreTarget::User
+            && r.platform.is_none_or(|p| p == msg_plat)
+            && ((!msg_uid.is_empty() && r.user_id.as_deref() == Some(msg_uid.as_str()))
+                || r.pattern.eq_ignore_ascii_case(&msg_uname))
+    });
+
+    let selected_text = crate::ui::chat_view::selection::selected_text_for_pane(&target.pane_id)
+        .or_else(|| {
+            crate::ui::chat_view::selection::has_active_selection()
+                .and_then(|pid| crate::ui::chat_view::selection::selected_text_for_pane(&pid))
+        });
+
+    let mut close = ui.take_key(Key::Escape);
     let mut chosen: Option<MsgMenuChoice> = None;
 
     let (_, menu_resp) = ui
-        .overlay(Place::At(target.anchor_x, target.anchor_y))
-        .w(220)
-        .max_h(430)
+        .overlay(Place::At(clamped_x, clamped_y))
+        .w(menu_w)
+        .max_h(menu_max_h)
         .p(4)
         .bg(theme.popover)
         .border(1, theme.border)
@@ -50,122 +82,191 @@ pub fn render_message_actions_menu(
         .children_with_response(|ui| {
             ui.scroll()
                 .w_fill()
-                .max_h(420)
+                .max_h((menu_max_h - 10.0).max(140.0))
                 .scrollbar(Scrollbar::Hover)
                 .children(|ui| {
-                    let items: &[(Option<UiIcon>, &str, bool, MsgMenuChoice)] = &[
+                    if selected_text.is_some()
+                        && menu_item_row_enabled(
+                            ui,
+                            &mut runtime.icon_cache,
+                            &theme,
+                            Some(UiIcon::Copy),
+                            tr(lang, "Copy selected text", "Копировать выделенный текст"),
+                            false,
+                            true,
+                        )
+                        .clicked()
+                    {
+                        chosen = Some(MsgMenuChoice::CopySelectedText);
+                    }
+                    let items: &[(Option<UiIcon>, &str, bool, bool, MsgMenuChoice)] = &[
                         (
                             Some(UiIcon::Reply),
                             tr(lang, "Reply", "Ответить"),
                             false,
+                            true,
                             MsgMenuChoice::Reply,
                         ),
                         (
                             Some(UiIcon::Copy),
                             tr(lang, "Copy message", "Скопировать сообщение"),
                             false,
+                            true,
                             MsgMenuChoice::CopyMessage,
+                        ),
+                        (
+                            Some(UiIcon::Copy),
+                            tr(lang, "Copy full message", "Скопировать сообщение целиком"),
+                            false,
+                            true,
+                            MsgMenuChoice::CopyFullMessage,
                         ),
                         (
                             Some(UiIcon::Copy),
                             tr(lang, "Copy message ID", "Скопировать ID сообщения"),
                             false,
+                            true,
                             MsgMenuChoice::CopyId,
                         ),
                         (
                             Some(UiIcon::Copy),
                             tr(lang, "Copy username", "Скопировать имя пользователя"),
                             false,
+                            true,
                             MsgMenuChoice::CopyUsername,
+                        ),
+                        (
+                            Some(UiIcon::Copy),
+                            tr(lang, "Copy user ID", "Скопировать ID пользователя"),
+                            false,
+                            !msg_uid.is_empty(),
+                            MsgMenuChoice::CopyUserId,
                         ),
                         (
                             Some(UiIcon::Users),
                             tr(lang, "Open user card", "Открыть карточку пользователя"),
                             false,
+                            true,
                             MsgMenuChoice::OpenUserCard,
+                        ),
+                        (
+                            Some(UiIcon::Search),
+                            tr(
+                                lang,
+                                "Find messages from user",
+                                "Найти сообщения пользователя",
+                            ),
+                            false,
+                            true,
+                            MsgMenuChoice::FindUserMessages,
                         ),
                         (
                             Some(UiIcon::Globe),
                             tr(lang, "Translate message", "Перевести сообщение"),
                             false,
+                            true,
                             MsgMenuChoice::Translate,
                         ),
                         (
                             Some(UiIcon::Chat),
                             tr(lang, "Mention user", "Упомянуть пользователя"),
                             false,
+                            true,
                             MsgMenuChoice::MentionUser,
                         ),
                         (
                             Some(UiIcon::Plus),
                             tr(lang, "Open channel tab", "Открыть вкладку канала"),
                             false,
+                            true,
                             MsgMenuChoice::GoToChannel,
                         ),
                         (
                             Some(UiIcon::ExternalLink),
                             tr(lang, "Open stream in browser", "Открыть стрим в браузере"),
                             false,
+                            true,
                             MsgMenuChoice::OpenStream,
                         ),
                         (
                             Some(UiIcon::Trash),
                             tr(lang, "Delete message", "Удалить сообщение"),
                             true,
+                            can_moderate,
                             MsgMenuChoice::DeleteMessage,
                         ),
                         (
                             Some(UiIcon::Clock),
                             tr(lang, "Timeout 1m", "Тайм-аут 1 мин"),
                             false,
+                            can_moderate,
                             MsgMenuChoice::Timeout(60),
                         ),
                         (
                             Some(UiIcon::Clock),
                             tr(lang, "Timeout 5m", "Тайм-аут 5 мин"),
                             false,
+                            can_moderate,
                             MsgMenuChoice::Timeout(300),
                         ),
                         (
                             Some(UiIcon::Clock),
                             tr(lang, "Timeout 10m", "Тайм-аут 10 мин"),
                             false,
+                            can_moderate,
                             MsgMenuChoice::Timeout(600),
                         ),
                         (
                             Some(UiIcon::Clock),
                             tr(lang, "Timeout 1h", "Тайм-аут 1 ч"),
                             false,
+                            can_moderate,
                             MsgMenuChoice::Timeout(3600),
                         ),
                         (
                             Some(UiIcon::Ban),
                             tr(lang, "Ban user", "Забанить пользователя"),
                             true,
+                            can_moderate,
                             MsgMenuChoice::Ban,
                         ),
                         (
                             Some(UiIcon::Eye),
-                            tr(lang, "Ignore user", "Игнорировать пользователя"),
+                            if is_ignored {
+                                tr(lang, "Unignore user", "Убрать из игнора")
+                            } else {
+                                tr(lang, "Ignore user", "Игнорировать пользователя")
+                            },
+                            !is_ignored,
                             true,
-                            MsgMenuChoice::IgnoreUser,
+                            MsgMenuChoice::ToggleIgnoreUser,
                         ),
                         (
                             Some(UiIcon::Star),
                             tr(lang, "Highlight user", "Подсветить пользователя"),
                             false,
+                            true,
                             MsgMenuChoice::HighlightUser,
                         ),
                     ];
-                    for (idx, (icon, label, danger, choice)) in items.iter().enumerate() {
-                        if idx == 9 || idx == 15 {
+                    for (idx, (icon, label, danger, enabled, choice)) in items.iter().enumerate() {
+                        if idx == 12 || idx == 18 {
                             ui.row()
                                 .my(3)
                                 .w_fill()
                                 .children(|ui| hairline_h(ui, theme.border));
                         }
-                        if menu_item_row(ui, &mut runtime.icon_cache, &theme, *icon, label, *danger)
-                            .clicked()
+                        if menu_item_row_enabled(
+                            ui,
+                            &mut runtime.icon_cache,
+                            &theme,
+                            *icon,
+                            label,
+                            *danger,
+                            *enabled,
+                        )
+                        .clicked()
+                            && *enabled
                         {
                             chosen = Some(*choice);
                         }
@@ -186,6 +287,15 @@ pub fn render_message_actions_menu(
             .clone()
             .unwrap_or_else(|| msg.author.display_name.clone());
         match choice {
+            MsgMenuChoice::CopySelectedText => {
+                if let Some(sel) = selected_text {
+                    ui.copy_text(&sel);
+                    runtime.push_toast(
+                        tr(lang, "Copied selected text", "Выделенный текст скопирован").to_string(),
+                        false,
+                    );
+                }
+            }
             MsgMenuChoice::Reply => {
                 let pane = ui_state.pane_mut(&target.pane_id);
                 pane.reply_target = Some(ReplyTarget {
@@ -197,15 +307,44 @@ pub fn render_message_actions_menu(
             }
             MsgMenuChoice::CopyMessage => {
                 ui.copy_text(&msg.text);
-                runtime.push_toast("Copied message".to_string(), false);
+                runtime.push_toast(
+                    tr(lang, "Copied message", "Сообщение скопировано").to_string(),
+                    false,
+                );
+            }
+            MsgMenuChoice::CopyFullMessage => {
+                let ts = format_timestamp(
+                    msg.timestamp_ms,
+                    runtime.prefs.app_settings.timestamp_format,
+                );
+                let full = if ts.is_empty() {
+                    format!("{}: {}", msg.author.display_name, msg.text)
+                } else {
+                    format!("[{ts}] {}: {}", msg.author.display_name, msg.text)
+                };
+                ui.copy_text(&full);
+                runtime.push_toast(
+                    tr(lang, "Copied full message", "Полное сообщение скопировано").to_string(),
+                    false,
+                );
             }
             MsgMenuChoice::CopyId => {
                 ui.copy_text(&msg.id);
-                runtime.push_toast("Copied message ID".to_string(), false);
+                runtime.push_toast(
+                    tr(lang, "Copied message ID", "ID сообщения скопирован").to_string(),
+                    false,
+                );
             }
             MsgMenuChoice::CopyUsername => {
                 ui.copy_text(&uname);
                 runtime.push_toast(format!("Copied @{uname}"), false);
+            }
+            MsgMenuChoice::CopyUserId => {
+                ui.copy_text(&msg.author.id);
+                runtime.push_toast(
+                    tr(lang, "Copied user ID", "ID пользователя скопирован").to_string(),
+                    false,
+                );
             }
             MsgMenuChoice::OpenUserCard => {
                 ui_state.modal = ModalKind::UserCard {
@@ -215,6 +354,11 @@ pub fn render_message_actions_menu(
                     display_name: msg.author.display_name,
                     channel_id: msg.channel_id,
                 };
+            }
+            MsgMenuChoice::FindUserMessages => {
+                ui_state.global_search_query = format!("from:{uname}");
+                ui_state.dialogs_ui.search_all.snapshot_taken = false;
+                ui_state.modal = ModalKind::SearchAllChats;
             }
             MsgMenuChoice::Translate => {
                 runtime.translate_message(&msg);
@@ -269,8 +413,23 @@ pub fn render_message_actions_menu(
                     None,
                 );
             }
-            MsgMenuChoice::IgnoreUser => {
-                runtime.add_quick_ignore_user(msg.platform, &msg.author.id, &uname);
+            MsgMenuChoice::ToggleIgnoreUser => {
+                if is_ignored {
+                    runtime.prefs.chat_rules.ignores.retain(|r| {
+                        !(r.target == IgnoreTarget::User
+                            && r.platform.is_none_or(|p| p == msg.platform)
+                            && ((!msg.author.id.is_empty()
+                                && r.user_id.as_deref() == Some(msg.author.id.as_str()))
+                                || r.pattern.eq_ignore_ascii_case(&uname)))
+                    });
+                    let _ = runtime
+                        .settings_store
+                        .save_chat_rules(&runtime.prefs.chat_rules);
+                    runtime.rebuild_rules_engine();
+                    runtime.push_toast(format!("Unignored user @{uname}"), false);
+                } else {
+                    runtime.add_quick_ignore_user(msg.platform, &msg.author.id, &uname);
+                }
             }
             MsgMenuChoice::HighlightUser => {
                 runtime
@@ -307,11 +466,15 @@ pub fn render_message_actions_menu(
 
 #[derive(Clone, Copy)]
 enum MsgMenuChoice {
+    CopySelectedText,
     Reply,
     CopyMessage,
+    CopyFullMessage,
     CopyId,
     CopyUsername,
+    CopyUserId,
     OpenUserCard,
+    FindUserMessages,
     Translate,
     MentionUser,
     GoToChannel,
@@ -319,7 +482,7 @@ enum MsgMenuChoice {
     DeleteMessage,
     Timeout(u32),
     Ban,
-    IgnoreUser,
+    ToggleIgnoreUser,
     HighlightUser,
 }
 
@@ -337,13 +500,24 @@ pub fn render_tab_context_menu(ui: &mut Ui<'_>, runtime: &mut AppRuntime, ui_sta
         .metadata
         .get(&ctx.tab_id)
         .is_some_and(|m| m.locked);
+    let open_ids = &runtime.prefs.chat_tabs.open_ids;
+    let tab_pos = open_ids.iter().position(|id| id == &ctx.tab_id);
+    let can_move_left = !is_locked && tab_pos.is_some_and(|p| p > 0);
+    let can_move_right = !is_locked && tab_pos.is_some_and(|p| p + 1 < open_ids.len());
+    let can_close = !is_locked;
 
-    let mut close = ui.key_pressed(Key::Escape);
+    let (win_w, win_h) = ui.window_size();
+    let menu_w = 210.0;
+    let menu_h = 210.0;
+    let clamped_x = ctx.anchor_x.clamp(8.0, (win_w - menu_w - 8.0).max(8.0));
+    let clamped_y = ctx.anchor_y.clamp(8.0, (win_h - menu_h - 8.0).max(8.0));
+
+    let mut close = ui.take_key(Key::Escape);
     let mut act: Option<TabMenuAction> = None;
 
     let (_, resp) = ui
-        .overlay(Place::At(ctx.anchor_x, ctx.anchor_y))
-        .w(210)
+        .overlay(Place::At(clamped_x, clamped_y))
+        .w(menu_w)
         .p(4)
         .bg(theme.popover)
         .border(1, theme.border)
@@ -394,27 +568,31 @@ pub fn render_tab_context_menu(ui: &mut Ui<'_>, runtime: &mut AppRuntime, ui_sta
             {
                 act = Some(TabMenuAction::ToggleLock);
             }
-            if menu_item_row(
+            if menu_item_row_enabled(
                 ui,
                 &mut runtime.icon_cache,
                 &theme,
                 Some(UiIcon::ChevronLeft),
                 tr(lang, "Move left", "Переместить влево"),
                 false,
+                can_move_left,
             )
             .clicked()
+                && can_move_left
             {
                 act = Some(TabMenuAction::MoveLeft);
             }
-            if menu_item_row(
+            if menu_item_row_enabled(
                 ui,
                 &mut runtime.icon_cache,
                 &theme,
                 Some(UiIcon::ChevronRight),
                 tr(lang, "Move right", "Переместить вправо"),
                 false,
+                can_move_right,
             )
             .clicked()
+                && can_move_right
             {
                 act = Some(TabMenuAction::MoveRight);
             }
@@ -422,15 +600,17 @@ pub fn render_tab_context_menu(ui: &mut Ui<'_>, runtime: &mut AppRuntime, ui_sta
                 .my(3)
                 .w_fill()
                 .children(|ui| hairline_h(ui, theme.border));
-            if menu_item_row(
+            if menu_item_row_enabled(
                 ui,
                 &mut runtime.icon_cache,
                 &theme,
                 Some(UiIcon::Close),
                 tr(lang, "Close tab", "Закрыть вкладку"),
                 true,
+                can_close,
             )
             .clicked()
+                && can_close
             {
                 act = Some(TabMenuAction::Close);
             }
@@ -647,6 +827,7 @@ fn render_twitch_device_code_modal(
         runtime.open_url_in_browser(url);
     }
     if dismissed {
+        runtime.cancel_twitch_auth();
         ui_state.modal = ModalKind::None;
     }
 }
@@ -677,11 +858,12 @@ fn render_tab_rename_color_modal(
                 ))
                 .text_size(12)
                 .text_color(theme.text2);
-                let r = form_input(
+                let r = form_input_autofocus(
                     ui,
                     &theme,
                     &mut ui_state.tab_rename_title,
                     tr(lang, "Tab name…", "Название вкладки…"),
+                    &mut ui_state.focus_modal_input_next,
                 );
                 if r.submitted() {
                     save = true;
@@ -745,7 +927,7 @@ fn render_confirm_close_tab_modal(
 ) {
     let theme = runtime.resolved_theme;
     let lang = ui_state.effective_language(&runtime.prefs.app_settings);
-    let mut confirm = false;
+    let mut confirm = ui.take_key(Key::Enter);
     let mut cancel = false;
 
     let dismissed = modal_backdrop_and_card(

@@ -1,9 +1,10 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::f32::consts::PI;
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock, PoisonError};
 
-use ab_glyph::{Font, FontRef, PxScale, ScaleFont, point};
+use ab_glyph::{Font, FontArc, FontVec, PxScale, ScaleFont, point};
 use cpui::Bitmap;
+use resvg::usvg::fontdb::{Database, Family, Query, Stretch, Style, Weight};
 use serde::{Deserialize, Serialize};
 
 use crate::assets::{INTER_VARIABLE_TTF, MANROPE_VARIABLE_TTF};
@@ -18,21 +19,114 @@ const DEFAULT_PAINT_CACHE_CAPACITY: usize = 256;
 const DEFAULT_PAINT_CACHE_MAX_BYTES: usize = 6 * 1024 * 1024;
 const MAX_LAYER_IMAGES_BYTES: usize = 2 * 1024 * 1024;
 
-static INTER_FONT_REF: OnceLock<Result<FontRef<'static>, String>> = OnceLock::new();
-static MANROPE_FONT_REF: OnceLock<Result<FontRef<'static>, String>> = OnceLock::new();
+#[derive(Clone)]
+struct ResolvedPaintFont {
+    font: FontArc,
+    is_true_bold: bool,
+}
 
-fn load_inter_font() -> Result<FontRef<'static>, PaintError> {
-    INTER_FONT_REF
-        .get_or_init(|| FontRef::try_from_slice(INTER_VARIABLE_TTF).map_err(|e| e.to_string()))
+static INTER_FONT_ARC: OnceLock<Result<FontArc, String>> = OnceLock::new();
+static MANROPE_FONT_ARC: OnceLock<Result<FontArc, String>> = OnceLock::new();
+static SYSTEM_FONT_DB: OnceLock<Database> = OnceLock::new();
+static RESOLVED_SYSTEM_FONTS: OnceLock<Mutex<HashMap<String, Option<ResolvedPaintFont>>>> =
+    OnceLock::new();
+
+fn load_inter_font() -> Result<FontArc, PaintError> {
+    INTER_FONT_ARC
+        .get_or_init(|| FontArc::try_from_slice(INTER_VARIABLE_TTF).map_err(|e| e.to_string()))
         .clone()
         .map_err(PaintError::FontParse)
 }
 
-fn load_manrope_font() -> Result<FontRef<'static>, PaintError> {
-    MANROPE_FONT_REF
-        .get_or_init(|| FontRef::try_from_slice(MANROPE_VARIABLE_TTF).map_err(|e| e.to_string()))
+fn load_manrope_font() -> Result<FontArc, PaintError> {
+    MANROPE_FONT_ARC
+        .get_or_init(|| FontArc::try_from_slice(MANROPE_VARIABLE_TTF).map_err(|e| e.to_string()))
         .clone()
         .map_err(PaintError::FontParse)
+}
+
+fn system_font_db() -> &'static Database {
+    SYSTEM_FONT_DB.get_or_init(|| {
+        let mut db = Database::new();
+        db.load_system_fonts();
+        db
+    })
+}
+
+fn query_system_bold_font(family_name: &str) -> Option<ResolvedPaintFont> {
+    let db = system_font_db();
+    let family = if family_name.eq_ignore_ascii_case("system") {
+        Family::SansSerif
+    } else {
+        Family::Name(family_name)
+    };
+    let id = db.query(&Query {
+        families: &[family],
+        weight: Weight::BOLD,
+        stretch: Stretch::Normal,
+        style: Style::Normal,
+    })?;
+    let face = db.face(id)?;
+    let is_true_bold = face.weight.0 >= 600;
+    let font = db
+        .with_face_data(id, |data, face_index| {
+            FontVec::try_from_vec_and_index(data.to_vec(), face_index)
+                .ok()
+                .map(FontArc::new)
+        })
+        .flatten()?;
+    Some(ResolvedPaintFont { font, is_true_bold })
+}
+
+fn resolve_paint_font(font_family: &str) -> Result<ResolvedPaintFont, PaintError> {
+    let trimmed = font_family.trim();
+    if trimmed.is_empty()
+        || trimmed.eq_ignore_ascii_case("inter")
+        || trimmed.eq_ignore_ascii_case("inherit")
+        || trimmed.eq_ignore_ascii_case("default")
+    {
+        return Ok(ResolvedPaintFont {
+            font: load_inter_font()?,
+            is_true_bold: false,
+        });
+    }
+    if trimmed.eq_ignore_ascii_case("manrope") {
+        return Ok(ResolvedPaintFont {
+            font: load_manrope_font()?,
+            is_true_bold: false,
+        });
+    }
+
+    let key = trimmed.to_ascii_lowercase();
+    let cache = RESOLVED_SYSTEM_FONTS.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Some(cached) = cache
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get(&key)
+        .cloned()
+    {
+        return match cached {
+            Some(resolved) => Ok(resolved),
+            None => Ok(ResolvedPaintFont {
+                font: load_inter_font()?,
+                is_true_bold: false,
+            }),
+        };
+    }
+
+    let queried = query_system_bold_font(trimmed);
+    cache
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert(key, queried.clone());
+
+    match queried {
+        Some(resolved) => Ok(resolved),
+        None => Ok(ResolvedPaintFont {
+            font: load_inter_font()?,
+            is_true_bold: false,
+        }),
+    }
 }
 
 fn bitmap_bytes(bmp: &Bitmap) -> usize {
@@ -145,8 +239,8 @@ pub struct PaintCache {
     layer_images: HashMap<String, Bitmap>,
     layer_images_order: VecDeque<String>,
     layer_images_bytes: usize,
-    inter_font: Option<FontRef<'static>>,
-    manrope_font: Option<FontRef<'static>>,
+    inter_font: Option<FontArc>,
+    manrope_font: Option<FontArc>,
 }
 
 impl Default for PaintCache {
@@ -242,18 +336,40 @@ impl PaintCache {
         }
     }
 
-    fn font_for_family(&self, font_family: &str) -> Result<FontRef<'static>, PaintError> {
-        if font_family.to_ascii_lowercase().contains("manrope") {
-            match &self.manrope_font {
-                Some(f) => Ok(f.clone()),
-                None => load_manrope_font(),
-            }
-        } else {
-            match &self.inter_font {
-                Some(f) => Ok(f.clone()),
-                None => load_inter_font(),
-            }
+    fn font_for_family(&self, font_family: &str) -> Result<ResolvedPaintFont, PaintError> {
+        let trimmed = font_family.trim();
+        if trimmed.is_empty()
+            || trimmed.eq_ignore_ascii_case("inter")
+            || trimmed.eq_ignore_ascii_case("inherit")
+            || trimmed.eq_ignore_ascii_case("default")
+        {
+            let font = match &self.inter_font {
+                Some(f) => f.clone(),
+                None => load_inter_font()?,
+            };
+            return Ok(ResolvedPaintFont {
+                font,
+                is_true_bold: false,
+            });
         }
+        if trimmed.eq_ignore_ascii_case("manrope") {
+            let font = match &self.manrope_font {
+                Some(f) => f.clone(),
+                None => load_manrope_font()?,
+            };
+            return Ok(ResolvedPaintFont {
+                font,
+                is_true_bold: false,
+            });
+        }
+        resolve_paint_font(trimmed)
+    }
+
+    /// Returns whether `font_family` resolves to a native Bold (weight >= 600) system font face
+    /// rather than falling back to the embedded regular variable font with faux-bold.
+    pub fn resolves_true_bold(&self, font_family: &str) -> bool {
+        self.font_for_family(font_family)
+            .is_ok_and(|resolved| resolved.is_true_bold)
     }
 
     pub fn get_or_render(
@@ -286,11 +402,12 @@ impl PaintCache {
             return Ok(painted);
         }
 
-        let font = self.font_for_family(font_family)?;
+        let resolved = self.font_for_family(font_family)?;
         let rendered = rasterize_painted_text_with_font(
             trimmed,
             paint,
-            &font,
+            &resolved.font,
+            resolved.is_true_bold,
             font_size,
             scale_factor,
             &self.layer_images,
@@ -374,14 +491,6 @@ impl PaintCache {
                     .saturating_sub(bitmap_bytes(&evicted.painted.bitmap));
             }
         }
-    }
-}
-
-fn select_embedded_font(font_family: &str) -> Result<FontRef<'static>, PaintError> {
-    if font_family.to_ascii_lowercase().contains("manrope") {
-        load_manrope_font()
-    } else {
-        load_inter_font()
     }
 }
 
@@ -563,14 +672,23 @@ pub fn rasterize_painted_text(
     scale_factor: f32,
     layer_images: &HashMap<String, Bitmap>,
 ) -> Result<PaintedTextBitmap, PaintError> {
-    let font = select_embedded_font(font_family)?;
-    rasterize_painted_text_with_font(text, paint, &font, font_size, scale_factor, layer_images)
+    let resolved = resolve_paint_font(font_family)?;
+    rasterize_painted_text_with_font(
+        text,
+        paint,
+        &resolved.font,
+        resolved.is_true_bold,
+        font_size,
+        scale_factor,
+        layer_images,
+    )
 }
 
 fn rasterize_painted_text_with_font(
     text: &str,
     paint: &CosmeticPaint,
-    font: &FontRef<'static>,
+    font: &FontArc,
+    is_true_bold: bool,
     font_size: f32,
     scale_factor: f32,
     layer_images: &HashMap<String, Bitmap>,
@@ -592,9 +710,13 @@ fn rasterize_painted_text_with_font(
     let descent = scaled.descent();
     let line_height = (ascent - descent).max(px_size);
 
-    // Subtle faux-bold horizontal advance & double-stamp to match CSS font-weight: 700
-    // on variable TTF fonts where ab_glyph reads the default regular outline.
-    let bold_shift = (0.55 * scale_factor).max(0.5);
+    // Native Bold system fonts render crisp single-pass outlines; embedded variable TTFs where
+    // ab_glyph reads the default weight-400 outline use a subtle faux-bold double-stamp.
+    let bold_shift = if is_true_bold {
+        0.0
+    } else {
+        (0.55 * scale_factor).max(0.5)
+    };
 
     let mut cursor_x = 0.0f32;
     let mut prev_id = None;
@@ -616,9 +738,14 @@ fn rasterize_painted_text_with_font(
     let width = ((text_w_px + pad_x_px * 2.0).ceil() as usize).clamp(1, 4096);
     let height = ((text_h_px + pad_y_px * 2.0).ceil() as usize).clamp(1, 512);
 
-    // Rasterize glyph alpha coverage mask (bolded via two subpixel passes).
+    // Rasterize glyph alpha coverage mask (single-pass for native Bold, double-stamp otherwise).
     let mut glyph_mask = vec![0.0f32; width * height];
-    let passes = [0.0f32, bold_shift];
+    let faux_passes = [0.0f32, bold_shift];
+    let passes: &[f32] = if is_true_bold {
+        &[0.0f32]
+    } else {
+        &faux_passes
+    };
     for shift in passes {
         for g in &positioned {
             let mut shifted = g.clone();
@@ -811,4 +938,74 @@ fn rasterize_painted_text_with_font(
         pad_x: PAINT_GLYPH_HORIZONTAL_PADDING,
         pad_y: PAINT_GLYPH_VERTICAL_PADDING,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_paint() -> CosmeticPaint {
+        CosmeticPaint {
+            id: "test-paint".to_string(),
+            name: "Test Paint".to_string(),
+            layers: vec![CosmeticPaintLayer::Linear {
+                angle: 90.0,
+                repeating: false,
+                stops: vec![
+                    PaintStop {
+                        at: 0.0,
+                        color: "#ff5555".to_string(),
+                    },
+                    PaintStop {
+                        at: 1.0,
+                        color: "#55aaff".to_string(),
+                    },
+                ],
+                opacity: 1.0,
+            }],
+            shadows: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn paint_cache_resolves_system_bold_or_falls_back_gracefully() {
+        let mut cache = PaintCache::default();
+        let paint = sample_paint();
+
+        // Check Segoe UI Variable Static Text if installed on the host; always rasterizes cleanly.
+        let segoe = "Segoe UI Variable Static Text";
+        let host_has_segoe_bold = system_font_db()
+            .query(&Query {
+                families: &[Family::Name(segoe)],
+                weight: Weight::BOLD,
+                stretch: Stretch::Normal,
+                style: Style::Normal,
+            })
+            .and_then(|id| system_font_db().face(id))
+            .is_some_and(|face| face.weight.0 >= 600);
+        assert_eq!(cache.resolves_true_bold(segoe), host_has_segoe_bold);
+
+        let segoe_bmp = cache
+            .get_or_render("Satont", &paint, segoe, 14.0, 1.0)
+            .expect("Segoe paint rasterization should succeed");
+        let (sw, sh) = segoe_bmp.bitmap.size();
+        assert!(sw > 0 && sh > 0);
+        assert!(segoe_bmp.bitmap.rgba().chunks_exact(4).any(|px| px[3] > 0));
+
+        // Unknown family falls back cleanly to embedded InterVariable (faux-bold path).
+        let missing = "__TwirChatNonExistentFontFamily__";
+        assert!(!cache.resolves_true_bold(missing));
+        let fallback_bmp = cache
+            .get_or_render("Satont", &paint, missing, 14.0, 1.0)
+            .expect("fallback paint rasterization should succeed");
+        let (fw, fh) = fallback_bmp.bitmap.size();
+        assert!(fw > 0 && fh > 0);
+        assert!(
+            fallback_bmp
+                .bitmap
+                .rgba()
+                .chunks_exact(4)
+                .any(|px| px[3] > 0)
+        );
+    }
 }

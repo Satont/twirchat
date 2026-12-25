@@ -2,10 +2,14 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Instant;
 
+use cpui::Rect;
+
 use crate::assets::fonts::RegisteredFonts;
 use crate::cosmetics::EmotePickerSectionKind;
 use crate::domain::{BareTabCycleState, CompiledSearchQuery, ComposerState};
-use crate::model::{AppSettings, Language, NormalizedChatMessage, Platform, SplitDirection};
+use crate::model::{
+    AppSettings, DockSide, Language, NormalizedChatMessage, Platform, SplitDirection,
+};
 use crate::runtime::EnrichedChatRow;
 use crate::ui::drawers_modals::{
     ChatThreadTarget, ComposerImageUploadState, DialogsUiState, WhisperTarget,
@@ -98,6 +102,26 @@ pub struct DividerDragState {
     pub direction: SplitDirection,
     pub last_pointer: f32,
     pub pair_pixels: f32,
+    pub start_flexes: Vec<f32>,
+}
+
+#[derive(Debug, Clone)]
+pub struct TabDragState {
+    pub tab_id: String,
+    pub start_x: f32,
+    pub start_y: f32,
+    pub active: bool,
+    pub drop_index: Option<usize>,
+}
+
+#[derive(Debug, Clone)]
+pub struct PaneDragState {
+    pub source_panel_id: String,
+    pub start_x: f32,
+    pub start_y: f32,
+    pub active: bool,
+    pub target_panel_id: Option<String>,
+    pub dock_side: Option<DockSide>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -145,12 +169,17 @@ pub struct PaneUiState {
     pub emote_picker_search: String,
     pub emote_picker_section: Option<EmotePickerSectionKind>,
     pub autocomplete_selected: usize,
+    pub autocomplete_dismissed: bool,
     pub bare_tab_cycle: Option<BareTabCycleState>,
     pub sender_menu_open: bool,
     pub more_menu_open: bool,
     pub home_send_platform: Platform,
+    pub home_disabled_platforms: HashSet<Platform>,
+    pub feed_target_menu_open: bool,
     pub pending_insert_text: Option<String>,
     pub focus_composer_next: bool,
+    pub focus_search_next: bool,
+    pub move_caret_to_end_next: bool,
     pub scroll_to_end_next: bool,
     pub scroll_to_top_next: bool,
     pub scroll_page_delta: i8,
@@ -162,6 +191,8 @@ pub struct PaneUiState {
     pub open_whisper: Option<WhisperTarget>,
     pub image_upload: ComposerImageUploadState,
     pub rewards_popup_open: bool,
+    pub composer_has_text_selection: bool,
+    pub search_has_text_selection: bool,
 }
 
 impl Default for PaneUiState {
@@ -186,12 +217,17 @@ impl Default for PaneUiState {
             emote_picker_search: String::new(),
             emote_picker_section: None,
             autocomplete_selected: 0,
+            autocomplete_dismissed: false,
             bare_tab_cycle: None,
             sender_menu_open: false,
             more_menu_open: false,
             home_send_platform: Platform::Twitch,
+            home_disabled_platforms: HashSet::new(),
+            feed_target_menu_open: false,
             pending_insert_text: None,
             focus_composer_next: false,
+            focus_search_next: false,
+            move_caret_to_end_next: false,
             scroll_to_end_next: false,
             scroll_to_top_next: false,
             scroll_page_delta: 0,
@@ -203,6 +239,8 @@ impl Default for PaneUiState {
             open_whisper: None,
             image_upload: ComposerImageUploadState::default(),
             rewards_popup_open: false,
+            composer_has_text_selection: false,
+            search_has_text_selection: false,
         }
     }
 }
@@ -224,13 +262,20 @@ impl PaneUiState {
 pub struct UiState {
     pub main_view: ActiveMainView,
     pub modal: ModalKind,
+    pub last_modal: ModalKind,
+    pub focus_modal_input_next: bool,
     pub focused_pane_id: Option<String>,
     pub panes: HashMap<String, PaneUiState>,
     pub divider_drag: Option<DividerDragState>,
+    pub tab_drag: Option<TabDragState>,
+    pub pane_drag: Option<PaneDragState>,
     pub tab_context_menu: Option<TabContextMenuState>,
     pub message_menu: Option<MessageMenuTarget>,
     pub registered_fonts: RegisteredFonts,
     pub tab_row_y: HashMap<String, f32>,
+    pub tab_rects: HashMap<String, Rect>,
+    pub panel_rects: HashMap<String, Rect>,
+    pub split_child_rects: HashMap<(String, usize), Rect>,
     pub pending_cache_trim: bool,
     pub active_rendered_panes: HashSet<String>,
 
@@ -261,13 +306,20 @@ impl Default for UiState {
         Self {
             main_view: ActiveMainView::Chat,
             modal: ModalKind::None,
+            last_modal: ModalKind::None,
+            focus_modal_input_next: false,
             focused_pane_id: None,
             panes: HashMap::new(),
             divider_drag: None,
+            tab_drag: None,
+            pane_drag: None,
             tab_context_menu: None,
             message_menu: None,
             registered_fonts: RegisteredFonts::default(),
             tab_row_y: HashMap::new(),
+            tab_rects: HashMap::new(),
+            panel_rects: HashMap::new(),
+            split_child_rects: HashMap::new(),
             pending_cache_trim: false,
             active_rendered_panes: HashSet::new(),
             add_channel_platform: Platform::Twitch,
@@ -340,6 +392,7 @@ impl UiState {
             pane.sender_menu_open = false;
             pane.more_menu_open = false;
             pane.rewards_popup_open = false;
+            pane.feed_target_menu_open = false;
         }
     }
 }

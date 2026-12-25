@@ -19,21 +19,22 @@ use crate::domain::{
     CompiledRulesEngine, FilterContext, MessageSimilarityClassifier, MessageSimilarityFlags,
     PrefixedBotCommand, RenderToken, RowClassification, TokenizeOptions, build_message_tokens,
 };
+use crate::i18n::tr;
 use crate::integrations::{
     BotIntegrationsClient, BotProvider, DonationChatEntry, DonationConnectorHandle,
     DonationEndpoints, DonationProvider, DonationStatus, ImageUploadResult, ImageUploaderClient,
-    NotificationContext, NotificationDispatcher, ObsRemoteClient, ObsRemoteEvent,
-    ObsRemoteSnapshot, OverlayServerHandle, PluginHost, PluginHostEvent, PluginManifest,
-    TranslationClient, TranslationRequest, TranslationResult, TwirNowPlayingTrack,
+    ImageUploaderError, NotificationContext, NotificationDispatcher, ObsRemoteClient,
+    ObsRemoteEvent, ObsRemoteSnapshot, OverlayServerHandle, PluginHost, PluginHostEvent,
+    PluginManifest, TranslationClient, TranslationRequest, TranslationResult, TwirNowPlayingTrack,
     TwirUploadTokens, detect_raster_image, open_external_url, play_notification_sound,
     spawn_donation_connector, start_overlay_server,
 };
 use crate::model::{
     Account, AppSettings, ChatBadge, ClosedTabEntry, EmoteCatalogEntry, EmoteProvider, EmoteSource,
-    IgnoreAction, IgnoreRule, IgnoreTarget, LayoutNode, MessageKind, ModerationAction,
-    ModerationOutcome, NormalizedChatMessage, PanelContent, Platform, PlatformConnectionState,
-    RoomState, SplitDirection, StreamStatus, TranslationProvider, WatchedChannel,
-    WatchedChannelsLayout, chat_message_identity,
+    IgnoreAction, IgnoreRule, IgnoreTarget, ImageUploaderProvider, Language, LayoutNode,
+    MessageKind, ModerationAction, ModerationOutcome, NormalizedChatMessage, PanelContent,
+    Platform, PlatformConnectionState, RoomState, SplitDirection, StreamStatus,
+    TranslationProvider, WatchedChannel, WatchedChannelsLayout, chat_message_identity,
 };
 use crate::net::auth::{
     AuthSignInEvent, DeviceCodePrompt, KickAuth, TwitchAuth, TwitchWebSession, VkPlayAuth,
@@ -41,12 +42,13 @@ use crate::net::auth::{
 };
 use crate::net::auth_server::{AuthServerHandle, start_auth_server};
 use crate::net::backend_ws::{BackendClient, ChannelStatusQuery};
+use crate::net::http::{now_unix_ms, now_unix_secs};
 use crate::platforms::events::{AutoModHeldEvent, PlatformRuntimeEvent, TwitchWhisperEvent};
 use crate::platforms::manager::{
     HOME_BUFFER_CAPACITY, PlatformCoordinator, SendChatOutcome, WATCHED_BUFFER_CAPACITY,
 };
 use crate::platforms::status_poller::DEFAULT_STATUS_POLL_INTERVAL;
-use crate::platforms::twitch::TwitchHelixCredentials;
+use crate::platforms::twitch::{TwitchHelixCredentials, TwitchSendOutcome};
 use crate::store::{
     AccountStore, AllPreferences, ChannelStore, ChatFileLogger, ChatHistoryQuery, Database,
     GLOBAL_TWITCH_BADGE_SCOPE, HistoryRetention, MessageBatchWriter, MessageStore, SettingsStore,
@@ -59,6 +61,7 @@ pub const KEY_OBS_PROFILES: &str = "obs_remote_profiles_v1";
 pub const KEY_INSTALLED_PLUGINS: &str = "installed_plugins_v1";
 pub const KEY_DONATION_SHARING: &str = "donation_sharing_v1";
 const SECRET_TWIR_UPLOAD_TOKENS: &str = "twir_upload_tokens";
+const LEGACY_SECRET_TWIR_UPLOAD_TOKENS: &str = "image-uploader:twir";
 const FLUSH_INTERVAL: Duration = Duration::from_secs(2);
 const MEMORY_TRIM_INTERVAL: Duration = Duration::from_secs(10);
 const NEGATIVE_RETRY_COOLDOWN: Duration = Duration::from_secs(60);
@@ -220,6 +223,7 @@ pub enum RuntimeSignal {
         submitted: String,
         keep_input: bool,
         result: Result<SendChatOutcome, String>,
+        local_echo: Option<Box<NormalizedChatMessage>>,
     },
     ImageUploaded {
         pane_id: String,
@@ -596,7 +600,10 @@ impl AppRuntime {
         };
         let twitch_client_id = coordinator.twitch_client_id_lock();
 
-        let twitch_auth = TwitchAuth::new(&config, db.clone()).ok();
+        let twitch_auth = coordinator.twitch_auth().or_else(|| {
+            TwitchAuth::with_shared_client_id(&config, db.clone(), Arc::clone(&twitch_client_id))
+                .ok()
+        });
         let youtube_auth = coordinator
             .youtube_auth()
             .or_else(|| YouTubeAuth::new(&config, db.clone()).ok());
@@ -636,16 +643,28 @@ impl AppRuntime {
                 },
             );
         }
-        let twitch_points_session = twitch_auth
-            .as_ref()
-            .and_then(|a| a.load_points_session().ok().flatten());
-        let twitch_web_session = twitch_auth
-            .as_ref()
-            .and_then(|a| a.load_web_session().ok().flatten());
+        let active_twitch_uid = active_accounts
+            .get(&Platform::Twitch)
+            .map(|a| a.platform_user_id.as_str());
+        let twitch_points_session = twitch_auth.as_ref().and_then(|a| {
+            a.load_points_session_for_user(active_twitch_uid)
+                .ok()
+                .flatten()
+        });
+        let twitch_web_session = twitch_auth.as_ref().and_then(|a| {
+            a.load_web_session_for_user(active_twitch_uid)
+                .ok()
+                .flatten()
+        });
         let twir_upload_connected = db
             .get_encrypted_secret(SECRET_TWIR_UPLOAD_TOKENS)
             .ok()
             .flatten()
+            .or_else(|| {
+                db.get_encrypted_secret(LEGACY_SECRET_TWIR_UPLOAD_TOKENS)
+                    .ok()
+                    .flatten()
+            })
             .is_some();
 
         let (plugin_ev_tx, mut plugin_ev_rx) = mpsc::unbounded_channel();
@@ -811,6 +830,21 @@ impl AppRuntime {
             .read()
             .ok()
             .and_then(|guard| guard.clone())
+    }
+
+    /// Returns the exact channel slug that `Мои каналы` (`HOME_TAB_ID`) connects to and sends to
+    /// for `platform`: the active authenticated account's own channel first, falling back to
+    /// `saved_home_channels` only when no active account exists for that platform.
+    pub fn home_target_channel_for_platform(&self, platform: Platform) -> Option<String> {
+        self.active_accounts
+            .get(&platform)
+            .filter(|a| !a.username.trim().is_empty())
+            .map(|a| a.username.clone())
+            .or_else(|| {
+                self.saved_home_channels
+                    .get(&platform)
+                    .and_then(|v| v.first().cloned())
+            })
     }
 
     fn seed_avatars_from_accounts(&mut self) {
@@ -1087,6 +1121,13 @@ impl AppRuntime {
         let tx = self.ui_tx.clone();
         let waker = Arc::clone(&self.waker);
 
+        // 0. Start TwirChat backend WebSocket client (for YouTube anonymous relay, 7TV, donations).
+        if let Some(backend) = self.backend.clone() {
+            handle.spawn(async move {
+                backend.start_ws().await;
+            });
+        }
+
         // 1. Bridge PlatformCoordinator broadcast events -> UI channel + Waker.
         let mut platform_rx = self.coordinator.subscribe_events();
         let tx_plat = tx.clone();
@@ -1129,16 +1170,15 @@ impl AppRuntime {
         });
 
         // 3. Start local OAuth callback server (gracefully warn if port busy).
-        if let (Some(yt), Some(kick), Some(vk)) = (
-            self.youtube_auth.clone(),
-            self.kick_auth.clone(),
-            self.vkplay_auth.clone(),
-        ) {
+        //    Start whenever any callback-based provider is available (do not gate on Kick/backend).
+        if self.youtube_auth.is_some() || self.kick_auth.is_some() || self.vkplay_auth.is_some() {
             let port = self.config.auth_server_port;
-            match self
-                .tokio_rt
-                .block_on(start_auth_server(port, yt, kick, vk))
-            {
+            match self.tokio_rt.block_on(start_auth_server(
+                port,
+                self.youtube_auth.clone(),
+                self.kick_auth.clone(),
+                self.vkplay_auth.clone(),
+            )) {
                 Ok(server_handle) => {
                     let mut sign_in_rx = server_handle.subscribe_sign_ins();
                     let tx_auth = tx.clone();
@@ -1185,21 +1225,33 @@ impl AppRuntime {
             }
         });
 
-        // 6. Connect saved home channels & active watched channels.
-        let saved_home = self.saved_home_channels.clone();
-        let active_accounts = self.active_accounts.clone();
+        // 6. Connect Home channels: active account's own channel first, falling back to
+        //    `saved_home_channels` ONLY when no active account exists for that platform.
+        let mut home_connect_plan: Vec<(Platform, String, Option<String>)> = Vec::new();
+        for platform in Platform::ALL {
+            if let Some(acc) = self
+                .active_accounts
+                .get(&platform)
+                .filter(|a| !a.username.trim().is_empty())
+            {
+                let twitch_sender_id = (platform == Platform::Twitch).then(|| acc.id.clone());
+                home_connect_plan.push((platform, acc.username.clone(), twitch_sender_id));
+            } else if let Some(slug) = self
+                .saved_home_channels
+                .get(&platform)
+                .and_then(|slugs| slugs.first())
+                .filter(|s| !s.trim().is_empty())
+            {
+                home_connect_plan.push((platform, slug.clone(), None));
+            }
+        }
         let coord_home = Arc::clone(&self.coordinator);
         handle.spawn(async move {
-            for (platform, slugs) in saved_home {
-                if let Some(slug) = slugs.first() {
-                    let _ = coord_home.connect_home_channel(platform, slug).await;
-                }
-            }
-            // Also connect each active authenticated account's own channel if none saved for that platform.
-            for (platform, acc) in active_accounts {
-                if !acc.username.is_empty() {
+            for (platform, slug, twitch_sender_id) in home_connect_plan {
+                let _ = coord_home.connect_home_channel(platform, &slug).await;
+                if let Some(acc_id) = twitch_sender_id {
                     let _ = coord_home
-                        .connect_home_channel(platform, &acc.username)
+                        .retain_twitch_sender_channel(&acc_id, &slug)
                         .await;
                 }
             }
@@ -1801,13 +1853,20 @@ impl AppRuntime {
                     let coord = Arc::clone(&self.coordinator);
                     let platform = ev.platform;
                     let slug = ev.channel_slug.clone();
+                    let account_id = ev.account_id.clone();
                     self.tokio_rt.spawn(async move {
+                        if platform == Platform::Twitch {
+                            coord.invalidate_twitch_sender(&account_id).await;
+                            let _ = coord.retain_twitch_sender_channel(&account_id, &slug).await;
+                        }
                         let _ = coord.connect_home_channel(platform, &slug).await;
                     });
                 }
+                let lang = self.effective_app_settings().language;
                 self.push_toast(
                     format!(
-                        "Signed in to {} as {}",
+                        "{} {} ({})",
+                        tr(lang, "Signed in to", "Выполнен вход в"),
                         ev.platform.display_name(),
                         ev.display_name
                     ),
@@ -1825,7 +1884,14 @@ impl AppRuntime {
                     self.pending_device_code = None;
                     self.pending_callbacks
                         .push_back(UiRuntimeCallback::DeviceCodeClosed);
-                    self.push_toast(format!("Twitch sign-in failed: {err}"), true);
+                    let lang = self.effective_app_settings().language;
+                    self.push_toast(
+                        format!(
+                            "{}: {err}",
+                            tr(lang, "Twitch sign-in failed", "Ошибка входа в Twitch")
+                        ),
+                        true,
+                    );
                 }
             },
             RuntimeSignal::SendFinished {
@@ -1833,43 +1899,114 @@ impl AppRuntime {
                 submitted,
                 keep_input,
                 result,
-            } => match result {
-                Ok(outcome) => {
-                    if let SendChatOutcome::TwitchCommandHandled(feedback) = outcome
-                        && !feedback.is_empty()
-                    {
-                        self.push_toast(feedback, false);
+                local_echo,
+            } => {
+                let lang = self.effective_app_settings().language;
+                match result {
+                    Ok(SendChatOutcome::TwitchSent(TwitchSendOutcome::Sent { .. })) => {
+                        if let Some(echo) = local_echo {
+                            self.ingest_message(*echo, true);
+                        }
+                        self.pending_callbacks
+                            .push_back(UiRuntimeCallback::SendSucceeded {
+                                pane_id,
+                                submitted,
+                                keep_input,
+                            });
                     }
-                    self.pending_callbacks
-                        .push_back(UiRuntimeCallback::SendSucceeded {
-                            pane_id,
-                            submitted,
-                            keep_input,
-                        });
+                    Ok(SendChatOutcome::TwitchSent(TwitchSendOutcome::Held)) => {
+                        self.push_toast(
+                            tr(
+                                lang,
+                                "Message held by AutoMod for review",
+                                "Сообщение задержано AutoMod на проверку",
+                            )
+                            .to_string(),
+                            false,
+                        );
+                        self.pending_callbacks
+                            .push_back(UiRuntimeCallback::SendSucceeded {
+                                pane_id,
+                                submitted,
+                                keep_input,
+                            });
+                    }
+                    Ok(SendChatOutcome::TwitchSent(TwitchSendOutcome::Rejected {
+                        reason, ..
+                    })) => {
+                        self.push_toast(reason, true);
+                    }
+                    Ok(SendChatOutcome::TwitchSent(TwitchSendOutcome::Disconnected)) => {
+                        self.push_toast(
+                            tr(
+                                lang,
+                                "Disconnected from Twitch chat before the message was sent",
+                                "Соединение с чатом Twitch прервано до отправки сообщения",
+                            )
+                            .to_string(),
+                            true,
+                        );
+                    }
+                    Ok(SendChatOutcome::TwitchCommandHandled(feedback)) => {
+                        if !feedback.is_empty() {
+                            self.push_toast(feedback, false);
+                        }
+                        self.pending_callbacks
+                            .push_back(UiRuntimeCallback::SendSucceeded {
+                                pane_id,
+                                submitted,
+                                keep_input,
+                            });
+                    }
+                    Ok(_) => {
+                        self.pending_callbacks
+                            .push_back(UiRuntimeCallback::SendSucceeded {
+                                pane_id,
+                                submitted,
+                                keep_input,
+                            });
+                    }
+                    Err(err) => {
+                        self.push_toast(err, true);
+                    }
                 }
-                Err(err) => {
-                    self.push_toast(err, true);
+            }
+            RuntimeSignal::ImageUploaded { pane_id, result } => {
+                let lang = self.effective_app_settings().language;
+                match result {
+                    Ok(upload) => {
+                        self.pending_callbacks
+                            .push_back(UiRuntimeCallback::ImageUploaded {
+                                pane_id,
+                                image_url: upload.image_url,
+                                deletion_url: upload.deletion_url,
+                            });
+                        self.push_toast(
+                            tr(
+                                lang,
+                                "Image uploaded and link inserted",
+                                "Изображение загружено, ссылка вставлена",
+                            )
+                            .to_string(),
+                            false,
+                        );
+                    }
+                    Err(err) => {
+                        self.pending_callbacks
+                            .push_back(UiRuntimeCallback::ImageUploadFailed {
+                                pane_id,
+                                error: err.clone(),
+                            });
+                        self.push_toast(
+                            format!(
+                                "{}: {err}",
+                                tr(lang, "Image upload failed", "Ошибка загрузки изображения")
+                            ),
+                            true,
+                        );
+                    }
                 }
-            },
-            RuntimeSignal::ImageUploaded { pane_id, result } => match result {
-                Ok(upload) => {
-                    self.pending_callbacks
-                        .push_back(UiRuntimeCallback::ImageUploaded {
-                            pane_id,
-                            image_url: upload.image_url,
-                            deletion_url: upload.deletion_url,
-                        });
-                    self.push_toast("Image uploaded and link inserted".to_string(), false);
-                }
-                Err(err) => {
-                    self.pending_callbacks
-                        .push_back(UiRuntimeCallback::ImageUploadFailed {
-                            pane_id,
-                            error: err.clone(),
-                        });
-                    self.push_toast(format!("Image upload failed: {err}"), true);
-                }
-            },
+            }
             RuntimeSignal::TranslationFinished {
                 identity_key,
                 result,
@@ -1893,17 +2030,30 @@ impl AppRuntime {
                     }
                 }
                 Err(err) => {
-                    self.push_toast(format!("Translation failed: {err}"), true);
+                    let lang = self.effective_app_settings().language;
+                    self.push_toast(
+                        format!(
+                            "{}: {err}",
+                            tr(lang, "Translation failed", "Ошибка перевода")
+                        ),
+                        true,
+                    );
                 }
             },
             RuntimeSignal::Notice { text, is_error } => {
                 self.push_toast(text, is_error);
             }
             RuntimeSignal::AuthLinkReady { platform, url } => {
+                let lang = self.effective_app_settings().language;
                 self.pending_copy_text = Some(url);
                 self.push_toast(
                     format!(
-                        "Copied {} sign-in link to clipboard",
+                        "{} {}",
+                        tr(
+                            lang,
+                            "Copied sign-in link for",
+                            "Ссылка для входа скопирована:"
+                        ),
                         platform.display_name()
                     ),
                     false,
@@ -1932,6 +2082,7 @@ impl AppRuntime {
                 category_name,
                 result,
             } => {
+                let lang = self.effective_app_settings().language;
                 let entry = self.stream_info_cache.entry(platform).or_default();
                 entry.saving = false;
                 match result {
@@ -1942,17 +2093,28 @@ impl AppRuntime {
                         entry.error = None;
                         entry.last_saved_at = Some(Instant::now());
                         self.push_toast(
-                            format!("Updated {} stream info", platform.display_name()),
+                            format!(
+                                "{} ({})",
+                                tr(lang, "Updated stream info", "Информация о стриме обновлена"),
+                                platform.display_name()
+                            ),
                             false,
                         );
                     }
                     Err(err) => {
                         entry.error = Some(err.clone());
-                        self.push_toast(format!("Failed to update stream: {err}"), true);
+                        self.push_toast(
+                            format!(
+                                "{}: {err}",
+                                tr(lang, "Failed to update stream", "Не удалось обновить стрим")
+                            ),
+                            true,
+                        );
                     }
                 }
             }
             RuntimeSignal::TwitchPointsSessionUpdated(res) => {
+                let lang = self.effective_app_settings().language;
                 self.pending_device_code = None;
                 self.pending_callbacks
                     .push_back(UiRuntimeCallback::DeviceCodeClosed);
@@ -1962,72 +2124,147 @@ impl AppRuntime {
                         self.twitch_points_session = session;
                         self.push_toast(
                             if connected {
-                                "Connected Twitch Channel Points session".to_string()
+                                tr(
+                                    lang,
+                                    "Connected Twitch Channel Points session",
+                                    "Сессия баллов канала Twitch подключена",
+                                )
+                                .to_string()
                             } else {
-                                "Disconnected Twitch Channel Points session".to_string()
+                                tr(
+                                    lang,
+                                    "Disconnected Twitch Channel Points session",
+                                    "Сессия баллов канала Twitch отключена",
+                                )
+                                .to_string()
                             },
                             false,
                         );
                     }
                     Err(err) => {
-                        self.push_toast(format!("Channel Points session error: {err}"), true);
+                        self.push_toast(
+                            format!(
+                                "{}: {err}",
+                                tr(
+                                    lang,
+                                    "Channel Points session error",
+                                    "Ошибка сессии баллов канала"
+                                )
+                            ),
+                            true,
+                        );
                     }
                 }
             }
-            RuntimeSignal::TwitchWebSessionUpdated(res) => match res {
-                Ok(session) => {
-                    let msg = match &session {
-                        Some(s) => format!("Connected Twitch web session as {}", s.username),
-                        None => "Disconnected Twitch web session".to_string(),
-                    };
-                    self.twitch_web_session = session;
-                    self.push_toast(msg, false);
-                }
-                Err(err) => {
-                    self.push_toast(format!("Twitch web session error: {err}"), true);
-                }
-            },
-            RuntimeSignal::TwirUploaderAuthFinished(res) => match res {
-                Ok(tokens) => {
-                    if let Ok(raw) = serde_json::to_string(&tokens) {
-                        let _ = self
-                            .db
-                            .set_encrypted_secret(SECRET_TWIR_UPLOAD_TOKENS, &raw);
+            RuntimeSignal::TwitchWebSessionUpdated(res) => {
+                let lang = self.effective_app_settings().language;
+                match res {
+                    Ok(session) => {
+                        let msg = match &session {
+                            Some(s) => format!(
+                                "{} ({})",
+                                tr(
+                                    lang,
+                                    "Connected Twitch web session",
+                                    "Веб-сессия Twitch подключена"
+                                ),
+                                s.username
+                            ),
+                            None => tr(
+                                lang,
+                                "Disconnected Twitch web session",
+                                "Веб-сессия Twitch отключена",
+                            )
+                            .to_string(),
+                        };
+                        self.twitch_web_session = session;
+                        self.push_toast(msg, false);
                     }
-                    self.twir_upload_connected = true;
-                    self.prefs.image_uploader = crate::integrations::twir_image_uploader_settings(
-                        true,
-                        self.prefs.image_uploader.confirm,
-                    );
-                    let _ = self
-                        .settings_store
-                        .save_image_uploader(&self.prefs.image_uploader);
-                    self.push_toast("Connected Twir image uploader".to_string(), false);
+                    Err(err) => {
+                        self.push_toast(
+                            format!(
+                                "{}: {err}",
+                                tr(lang, "Twitch web session error", "Ошибка веб-сессии Twitch")
+                            ),
+                            true,
+                        );
+                    }
                 }
-                Err(err) => {
-                    self.push_toast(format!("Twir uploader sign-in failed: {err}"), true);
+            }
+            RuntimeSignal::TwirUploaderAuthFinished(res) => {
+                let lang = self.effective_app_settings().language;
+                match res {
+                    Ok(tokens) => {
+                        if let Ok(raw) = serde_json::to_string(&tokens) {
+                            let _ = self
+                                .db
+                                .set_encrypted_secret(SECRET_TWIR_UPLOAD_TOKENS, &raw);
+                        }
+                        self.twir_upload_connected = true;
+                        self.prefs.image_uploader =
+                            crate::integrations::twir_image_uploader_settings(
+                                true,
+                                self.prefs.image_uploader.confirm,
+                            );
+                        let _ = self
+                            .settings_store
+                            .save_image_uploader(&self.prefs.image_uploader);
+                        self.push_toast(
+                            tr(
+                                lang,
+                                "Connected Twir image uploader",
+                                "Загрузчик изображений Twir подключён",
+                            )
+                            .to_string(),
+                            false,
+                        );
+                    }
+                    Err(err) => {
+                        self.push_toast(
+                            format!(
+                                "{}: {err}",
+                                tr(
+                                    lang,
+                                    "Twir uploader sign-in failed",
+                                    "Ошибка входа в загрузчик Twir"
+                                )
+                            ),
+                            true,
+                        );
+                    }
                 }
-            },
+            }
             RuntimeSignal::ObsConnected {
                 profile_id,
                 client,
                 snapshot,
             } => {
+                let lang = self.effective_app_settings().language;
                 self.obs_connecting = false;
                 self.obs_error = None;
                 self.obs_client = Some(client);
                 self.obs_snapshot = Some(*snapshot);
                 self.obs_connected_profile_id = Some(profile_id);
                 self.obs_last_screenshot_poll = None;
-                self.push_toast("Connected to OBS Studio".to_string(), false);
+                self.push_toast(
+                    tr(lang, "Connected to OBS Studio", "Подключено к OBS Studio").to_string(),
+                    false,
+                );
             }
             RuntimeSignal::ObsConnectFailed {
                 profile_id: _,
                 error,
             } => {
+                let lang = self.effective_app_settings().language;
                 self.obs_connecting = false;
                 self.obs_error = Some(error.clone());
-                self.push_toast(format!("OBS connection failed: {error}"), true);
+                self.push_toast(
+                    format!(
+                        "{}: {error}",
+                        tr(lang, "OBS connection failed", "Ошибка подключения к OBS")
+                    ),
+                    true,
+                );
             }
             RuntimeSignal::ObsEvent(ev) => match ev {
                 ObsRemoteEvent::Snapshot(snap) => {
@@ -2065,33 +2302,60 @@ impl AppRuntime {
                     self.obs_scene_thumbs.insert(scene, bitmap);
                 }
             },
-            RuntimeSignal::DonationStatusChanged(status) => match status {
-                DonationStatus::Connected(provider) => {
-                    let st = self.donation_states.entry(provider).or_default();
-                    st.connected = true;
-                    st.connecting = false;
-                    st.error = None;
-                    self.push_toast(format!("Connected to {}", provider.label()), false);
-                }
-                DonationStatus::Disconnected { provider, error } => {
-                    let st = self.donation_states.entry(provider).or_default();
-                    st.connected = false;
-                    st.connecting = false;
-                    st.error = error.clone();
-                    self.donation_handles.remove(&provider);
-                    if let Some(err) = error {
-                        self.push_toast(format!("{} disconnected: {err}", provider.label()), true);
+            RuntimeSignal::DonationStatusChanged(status) => {
+                let lang = self.effective_app_settings().language;
+                match status {
+                    DonationStatus::Connected(provider) => {
+                        let st = self.donation_states.entry(provider).or_default();
+                        st.connected = true;
+                        st.connecting = false;
+                        st.error = None;
+                        self.push_toast(
+                            format!(
+                                "{} {}",
+                                tr(lang, "Connected to", "Подключено к"),
+                                provider.label()
+                            ),
+                            false,
+                        );
+                    }
+                    DonationStatus::Disconnected { provider, error } => {
+                        let st = self.donation_states.entry(provider).or_default();
+                        st.connected = false;
+                        st.connecting = false;
+                        st.error = error.clone();
+                        self.donation_handles.remove(&provider);
+                        if let Some(err) = error {
+                            self.push_toast(
+                                format!(
+                                    "{} {}: {err}",
+                                    provider.label(),
+                                    tr(lang, "disconnected", "отключён")
+                                ),
+                                true,
+                            );
+                        }
+                    }
+                    DonationStatus::CredentialRejected(provider) => {
+                        let st = self.donation_states.entry(provider).or_default();
+                        st.connected = false;
+                        st.connecting = false;
+                        st.error = Some(
+                            tr(lang, "Credentials rejected", "Учётные данные отклонены")
+                                .to_string(),
+                        );
+                        self.donation_handles.remove(&provider);
+                        self.push_toast(
+                            format!(
+                                "{}: {}",
+                                provider.label(),
+                                tr(lang, "credentials rejected", "учётные данные отклонены")
+                            ),
+                            true,
+                        );
                     }
                 }
-                DonationStatus::CredentialRejected(provider) => {
-                    let st = self.donation_states.entry(provider).or_default();
-                    st.connected = false;
-                    st.connecting = false;
-                    st.error = Some("Credentials rejected".to_string());
-                    self.donation_handles.remove(&provider);
-                    self.push_toast(format!("{} rejected credentials", provider.label()), true);
-                }
-            },
+            }
             RuntimeSignal::DonationReceived(entry) => {
                 self.donation_feed.push(entry);
                 if self.donation_feed.len() > 200 {
@@ -2799,6 +3063,65 @@ impl AppRuntime {
             .channel_identities
             .entry(buffer_key.to_string())
             .or_default();
+
+        // If a real Twitch PRIVMSG arrives matching an existing local echo (either by exact
+        // Twitch `id` or a synthetic `local-echo-...` row within 5s), upgrade that row in-place
+        // so there are never duplicate rows and native IRC tags/emotes are preserved.
+        let is_real_twitch_msg = row.message.platform == Platform::Twitch
+            && row.message.local_twitch_echo_id.is_none()
+            && !row.message.id.starts_with("local-echo-");
+
+        if is_real_twitch_msg && let Some(deque) = self.channel_messages.get_mut(buffer_key) {
+            if identities.contains(&identity) {
+                if let Some(existing) = deque.iter_mut().rev().find(|r| {
+                    r.message.platform == Platform::Twitch
+                        && r.message.channel_id == row.message.channel_id
+                        && r.message.id == row.message.id
+                        && r.message.local_twitch_echo_id.is_some()
+                }) {
+                    let preserved_key = existing.row_key;
+                    let mut upgraded = (*row).clone();
+                    upgraded.row_key = preserved_key;
+                    *existing = Arc::new(upgraded);
+                    self.bump_buffer_revision(buffer_key);
+                    return true;
+                }
+                return false;
+            }
+
+            if let Some(pos) = deque.iter().rposition(|r| {
+                r.message.platform == Platform::Twitch
+                    && r.message.id.starts_with("local-echo-")
+                    && r.message.channel_id == row.message.channel_id
+                    && r.message.kind == row.message.kind
+                    && r.message.text == row.message.text
+                    && (row.message.timestamp_ms - r.message.timestamp_ms).abs() <= 5_000
+                    && ((!r.message.author.id.is_empty()
+                        && r.message.author.id == row.message.author.id)
+                        || r.message
+                            .author
+                            .username
+                            .as_deref()
+                            .zip(row.message.author.username.as_deref())
+                            .is_some_and(|(a, b)| a.eq_ignore_ascii_case(b)))
+            }) {
+                let old_echo = &deque[pos];
+                let old_identity = chat_message_identity(
+                    old_echo.message.platform,
+                    &old_echo.message.channel_id,
+                    &old_echo.message.id,
+                );
+                let preserved_key = old_echo.row_key;
+                identities.remove(&old_identity);
+                identities.insert(identity);
+                let mut upgraded = (*row).clone();
+                upgraded.row_key = preserved_key;
+                deque[pos] = Arc::new(upgraded);
+                self.bump_buffer_revision(buffer_key);
+                return true;
+            }
+        }
+
         if !identities.insert(identity) {
             return false;
         }
@@ -3224,7 +3547,7 @@ impl AppRuntime {
 
     pub fn step_chat_font_size(&mut self, delta: i16) {
         let cur = i16::try_from(self.prefs.app_settings.font_size).unwrap_or(14);
-        let next = (cur + delta).clamp(10, 28) as u16;
+        let next = (cur + delta).clamp(11, 22) as u16;
         if next != self.prefs.app_settings.font_size {
             self.prefs.app_settings.font_size = next;
             self.save_app_settings();
@@ -3492,8 +3815,14 @@ impl AppRuntime {
             .get(tab_id)
             .is_some_and(|m| m.locked)
         {
+            let lang = self.effective_app_settings().language;
             self.push_toast(
-                "Tab is locked. Unlock it before closing.".to_string(),
+                tr(
+                    lang,
+                    "Tab is locked. Unlock it before closing.",
+                    "Вкладка закреплена. Сначала снимите блокировку.",
+                )
+                .to_string(),
                 false,
             );
             return;
@@ -3753,15 +4082,8 @@ impl AppRuntime {
         if !self.network_enabled {
             return;
         }
-        let mut wanted = HashSet::new();
-        for tab_id in self.all_open_tab_ids() {
-            if let Some(layout) = self.tab_layouts.get(&tab_id) {
-                for wid in layout.active_watched_channel_ids() {
-                    wanted.insert(wid);
-                }
-            }
-        }
-        let ids: Vec<String> = wanted.into_iter().collect();
+        // Preserve priority order (active tab's watched channels first) instead of unordered HashSet.
+        let ids = self.open_watched_channel_ids();
         let coord = Arc::clone(&self.coordinator);
         self.tokio_rt.spawn(async move {
             let _ = coord.set_active_watched_channels(&ids).await;
@@ -4055,6 +4377,41 @@ impl AppRuntime {
                 )
                 .await
                 .map_err(|e| e.to_string());
+
+            let local_echo = if platform == Platform::Twitch
+                && let Ok(SendChatOutcome::TwitchSent(ref outcome @ TwitchSendOutcome::Sent { .. })) =
+                    result
+                && let Ok(Some(sender)) = coord.resolve_sender_account(
+                    Platform::Twitch,
+                    pane_account_id.as_deref(),
+                    watched_channel_id.as_deref(),
+                )
+            {
+                let trimmed = text.trim();
+                let (echo_text, is_action) = if let Some(after_me) = trimmed
+                    .strip_prefix("/me")
+                    .filter(|rest| rest.starts_with(char::is_whitespace))
+                {
+                    (after_me.trim(), true)
+                } else {
+                    (text.as_str(), false)
+                };
+                Some(Box::new(
+                    coord
+                        .sender_pool()
+                        .build_local_echo_with_state(
+                            &sender,
+                            &channel_slug,
+                            echo_text,
+                            is_action,
+                            outcome,
+                        )
+                        .await,
+                ))
+            } else {
+                None
+            };
+
             Self::emit_signal_from_task(
                 &tx,
                 &waker,
@@ -4063,8 +4420,102 @@ impl AppRuntime {
                     submitted,
                     keep_input,
                     result,
+                    local_echo,
                 },
             );
+        });
+    }
+
+    pub fn send_whisper_async(
+        &mut self,
+        target_user_id: String,
+        target_login: String,
+        text: String,
+    ) {
+        let lang = self.effective_app_settings().language;
+        let trimmed = text.trim().to_string();
+        if trimmed.is_empty() {
+            return;
+        }
+        let Some(creds) = self.twitch_helix_credentials() else {
+            self.push_toast(
+                tr(
+                    lang,
+                    "Sign in to Twitch to send whispers",
+                    "Войдите в Twitch, чтобы отправлять личные сообщения",
+                )
+                .to_string(),
+                true,
+            );
+            return;
+        };
+        let Some(sender) = self.active_accounts.get(&Platform::Twitch).cloned() else {
+            return;
+        };
+        let coord = Arc::clone(&self.coordinator);
+        let tx = self.ui_tx.clone();
+        let waker = Arc::clone(&self.waker);
+        self.tokio_rt.spawn(async move {
+            let resolved_uid = if target_user_id.trim().is_empty() {
+                match coord.helix().resolve_user_id(&creds, &target_login).await {
+                    Ok(uid) => uid,
+                    Err(err) => {
+                        Self::emit_signal_from_task(
+                            &tx,
+                            &waker,
+                            RuntimeSignal::Notice {
+                                text: format!(
+                                    "{}: {err}",
+                                    tr(lang, "Whisper failed", "Не удалось отправить шёпот")
+                                ),
+                                is_error: true,
+                            },
+                        );
+                        return;
+                    }
+                }
+            } else {
+                target_user_id
+            };
+            match coord
+                .helix()
+                .send_whisper(&creds, &resolved_uid, &trimmed)
+                .await
+            {
+                Ok(()) => {
+                    let whisper = TwitchWhisperEvent {
+                        whisper_id: format!("local-whisper-{}", Uuid::new_v4()),
+                        from_user_id: sender.platform_user_id,
+                        from_user_login: sender.username,
+                        from_user_name: sender.display_name,
+                        to_user_id: resolved_uid,
+                        to_user_login: target_login.clone(),
+                        to_user_name: target_login,
+                        text: trimmed,
+                        timestamp_ms: now_unix_ms(),
+                    };
+                    Self::emit_signal_from_task(
+                        &tx,
+                        &waker,
+                        RuntimeSignal::PlatformEvent(PlatformRuntimeEvent::Whisper(Box::new(
+                            whisper,
+                        ))),
+                    );
+                }
+                Err(err) => {
+                    Self::emit_signal_from_task(
+                        &tx,
+                        &waker,
+                        RuntimeSignal::Notice {
+                            text: format!(
+                                "{}: {err}",
+                                tr(lang, "Whisper failed", "Не удалось отправить шёпот")
+                            ),
+                            is_error: true,
+                        },
+                    );
+                }
+            }
         });
     }
 
@@ -4124,16 +4575,41 @@ impl AppRuntime {
     }
 
     pub fn resolve_automod_message(&mut self, message_id: String, allow: bool) {
+        let lang = self.effective_app_settings().language;
         let Some(client_id) = self.current_twitch_client_id() else {
-            self.push_toast("Twitch client ID is not configured".to_string(), true);
+            self.push_toast(
+                tr(
+                    lang,
+                    "Twitch client ID is not configured",
+                    "Twitch client ID не настроен",
+                )
+                .to_string(),
+                true,
+            );
             return;
         };
         let Some(acc) = self.active_accounts.get(&Platform::Twitch).cloned() else {
-            self.push_toast("Sign in to Twitch to manage AutoMod".to_string(), true);
+            self.push_toast(
+                tr(
+                    lang,
+                    "Sign in to Twitch to manage AutoMod",
+                    "Войдите в Twitch для управления AutoMod",
+                )
+                .to_string(),
+                true,
+            );
             return;
         };
         let Ok(Some(tokens)) = self.account_store.get_tokens(&acc.id) else {
-            self.push_toast("Missing Twitch credentials".to_string(), true);
+            self.push_toast(
+                tr(
+                    lang,
+                    "Missing Twitch credentials",
+                    "Отсутствуют учётные данные Twitch",
+                )
+                .to_string(),
+                true,
+            );
             return;
         };
         let coord = Arc::clone(&self.coordinator);
@@ -4165,11 +4641,16 @@ impl AppRuntime {
     }
 
     pub fn upload_clipboard_png(&mut self, pane_id: String, png_bytes: Vec<u8>) {
+        let lang = self.effective_app_settings().language;
         let settings = self.prefs.image_uploader.clone();
         if !settings.enabled {
             self.push_toast(
-                "Clipboard image upload is disabled (enable in Settings -> Image Uploader)"
-                    .to_string(),
+                tr(
+                    lang,
+                    "Clipboard image upload is disabled (enable in Settings -> Image Uploader)",
+                    "Загрузка изображений из буфера отключена (включите в Настройках -> Загрузчик изображений)",
+                )
+                .to_string(),
                 false,
             );
             return;
@@ -4177,7 +4658,17 @@ impl AppRuntime {
         let (mime_type, extension) = match detect_raster_image(&png_bytes) {
             Ok((m, e)) => (m.to_string(), e.to_string()),
             Err(err) => {
-                self.push_toast(format!("Clipboard image error: {err}"), true);
+                self.push_toast(
+                    format!(
+                        "{}: {err}",
+                        tr(
+                            lang,
+                            "Clipboard image error",
+                            "Ошибка изображения из буфера"
+                        )
+                    ),
+                    true,
+                );
                 return;
             }
         };
@@ -4187,13 +4678,18 @@ impl AppRuntime {
             bytes: png_bytes,
         };
         let uploader = self.image_uploader.clone();
+        let db = self.db.clone();
         let tx = self.ui_tx.clone();
         let waker = Arc::clone(&self.waker);
         self.tokio_rt.spawn(async move {
-            let result = uploader
-                .upload_custom(&image, &settings)
-                .await
-                .map_err(|e| e.to_string());
+            let result = if settings.provider == ImageUploaderProvider::Twir {
+                upload_clipboard_via_twir(&uploader, &db, &image, lang).await
+            } else {
+                uploader
+                    .upload_custom(&image, &settings)
+                    .await
+                    .map_err(|e| e.to_string())
+            };
             Self::emit_signal_from_task(
                 &tx,
                 &waker,
@@ -4205,6 +4701,13 @@ impl AppRuntime {
     pub fn translate_message(&mut self, message: &NormalizedChatMessage) {
         let client = self.translation_client.clone();
         let settings = self.prefs.translation.clone();
+        let api_key = self
+            .db
+            .get_encrypted_secret(Self::translation_key_secret_name(settings.provider))
+            .ok()
+            .flatten()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
         let identity_key = message.identity_key();
         let req = TranslationRequest {
             text: message.text.clone(),
@@ -4218,7 +4721,7 @@ impl AppRuntime {
         let waker = Arc::clone(&self.waker);
         self.tokio_rt.spawn(async move {
             let result = client
-                .translate(&req, &settings, None)
+                .translate(&req, &settings, api_key.as_deref())
                 .await
                 .map_err(|e| e.to_string());
             Self::emit_signal_from_task(
@@ -4233,9 +4736,27 @@ impl AppRuntime {
     }
 
     pub fn open_url_in_browser(&self, url: String) {
+        let lang = self.effective_app_settings().language;
+        let tx = self.ui_tx.clone();
+        let waker = Arc::clone(&self.waker);
         self.tokio_rt.spawn(async move {
             if let Err(err) = open_external_url(&url).await {
                 warn!(url = %url, error = %err, "failed to open external URL");
+                Self::emit_signal_from_task(
+                    &tx,
+                    &waker,
+                    RuntimeSignal::Notice {
+                        text: format!(
+                            "{}: {err}",
+                            tr(
+                                lang,
+                                "Failed to open link in browser",
+                                "Не удалось открыть ссылку в браузере"
+                            )
+                        ),
+                        is_error: true,
+                    },
+                );
             }
         });
     }
@@ -4292,7 +4813,14 @@ impl AppRuntime {
         });
         let _ = self.settings_store.save_chat_rules(&self.prefs.chat_rules);
         self.rebuild_rules_engine();
-        self.push_toast(format!("Ignored user {username}"), false);
+        let lang = self.effective_app_settings().language;
+        self.push_toast(
+            format!(
+                "{} {username}",
+                tr(lang, "Ignored user", "Пользователь скрыт:")
+            ),
+            false,
+        );
     }
 
     pub fn clear_buffer(&mut self, buffer_key: &str) {
@@ -4479,17 +5007,79 @@ impl AppRuntime {
     }
 
     pub fn set_active_account(&mut self, platform: Platform, account_id: Option<&str>) {
+        let lang = self.effective_app_settings().language;
+        let prev_account_id = self.active_accounts.get(&platform).map(|a| a.id.clone());
         if let Err(err) = self.account_store.set_active(platform, account_id) {
-            self.push_toast(format!("Account switch failed: {err}"), true);
+            self.push_toast(
+                format!(
+                    "{}: {err}",
+                    tr(
+                        lang,
+                        "Account switch failed",
+                        "Не удалось переключить аккаунт"
+                    )
+                ),
+                true,
+            );
             return;
         }
         self.reload_accounts();
+        if self.network_enabled {
+            let coord = Arc::clone(&self.coordinator);
+            let next_target = self.home_target_channel_for_platform(platform);
+            let next_twitch_acc = (platform == Platform::Twitch)
+                .then(|| {
+                    self.active_accounts
+                        .get(&Platform::Twitch)
+                        .map(|a| a.id.clone())
+                })
+                .flatten();
+            let new_account_id = account_id.map(str::to_string);
+            self.tokio_rt.spawn(async move {
+                if platform == Platform::Twitch {
+                    if let Some(prev) = prev_account_id {
+                        coord.invalidate_twitch_sender(&prev).await;
+                    }
+                    if let Some(next_id) = new_account_id {
+                        coord.invalidate_twitch_sender(&next_id).await;
+                    }
+                }
+                if let Some(slug) = next_target {
+                    let _ = coord.connect_home_channel(platform, &slug).await;
+                    if let Some(acc_id) = next_twitch_acc {
+                        let _ = coord.retain_twitch_sender_channel(&acc_id, &slug).await;
+                    }
+                }
+            });
+        }
     }
 
     pub fn remove_account(&mut self, account_id: &str) {
+        let lang = self.effective_app_settings().language;
+        let was_twitch = self
+            .accounts
+            .iter()
+            .any(|a| a.id == account_id && a.platform == Platform::Twitch);
         if let Err(err) = self.account_store.delete(account_id) {
-            self.push_toast(format!("Failed to remove account: {err}"), true);
+            self.push_toast(
+                format!(
+                    "{}: {err}",
+                    tr(
+                        lang,
+                        "Failed to remove account",
+                        "Не удалось удалить аккаунт"
+                    )
+                ),
+                true,
+            );
             return;
+        }
+        if was_twitch && self.network_enabled {
+            let coord = Arc::clone(&self.coordinator);
+            let acc_id = account_id.to_string();
+            self.tokio_rt.spawn(async move {
+                coord.invalidate_twitch_sender(&acc_id).await;
+            });
         }
         self.reload_accounts();
     }
@@ -4660,6 +5250,7 @@ impl AppRuntime {
             return;
         };
         let twitch_auth = self.twitch_auth_context();
+        let backend = self.backend.clone();
         let entry = self.stream_info_cache.entry(platform).or_default();
         entry.loading = true;
         entry.error = None;
@@ -4674,28 +5265,24 @@ impl AppRuntime {
         let waker = Arc::clone(&self.waker);
         match platform {
             Platform::Twitch => {
-                let Some(auth) = twitch_auth else {
-                    entry.loading = false;
-                    return;
-                };
                 let coord = Arc::clone(&self.coordinator);
                 let uid = account.platform_user_id.clone();
                 self.tokio_rt.spawn(async move {
-                    let creds = TwitchHelixCredentials {
-                        access_token: auth.access_token,
-                        client_id: auth.client_id,
-                        user_id: uid.clone(),
-                    };
-                    let (ch_res, st_res) = tokio::join!(
-                        coord
-                            .helix()
-                            .get_channels(&creds, std::slice::from_ref(&uid)),
-                        coord
-                            .helix()
-                            .get_streams(&creds, std::slice::from_ref(&uid)),
-                    );
-                    match ch_res {
-                        Ok(channels) => {
+                    if let Some(auth) = twitch_auth {
+                        let creds = TwitchHelixCredentials {
+                            access_token: auth.access_token,
+                            client_id: auth.client_id,
+                            user_id: uid.clone(),
+                        };
+                        let (ch_res, st_res) = tokio::join!(
+                            coord
+                                .helix()
+                                .get_channels(&creds, std::slice::from_ref(&uid)),
+                            coord
+                                .helix()
+                                .get_streams(&creds, std::slice::from_ref(&uid)),
+                        );
+                        if let Ok(channels) = ch_res {
                             let ch = channels.into_iter().next();
                             let stream = st_res.ok().and_then(|v| v.into_iter().next());
                             let info = StreamEditorInfo {
@@ -4729,40 +5316,138 @@ impl AppRuntime {
                                     info,
                                 },
                             );
+                            return;
+                        } else if let Err(helix_err) = ch_res {
+                            // Fall back to BackendClient::fetch_stream_status before failing.
+                            if let Some(b) = backend.as_ref()
+                                && let Ok(status) =
+                                    b.fetch_stream_status(Platform::Twitch, &uid).await
+                            {
+                                Self::emit_signal_from_task(
+                                    &tx,
+                                    &waker,
+                                    RuntimeSignal::StreamInfoLoaded {
+                                        platform: Platform::Twitch,
+                                        info: stream_editor_info_from_status(uid, status),
+                                    },
+                                );
+                                return;
+                            }
+                            Self::emit_signal_from_task(
+                                &tx,
+                                &waker,
+                                RuntimeSignal::StreamInfoError {
+                                    platform: Platform::Twitch,
+                                    error: helix_err.to_string(),
+                                },
+                            );
+                            return;
                         }
-                        Err(err) => Self::emit_signal_from_task(
+                    }
+
+                    if let Some(b) = backend.as_ref() {
+                        match b.fetch_stream_status(Platform::Twitch, &uid).await {
+                            Ok(status) => Self::emit_signal_from_task(
+                                &tx,
+                                &waker,
+                                RuntimeSignal::StreamInfoLoaded {
+                                    platform: Platform::Twitch,
+                                    info: stream_editor_info_from_status(uid, status),
+                                },
+                            ),
+                            Err(err) => Self::emit_signal_from_task(
+                                &tx,
+                                &waker,
+                                RuntimeSignal::StreamInfoError {
+                                    platform: Platform::Twitch,
+                                    error: err.to_string(),
+                                },
+                            ),
+                        }
+                    } else {
+                        Self::emit_signal_from_task(
                             &tx,
                             &waker,
                             RuntimeSignal::StreamInfoError {
                                 platform: Platform::Twitch,
-                                error: err.to_string(),
+                                error: "Missing Twitch credentials".to_string(),
                             },
-                        ),
+                        );
                     }
                 });
             }
             Platform::Kick => {
-                let Ok(Some(tokens)) = self.account_store.get_tokens(&account.id) else {
-                    entry.loading = false;
-                    return;
-                };
+                let accounts = self.account_store.clone();
+                let kick_auth = self.kick_auth.clone();
                 let api_url = self
                     .config
                     .endpoints
                     .kick_public_api_url
                     .trim_end_matches('/')
                     .to_string();
+                let acc_id = account.id.clone();
                 let uid = account.platform_user_id.clone();
                 let slug = account.username.clone();
                 self.tokio_rt.spawn(async move {
+                    // Prefer BackendClient::fetch_stream_status (backend has KICK_CLIENT_ID app credentials),
+                    // falling back to direct Kick public API with 401 token refresh if offline.
+                    if let Some(b) = backend.as_ref()
+                        && let Ok(status) = b.fetch_stream_status(Platform::Kick, &slug).await
+                    {
+                        Self::emit_signal_from_task(
+                            &tx,
+                            &waker,
+                            RuntimeSignal::StreamInfoLoaded {
+                                platform: Platform::Kick,
+                                info: stream_editor_info_from_status(uid, status),
+                            },
+                        );
+                        return;
+                    }
+
+                    let mut token = match resolve_kick_access_token(
+                        &accounts,
+                        kick_auth.as_ref(),
+                        &acc_id,
+                        false,
+                    )
+                    .await
+                    {
+                        Ok(t) => t,
+                        Err(err) => {
+                            Self::emit_signal_from_task(
+                                &tx,
+                                &waker,
+                                RuntimeSignal::StreamInfoError {
+                                    platform: Platform::Kick,
+                                    error: err.to_string(),
+                                },
+                            );
+                            return;
+                        }
+                    };
                     let http = crate::net::http::shared_http_client();
                     let url = format!("{api_url}/channels?slug={}", urlencoding::encode(&slug));
-                    match http
+                    let mut resp = http
                         .get(&url)
-                        .header("Authorization", format!("Bearer {}", tokens.access_token))
+                        .header("Authorization", format!("Bearer {token}"))
                         .send()
-                        .await
+                        .await;
+                    if let Ok(r) = &resp
+                        && r.status().as_u16() == 401
+                        && kick_auth.is_some()
+                        && let Ok(fresh) =
+                            resolve_kick_access_token(&accounts, kick_auth.as_ref(), &acc_id, true)
+                                .await
                     {
+                        token = fresh;
+                        resp = http
+                            .get(&url)
+                            .header("Authorization", format!("Bearer {token}"))
+                            .send()
+                            .await;
+                    }
+                    match resp {
                         Ok(resp) if resp.status().is_success() => {
                             let val: serde_json::Value =
                                 resp.json().await.unwrap_or(serde_json::Value::Null);
@@ -4850,28 +5535,50 @@ impl AppRuntime {
         }
         let tx = self.ui_tx.clone();
         let waker = Arc::clone(&self.waker);
+        let backend = self.backend.clone();
         match platform {
             Platform::Twitch => {
-                let Some(auth) = self.twitch_auth_context() else {
-                    return;
-                };
-                let Some(acc) = self.active_accounts.get(&Platform::Twitch).cloned() else {
-                    return;
-                };
+                let twitch_auth = self.twitch_auth_context();
+                let acc = self.active_accounts.get(&Platform::Twitch).cloned();
                 let coord = Arc::clone(&self.coordinator);
                 self.tokio_rt.spawn(async move {
-                    let creds = TwitchHelixCredentials {
-                        access_token: auth.access_token,
-                        client_id: auth.client_id,
-                        user_id: acc.platform_user_id,
-                    };
-                    if let Ok(cats) = coord.helix().search_categories(&creds, &trimmed).await {
+                    if let (Some(auth), Some(acc)) = (twitch_auth, acc) {
+                        let creds = TwitchHelixCredentials {
+                            access_token: auth.access_token,
+                            client_id: auth.client_id,
+                            user_id: acc.platform_user_id,
+                        };
+                        if let Ok(cats) = coord.helix().search_categories(&creds, &trimmed).await {
+                            let items = cats
+                                .into_iter()
+                                .map(|c| StreamCategoryResult {
+                                    id: c.id,
+                                    name: c.name,
+                                    box_art_url: (!c.box_art_url.is_empty())
+                                        .then_some(c.box_art_url),
+                                })
+                                .collect();
+                            Self::emit_signal_from_task(
+                                &tx,
+                                &waker,
+                                RuntimeSignal::CategorySearchResults {
+                                    platform: Platform::Twitch,
+                                    query: trimmed,
+                                    items,
+                                },
+                            );
+                            return;
+                        }
+                    }
+                    if let Some(b) = backend
+                        && let Ok(cats) = b.search_categories(Platform::Twitch, &trimmed).await
+                    {
                         let items = cats
                             .into_iter()
                             .map(|c| StreamCategoryResult {
                                 id: c.id,
                                 name: c.name,
-                                box_art_url: (!c.box_art_url.is_empty()).then_some(c.box_art_url),
+                                box_art_url: c.box_art_url,
                             })
                             .collect();
                         Self::emit_signal_from_task(
@@ -4887,12 +5594,9 @@ impl AppRuntime {
                 });
             }
             Platform::Kick => {
-                let Some(acc) = self.active_accounts.get(&Platform::Kick).cloned() else {
-                    return;
-                };
-                let Ok(Some(tokens)) = self.account_store.get_tokens(&acc.id) else {
-                    return;
-                };
+                let acc = self.active_accounts.get(&Platform::Kick).cloned();
+                let accounts = self.account_store.clone();
+                let kick_auth = self.kick_auth.clone();
                 let api_url = self
                     .config
                     .endpoints
@@ -4900,11 +5604,44 @@ impl AppRuntime {
                     .trim_end_matches('/')
                     .to_string();
                 self.tokio_rt.spawn(async move {
+                    // Route Kick category search through BackendClient first (uses Kick app creds).
+                    if let Some(b) = backend
+                        && let Ok(cats) = b.search_categories(Platform::Kick, &trimmed).await
+                    {
+                        let items = cats
+                            .into_iter()
+                            .map(|c| StreamCategoryResult {
+                                id: c.id,
+                                name: c.name,
+                                box_art_url: c.box_art_url,
+                            })
+                            .collect();
+                        Self::emit_signal_from_task(
+                            &tx,
+                            &waker,
+                            RuntimeSignal::CategorySearchResults {
+                                platform: Platform::Kick,
+                                query: trimmed,
+                                items,
+                            },
+                        );
+                        return;
+                    }
+
+                    let Some(acc) = acc else {
+                        return;
+                    };
+                    let Ok(token) =
+                        resolve_kick_access_token(&accounts, kick_auth.as_ref(), &acc.id, false)
+                            .await
+                    else {
+                        return;
+                    };
                     let http = crate::net::http::shared_http_client();
                     let url = format!("{api_url}/categories?q={}", urlencoding::encode(&trimmed));
                     if let Ok(resp) = http
                         .get(&url)
-                        .header("Authorization", format!("Bearer {}", tokens.access_token))
+                        .header("Authorization", format!("Bearer {token}"))
                         .send()
                         .await
                         && resp.status().is_success()
@@ -4959,11 +5696,21 @@ impl AppRuntime {
         category_id: String,
         category_name: String,
     ) {
+        let lang = self.effective_app_settings().language;
         let Some(account) = self.active_accounts.get(&platform).cloned() else {
-            self.push_toast("Connect an account first".to_string(), true);
+            self.push_toast(
+                tr(
+                    lang,
+                    "Connect an account first",
+                    "Сначала подключите аккаунт",
+                )
+                .to_string(),
+                true,
+            );
             return;
         };
         let twitch_auth = self.twitch_auth_context();
+        let backend = self.backend.clone();
         let entry = self.stream_info_cache.entry(platform).or_default();
         entry.saving = true;
         entry.error = None;
@@ -4974,7 +5721,15 @@ impl AppRuntime {
             Platform::Twitch => {
                 let Some(auth) = twitch_auth else {
                     entry.saving = false;
-                    self.push_toast("Missing Twitch credentials".to_string(), true);
+                    self.push_toast(
+                        tr(
+                            lang,
+                            "Missing Twitch credentials",
+                            "Отсутствуют учётные данные Twitch",
+                        )
+                        .to_string(),
+                        true,
+                    );
                     return;
                 };
                 let coord = Arc::clone(&self.coordinator);
@@ -5005,34 +5760,103 @@ impl AppRuntime {
                 });
             }
             Platform::Kick => {
-                let Ok(Some(tokens)) = self.account_store.get_tokens(&account.id) else {
-                    entry.saving = false;
-                    self.push_toast("Missing Kick credentials".to_string(), true);
-                    return;
-                };
+                let accounts = self.account_store.clone();
+                let kick_auth = self.kick_auth.clone();
                 let api_url = self
                     .config
                     .endpoints
                     .kick_public_api_url
                     .trim_end_matches('/')
                     .to_string();
+                let acc_id = account.id.clone();
+                let channel_slug = account.username.clone();
                 self.tokio_rt.spawn(async move {
-                    let http = crate::net::http::shared_http_client();
-                    let mut body = serde_json::json!({ "stream_title": title });
-                    if let Ok(cat_num) = category_id.trim().parse::<u64>() {
-                        body["category_id"] = serde_json::json!(cat_num);
-                    }
-                    let url = format!("{api_url}/channels");
-                    let res = match http
-                        .patch(&url)
-                        .header("Authorization", format!("Bearer {}", tokens.access_token))
-                        .json(&body)
-                        .send()
-                        .await
+                    let cat_opt = (!category_id.trim().is_empty()).then_some(category_id.as_str());
+                    let res = match resolve_kick_access_token(
+                        &accounts,
+                        kick_auth.as_ref(),
+                        &acc_id,
+                        false,
+                    )
+                    .await
                     {
-                        Ok(r) if r.status().is_success() => Ok(()),
-                        Ok(r) => Err(format!("HTTP {}", r.status().as_u16())),
-                        Err(e) => Err(e.to_string()),
+                        Ok(mut token) => {
+                            if let Some(b) = backend.as_ref() {
+                                let first = b
+                                    .update_kick_stream(
+                                        &channel_slug,
+                                        &token,
+                                        Some(&title),
+                                        cat_opt,
+                                    )
+                                    .await;
+                                match first {
+                                    Ok(()) => Ok(()),
+                                    Err(ref err)
+                                        if is_kick_auth_retryable(err) && kick_auth.is_some() =>
+                                    {
+                                        match resolve_kick_access_token(
+                                            &accounts,
+                                            kick_auth.as_ref(),
+                                            &acc_id,
+                                            true,
+                                        )
+                                        .await
+                                        {
+                                            Ok(fresh) => b
+                                                .update_kick_stream(
+                                                    &channel_slug,
+                                                    &fresh,
+                                                    Some(&title),
+                                                    cat_opt,
+                                                )
+                                                .await
+                                                .map_err(|e| e.to_string()),
+                                            Err(e) => Err(e.to_string()),
+                                        }
+                                    }
+                                    Err(err) => Err(err.to_string()),
+                                }
+                            } else {
+                                let http = crate::net::http::shared_http_client();
+                                let mut body = serde_json::json!({ "stream_title": title });
+                                if let Ok(cat_num) = category_id.trim().parse::<u64>() {
+                                    body["category_id"] = serde_json::json!(cat_num);
+                                }
+                                let url = format!("{api_url}/channels");
+                                let mut resp = http
+                                    .patch(&url)
+                                    .header("Authorization", format!("Bearer {token}"))
+                                    .json(&body)
+                                    .send()
+                                    .await;
+                                if let Ok(r) = &resp
+                                    && r.status().as_u16() == 401
+                                    && kick_auth.is_some()
+                                    && let Ok(fresh) = resolve_kick_access_token(
+                                        &accounts,
+                                        kick_auth.as_ref(),
+                                        &acc_id,
+                                        true,
+                                    )
+                                    .await
+                                {
+                                    token = fresh;
+                                    resp = http
+                                        .patch(&url)
+                                        .header("Authorization", format!("Bearer {token}"))
+                                        .json(&body)
+                                        .send()
+                                        .await;
+                                }
+                                match resp {
+                                    Ok(r) if r.status().is_success() => Ok(()),
+                                    Ok(r) => Err(format!("HTTP {}", r.status().as_u16())),
+                                    Err(e) => Err(e.to_string()),
+                                }
+                            }
+                        }
+                        Err(err) => Err(err.to_string()),
                     };
                     Self::emit_signal_from_task(
                         &tx,
@@ -5190,18 +6014,26 @@ impl AppRuntime {
     }
 
     pub fn flush_chat_logs(&mut self) {
+        let lang = self.effective_app_settings().language;
         self.flush_persistence();
-        self.push_toast("Flushed pending chat logs".to_string(), false);
+        self.push_toast(
+            tr(lang, "Flushed pending chat logs", "Логи чата сохранены").to_string(),
+            false,
+        );
     }
 
     pub fn clear_favorite_emotes(&mut self) {
+        let lang = self.effective_app_settings().language;
         self.prefs.emote_preferences.favorites.clear();
         let _ = self
             .settings_store
             .save_emote_preferences(&self.prefs.emote_preferences);
         self.cosmetics
             .set_preferences(self.prefs.emote_preferences.clone());
-        self.push_toast("Cleared favorite emotes".to_string(), false);
+        self.push_toast(
+            tr(lang, "Cleared favorite emotes", "Избранные смайлы очищены").to_string(),
+            false,
+        );
     }
 
     pub fn connect_twir_uploader(&mut self) {
@@ -5237,13 +6069,25 @@ impl AppRuntime {
     }
 
     pub fn disconnect_twir_uploader(&mut self) {
+        let lang = self.effective_app_settings().language;
         let _ = self.db.delete_encrypted_secret(SECRET_TWIR_UPLOAD_TOKENS);
+        let _ = self
+            .db
+            .delete_encrypted_secret(LEGACY_SECRET_TWIR_UPLOAD_TOKENS);
         self.twir_upload_connected = false;
         self.prefs.image_uploader.provider = crate::model::ImageUploaderProvider::Custom;
         let _ = self
             .settings_store
             .save_image_uploader(&self.prefs.image_uploader);
-        self.push_toast("Disconnected Twir image uploader".to_string(), false);
+        self.push_toast(
+            tr(
+                lang,
+                "Disconnected Twir image uploader",
+                "Загрузчик изображений Twir отключён",
+            )
+            .to_string(),
+            false,
+        );
     }
 
     fn translation_key_secret_name(provider: TranslationProvider) -> &'static str {
@@ -5266,25 +6110,61 @@ impl AppRuntime {
     }
 
     pub fn save_translation_api_key(&mut self, provider: TranslationProvider, key: &str) {
+        let lang = self.effective_app_settings().language;
         let trimmed = key.trim();
         if trimmed.is_empty() {
-            self.push_toast("Clipboard does not contain an API key".to_string(), true);
+            self.push_toast(
+                tr(
+                    lang,
+                    "Clipboard does not contain an API key",
+                    "Буфер обмена не содержит API-ключ",
+                )
+                .to_string(),
+                true,
+            );
             return;
         }
         match self
             .db
             .set_encrypted_secret(Self::translation_key_secret_name(provider), trimmed)
         {
-            Ok(()) => self.push_toast("Saved encrypted translation API key".to_string(), false),
-            Err(err) => self.push_toast(format!("Failed to save API key: {err}"), true),
+            Ok(()) => self.push_toast(
+                tr(
+                    lang,
+                    "Saved encrypted translation API key",
+                    "API-ключ переводчика сохранён",
+                )
+                .to_string(),
+                false,
+            ),
+            Err(err) => self.push_toast(
+                format!(
+                    "{}: {err}",
+                    tr(
+                        lang,
+                        "Failed to save API key",
+                        "Не удалось сохранить API-ключ"
+                    )
+                ),
+                true,
+            ),
         }
     }
 
     pub fn remove_translation_api_key(&mut self, provider: TranslationProvider) {
+        let lang = self.effective_app_settings().language;
         let _ = self
             .db
             .delete_encrypted_secret(Self::translation_key_secret_name(provider));
-        self.push_toast("Removed translation API key".to_string(), false);
+        self.push_toast(
+            tr(
+                lang,
+                "Removed translation API key",
+                "API-ключ переводчика удалён",
+            )
+            .to_string(),
+            false,
+        );
     }
 
     // ── Twitch Channel Points & Manual Web OAuth Session ────────────────────
@@ -5937,5 +6817,128 @@ pub fn parse_fc_list_families(raw: &str) -> Vec<String> {
 impl Drop for AppRuntime {
     fn drop(&mut self) {
         self.shutdown();
+    }
+}
+
+#[derive(Debug, Clone, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct StoredTwirUploadTokens {
+    access_token: String,
+    refresh_token: String,
+    #[serde(alias = "expiresAt")]
+    expires_at_ms: i64,
+}
+
+fn load_twir_upload_tokens(db: &Database) -> Option<StoredTwirUploadTokens> {
+    let raw = db
+        .get_encrypted_secret(SECRET_TWIR_UPLOAD_TOKENS)
+        .ok()
+        .flatten()
+        .or_else(|| {
+            db.get_encrypted_secret(LEGACY_SECRET_TWIR_UPLOAD_TOKENS)
+                .ok()
+                .flatten()
+        })?;
+    serde_json::from_str::<StoredTwirUploadTokens>(&raw).ok()
+}
+
+fn persist_twir_upload_tokens(db: &Database, tokens: &TwirUploadTokens) {
+    if let Ok(raw) = serde_json::to_string(tokens) {
+        let _ = db.set_encrypted_secret(SECRET_TWIR_UPLOAD_TOKENS, &raw);
+    }
+}
+
+async fn upload_clipboard_via_twir(
+    uploader: &ImageUploaderClient,
+    db: &Database,
+    image: &crate::integrations::ClipboardUploadImage,
+    lang: Language,
+) -> Result<ImageUploadResult, String> {
+    let stored = load_twir_upload_tokens(db).ok_or_else(|| {
+        tr(
+            lang,
+            "Twir image uploader is not connected (connect in Settings -> Image Uploader)",
+            "Загрузчик изображений Twir не подключён (подключите в Настройках -> Загрузчик изображений)",
+        )
+        .to_string()
+    })?;
+
+    let mut access_token = stored.access_token;
+    let mut refresh_token = stored.refresh_token;
+    if stored.expires_at_ms <= now_unix_ms() + 60_000 {
+        let refreshed = uploader
+            .refresh_twir_tokens(&refresh_token)
+            .await
+            .map_err(|e| e.to_string())?;
+        persist_twir_upload_tokens(db, &refreshed);
+        access_token = refreshed.access_token;
+        refresh_token = refreshed.refresh_token;
+    }
+
+    match uploader.upload_twir(image, &access_token).await {
+        Ok(res) => Ok(res),
+        Err(ImageUploaderError::HttpStatus(401)) => {
+            let refreshed = uploader
+                .refresh_twir_tokens(&refresh_token)
+                .await
+                .map_err(|e| e.to_string())?;
+            persist_twir_upload_tokens(db, &refreshed);
+            uploader
+                .upload_twir(image, &refreshed.access_token)
+                .await
+                .map_err(|e| e.to_string())
+        }
+        Err(err) => Err(err.to_string()),
+    }
+}
+
+fn stream_editor_info_from_status(channel_id: String, status: StreamStatus) -> StreamEditorInfo {
+    StreamEditorInfo {
+        channel_id,
+        is_live: status.is_live,
+        viewers: status.viewer_count.unwrap_or(0),
+        title: status.title,
+        category_id: status.category_id.unwrap_or_default(),
+        category_name: status.category_name.unwrap_or_default(),
+        loading: false,
+        saving: false,
+        last_saved_at: None,
+        error: None,
+    }
+}
+
+async fn resolve_kick_access_token(
+    accounts: &AccountStore,
+    kick_auth: Option<&KickAuth>,
+    account_id: &str,
+    force_refresh: bool,
+) -> Result<String, crate::net::error::NetError> {
+    let tokens = accounts.get_tokens(account_id)?.ok_or_else(|| {
+        crate::net::error::NetError::AuthRequired(format!("missing Kick tokens for {account_id}"))
+    })?;
+    let expiring_soon = tokens
+        .expires_at
+        .is_some_and(|exp| exp <= now_unix_secs() + 300);
+    if (force_refresh || expiring_soon)
+        && let Some(auth) = kick_auth
+    {
+        match auth.refresh_token(account_id).await {
+            Ok(fresh) => return Ok(fresh),
+            Err(err) if force_refresh => return Err(err),
+            Err(_) => {}
+        }
+    }
+    Ok(tokens.access_token)
+}
+
+fn is_kick_auth_retryable(err: &crate::net::error::NetError) -> bool {
+    match err {
+        crate::net::error::NetError::AuthRequired(_) => true,
+        crate::net::error::NetError::HttpStatus { status, body } => {
+            *status == 401
+                || (*status == 500
+                    && (body.contains("401") || body.to_ascii_lowercase().contains("unauthorized")))
+        }
+        _ => false,
     }
 }

@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use cpui::{Color, CursorIcon, Scrollbar, Sizing, Ui};
+use cpui::{Color, CursorIcon, Key, Scrollbar, Sizing, Ui};
 use uuid::Uuid;
 
 use crate::assets::UiIcon;
@@ -9,8 +9,8 @@ use crate::integrations::{ObsAudioInput, ObsReplayBufferState, ObsSceneItem};
 use crate::model::Language;
 use crate::runtime::{AppRuntime, ObsConnectionProfile};
 use crate::ui::widgets::{
-    ActionButtonVariant, action_button, form_input, hairline_h, modal_backdrop_and_card,
-    slider_bar, toggle_group, ui_icon,
+    ActionButtonVariant, action_button, form_input, form_input_autofocus, hairline_h,
+    modal_backdrop_and_card, slider_bar, toggle_group, ui_icon,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -26,6 +26,7 @@ pub enum ObsConfirmAction {
 #[derive(Debug, Default, Clone)]
 pub struct ObsProfileEditorState {
     pub open: bool,
+    pub focus_name_next: bool,
     pub editing_id: Option<String>,
     pub name: String,
     pub url: String,
@@ -232,6 +233,7 @@ pub fn render_obs_remote_view(ui: &mut Ui<'_>, runtime: &mut AppRuntime, obs_ui:
                         {
                             obs_ui.profile_editor = ObsProfileEditorState {
                                 open: true,
+                                focus_name_next: true,
                                 editing_id: None,
                                 name: format!("OBS {}", profiles.len() + 1),
                                 url: "ws://127.0.0.1:4455".to_string(),
@@ -335,6 +337,7 @@ pub fn render_obs_remote_view(ui: &mut Ui<'_>, runtime: &mut AppRuntime, obs_ui:
                             {
                                 obs_ui.profile_editor = ObsProfileEditorState {
                                     open: true,
+                                    focus_name_next: true,
                                     editing_id: Some(sel_prof.id.clone()),
                                     name: sel_prof.name.clone(),
                                     url: sel_prof.url.clone(),
@@ -1819,7 +1822,13 @@ fn render_obs_profile_editor_modal(
                 ui.text(tr(lang, "Profile name", "Название профиля"))
                     .text_size(12)
                     .text_color(theme.text2);
-                form_input(ui, &theme, &mut ed.name, "Streaming PC");
+                form_input_autofocus(
+                    ui,
+                    &theme,
+                    &mut ed.name,
+                    "Streaming PC",
+                    &mut ed.focus_name_next,
+                );
 
                 ui.row()
                     .w_fill()
@@ -2133,7 +2142,7 @@ fn render_obs_confirm_modal(
         ),
     };
 
-    let mut accepted = false;
+    let mut accepted = ui.take_key(Key::Enter);
     let mut cancelled = false;
 
     let dismissed = modal_backdrop_and_card(

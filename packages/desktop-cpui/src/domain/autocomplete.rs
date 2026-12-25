@@ -166,7 +166,9 @@ pub fn parse_token(text: &str) -> ParsedToken {
             query: rest.to_string(),
         };
     }
-    if let Some(rest) = trimmed_start.strip_prefix('!')
+    if let Some(rest) = trimmed_start
+        .strip_prefix('!')
+        .or_else(|| trimmed_start.strip_prefix('$'))
         && !trimmed_start.contains(char::is_whitespace)
     {
         return ParsedToken {
@@ -206,7 +208,9 @@ pub fn replace_token(text: &str, suggestion: &AutocompleteSuggestion) -> String 
     match suggestion {
         AutocompleteSuggestion::Command { insert_text, .. } => {
             let trimmed_start = text.trim_start();
-            if !(trimmed_start.starts_with('/') || trimmed_start.starts_with('!'))
+            if !(trimmed_start.starts_with('/')
+                || trimmed_start.starts_with('!')
+                || trimmed_start.starts_with('$'))
                 || trimmed_start.contains(char::is_whitespace)
             {
                 return text.to_string();
@@ -354,14 +358,44 @@ pub fn suggest_emotes_and_emojis(
     include_emojis: bool,
     limit: usize,
 ) -> Vec<AutocompleteSuggestion> {
-    let ranked = rank_emote_matches_with_tier(emotes, query, |e| e.name.as_str());
-    let mut out: Vec<AutocompleteSuggestion> = ranked
+    suggest_emotes_and_emojis_with_favorites(emotes, &[], query, include_emojis, limit)
+}
+
+pub fn suggest_emotes_and_emojis_with_favorites(
+    emotes: &[EmoteCatalogEntry],
+    favorites: &[EmoteCatalogEntry],
+    query: &str,
+    include_emojis: bool,
+    limit: usize,
+) -> Vec<AutocompleteSuggestion> {
+    let unlocked: Vec<&EmoteCatalogEntry> = emotes.iter().filter(|e| !e.locked).collect();
+    let ranked = rank_emote_matches_with_tier(&unlocked, query, |e| e.name.as_str());
+
+    let fav_ids: HashSet<&str> = favorites.iter().map(|f| f.id.as_str()).collect();
+    let fav_names: HashSet<String> = favorites.iter().map(|f| f.name.to_lowercase()).collect();
+    let is_fav = |e: &EmoteCatalogEntry| -> bool {
+        (!e.id.is_empty() && fav_ids.contains(e.id.as_str()))
+            || fav_names.contains(&e.name.to_lowercase())
+    };
+
+    let mut fav_matches = Vec::new();
+    let mut regular_matches = Vec::new();
+    for m in ranked {
+        if is_fav(m.item) {
+            fav_matches.push(m.item);
+        } else {
+            regular_matches.push(m.item);
+        }
+    }
+
+    let mut out: Vec<AutocompleteSuggestion> = fav_matches
         .into_iter()
+        .chain(regular_matches)
         .take(limit)
-        .map(|m| AutocompleteSuggestion::Emote {
-            label: m.item.name.clone(),
-            image_url: m.item.image_url.clone(),
-            animated: m.item.animated,
+        .map(|item| AutocompleteSuggestion::Emote {
+            label: item.name.clone(),
+            image_url: item.image_url.clone(),
+            animated: item.animated,
             emoji: None,
         })
         .collect();
@@ -763,4 +797,58 @@ where
         pending_from: Some(text.to_string()),
     };
     Some((next_text, next_cycle))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn emote(id: &str, name: &str, locked: bool) -> EmoteCatalogEntry {
+        EmoteCatalogEntry {
+            id: id.to_string(),
+            name: name.to_string(),
+            image_url: format!("https://cdn.example/{id}.png"),
+            animated: false,
+            zero_width: false,
+            aspect_ratio: None,
+            provider: None,
+            source: None,
+            original_name: None,
+            locked,
+            tier: None,
+            twitch_emote_type: None,
+        }
+    }
+
+    #[test]
+    fn excludes_locked_emotes_and_boosts_favorites_first() {
+        let catalog = vec![
+            emote("1", "KappaLocked", true),
+            emote("2", "Kappa", false),
+            emote("3", "KappaPride", false),
+            emote("4", "KappaRoss", false),
+        ];
+        let favorites = vec![emote("4", "KappaRoss", false)];
+
+        let suggestions =
+            suggest_emotes_and_emojis_with_favorites(&catalog, &favorites, "kappa", false, 10);
+        let labels: Vec<&str> = suggestions
+            .iter()
+            .filter_map(|s| match s {
+                AutocompleteSuggestion::Emote { label, .. } => Some(label.as_str()),
+                _ => None,
+            })
+            .collect();
+
+        assert!(
+            !labels.contains(&"KappaLocked"),
+            "locked emote must be filtered out"
+        );
+        assert_eq!(
+            labels.first().copied(),
+            Some("KappaRoss"),
+            "favorite emote must be boosted first"
+        );
+        assert_eq!(labels, vec!["KappaRoss", "Kappa", "KappaPride"]);
+    }
 }

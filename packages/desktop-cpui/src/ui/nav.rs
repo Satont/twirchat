@@ -120,6 +120,7 @@ pub fn render_app_navigation(ui: &mut Ui<'_>, runtime: &mut AppRuntime, ui_state
                 None,
                 false,
             ) {
+                ui_state.dialogs_ui.search_all.snapshot_taken = false;
                 ui_state.modal = ModalKind::SearchAllChats;
             }
         });

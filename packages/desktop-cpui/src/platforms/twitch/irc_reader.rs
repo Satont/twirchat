@@ -12,12 +12,15 @@ use super::normalize::{
     MembershipBatcher, apply_roomstate, build_system_notice, normalize_clearchat,
     normalize_clearmsg, normalize_privmsg, normalize_usernotice,
 };
+use super::sender_pool::extract_irc_auth_failure;
 use super::tags::{TwitchBadgeCatalog, parse_irc_line};
 use crate::model::{
     ConnectionMode, NoticeKind, Platform, PlatformConnectionState, PlatformStatus, RoomState,
 };
-use crate::net::http::now_unix_ms;
+use crate::net::auth::TwitchAuth;
+use crate::net::http::{now_unix_ms, now_unix_secs};
 use crate::platforms::events::PlatformRuntimeEvent;
+use crate::store::AccountStore;
 
 const MEMBERSHIP_WINDOW: Duration = Duration::from_secs(1);
 const MEMBERSHIP_BATCH_SIZE: usize = 20;
@@ -26,6 +29,7 @@ const RECONNECT_DELAY: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Clone)]
 pub struct TwitchIrcAuth {
+    pub account_id: Option<String>,
     pub login: String,
     pub access_token: String,
 }
@@ -51,8 +55,25 @@ impl TwitchIrcReader {
         badges: TwitchBadgeCatalog,
         event_tx: mpsc::Sender<PlatformRuntimeEvent>,
     ) -> Self {
+        Self::spawn_with_auth(config, badges, None, None, event_tx)
+    }
+
+    pub fn spawn_with_auth(
+        config: TwitchIrcReaderConfig,
+        badges: TwitchBadgeCatalog,
+        accounts: Option<AccountStore>,
+        twitch_auth: Option<TwitchAuth>,
+        event_tx: mpsc::Sender<PlatformRuntimeEvent>,
+    ) -> Self {
         let (shutdown_tx, shutdown_rx) = watch::channel(false);
-        let task = tokio::spawn(run_irc_reader(config, badges, event_tx, shutdown_rx));
+        let task = tokio::spawn(run_irc_reader(
+            config,
+            badges,
+            accounts,
+            twitch_auth,
+            event_tx,
+            shutdown_rx,
+        ));
         Self {
             shutdown_tx,
             task: Some(task),
@@ -80,11 +101,13 @@ impl Drop for TwitchIrcReader {
 async fn run_irc_reader(
     config: TwitchIrcReaderConfig,
     badges: TwitchBadgeCatalog,
+    accounts: Option<AccountStore>,
+    twitch_auth: Option<TwitchAuth>,
     event_tx: mpsc::Sender<PlatformRuntimeEvent>,
     mut shutdown_rx: watch::Receiver<bool>,
 ) {
     let channel = Platform::Twitch.normalize_channel_id(&config.channel_slug);
-    let mode = if config.auth.is_some() {
+    let mut mode = if config.auth.is_some() {
         ConnectionMode::Authenticated
     } else {
         ConnectionMode::Anonymous
@@ -94,11 +117,32 @@ async fn run_irc_reader(
     } else {
         config.reconnect_delay
     };
+    let mut force_refresh_next = false;
+    let mut fallback_anonymous = false;
 
     loop {
         if *shutdown_rx.borrow() {
             break;
         }
+
+        // Resolve fresh token from AccountStore before every connect/reconnect.
+        let effective_auth = if fallback_anonymous {
+            mode = ConnectionMode::Anonymous;
+            None
+        } else {
+            resolve_reader_auth(
+                config.auth.as_ref(),
+                accounts.as_ref(),
+                twitch_auth.as_ref(),
+                force_refresh_next,
+            )
+            .await
+        };
+        if force_refresh_next && effective_auth.is_none() {
+            fallback_anonymous = true;
+            mode = ConnectionMode::Anonymous;
+        }
+        force_refresh_next = false;
 
         emit_connection_state(
             &event_tx,
@@ -110,6 +154,8 @@ async fn run_irc_reader(
         )
         .await;
 
+        let mut reconnect_immediately = false;
+
         match connect_async(&config.ws_url).await {
             Ok((ws_stream, _)) => {
                 info!(channel = %channel, url = %config.ws_url, "Twitch IRC WebSocket connected");
@@ -120,10 +166,10 @@ async fn run_irc_reader(
                 } else {
                     "CAP REQ :twitch.tv/tags twitch.tv/commands\r\n"
                 };
-                let (pass_line, nick_line) = match &config.auth {
-                    Some(auth) => (
-                        format!("PASS oauth:{}\r\n", auth.access_token),
-                        format!("NICK {}\r\n", auth.login.to_lowercase()),
+                let (pass_line, nick_line) = match &effective_auth {
+                    Some((login, token)) => (
+                        format!("PASS oauth:{token}\r\n"),
+                        format!("NICK {}\r\n", login.to_lowercase()),
                     ),
                     None => {
                         let suffix: u32 = rand::thread_rng().gen_range(10_000..=99_999);
@@ -161,7 +207,7 @@ async fn run_irc_reader(
                     let mut flush_interval = tokio::time::interval(Duration::from_millis(250));
                     flush_interval.tick().await;
 
-                    loop {
+                    'conn: loop {
                         tokio::select! {
                             changed = shutdown_rx.changed() => {
                                 if changed.is_err() || *shutdown_rx.borrow() {
@@ -180,7 +226,7 @@ async fn run_irc_reader(
                             }
                             _ = ping_interval.tick() => {
                                 if writer.send(WsMessage::Text("PING :tmi.twitch.tv\r\n".into())).await.is_err() {
-                                    break;
+                                    break 'conn;
                                 }
                             }
                             _ = flush_interval.tick() => {
@@ -204,12 +250,23 @@ async fn run_irc_reader(
                                                     let token = parsed.params.first().map(String::as_str).unwrap_or("tmi.twitch.tv");
                                                     let pong = format!("PONG :{token}\r\n");
                                                     if writer.send(WsMessage::Text(pong.into())).await.is_err() {
-                                                        break;
+                                                        break 'conn;
                                                     }
                                                 }
                                                 "RECONNECT" => {
                                                     info!(channel = %channel, "received Twitch IRC RECONNECT");
-                                                    break;
+                                                    reconnect_immediately = true;
+                                                    break 'conn;
+                                                }
+                                                "NOTICE" => {
+                                                    if let Some(reason) = extract_irc_auth_failure(&parsed) {
+                                                        warn!(channel = %channel, reason = %reason, "Twitch IRC reader authentication failed; refreshing");
+                                                        if effective_auth.is_some() {
+                                                            force_refresh_next = true;
+                                                            reconnect_immediately = true;
+                                                        }
+                                                        break 'conn;
+                                                    }
                                                 }
                                                 "PRIVMSG" => {
                                                     if let Some(norm) = normalize_privmsg(&parsed, &badges) {
@@ -288,10 +345,10 @@ async fn run_irc_reader(
                                     Some(Ok(WsMessage::Ping(p))) => {
                                         let _ = writer.send(WsMessage::Pong(p)).await;
                                     }
-                                    Some(Ok(WsMessage::Close(_))) | None => break,
+                                    Some(Ok(WsMessage::Close(_))) | None => break 'conn,
                                     Some(Err(err)) => {
                                         warn!(channel = %channel, error = %err, "Twitch IRC WebSocket error");
-                                        break;
+                                        break 'conn;
                                     }
                                     _ => {}
                                 }
@@ -314,6 +371,10 @@ async fn run_irc_reader(
             }
         }
 
+        if reconnect_immediately {
+            continue;
+        }
+
         tokio::select! {
             changed = shutdown_rx.changed() => {
                 if changed.is_err() || *shutdown_rx.borrow() {
@@ -333,6 +394,44 @@ async fn run_irc_reader(
         None,
     )
     .await;
+}
+
+async fn resolve_reader_auth(
+    auth: Option<&TwitchIrcAuth>,
+    accounts: Option<&AccountStore>,
+    twitch_auth: Option<&TwitchAuth>,
+    force_refresh: bool,
+) -> Option<(String, String)> {
+    let auth = auth?;
+    if let (Some(account_id), Some(store)) = (auth.account_id.as_deref(), accounts) {
+        let Ok(Some(tokens)) = store.get_tokens(account_id) else {
+            return None;
+        };
+        let expiring_soon = tokens
+            .expires_at
+            .is_some_and(|exp| exp <= now_unix_secs() + 300);
+        if force_refresh || expiring_soon {
+            if let Some(ta) = twitch_auth {
+                match ta.refresh_token(account_id).await {
+                    Ok(fresh) => return Some((auth.login.clone(), fresh)),
+                    Err(err) if force_refresh => {
+                        warn!(account_id, error = %err, "Twitch reader token refresh failed; falling back to anonymous");
+                        return None;
+                    }
+                    Err(err) => {
+                        warn!(account_id, error = %err, "proactive Twitch reader refresh failed; using stored token");
+                    }
+                }
+            } else if force_refresh {
+                return None;
+            }
+        }
+        return Some((auth.login.clone(), tokens.access_token));
+    }
+    if force_refresh {
+        return None;
+    }
+    Some((auth.login.clone(), auth.access_token.clone()))
 }
 
 async fn emit_connection_state(

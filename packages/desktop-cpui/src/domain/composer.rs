@@ -112,7 +112,7 @@ impl ComposerState {
                 }
             }
         }
-        if !keep_input && self.text == submitted {
+        if !keep_input && self.text.trim() == submitted.trim() {
             self.text.clear();
             self.history_index = None;
             self.saved_draft = None;

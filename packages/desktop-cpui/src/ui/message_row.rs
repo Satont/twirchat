@@ -1,18 +1,25 @@
 use std::time::{Duration, Instant};
 
-use cpui::{Align, Color, CursorIcon, FontKind, Side, Ui};
+use cpui::{
+    Align, Bitmap, Color, CursorIcon, Font, FontKind, FontWeight, Response, Side, TextDirection, Ui,
+};
 
 use crate::assets::UiIcon;
-use crate::domain::RenderToken;
+use crate::domain::{EmoteModifier, RenderToken};
 use crate::i18n::tr;
 use crate::model::{
-    CHAT_FONT_INHERIT, ChatTheme, EmoteCatalogEntry, FeedSourceIndicator, Language,
-    MentionAvatarStyle, MessageKind, ModerationAction, ModerationButtonConfig,
-    NormalizedChatMessage, NoticeKind, Platform, SevenTvSystemAction, StreamerMode,
+    CHAT_FONT_INHERIT, ChatTheme, EmoteCatalogEntry, EmoteProvider, EmoteSource,
+    FeedSourceIndicator, Language, MentionAvatarStyle, MessageKind, ModerationAction,
+    ModerationButtonConfig, NormalizedChatMessage, NoticeKind, Platform, SevenTvSystemAction,
+    StreamerMode,
 };
 use crate::runtime::{AppRuntime, EnrichedChatRow};
 use crate::theme::ResolvedTheme;
 use crate::theme::color::{color_to_hex, hex_mix, parse_color, readable_color_on};
+use crate::ui::chat_view::selection::{
+    self, HitUnit, SelectionFrameCtx, UnitId, ceil_char_boundary, floor_char_boundary,
+    selected_byte_range,
+};
 use crate::ui::drawers_modals::extract_image_preview_urls;
 use crate::ui::widgets::{
     avatar_circle, format_author_name, format_timestamp, hairline_h, platform_icon,
@@ -32,6 +39,14 @@ pub enum RowAction {
         y: f32,
     },
     OpenUserCard(NormalizedChatMessage),
+    OpenMentionUserCard {
+        platform: Platform,
+        user_id: String,
+        username: String,
+        display_name: String,
+        channel_id: String,
+    },
+    MentionAuthor(NormalizedChatMessage),
     OpenLink(String),
     OpenThread(NormalizedChatMessage),
     OpenImagePreview(String),
@@ -48,6 +63,395 @@ pub enum RowAction {
     },
 }
 
+#[derive(Debug, Clone, Copy, Default)]
+struct AuthorInteraction {
+    left_clicked: bool,
+    right_clicked: bool,
+}
+
+/// Returns `true` when `entry` is an unlocked Twitch Channel Points emote.
+pub fn is_channel_points_emote(entry: &EmoteCatalogEntry) -> bool {
+    matches!(
+        entry
+            .twitch_emote_type
+            .as_deref()
+            .map(str::to_ascii_lowercase)
+            .as_deref(),
+        Some("channel_points" | "rewards" | "unlocked")
+    )
+}
+
+/// Shared interactive `ui.hover_card` emote tooltip used by both inline chat emotes and
+/// `EmotePicker` tiles. Returns `Some(EmoteCatalogEntry)` if the user clicked the favorite toggle.
+#[allow(clippy::too_many_arguments)]
+pub fn render_emote_hover_card(
+    ui: &mut Ui<'_>,
+    runtime: &mut AppRuntime,
+    trigger: &Response,
+    entry: &EmoteCatalogEntry,
+    display_name: &str,
+    preview_bmp: Option<&Bitmap>,
+    aspect: f32,
+    modifiers: &[EmoteModifier],
+    lang: Language,
+) -> Option<EmoteCatalogEntry> {
+    let theme = runtime.resolved_theme;
+    let is_fav = runtime.is_favorite_emote(&entry.id, &entry.name);
+    let preview_w = (56.0 * aspect.max(0.25)).round().clamp(28.0, 140.0);
+
+    let provider_scope = emote_provider_scope_label(entry.provider, entry.source, lang);
+    let (ext_label, ext_url) = emote_external_link(entry, lang);
+    let mod_summary = format_emote_modifiers(modifiers, lang);
+    let show_channel_points = !entry.locked && is_channel_points_emote(entry);
+
+    let mut open_url: Option<String> = None;
+    let mut toggle_fav = false;
+
+    ui.hover_card(trigger)
+        .side(Side::Top)
+        .align(Align::Center)
+        .children(|ui| {
+            ui.row().gap(10).items_center().children(|ui| {
+                ui.row()
+                    .min_w(64)
+                    .h(64)
+                    .px(4)
+                    .rounded(8)
+                    .bg(theme.fill)
+                    .center()
+                    .children(|ui| {
+                        if let Some(bmp) = preview_bmp {
+                            ui.image(bmp).size(preview_w, 56.0);
+                        } else {
+                            let short: String = display_name.chars().take(6).collect();
+                            ui.text(short).text_size(11).text_color(theme.text2);
+                        }
+                    });
+
+                ui.column().gap(4).children(|ui| {
+                    ui.text(display_name)
+                        .text_size(13)
+                        .font_bold()
+                        .text_color(theme.text);
+
+                    let original_label = if display_name != entry.name {
+                        Some(entry.name.as_str())
+                    } else {
+                        entry
+                            .original_name
+                            .as_deref()
+                            .filter(|orig| !orig.is_empty() && *orig != display_name)
+                    };
+                    if let Some(orig) = original_label {
+                        ui.text(match lang {
+                            Language::En => format!("Original: {orig}"),
+                            Language::Ru => format!("Оригинал: {orig}"),
+                        })
+                        .text_size(11)
+                        .text_color(theme.text2);
+                    }
+
+                    ui.text(provider_scope)
+                        .text_size(11)
+                        .text_color(theme.text2);
+
+                    if let Some(summary) = &mod_summary {
+                        ui.text(summary).text_size(11).text_color(theme.text2);
+                    }
+
+                    if show_channel_points {
+                        ui.row().gap(4).items_center().children(|ui| {
+                            ui_icon(
+                                ui,
+                                &mut runtime.icon_cache,
+                                UiIcon::ChannelPoints,
+                                12.0,
+                                theme.link,
+                            );
+                            ui.text(tr(
+                                lang,
+                                "Unlocked with Channel Points",
+                                "Открыто за баллы канала",
+                            ))
+                            .text_size(11)
+                            .text_color(theme.link);
+                        });
+                    }
+
+                    if let Some(url) = &ext_url {
+                        let (_, link_resp) = ui
+                            .row()
+                            .py(1)
+                            .gap(4)
+                            .rounded(4)
+                            .items_center()
+                            .hover(|s| s.bg(theme.fill_hover))
+                            .children_with_response(|ui| {
+                                ui_icon(
+                                    ui,
+                                    &mut runtime.icon_cache,
+                                    UiIcon::ExternalLink,
+                                    12.0,
+                                    theme.link,
+                                );
+                                ui.text(ext_label).text_size(12).text_color(theme.link);
+                            });
+                        if link_resp.hovered() {
+                            ui.set_cursor(CursorIcon::Pointer);
+                        }
+                        if link_resp.clicked() {
+                            open_url = Some(url.clone());
+                        }
+                    }
+
+                    let fav_icon_color = if is_fav {
+                        theme.warning_text
+                    } else {
+                        theme.link
+                    };
+                    let fav_label = if is_fav {
+                        tr(lang, "Remove favorite", "Убрать из избранного")
+                    } else {
+                        tr(lang, "Add favorite", "Добавить в избранное")
+                    };
+                    let (_, fav_resp) = ui
+                        .row()
+                        .py(2)
+                        .gap(4)
+                        .rounded(4)
+                        .items_center()
+                        .hover(|s| s.bg(theme.fill_hover))
+                        .children_with_response(|ui| {
+                            ui_icon(
+                                ui,
+                                &mut runtime.icon_cache,
+                                UiIcon::Star,
+                                12.0,
+                                fav_icon_color,
+                            );
+                            ui.text(fav_label).text_size(12).text_color(theme.link);
+                        });
+                    if fav_resp.hovered() {
+                        ui.set_cursor(CursorIcon::Pointer);
+                    }
+                    if fav_resp.clicked() {
+                        toggle_fav = true;
+                    }
+                });
+            });
+        });
+
+    if let Some(url) = open_url {
+        runtime.open_url_in_browser(url);
+    }
+    if toggle_fav {
+        Some(entry.clone())
+    } else {
+        None
+    }
+}
+
+fn emote_provider_scope_label(
+    provider: Option<EmoteProvider>,
+    source: Option<EmoteSource>,
+    lang: Language,
+) -> String {
+    let prov = match provider {
+        Some(EmoteProvider::SevenTv) => "7TV",
+        Some(EmoteProvider::Bttv) => "BetterTTV",
+        Some(EmoteProvider::Ffz) => "FrankerFaceZ",
+        Some(EmoteProvider::Twitch) | None => "Twitch",
+    };
+    let scope = match source {
+        Some(EmoteSource::Global) => tr(lang, "Global", "Глобальный"),
+        Some(EmoteSource::Personal) => tr(lang, "Personal", "Личный"),
+        Some(EmoteSource::Collectibles) => tr(lang, "Collectible", "Коллекционный"),
+        Some(EmoteSource::Channel)
+        | Some(EmoteSource::SevenTv)
+        | Some(EmoteSource::Bttv)
+        | Some(EmoteSource::Ffz)
+        | None => tr(lang, "Channel", "Канал"),
+    };
+    format!("{prov} · {scope}")
+}
+
+fn emote_external_link(
+    entry: &EmoteCatalogEntry,
+    lang: Language,
+) -> (&'static str, Option<String>) {
+    let encoded_id = urlencoding::encode(&entry.id);
+    match entry.provider {
+        Some(EmoteProvider::SevenTv) => (
+            tr(lang, "View on 7TV", "Открыть на 7TV"),
+            Some(format!("https://7tv.app/emotes/{encoded_id}")),
+        ),
+        Some(EmoteProvider::Bttv) => (
+            tr(lang, "View on BetterTTV", "Открыть на BetterTTV"),
+            Some(format!("https://betterttv.com/emotes/{encoded_id}")),
+        ),
+        Some(EmoteProvider::Ffz) => {
+            let encoded_name = urlencoding::encode(&entry.name);
+            (
+                tr(lang, "View on FrankerFaceZ", "Открыть на FrankerFaceZ"),
+                Some(format!(
+                    "https://www.frankerfacez.com/emoticon/{encoded_id}-{encoded_name}"
+                )),
+            )
+        }
+        Some(EmoteProvider::Twitch) | None => {
+            let url = entry.image_url.trim();
+            if url.starts_with("https://") || url.starts_with("http://") {
+                (
+                    tr(lang, "Open image", "Открыть изображение"),
+                    Some(url.to_string()),
+                )
+            } else {
+                ("", None)
+            }
+        }
+    }
+}
+
+fn format_emote_modifiers(modifiers: &[EmoteModifier], lang: Language) -> Option<String> {
+    if modifiers.is_empty() {
+        return None;
+    }
+    let mut seen: Vec<EmoteModifier> = Vec::new();
+    for &m in modifiers {
+        if !seen.contains(&m) {
+            seen.push(m);
+        }
+    }
+    let names: Vec<&'static str> = seen
+        .into_iter()
+        .map(|m| match m {
+            EmoteModifier::Wide => tr(lang, "Wide", "Широкий"),
+            EmoteModifier::FlipHorizontal => tr(lang, "Flip horizontal", "Отразить по горизонтали"),
+            EmoteModifier::FlipVertical => tr(lang, "Flip vertical", "Отразить по вертикали"),
+            EmoteModifier::ZeroSpace => tr(lang, "Zero-space", "Без отступа"),
+            EmoteModifier::Cursed => tr(lang, "Cursed", "Проклятый"),
+            EmoteModifier::RotateLeft => tr(lang, "Rotate left", "Поворот влево"),
+            EmoteModifier::RotateRight => tr(lang, "Rotate right", "Поворот вправо"),
+            EmoteModifier::Party => tr(lang, "Party", "Вечеринка"),
+            EmoteModifier::Shake => tr(lang, "Shake", "Тряска"),
+        })
+        .collect();
+    Some(match lang {
+        Language::En => format!("Modifiers: {}", names.join(", ")),
+        Language::Ru => format!("Модификаторы: {}", names.join(", ")),
+    })
+}
+
+fn exact_font(
+    ui: &Ui<'_>,
+    kind: FontKind,
+    size: f32,
+    weight: FontWeight,
+    tabular_nums: bool,
+) -> Font {
+    let mut font = Font::new(kind, ui.theme().text_size(size));
+    font.weight = weight;
+    font.tabular_nums = tabular_nums;
+    font
+}
+
+/// Renders a single selectable text unit with O(1) zero-overhead fast path for unselected rows
+/// and exact `FontSystem::selection_spans` highlight painting for selected rows.
+#[allow(clippy::too_many_arguments)]
+fn render_selectable_text(
+    ui: &mut Ui<'_>,
+    sel_ctx: &mut SelectionFrameCtx,
+    row_idx: usize,
+    unit: UnitId,
+    text: &str,
+    chat_font: FontKind,
+    font_size: f32,
+    line_h: f32,
+    weight: FontWeight,
+    tabular_nums: bool,
+    color: Color,
+    mr: f32,
+    is_link: bool,
+    is_interactive: bool,
+) -> Response {
+    let font = exact_font(ui, chat_font, font_size, weight, tabular_nums);
+    let sel_range = if sel_ctx.row_selected(row_idx)
+        && let Some(active) = sel_ctx.active_range
+    {
+        selected_byte_range(active, row_idx, unit, text.len()).map(|(s, e)| {
+            let continues_right = active.end.row_idx > row_idx
+                || (active.end.row_idx == row_idx && active.end.unit > unit);
+            (s, e, continues_right)
+        })
+    } else {
+        None
+    };
+
+    let mut stack = ui.stack();
+    if mr > 0.0 {
+        stack = stack.mr(mr);
+    }
+
+    let (_, resp) = stack.children_with_response(|ui| {
+        if let Some((sel_s, sel_e, continues_right)) = sel_range {
+            let bg = sel_ctx.selection_bg;
+            if sel_s == 0 && sel_e == text.len() {
+                if mr > 0.0 && continues_right {
+                    let w = ui.font_system().measure(font, text).ceil() + mr;
+                    ui.row().absolute().left(0).top(0).w(w).h_fill().bg(bg);
+                } else {
+                    ui.row().absolute().inset(0).bg(bg);
+                }
+            } else {
+                let s = floor_char_boundary(text, sel_s);
+                let e = ceil_char_boundary(text, sel_e);
+                let mut spans: Vec<(f32, f32)> = Vec::new();
+                ui.font_system()
+                    .selection_spans(font, text, TextDirection::Ltr, s..e, |l, r| {
+                        spans.push((l, r));
+                    });
+                for (l, r) in spans {
+                    let extra = if mr > 0.0 && continues_right && e == text.len() {
+                        mr
+                    } else {
+                        0.0
+                    };
+                    ui.row()
+                        .absolute()
+                        .left(l)
+                        .top(0)
+                        .w((r - l + extra).max(1.0))
+                        .h_fill()
+                        .bg(bg);
+                }
+            }
+        }
+
+        let mut el = ui
+            .text(text)
+            .text_size(font_size)
+            .line_height(line_h)
+            .font_weight(weight)
+            .text_color(color);
+        if tabular_nums {
+            el = el.tabular_nums(true);
+        }
+        let _ = el;
+    });
+
+    sel_ctx.record_unit(HitUnit {
+        row_idx,
+        unit,
+        rect: resp.rect(),
+        font,
+        atomic: false,
+        text_len: text.len(),
+        is_link,
+        is_interactive,
+    });
+    resp
+}
+
 /// Renders a single virtualized chat row (Modern, Compact, 7TV Notice, Twitch Notice,
 /// Twitch Announcement, AutoMod Held, or Ignored Placeholder).
 #[allow(clippy::too_many_arguments)]
@@ -55,31 +459,39 @@ pub fn render_message_row(
     ui: &mut Ui<'_>,
     runtime: &mut AppRuntime,
     row: &EnrichedChatRow,
+    row_idx: usize,
     show_platform_context: bool,
     is_feed: bool,
     pane_mod_mode: bool,
     copied_row_key: Option<(u64, Instant)>,
     revealed_message_id: Option<&str>,
+    menu_open_for_row: bool,
     chat_font: FontKind,
     ui_text_scale: f32,
     lang: Language,
+    sel_ctx: &mut SelectionFrameCtx,
 ) -> Option<RowAction> {
     let theme = runtime.resolved_theme;
-    let settings = &runtime.prefs.app_settings;
+    let eff = runtime.effective_app_settings();
     let scale = ui_text_scale.max(0.5);
-    let raw_font_size = f32::from(settings.font_size.clamp(10, 28));
-    let font_size = raw_font_size / scale;
-    let show_borders = settings.show_message_borders;
+    let raw_font_size = f32::from(eff.font_size.clamp(10, 28));
+    let show_borders = eff.show_message_borders;
 
-    // 1. Ignored placeholder row
-    if row.classification.hidden && row.classification.placeholder {
+    // 1. Ignored placeholder row (click to reveal full message)
+    if row.classification.hidden
+        && row.classification.placeholder
+        && !selection::is_ignored_row_revealed(&sel_ctx.panel_id, row.row_key)
+    {
+        let mut reveal_clicked = false;
         ui.column().w_fill().font(chat_font).children(|ui| {
-            ui.row()
+            let (_, resp) = ui
+                .row()
                 .w_fill()
                 .py(5)
                 .px(14)
                 .bg(theme.fill)
-                .children(|ui| {
+                .hover(|s| s.bg(theme.fill_hover))
+                .children_with_response(|ui| {
                     let msg = match lang {
                         Language::En => {
                             format!("Message from {} ignored", row.message.author.display_name)
@@ -92,10 +504,20 @@ pub fn render_message_row(
                         .text_size((raw_font_size * 0.85).round() / scale)
                         .text_color(theme.text2);
                 });
+            if resp.hovered() && !sel_ctx.is_dragging {
+                ui.set_cursor(CursorIcon::Pointer);
+            }
+            if resp.clicked() && !sel_ctx.suppress_click {
+                reveal_clicked = true;
+            }
+            sel_ctx.exclude_rect(resp.rect());
             if show_borders {
                 hairline_h(ui, theme.divider);
             }
         });
+        if reveal_clicked {
+            selection::reveal_ignored_row(&sel_ctx.panel_id, row.row_key);
+        }
         return None;
     }
 
@@ -105,11 +527,13 @@ pub fn render_message_row(
             ui,
             runtime,
             held,
+            row_idx,
             raw_font_size,
             scale,
             chat_font,
             lang,
             show_borders,
+            sel_ctx,
         );
     }
 
@@ -124,12 +548,14 @@ pub fn render_message_row(
             ui,
             runtime,
             row,
+            row_idx,
             action,
             raw_font_size,
             scale,
             chat_font,
             lang,
             show_borders,
+            sel_ctx,
         );
         return None;
     }
@@ -145,6 +571,7 @@ pub fn render_message_row(
             ui,
             runtime,
             row,
+            row_idx,
             notice.kind,
             notice.detail.as_deref(),
             raw_font_size,
@@ -152,6 +579,7 @@ pub fn render_message_row(
             chat_font,
             lang,
             show_borders,
+            sel_ctx,
         );
         return None;
     }
@@ -167,35 +595,41 @@ pub fn render_message_row(
             ui,
             runtime,
             row,
+            row_idx,
             ann_color,
             show_platform_context,
             is_feed,
             pane_mod_mode,
             copied_row_key,
             revealed_message_id,
+            menu_open_for_row,
             chat_font,
             scale,
             lang,
+            sel_ctx,
         );
     }
 
     // 6. Standard Modern or Compact row (wrapped in a single full-width column so `ui.list`
     //    never places the row and its bottom hairline side-by-side).
-    let _ = font_size;
     let mut action = None;
     ui.column().w_fill().font(chat_font).children(|ui| {
         action = render_standard_message_row(
             ui,
             runtime,
             row,
+            row_idx,
             show_platform_context,
             is_feed,
             pane_mod_mode,
             copied_row_key,
             revealed_message_id,
+            menu_open_for_row,
             false,
+            chat_font,
             scale,
             lang,
+            sel_ctx,
         );
         if show_borders {
             hairline_h(ui, theme.divider);
@@ -209,14 +643,17 @@ fn render_automod_row(
     ui: &mut Ui<'_>,
     runtime: &mut AppRuntime,
     held: &crate::platforms::events::AutoModHeldEvent,
+    row_idx: usize,
     raw_font_size: f32,
     scale: f32,
     chat_font: FontKind,
     lang: Language,
     show_borders: bool,
+    sel_ctx: &mut SelectionFrameCtx,
 ) -> Option<RowAction> {
     let theme = runtime.resolved_theme;
     let font_size = raw_font_size / scale;
+    let line_h = (raw_font_size * 1.45).round() / scale;
     let mut action = None;
 
     ui.column()
@@ -249,9 +686,22 @@ fn render_automod_row(
                                 .font_bold()
                                 .text_color(theme.text);
                         });
-                        ui.text(&held.text)
-                            .text_size(font_size)
-                            .text_color(theme.text);
+                        render_selectable_text(
+                            ui,
+                            sel_ctx,
+                            row_idx,
+                            UnitId::NoticeBody,
+                            &held.text,
+                            chat_font,
+                            font_size,
+                            line_h,
+                            FontWeight::NORMAL,
+                            false,
+                            theme.text,
+                            0.0,
+                            false,
+                            false,
+                        );
                     });
                     let (_, allow_resp) = ui
                         .row()
@@ -266,10 +716,11 @@ fn render_automod_row(
                                 .font_semibold()
                                 .text_color(theme.success_text);
                         });
-                    if allow_resp.hovered() {
+                    sel_ctx.exclude_rect(allow_resp.rect());
+                    if allow_resp.hovered() && !sel_ctx.is_dragging {
                         ui.set_cursor(CursorIcon::Pointer);
                     }
-                    if allow_resp.clicked() {
+                    if allow_resp.clicked() && !sel_ctx.suppress_click {
                         action = Some(RowAction::AutoModDecision {
                             message_id: held.message_id.clone(),
                             allow: true,
@@ -288,10 +739,11 @@ fn render_automod_row(
                                 .font_semibold()
                                 .text_color(theme.danger_text);
                         });
-                    if deny_resp.hovered() {
+                    sel_ctx.exclude_rect(deny_resp.rect());
+                    if deny_resp.hovered() && !sel_ctx.is_dragging {
                         ui.set_cursor(CursorIcon::Pointer);
                     }
-                    if deny_resp.clicked() {
+                    if deny_resp.clicked() && !sel_ctx.suppress_click {
                         action = Some(RowAction::AutoModDecision {
                             message_id: held.message_id.clone(),
                             allow: false,
@@ -310,18 +762,22 @@ fn render_seventv_notice_row(
     ui: &mut Ui<'_>,
     runtime: &mut AppRuntime,
     row: &EnrichedChatRow,
+    row_idx: usize,
     action: SevenTvSystemAction,
     raw_font_size: f32,
     scale: f32,
     chat_font: FontKind,
     lang: Language,
     show_borders: bool,
+    sel_ctx: &mut SelectionFrameCtx,
 ) {
     let theme = runtime.resolved_theme;
-    let compact = runtime.prefs.app_settings.chat_theme == ChatTheme::Compact;
-    let show_ts = runtime.prefs.app_settings.show_timestamp;
-    let ts_fmt = runtime.prefs.app_settings.timestamp_format;
+    let eff = runtime.effective_app_settings();
+    let compact = eff.chat_theme == ChatTheme::Compact;
+    let show_ts = eff.show_timestamp;
+    let ts_fmt = eff.timestamp_format;
     let ts_size = (raw_font_size * 0.78).round().max(10.0) / scale;
+    let line_h = (raw_font_size * 1.45).round() / scale;
 
     let (row_bg, badge_bg, glyph_color, glyph) = match action {
         SevenTvSystemAction::Added => (
@@ -358,8 +814,23 @@ fn render_seventv_notice_row(
                 .items_center()
                 .children(|ui| {
                     if show_ts {
-                        let ts = format_timestamp(row.message.timestamp_ms, ts_fmt);
-                        ui.text(ts).text_size(ts_size).text_color(theme.text2);
+                        let ts = format!("{} ", format_timestamp(row.message.timestamp_ms, ts_fmt));
+                        render_selectable_text(
+                            ui,
+                            sel_ctx,
+                            row_idx,
+                            UnitId::CompactTimestamp,
+                            &ts,
+                            chat_font,
+                            ts_size,
+                            line_h,
+                            FontWeight::NORMAL,
+                            true,
+                            theme.text2,
+                            0.0,
+                            false,
+                            false,
+                        );
                     }
                     ui.row()
                         .size(17, 17)
@@ -374,7 +845,7 @@ fn render_seventv_notice_row(
                         });
                     ui.flow()
                         .w_fill()
-                        .gap_x(3.5)
+                        .gap_x(0)
                         .gap_y(2)
                         .items_center()
                         .children(|ui| {
@@ -382,12 +853,15 @@ fn render_seventv_notice_row(
                                 ui,
                                 runtime,
                                 &row.tokens,
+                                row_idx,
+                                chat_font,
                                 (raw_font_size * 0.88).round(),
                                 scale,
                                 21.0,
                                 theme.text2,
                                 &row.message,
                                 lang,
+                                sel_ctx,
                             );
                         });
                 });
@@ -402,6 +876,7 @@ fn render_twitch_notice_row(
     ui: &mut Ui<'_>,
     runtime: &mut AppRuntime,
     row: &EnrichedChatRow,
+    row_idx: usize,
     kind: NoticeKind,
     detail: Option<&str>,
     raw_font_size: f32,
@@ -409,10 +884,12 @@ fn render_twitch_notice_row(
     chat_font: FontKind,
     lang: Language,
     show_borders: bool,
+    sel_ctx: &mut SelectionFrameCtx,
 ) {
     let theme = runtime.resolved_theme;
-    let show_ts = runtime.prefs.app_settings.show_timestamp;
-    let ts_fmt = runtime.prefs.app_settings.timestamp_format;
+    let eff = runtime.effective_app_settings();
+    let show_ts = eff.show_timestamp;
+    let ts_fmt = eff.timestamp_format;
     let ts_size = (raw_font_size * 0.78).round().max(10.0) / scale;
     let font_size = raw_font_size / scale;
 
@@ -487,9 +964,25 @@ fn render_twitch_notice_row(
                     .items_start()
                     .children(|ui| {
                         if show_ts {
-                            let ts = format_timestamp(row.message.timestamp_ms, ts_fmt);
+                            let ts =
+                                format!("{} ", format_timestamp(row.message.timestamp_ms, ts_fmt));
                             ui.row().pt(2).children(|ui| {
-                                ui.text(ts).text_size(ts_size).text_color(theme.text2);
+                                render_selectable_text(
+                                    ui,
+                                    sel_ctx,
+                                    row_idx,
+                                    UnitId::CompactTimestamp,
+                                    &ts,
+                                    chat_font,
+                                    ts_size,
+                                    line_h,
+                                    FontWeight::NORMAL,
+                                    true,
+                                    theme.text2,
+                                    0.0,
+                                    false,
+                                    false,
+                                );
                             });
                         }
                         ui.row().pt(3).children(|ui| {
@@ -506,16 +999,40 @@ fn render_twitch_notice_row(
                                         .text_size((raw_font_size * 0.85).round() / scale)
                                         .font_bold()
                                         .text_color(tone);
-                                    ui.text(&row.message.text)
-                                        .text_size(font_size)
-                                        .line_height(line_h)
-                                        .text_color(theme.text);
+                                    render_selectable_text(
+                                        ui,
+                                        sel_ctx,
+                                        row_idx,
+                                        UnitId::NoticeBody,
+                                        &row.message.text,
+                                        chat_font,
+                                        font_size,
+                                        line_h,
+                                        FontWeight::NORMAL,
+                                        false,
+                                        theme.text,
+                                        0.0,
+                                        false,
+                                        false,
+                                    );
                                 });
                             if let Some(user_msg) = detail.filter(|s| !s.trim().is_empty()) {
-                                ui.text(user_msg)
-                                    .text_size(font_size)
-                                    .line_height(line_h)
-                                    .text_color(theme.text);
+                                render_selectable_text(
+                                    ui,
+                                    sel_ctx,
+                                    row_idx,
+                                    UnitId::NoticeDetail,
+                                    user_msg,
+                                    chat_font,
+                                    font_size,
+                                    line_h,
+                                    FontWeight::NORMAL,
+                                    false,
+                                    theme.text,
+                                    0.0,
+                                    false,
+                                    false,
+                                );
                             }
                         });
                     });
@@ -531,18 +1048,21 @@ fn render_announcement_row(
     ui: &mut Ui<'_>,
     runtime: &mut AppRuntime,
     row: &EnrichedChatRow,
+    row_idx: usize,
     color_name: &str,
     show_platform_context: bool,
     is_feed: bool,
     pane_mod_mode: bool,
     copied_row_key: Option<(u64, Instant)>,
     revealed_message_id: Option<&str>,
+    menu_open_for_row: bool,
     chat_font: FontKind,
     scale: f32,
     lang: Language,
+    sel_ctx: &mut SelectionFrameCtx,
 ) -> Option<RowAction> {
     let theme = runtime.resolved_theme;
-    let raw_font_size = f32::from(runtime.prefs.app_settings.font_size.clamp(10, 28));
+    let raw_font_size = f32::from(runtime.effective_app_settings().font_size.clamp(10, 28));
     let font_size = raw_font_size / scale;
     let accent = match color_name.to_ascii_lowercase().as_str() {
         "blue" => Color::hex(0x1E69FF),
@@ -584,14 +1104,18 @@ fn render_announcement_row(
                 ui,
                 runtime,
                 row,
+                row_idx,
                 show_platform_context,
                 is_feed,
                 pane_mod_mode,
                 copied_row_key,
                 revealed_message_id,
+                menu_open_for_row,
                 true,
+                chat_font,
                 scale,
                 lang,
+                sel_ctx,
             );
         });
     out
@@ -602,31 +1126,46 @@ fn render_standard_message_row(
     ui: &mut Ui<'_>,
     runtime: &mut AppRuntime,
     row: &EnrichedChatRow,
+    row_idx: usize,
     show_platform_context: bool,
     is_feed: bool,
     pane_mod_mode: bool,
     copied_row_key: Option<(u64, Instant)>,
     revealed_message_id: Option<&str>,
+    menu_open_for_row: bool,
     inside_announcement: bool,
+    chat_font: FontKind,
     scale: f32,
     lang: Language,
+    sel_ctx: &mut SelectionFrameCtx,
 ) -> Option<RowAction> {
     // Lazily trigger author avatar/7TV/community-badge resolution ONLY for visible rendered rows
     // (deduplicated with zero heap allocation on repeat frames).
     runtime.request_visible_row_author_metadata(&row.message);
 
     let theme = runtime.resolved_theme;
-    let raw_font_size = f32::from(runtime.prefs.app_settings.font_size.clamp(10, 28));
+    let eff = runtime.effective_app_settings();
+    let raw_font_size = f32::from(eff.font_size.clamp(10, 28));
     let font_size = raw_font_size / scale;
     let line_h = (raw_font_size * 1.45).round() / scale;
     let ts_size = (raw_font_size * 0.78).round().max(10.0) / scale;
     let emote_h = (raw_font_size * 2.0).round();
     let badge_sz = (raw_font_size * 1.15).round().max(12.0);
-    let compact = runtime.prefs.app_settings.chat_theme == ChatTheme::Compact;
-    let ts_fmt = runtime.prefs.app_settings.timestamp_format;
-    let username_mode = runtime.prefs.app_settings.username_display_mode;
-    let reply_on_double_click = runtime.prefs.app_settings.reply_on_double_click;
-    let show_chat_image_previews = runtime.prefs.app_settings.show_chat_image_previews;
+    let compact = eff.chat_theme == ChatTheme::Compact;
+    let ts_fmt = eff.timestamp_format;
+    let username_mode = eff.username_display_mode;
+    let reply_on_double_click = eff.reply_on_double_click;
+    let show_chat_image_previews = eff.show_chat_image_previews;
+    let self_ping_enabled = eff.self_ping.enabled;
+    let self_ping_color = eff.self_ping.color.clone();
+    let show_avatar = eff.show_avatars;
+    let show_platform_icon = show_platform_context && eff.show_platform_icon;
+    let show_stripe = show_platform_context && eff.show_platform_color_stripe;
+    let show_badges = eff.show_badges;
+    let show_ts = eff.show_timestamp;
+    let show_mod_btns = pane_mod_mode && eff.show_moderation_buttons;
+    let show_feed_chip = is_feed && eff.feed_source_indicator != FeedSourceIndicator::Hidden;
+    let mod_buttons_cfg = eff.moderation_buttons.clone();
 
     let is_first_msg = row
         .message
@@ -648,8 +1187,8 @@ fn render_standard_message_row(
             parse_color(rule_hex)
                 .map(|c| c.alpha(0.16))
                 .unwrap_or(theme.accent.tint15)
-        } else if runtime.prefs.app_settings.self_ping.enabled {
-            parse_color(&runtime.prefs.app_settings.self_ping.color).unwrap_or(theme.accent.tint15)
+        } else if self_ping_enabled {
+            parse_color(&self_ping_color).unwrap_or(theme.accent.tint15)
         } else {
             theme.accent.tint15
         }
@@ -684,17 +1223,8 @@ fn render_standard_message_row(
         .cosmetics
         .get_user_paint(row.message.platform, &row.message.author.id);
 
-    let show_avatar = runtime.prefs.app_settings.show_avatars;
-    let show_platform_icon = show_platform_context && runtime.prefs.app_settings.show_platform_icon;
-    let show_stripe =
-        show_platform_context && runtime.prefs.app_settings.show_platform_color_stripe;
-    let show_badges = runtime.prefs.app_settings.show_badges;
-    let show_ts = runtime.prefs.app_settings.show_timestamp;
-    let show_mod_btns = pane_mod_mode && runtime.prefs.app_settings.show_moderation_buttons;
-    let show_feed_chip =
-        is_feed && runtime.prefs.app_settings.feed_source_indicator != FeedSourceIndicator::Hidden;
-
     let mut action: Option<RowAction> = None;
+    let mut author_consumed_secondary = false;
     let was_hovered = ui.local((row.row_key, "row_hover"), || false);
 
     let mut outer = ui.stack().w_fill().bg(base_bg);
@@ -737,7 +1267,7 @@ fn render_standard_message_row(
         }
 
         if compact {
-            // COMPACT LAYOUT (`ref-compact-hover.png`)
+            // COMPACT LAYOUT (`ChatMessage.tsx:1106-1270` — `gap_x(0)` + explicit GPUIX margins)
             ui.column().w_fill().py(4).px(12).gap(2).children(|ui| {
                 if let Some(reply) = &row.message.reply
                     && !is_moderated
@@ -748,6 +1278,7 @@ fn render_standard_message_row(
                         reply,
                         raw_font_size,
                         scale,
+                        sel_ctx,
                     )
                 {
                     action = Some(RowAction::OpenThread(row.message.clone()));
@@ -755,139 +1286,236 @@ fn render_standard_message_row(
 
                 ui.flow()
                     .w_fill()
-                    .gap_x(3.5)
+                    .gap_x(0)
                     .gap_y(2)
                     .items_center()
                     .children(|ui| {
                         if show_ts {
-                            let ts = format_timestamp(row.message.timestamp_ms, ts_fmt);
-                            ui.text(ts).text_size(ts_size).text_color(theme.text2);
-                        }
-
-                        if show_feed_chip {
-                            render_feed_chip(
+                            let ts =
+                                format!("{} ", format_timestamp(row.message.timestamp_ms, ts_fmt));
+                            render_selectable_text(
                                 ui,
-                                &mut runtime.icon_cache,
-                                &theme,
-                                row.message.platform,
-                                &row.message.channel_id,
-                                scale,
+                                sel_ctx,
+                                row_idx,
+                                UnitId::CompactTimestamp,
+                                &ts,
+                                chat_font,
+                                ts_size,
+                                line_h,
+                                FontWeight::NORMAL,
+                                true,
+                                theme.text2,
+                                3.0,
+                                false,
+                                false,
                             );
                         }
 
-                        if show_mod_btns
-                            && let Some(act) = render_inline_mod_buttons(
-                                ui,
-                                &mut runtime.icon_cache,
-                                &theme,
-                                &runtime.prefs.app_settings.moderation_buttons,
-                                &row.message,
-                                scale,
-                                lang,
-                            )
-                        {
-                            action = Some(act);
+                        if show_feed_chip {
+                            let (_, r) = ui.row().mr(5).children_with_response(|ui| {
+                                render_feed_chip(
+                                    ui,
+                                    &mut runtime.icon_cache,
+                                    &theme,
+                                    row.message.platform,
+                                    &row.message.channel_id,
+                                    scale,
+                                );
+                            });
+                            sel_ctx.exclude_rect(r.rect());
+                        }
+
+                        if show_mod_btns {
+                            let (mod_act, r) = ui.row().mr(5).children_with_response(|ui| {
+                                render_inline_mod_buttons(
+                                    ui,
+                                    &mut runtime.icon_cache,
+                                    &theme,
+                                    &mod_buttons_cfg,
+                                    &row.message,
+                                    scale,
+                                    lang,
+                                    sel_ctx,
+                                )
+                            });
+                            sel_ctx.exclude_rect(r.rect());
+                            if let Some(act) = mod_act {
+                                action = Some(act);
+                            }
                         }
 
                         if show_avatar {
                             let av_sz = (raw_font_size * 1.3).round().max(12.0);
                             let rt_handle = runtime.tokio_rt.handle();
-                            avatar_circle(
-                                ui,
-                                &mut runtime.image_cache,
-                                Some(rt_handle),
-                                row.message.author.avatar_url.as_deref(),
-                                &row.message.author.display_name,
-                                row.message.author.color.as_deref(),
-                                av_sz,
-                            );
+                            let (_, r) = ui.row().mr(5).children_with_response(|ui| {
+                                avatar_circle(
+                                    ui,
+                                    &mut runtime.image_cache,
+                                    Some(rt_handle),
+                                    row.message.author.avatar_url.as_deref(),
+                                    &row.message.author.display_name,
+                                    row.message.author.color.as_deref(),
+                                    av_sz,
+                                );
+                            });
+                            sel_ctx.exclude_rect(r.rect());
                         }
 
                         if show_platform_icon {
-                            platform_icon(
-                                ui,
-                                &mut runtime.icon_cache,
-                                &theme,
-                                row.message.platform,
-                                (raw_font_size * 0.85).round().max(9.0),
-                            );
+                            let (_, r) = ui.row().mr(5).children_with_response(|ui| {
+                                platform_icon(
+                                    ui,
+                                    &mut runtime.icon_cache,
+                                    &theme,
+                                    row.message.platform,
+                                    (raw_font_size * 0.85).round().max(9.0),
+                                );
+                            });
+                            sel_ctx.exclude_rect(r.rect());
                         }
 
                         if show_badges && !row.message.author.badges.is_empty() {
-                            ui.row().gap(3).items_center().children(|ui| {
-                                render_badges(ui, runtime, &row.message, badge_sz);
-                            });
+                            let (_, r) = ui
+                                .row()
+                                .gap(3)
+                                .mr(5)
+                                .items_center()
+                                .children_with_response(|ui| {
+                                    render_badges(ui, runtime, &row.message, badge_sz);
+                                });
+                            sel_ctx.exclude_rect(r.rect());
                         }
 
                         let is_action = row.message.kind == MessageKind::Action;
-                        if !is_action && !is_first_msg {
+                        let sep_text = if is_action { " " } else { ": " };
+
+                        if !is_first_msg {
+                            // Keep author and `": "` / `" "` grouped so `:` never orphans on wrap.
                             ui.row().items_center().children(|ui| {
-                                if render_author_name_widget(
+                                let interact = render_author_name_widget(
                                     ui,
                                     runtime,
                                     &author_label,
                                     author_color,
                                     user_paint.as_ref(),
+                                    row_idx,
+                                    chat_font,
                                     raw_font_size,
                                     font_size,
                                     line_h,
-                                ) {
+                                    sel_ctx,
+                                );
+                                if interact.left_clicked {
                                     action = Some(RowAction::OpenUserCard(row.message.clone()));
+                                } else if interact.right_clicked {
+                                    author_consumed_secondary = true;
+                                    action = Some(RowAction::MentionAuthor(row.message.clone()));
                                 }
-                                ui.text(":")
-                                    .text_size(font_size)
-                                    .line_height(line_h)
-                                    .text_color(theme.text);
+                                render_selectable_text(
+                                    ui,
+                                    sel_ctx,
+                                    row_idx,
+                                    UnitId::CompactSeparator,
+                                    sep_text,
+                                    chat_font,
+                                    font_size,
+                                    line_h,
+                                    FontWeight::NORMAL,
+                                    false,
+                                    theme.text,
+                                    0.0,
+                                    false,
+                                    false,
+                                );
                             });
                         } else {
-                            if render_author_name_widget(
+                            let interact = render_author_name_widget(
                                 ui,
                                 runtime,
                                 &author_label,
                                 author_color,
                                 user_paint.as_ref(),
+                                row_idx,
+                                chat_font,
                                 raw_font_size,
                                 font_size,
                                 line_h,
-                            ) {
+                                sel_ctx,
+                            );
+                            if interact.left_clicked {
                                 action = Some(RowAction::OpenUserCard(row.message.clone()));
+                            } else if interact.right_clicked {
+                                author_consumed_secondary = true;
+                                action = Some(RowAction::MentionAuthor(row.message.clone()));
                             }
 
-                            if is_first_msg {
-                                render_first_message_badge(ui, raw_font_size, scale, lang);
-                            }
+                            render_first_message_badge(ui, raw_font_size, scale, lang, sel_ctx);
 
-                            if !is_action {
-                                ui.text(":")
-                                    .text_size(font_size)
-                                    .line_height(line_h)
-                                    .text_color(theme.text);
-                            }
+                            render_selectable_text(
+                                ui,
+                                sel_ctx,
+                                row_idx,
+                                UnitId::CompactSeparator,
+                                sep_text,
+                                chat_font,
+                                font_size,
+                                line_h,
+                                FontWeight::NORMAL,
+                                false,
+                                theme.text,
+                                0.0,
+                                false,
+                                false,
+                            );
                         }
 
                         if let Some(tok_act) = render_token_flow_children(
                             ui,
                             runtime,
                             &row.tokens,
+                            row_idx,
+                            chat_font,
                             raw_font_size,
                             scale,
                             emote_h,
                             text_color,
                             &row.message,
                             lang,
+                            sel_ctx,
                         ) {
                             action = Some(tok_act);
                         }
                     });
 
                 if let Some(tr_text) = &row.translated_text {
-                    ui.text(format!("↳ {tr_text}"))
-                        .text_size((raw_font_size * 0.88).round() / scale)
-                        .text_color(theme.text2);
+                    let tr_display = format!("↳ {tr_text}");
+                    let tr_size = (raw_font_size * 0.88).round() / scale;
+                    render_selectable_text(
+                        ui,
+                        sel_ctx,
+                        row_idx,
+                        UnitId::Translation,
+                        &tr_display,
+                        chat_font,
+                        tr_size,
+                        line_h,
+                        FontWeight::NORMAL,
+                        false,
+                        theme.text2,
+                        0.0,
+                        false,
+                        false,
+                    );
                 }
                 if !preview_urls.is_empty()
-                    && let Some(url) =
-                        render_inline_image_previews(ui, runtime, &theme, &preview_urls, lang)
+                    && let Some(url) = render_inline_image_previews(
+                        ui,
+                        runtime,
+                        &theme,
+                        &preview_urls,
+                        lang,
+                        sel_ctx,
+                    )
                 {
                     action = Some(RowAction::OpenImagePreview(url));
                 }
@@ -912,12 +1540,13 @@ fn render_standard_message_row(
             let mut avatar_left = pad_x;
 
             if show_platform_icon {
-                ui.row()
+                let (_, r) = ui
+                    .row()
                     .absolute()
                     .left(pad_x)
                     .top(13)
                     .opacity(0.85)
-                    .children(|ui| {
+                    .children_with_response(|ui| {
                         platform_icon(
                             ui,
                             &mut runtime.icon_cache,
@@ -926,23 +1555,30 @@ fn render_standard_message_row(
                             plat_sz,
                         );
                     });
+                sel_ctx.exclude_rect(r.rect());
                 content_left += plat_sz + gap_x;
                 avatar_left = content_left;
             }
 
             if show_avatar {
-                ui.row().absolute().left(avatar_left).top(8).children(|ui| {
-                    let rt_handle = runtime.tokio_rt.handle();
-                    avatar_circle(
-                        ui,
-                        &mut runtime.image_cache,
-                        Some(rt_handle),
-                        row.message.author.avatar_url.as_deref(),
-                        &row.message.author.display_name,
-                        row.message.author.color.as_deref(),
-                        avatar_sz,
-                    );
-                });
+                let (_, r) = ui
+                    .row()
+                    .absolute()
+                    .left(avatar_left)
+                    .top(8)
+                    .children_with_response(|ui| {
+                        let rt_handle = runtime.tokio_rt.handle();
+                        avatar_circle(
+                            ui,
+                            &mut runtime.image_cache,
+                            Some(rt_handle),
+                            row.message.author.avatar_url.as_deref(),
+                            &row.message.author.display_name,
+                            row.message.author.color.as_deref(),
+                            avatar_sz,
+                        );
+                    });
+                sel_ctx.exclude_rect(r.rect());
                 content_left += avatar_sz + gap_x;
             }
 
@@ -965,6 +1601,7 @@ fn render_standard_message_row(
                             reply,
                             raw_font_size,
                             scale,
+                            sel_ctx,
                         )
                     {
                         action = Some(RowAction::OpenThread(row.message.clone()));
@@ -978,63 +1615,97 @@ fn render_standard_message_row(
                         .items_center()
                         .children(|ui| {
                             if show_feed_chip {
-                                render_feed_chip(
-                                    ui,
-                                    &mut runtime.icon_cache,
-                                    &theme,
-                                    row.message.platform,
-                                    &row.message.channel_id,
-                                    scale,
-                                );
+                                let (_, r) = ui.row().children_with_response(|ui| {
+                                    render_feed_chip(
+                                        ui,
+                                        &mut runtime.icon_cache,
+                                        &theme,
+                                        row.message.platform,
+                                        &row.message.channel_id,
+                                        scale,
+                                    );
+                                });
+                                sel_ctx.exclude_rect(r.rect());
                             }
 
-                            if show_mod_btns
-                                && let Some(act) = render_inline_mod_buttons(
-                                    ui,
-                                    &mut runtime.icon_cache,
-                                    &theme,
-                                    &runtime.prefs.app_settings.moderation_buttons,
-                                    &row.message,
-                                    scale,
-                                    lang,
-                                )
-                            {
-                                action = Some(act);
+                            if show_mod_btns {
+                                let (mod_act, r) = ui.row().children_with_response(|ui| {
+                                    render_inline_mod_buttons(
+                                        ui,
+                                        &mut runtime.icon_cache,
+                                        &theme,
+                                        &mod_buttons_cfg,
+                                        &row.message,
+                                        scale,
+                                        lang,
+                                        sel_ctx,
+                                    )
+                                });
+                                sel_ctx.exclude_rect(r.rect());
+                                if let Some(act) = mod_act {
+                                    action = Some(act);
+                                }
                             }
 
-                            if show_badges {
-                                render_badges(ui, runtime, &row.message, badge_sz);
+                            if show_badges && !row.message.author.badges.is_empty() {
+                                let (_, r) =
+                                    ui.row().gap(3).items_center().children_with_response(|ui| {
+                                        render_badges(ui, runtime, &row.message, badge_sz);
+                                    });
+                                sel_ctx.exclude_rect(r.rect());
                             }
 
-                            if render_author_name_widget(
+                            let interact = render_author_name_widget(
                                 ui,
                                 runtime,
                                 &author_label,
                                 author_color,
                                 user_paint.as_ref(),
+                                row_idx,
+                                chat_font,
                                 raw_font_size,
                                 font_size,
                                 line_h,
-                            ) {
+                                sel_ctx,
+                            );
+                            if interact.left_clicked {
                                 action = Some(RowAction::OpenUserCard(row.message.clone()));
+                            } else if interact.right_clicked {
+                                author_consumed_secondary = true;
+                                action = Some(RowAction::MentionAuthor(row.message.clone()));
                             }
 
                             if is_first_msg {
-                                render_first_message_badge(ui, raw_font_size, scale, lang);
+                                render_first_message_badge(ui, raw_font_size, scale, lang, sel_ctx);
                             }
 
                             if show_ts {
                                 let ts = format_timestamp(row.message.timestamp_ms, ts_fmt);
                                 ui.row().ml(2).children(|ui| {
-                                    ui.text(ts).text_size(ts_size).text_color(theme.text2);
+                                    render_selectable_text(
+                                        ui,
+                                        sel_ctx,
+                                        row_idx,
+                                        UnitId::ModernTimestamp,
+                                        &ts,
+                                        chat_font,
+                                        ts_size,
+                                        line_h,
+                                        FontWeight::NORMAL,
+                                        true,
+                                        theme.text2,
+                                        0.0,
+                                        false,
+                                        false,
+                                    );
                                 });
                             }
                         });
 
-                    // 3. Pre-tokenized message body (`ui.flow()`)
+                    // 3. Pre-tokenized message body (`ui.flow().gap_x(0)` — exact font spaces!)
                     ui.flow()
                         .w_fill()
-                        .gap_x(3.5)
+                        .gap_x(0)
                         .gap_y(2)
                         .items_center()
                         .children(|ui| {
@@ -1042,25 +1713,49 @@ fn render_standard_message_row(
                                 ui,
                                 runtime,
                                 &row.tokens,
+                                row_idx,
+                                chat_font,
                                 raw_font_size,
                                 scale,
                                 emote_h,
                                 text_color,
                                 &row.message,
                                 lang,
+                                sel_ctx,
                             ) {
                                 action = Some(tok_act);
                             }
                         });
 
                     if let Some(tr_text) = &row.translated_text {
-                        ui.text(format!("↳ {tr_text}"))
-                            .text_size((raw_font_size * 0.88).round() / scale)
-                            .text_color(theme.text2);
+                        let tr_display = format!("↳ {tr_text}");
+                        let tr_size = (raw_font_size * 0.88).round() / scale;
+                        render_selectable_text(
+                            ui,
+                            sel_ctx,
+                            row_idx,
+                            UnitId::Translation,
+                            &tr_display,
+                            chat_font,
+                            tr_size,
+                            line_h,
+                            FontWeight::NORMAL,
+                            false,
+                            theme.text2,
+                            0.0,
+                            false,
+                            false,
+                        );
                     }
                     if !preview_urls.is_empty()
-                        && let Some(url) =
-                            render_inline_image_previews(ui, runtime, &theme, &preview_urls, lang)
+                        && let Some(url) = render_inline_image_previews(
+                            ui,
+                            runtime,
+                            &theme,
+                            &preview_urls,
+                            lang,
+                            sel_ctx,
+                        )
                     {
                         action = Some(RowAction::OpenImagePreview(url));
                     }
@@ -1077,18 +1772,20 @@ fn render_standard_message_row(
                 });
         }
 
-        // Floating HoverActions (`reply`, `copy`, `moreVertical`) when row is hovered!
-        if was_hovered {
+        // Floating HoverActions (`reply`, `copy`, `moreVertical`) when row is hovered or its
+        // message menu is open (hidden while dragging a text selection).
+        if (was_hovered || menu_open_for_row) && !sel_ctx.is_dragging {
             let copied_recently = copied_row_key.is_some_and(|(k, at)| {
                 k == row.row_key && at.elapsed() < Duration::from_millis(1500)
             });
-            ui.row()
+            let (_, hover_bar_resp) = ui
+                .row()
                 .absolute()
                 .right(8)
                 .inset_y(0)
                 .gap(2)
                 .items_center()
-                .children(|ui| {
+                .children_with_response(|ui| {
                     // Reply
                     let (_, rep_btn) = ui
                         .row()
@@ -1109,7 +1806,7 @@ fn render_standard_message_row(
                         ui.set_cursor(CursorIcon::Pointer);
                     }
                     ui.tooltip(&rep_btn, tr(lang, "Reply", "Ответить"));
-                    if rep_btn.clicked() {
+                    if rep_btn.clicked() && !sel_ctx.suppress_click {
                         action = Some(RowAction::Reply(row.message.clone()));
                     }
 
@@ -1147,7 +1844,7 @@ fn render_standard_message_row(
                         ui.set_cursor(CursorIcon::Pointer);
                     }
                     ui.tooltip(&copy_btn, tr(lang, "Copy message", "Копировать"));
-                    if copy_btn.clicked() {
+                    if copy_btn.clicked() && !sel_ctx.suppress_click {
                         action = Some(RowAction::CopyText {
                             row_key: row.row_key,
                             text: row.message.text.clone(),
@@ -1174,7 +1871,7 @@ fn render_standard_message_row(
                         ui.set_cursor(CursorIcon::Pointer);
                     }
                     ui.tooltip(&more_btn, tr(lang, "Message actions", "Ещё"));
-                    if more_btn.clicked() {
+                    if more_btn.clicked() && !sel_ctx.suppress_click {
                         let r = more_btn.rect();
                         action = Some(RowAction::OpenContextMenu {
                             row_key: row.row_key,
@@ -1184,6 +1881,7 @@ fn render_standard_message_row(
                         });
                     }
                 });
+            sel_ctx.exclude_rect(hover_bar_resp.rect());
         }
     });
 
@@ -1196,7 +1894,12 @@ fn render_standard_message_row(
     );
 
     if action.is_none() {
-        if row_resp.secondary_clicked() {
+        // `cpui::Container` does not propagate `secondary_clicked()` from child `stack`s, so
+        // detect row right-click via `row_resp.hovered() && ui.input().secondary` when no child
+        // (such as Author right-click) consumed it. Preserves active text selection!
+        if !author_consumed_secondary
+            && (row_resp.secondary_clicked() || (hovered_now && ui.input().secondary))
+        {
             let (px, py) = ui.input().pointer.unwrap_or_else(|| {
                 let r = row_resp.rect();
                 (r.x + 20.0, r.y + 12.0)
@@ -1207,7 +1910,7 @@ fn render_standard_message_row(
                 x: px,
                 y: py,
             });
-        } else if row_resp.double_clicked() && reply_on_double_click {
+        } else if row_resp.double_clicked() && reply_on_double_click && !sel_ctx.suppress_click {
             action = Some(RowAction::Reply(row.message.clone()));
         }
     }
@@ -1222,6 +1925,7 @@ fn render_reply_preview(
     reply: &crate::model::ReplyReference,
     raw_font_size: f32,
     scale: f32,
+    sel_ctx: &mut SelectionFrameCtx,
 ) -> bool {
     let sub_sz = (raw_font_size * 0.8).round().max(10.0) / scale;
     let snippet: String = reply.parent_message_text.chars().take(80).collect();
@@ -1247,10 +1951,11 @@ fn render_reply_preview(
                 .truncate()
                 .w_fill();
         });
-    if resp.hovered() {
+    sel_ctx.exclude_rect(resp.rect());
+    if resp.hovered() && !sel_ctx.is_dragging {
         ui.set_cursor(CursorIcon::Pointer);
     }
-    resp.clicked()
+    resp.clicked() && !sel_ctx.suppress_click
 }
 
 /// Renders up to 2 clickable `244×164` letterboxed inline image preview thumbnails below links.
@@ -1260,49 +1965,56 @@ fn render_inline_image_previews(
     theme: &ResolvedTheme,
     urls: &[String],
     lang: Language,
+    sel_ctx: &mut SelectionFrameCtx,
 ) -> Option<String> {
     let mut clicked: Option<String> = None;
     let frame_no = runtime.frame_no;
     let rt_handle = runtime.tokio_rt.handle().clone();
 
-    ui.flow().w_fill().mt(4).gap(8).children(|ui| {
-        for url in urls.iter().take(2) {
-            let cached =
-                runtime
-                    .image_cache
-                    .get_or_request_preview(url, frame_no, Some(&rt_handle));
-            let (_, thumb_resp) = ui
-                .row()
-                .size(244, 164)
-                .rounded(5)
-                .bg(Color::hex(0x0A0A0D))
-                .border(1, theme.border)
-                .hover(|s| s.border(1, theme.accent.primary))
-                .center()
-                .overflow_hidden()
-                .children_with_response(|ui| {
-                    if let Some((bmp, aspect)) = &cached {
-                        let mut w = 242.0f32;
-                        let mut h = w / aspect.max(0.1);
-                        if h > 162.0 {
-                            h = 162.0;
-                            w = h * aspect.max(0.1);
+    let (_, wrap_resp) = ui
+        .flow()
+        .w_fill()
+        .mt(4)
+        .gap(8)
+        .children_with_response(|ui| {
+            for url in urls.iter().take(2) {
+                let cached =
+                    runtime
+                        .image_cache
+                        .get_or_request_preview(url, frame_no, Some(&rt_handle));
+                let (_, thumb_resp) = ui
+                    .row()
+                    .size(244, 164)
+                    .rounded(5)
+                    .bg(Color::hex(0x0A0A0D))
+                    .border(1, theme.border)
+                    .hover(|s| s.border(1, theme.accent.primary))
+                    .center()
+                    .overflow_hidden()
+                    .children_with_response(|ui| {
+                        if let Some((bmp, aspect)) = &cached {
+                            let mut w = 242.0f32;
+                            let mut h = w / aspect.max(0.1);
+                            if h > 162.0 {
+                                h = 162.0;
+                                w = h * aspect.max(0.1);
+                            }
+                            ui.image(bmp).size(w.round(), h.round());
+                        } else {
+                            ui.text(tr(lang, "Loading image…", "Загрузка изображения…"))
+                                .text_size(11)
+                                .text_color(theme.text2);
                         }
-                        ui.image(bmp).size(w.round(), h.round());
-                    } else {
-                        ui.text(tr(lang, "Loading image…", "Загрузка изображения…"))
-                            .text_size(11)
-                            .text_color(theme.text2);
-                    }
-                });
-            if thumb_resp.hovered() {
-                ui.set_cursor(CursorIcon::Pointer);
+                    });
+                if thumb_resp.hovered() && !sel_ctx.is_dragging {
+                    ui.set_cursor(CursorIcon::Pointer);
+                }
+                if thumb_resp.clicked() && !sel_ctx.suppress_click {
+                    clicked = Some(url.clone());
+                }
             }
-            if thumb_resp.clicked() {
-                clicked = Some(url.clone());
-            }
-        }
-    });
+        });
+    sel_ctx.exclude_rect(wrap_resp.rect());
     clicked
 }
 
@@ -1333,21 +2045,29 @@ fn render_feed_chip(
         });
 }
 
-fn render_first_message_badge(ui: &mut Ui<'_>, raw_font_size: f32, scale: f32, lang: Language) {
+fn render_first_message_badge(
+    ui: &mut Ui<'_>,
+    raw_font_size: f32,
+    scale: f32,
+    lang: Language,
+    sel_ctx: &mut SelectionFrameCtx,
+) {
     let sz = (raw_font_size * 0.70).round().max(10.0) / scale;
-    ui.row()
+    let (_, resp) = ui
+        .row()
         .ml(4)
         .px(4)
         .py(1)
         .rounded(6)
         .bg(Color::hex(0x422F16))
         .center()
-        .children(|ui| {
+        .children_with_response(|ui| {
             ui.text(tr(lang, "First message", "Первое сообщение"))
                 .text_size(sz)
                 .font_medium()
                 .text_color(Color::hex(0xFBBF24));
         });
+    sel_ctx.exclude_rect(resp.rect());
 }
 
 fn render_moderation_tombstone_label(
@@ -1386,6 +2106,7 @@ fn render_inline_mod_buttons(
     message: &NormalizedChatMessage,
     scale: f32,
     lang: Language,
+    sel_ctx: &SelectionFrameCtx,
 ) -> Option<RowAction> {
     let mut act = None;
     ui.row().gap(2).items_center().children(|ui| {
@@ -1407,11 +2128,11 @@ fn render_inline_mod_buttons(
                         .children_with_response(|ui| {
                             ui_icon(ui, icon_cache, UiIcon::Ban, 12.0, theme.danger_text);
                         });
-                    if r.hovered() {
+                    if r.hovered() && !sel_ctx.is_dragging {
                         ui.set_cursor(CursorIcon::Pointer);
                     }
                     ui.tooltip(&r, tr(lang, "Ban user", "Забанить пользователя"));
-                    if r.clicked() {
+                    if r.clicked() && !sel_ctx.suppress_click {
                         act = Some(RowAction::Moderate {
                             message: message.clone(),
                             action: ModerationAction::Ban,
@@ -1443,7 +2164,7 @@ fn render_inline_mod_buttons(
                                 .text_size(10.0 / scale)
                                 .text_color(theme.warning_text);
                         });
-                    if r.hovered() {
+                    if r.hovered() && !sel_ctx.is_dragging {
                         ui.set_cursor(CursorIcon::Pointer);
                     }
                     let tip = match lang {
@@ -1451,7 +2172,7 @@ fn render_inline_mod_buttons(
                         Language::Ru => format!("Тайм-аут ({duration_seconds} с)"),
                     };
                     ui.tooltip(&r, tip);
-                    if r.clicked() {
+                    if r.clicked() && !sel_ctx.suppress_click {
                         act = Some(RowAction::Moderate {
                             message: message.clone(),
                             action: ModerationAction::Timeout,
@@ -1472,11 +2193,11 @@ fn render_inline_mod_buttons(
                         .children_with_response(|ui| {
                             ui_icon(ui, icon_cache, UiIcon::Trash, 12.0, theme.text2);
                         });
-                    if r.hovered() {
+                    if r.hovered() && !sel_ctx.is_dragging {
                         ui.set_cursor(CursorIcon::Pointer);
                     }
                     ui.tooltip(&r, tr(lang, "Delete message", "Удалить сообщение"));
-                    if r.clicked() {
+                    if r.clicked() && !sel_ctx.suppress_click {
                         act = Some(RowAction::Moderate {
                             message: message.clone(),
                             action: ModerationAction::DeleteMessage,
@@ -1490,6 +2211,26 @@ fn render_inline_mod_buttons(
         }
     });
     act
+}
+
+fn badge_provider_label(badge_type: &str, platform: Platform) -> &'static str {
+    match badge_type.trim().to_ascii_lowercase().as_str() {
+        "seventv" | "7tv" => "7TV",
+        "bttv" | "betterttv" => "BetterTTV",
+        "ffz" | "frankerfacez" => "FrankerFaceZ",
+        "ffzap" | "ffz:ap" => "FFZ:AP",
+        "chatterino" => "Chatterino",
+        "dankchat" => "DankChat",
+        "chatsen" => "Chatsen",
+        "homies" => "Homies",
+        "twir" => "Twir",
+        _ => match platform {
+            Platform::Twitch => "Twitch",
+            Platform::Kick => "Kick",
+            Platform::YouTube => "YouTube",
+            Platform::VkPlay => "VK Play",
+        },
+    }
 }
 
 fn render_badges(
@@ -1542,10 +2283,20 @@ fn render_badges(
             r
         };
 
-        // Rich BadgeTooltip
-        let title = badge.text.clone();
-        let provider = badge.badge_type.clone();
-        let desc = badge.description.clone();
+        // Rich BadgeTooltip with human provider labels and deduplicated description
+        let title = if badge.text.trim().is_empty() {
+            badge.badge_type.clone()
+        } else {
+            badge.text.trim().to_string()
+        };
+        let provider = badge_provider_label(&badge.badge_type, message.platform);
+        let desc = badge
+            .description
+            .as_deref()
+            .map(str::trim)
+            .filter(|d| !d.is_empty() && *d != title.as_str())
+            .map(str::to_string);
+
         ui.tooltip_with(&resp, &title)
             .side(Side::Top)
             .align(Align::Center)
@@ -1556,10 +2307,8 @@ fn render_badges(
                         .text_size(13)
                         .font_semibold()
                         .text_color(theme.text);
-                    ui.text(&provider).text_size(11).text_color(theme.text2);
-                    if let Some(d) = &desc
-                        && !d.is_empty()
-                    {
+                    ui.text(provider).text_size(11).text_color(theme.text2);
+                    if let Some(d) = &desc {
                         ui.text(d).text_size(12).text_color(theme.text);
                     }
                 });
@@ -1586,49 +2335,95 @@ fn render_author_name_widget(
     label: &str,
     author_color: Color,
     paint: Option<&crate::cosmetics::CosmeticPaint>,
+    row_idx: usize,
+    chat_font: FontKind,
     raw_font_size: f32,
     font_size: f32,
     line_h: f32,
-) -> bool {
-    let scale = ui.scale_factor();
-    let paint_font = effective_paint_font_family(
-        runtime
-            .preview_app_settings
-            .as_ref()
-            .unwrap_or(&runtime.prefs.app_settings),
-    );
+    sel_ctx: &mut SelectionFrameCtx,
+) -> AuthorInteraction {
+    let dpi_scale = ui.scale_factor();
+    let paint_font = effective_paint_font_family(runtime.effective_app_settings()).to_string();
+    let font = exact_font(ui, chat_font, font_size, FontWeight::BOLD, false);
 
     if let Some(p) = paint
         && let Ok(painted) =
             runtime
                 .paint_cache
-                .get_or_render(label, p, paint_font, raw_font_size, scale)
+                .get_or_render(label, p, &paint_font, raw_font_size, dpi_scale)
     {
+        let is_selected = sel_ctx.row_selected(row_idx)
+            && sel_ctx
+                .active_range
+                .and_then(|r| selected_byte_range(r, row_idx, UnitId::Author, label.len()))
+                .is_some();
         let (_, resp) = ui
-            .row()
+            .stack()
             .mx(-painted.pad_x)
             .my(-painted.pad_y)
             .children_with_response(|ui| {
                 ui.image(&painted.bitmap)
                     .size(painted.logical_w, painted.logical_h);
+                if is_selected {
+                    ui.row()
+                        .absolute()
+                        .left(painted.pad_x)
+                        .top(painted.pad_y)
+                        .w((painted.logical_w - painted.pad_x * 2.0).max(1.0))
+                        .h((painted.logical_h - painted.pad_y * 2.0).max(1.0))
+                        .rounded(2)
+                        .bg(sel_ctx.selection_bg);
+                }
             });
-        if resp.hovered() {
+        let raw_rect = resp.rect();
+        let trimmed_rect = cpui::Rect::new(
+            raw_rect.x + painted.pad_x,
+            raw_rect.y + painted.pad_y,
+            (raw_rect.w - painted.pad_x * 2.0).max(1.0),
+            (raw_rect.h - painted.pad_y * 2.0).max(1.0),
+        );
+        sel_ctx.record_unit(HitUnit {
+            row_idx,
+            unit: UnitId::Author,
+            rect: trimmed_rect,
+            font,
+            atomic: true,
+            text_len: label.len(),
+            is_link: false,
+            is_interactive: true,
+        });
+        if resp.hovered() && !sel_ctx.is_dragging {
             ui.set_cursor(CursorIcon::Pointer);
         }
-        return resp.clicked();
+        return AuthorInteraction {
+            left_clicked: resp.clicked() && !sel_ctx.suppress_click,
+            right_clicked: resp.hovered() && ui.input().secondary && !sel_ctx.has_active_selection,
+        };
     }
 
-    let (_, resp) = ui.row().children_with_response(|ui| {
-        ui.text(label)
-            .text_size(font_size)
-            .font_bold()
-            .line_height(line_h)
-            .text_color(author_color);
-    });
-    if resp.hovered() {
+    let resp = render_selectable_text(
+        ui,
+        sel_ctx,
+        row_idx,
+        UnitId::Author,
+        label,
+        chat_font,
+        font_size,
+        line_h,
+        FontWeight::BOLD,
+        false,
+        author_color,
+        0.0,
+        false,
+        true,
+    );
+    if resp.hovered() && !sel_ctx.is_dragging {
         ui.set_cursor(CursorIcon::Pointer);
     }
-    resp.clicked()
+    AuthorInteraction {
+        left_clicked: resp.clicked() && !sel_ctx.suppress_click,
+        right_clicked: resp.hovered() && ui.input().secondary && !sel_ctx.has_active_selection,
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1636,56 +2431,94 @@ fn render_token_flow_children(
     ui: &mut Ui<'_>,
     runtime: &mut AppRuntime,
     tokens: &[RenderToken],
+    row_idx: usize,
+    chat_font: FontKind,
     raw_font_size: f32,
     ui_scale: f32,
     emote_h: f32,
     text_color: Color,
     message: &NormalizedChatMessage,
     lang: Language,
+    sel_ctx: &mut SelectionFrameCtx,
 ) -> Option<RowAction> {
     let theme = runtime.resolved_theme;
     let font_size = raw_font_size / ui_scale;
     let line_h = (raw_font_size * 1.45).round() / ui_scale;
-    let mention_style = runtime.prefs.app_settings.mention_avatar_style;
+    let mention_style = runtime.effective_app_settings().mention_avatar_style;
+    let double_click_links = runtime.prefs.chat_pause.double_click_links;
     let frame_no = runtime.frame_no;
     let rt_handle = runtime.tokio_rt.handle().clone();
     let mut action: Option<RowAction> = None;
 
-    for token in tokens {
+    for (tok_idx, token) in tokens.iter().enumerate() {
+        let unit = UnitId::Token(tok_idx as u32);
         match token {
             RenderToken::Text(word) => {
-                ui.text(word)
-                    .text_size(font_size)
-                    .line_height(line_h)
-                    .text_color(text_color);
+                render_selectable_text(
+                    ui,
+                    sel_ctx,
+                    row_idx,
+                    unit,
+                    word,
+                    chat_font,
+                    font_size,
+                    line_h,
+                    FontWeight::NORMAL,
+                    false,
+                    text_color,
+                    0.0,
+                    false,
+                    false,
+                );
             }
-            RenderToken::Link { text, url } => {
-                let (_, resp) = ui.row().children_with_response(|ui| {
-                    ui.text(text)
-                        .text_size(font_size)
-                        .line_height(line_h)
-                        .text_color(theme.link);
-                });
-                if resp.hovered() {
+            RenderToken::Link { text, url, .. } => {
+                let resp = render_selectable_text(
+                    ui,
+                    sel_ctx,
+                    row_idx,
+                    unit,
+                    text,
+                    chat_font,
+                    font_size,
+                    line_h,
+                    FontWeight::NORMAL,
+                    false,
+                    theme.link,
+                    0.0,
+                    true,
+                    true,
+                );
+                if resp.hovered() && !sel_ctx.is_dragging {
                     ui.set_cursor(CursorIcon::Pointer);
                 }
-                if resp.clicked() {
+                let open_link = if double_click_links {
+                    resp.double_clicked() || resp.middle_clicked()
+                } else {
+                    resp.clicked() || resp.middle_clicked()
+                };
+                if open_link && !sel_ctx.suppress_click {
                     action = Some(RowAction::OpenLink(url.clone()));
                 }
             }
-            RenderToken::Mention { text, username } => {
-                render_mention_token(
+            RenderToken::Mention { text, username, .. } => {
+                if let Some(act) = render_mention_token(
                     ui,
                     runtime,
                     text,
                     username,
                     message,
+                    row_idx,
+                    unit,
+                    chat_font,
                     mention_style,
                     raw_font_size,
                     font_size,
                     line_h,
                     &rt_handle,
-                );
+                    sel_ctx,
+                ) {
+                    action = Some(act);
+                }
             }
             RenderToken::Emote {
                 emote,
@@ -1693,7 +2526,8 @@ fn render_token_flow_children(
                 overlays,
                 modifiers,
             } => {
-                let is_wide = modifiers.contains(&crate::domain::EmoteModifier::Wide);
+                let is_wide = modifiers.contains(&EmoteModifier::Wide);
+                let is_zero_space = modifiers.contains(&EmoteModifier::ZeroSpace);
                 let cached = runtime.image_cache.get_or_request(
                     &emote.image_url,
                     frame_no,
@@ -1704,125 +2538,106 @@ fn render_token_flow_children(
                     .map(|(_, a)| *a)
                     .or(emote.aspect_ratio)
                     .unwrap_or(1.0);
-                let max_mult = if is_wide { 4.0 } else { 3.0 };
-                let w = (emote_h * aspect * if is_wide { 2.0 } else { 1.0 })
+                // GPUIX `MessageText.tsx:148`: wide modifier uses 4x width multiplier.
+                let base_w = (emote_h * aspect)
                     .round()
-                    .clamp(emote_h * 0.5, emote_h * max_mult);
+                    .clamp(emote_h * 0.5, emote_h * 3.0);
+                let w = if is_wide { base_w * 4.0 } else { base_w };
+                let emote_mr = if is_zero_space { 0.0 } else { 4.0 };
+                let copy_len = token.copy_text().len();
+                let is_selected = sel_ctx.row_selected(row_idx)
+                    && sel_ctx
+                        .active_range
+                        .and_then(|r| selected_byte_range(r, row_idx, unit, copy_len))
+                        .is_some();
 
-                let (_, emote_resp) =
-                    ui.stack()
-                        .size(w, emote_h)
-                        .center()
-                        .children_with_response(|ui| {
-                            if let Some((bmp, _)) = &cached {
-                                ui.image(bmp).size(w, emote_h);
-                            } else {
-                                ui.text(&emote.name)
-                                    .text_size((raw_font_size * 0.85).round() / ui_scale)
-                                    .text_color(theme.text2);
-                            }
+                let mut stack = ui.stack().size(w, emote_h).center();
+                if emote_mr > 0.0 {
+                    stack = stack.mr(emote_mr);
+                }
+                let (_, emote_resp) = stack.children_with_response(|ui| {
+                    if let Some((bmp, _)) = &cached {
+                        ui.image(bmp).size(w, emote_h);
+                    } else {
+                        ui.text(&emote.name)
+                            .text_size((raw_font_size * 0.85).round() / ui_scale)
+                            .text_color(theme.text2);
+                    }
 
-                            // Zero-width overlay emotes stacked over the base emote
-                            for ov in overlays {
-                                if let Some((ov_bmp, ov_aspect)) = runtime
-                                    .image_cache
-                                    .get_or_request(&ov.image_url, frame_no, Some(&rt_handle))
-                                {
-                                    let ov_w = (emote_h * ov_aspect).round().clamp(16.0, w);
-                                    ui.image(&ov_bmp).size(ov_w, emote_h);
-                                }
-                            }
-                        });
+                    // Zero-width overlay emotes stacked over the base emote
+                    for ov in overlays {
+                        if let Some((ov_bmp, ov_aspect)) = runtime.image_cache.get_or_request(
+                            &ov.image_url,
+                            frame_no,
+                            Some(&rt_handle),
+                        ) {
+                            let ov_w = (emote_h * ov_aspect).round().clamp(16.0, w);
+                            ui.image(&ov_bmp).size(ov_w, emote_h);
+                        }
+                    }
 
-                if emote_resp.hovered() {
+                    // Selection wash painted on top of atomic emote bitmap
+                    if is_selected {
+                        ui.row()
+                            .absolute()
+                            .inset(0)
+                            .rounded(2)
+                            .bg(sel_ctx.selection_bg);
+                    }
+                });
+
+                sel_ctx.record_unit(HitUnit {
+                    row_idx,
+                    unit,
+                    rect: emote_resp.rect(),
+                    font: exact_font(ui, chat_font, font_size, FontWeight::NORMAL, false),
+                    atomic: true,
+                    text_len: copy_len,
+                    is_link: false,
+                    is_interactive: true,
+                });
+
+                if emote_resp.hovered() && !sel_ctx.is_dragging {
                     ui.set_cursor(CursorIcon::Pointer);
                 }
 
+                let catalog_entry = EmoteCatalogEntry {
+                    id: emote.id.clone(),
+                    name: emote.name.clone(),
+                    image_url: emote.image_url.clone(),
+                    animated: emote.animated.unwrap_or(false),
+                    zero_width: emote.zero_width.unwrap_or(false),
+                    aspect_ratio: Some(aspect),
+                    provider: emote.provider,
+                    source: emote.source,
+                    original_name: alias.clone(),
+                    locked: false,
+                    tier: None,
+                    twitch_emote_type: None,
+                };
+
                 // Shift+click toggles favorite directly
-                if emote_resp.clicked() && ui.input().shift {
-                    action = Some(RowAction::ToggleFavoriteEmote(EmoteCatalogEntry {
-                        id: emote.id.clone(),
-                        name: emote.name.clone(),
-                        image_url: emote.image_url.clone(),
-                        animated: emote.animated.unwrap_or(false),
-                        zero_width: emote.zero_width.unwrap_or(false),
-                        aspect_ratio: Some(aspect),
-                        provider: emote.provider,
-                        source: emote.source,
-                        original_name: alias.clone(),
-                        locked: false,
-                        tier: None,
-                        twitch_emote_type: None,
-                    }));
+                if emote_resp.clicked() && ui.input().shift && !sel_ctx.suppress_click {
+                    action = Some(RowAction::ToggleFavoriteEmote(catalog_entry.clone()));
                 }
 
-                // Rich EmoteTooltip (56x56 animated preview + alias + provider + favorite hint)
-                let disp_name = alias.as_deref().unwrap_or(&emote.name).to_string();
-                let orig_name = emote.name.clone();
-                let prov_label = match emote.provider {
-                    Some(crate::model::EmoteProvider::SevenTv) => {
-                        tr(lang, "7TV Emote", "Эмоут 7TV")
-                    }
-                    Some(crate::model::EmoteProvider::Bttv) => {
-                        tr(lang, "BetterTTV Emote", "Эмоут BetterTTV")
-                    }
-                    Some(crate::model::EmoteProvider::Ffz) => {
-                        tr(lang, "FrankerFaceZ Emote", "Эмоут FrankerFaceZ")
-                    }
-                    Some(crate::model::EmoteProvider::Twitch) | None => {
-                        tr(lang, "Channel Emote", "Эмоут канала")
-                    }
-                };
-                let is_fav = runtime.is_favorite_emote(&emote.id, &emote.name);
-                let preview_bmp = cached.map(|(b, _)| b);
-                let preview_w = (56.0 * aspect).round().clamp(28.0, 140.0);
-
-                ui.tooltip_with(&emote_resp, &disp_name)
-                    .side(Side::Top)
-                    .align(Align::Center)
-                    .delay(Duration::from_millis(150))
-                    .children(|ui| {
-                        ui.row().gap(10).items_center().children(|ui| {
-                            ui.row()
-                                .min_w(64)
-                                .h(64)
-                                .px(4)
-                                .rounded(8)
-                                .bg(theme.fill)
-                                .center()
-                                .children(|ui| {
-                                    if let Some(bmp) = &preview_bmp {
-                                        ui.image(bmp).size(preview_w, 56.0);
-                                    }
-                                });
-                            ui.column().gap(4).children(|ui| {
-                                ui.text(&disp_name)
-                                    .text_size(13)
-                                    .font_bold()
-                                    .text_color(theme.text);
-                                if disp_name != orig_name {
-                                    ui.text(match lang {
-                                        Language::En => format!("Original: {orig_name}"),
-                                        Language::Ru => format!("Оригинал: {orig_name}"),
-                                    })
-                                    .text_size(11)
-                                    .text_color(theme.text2);
-                                }
-                                ui.text(prov_label).text_size(11).text_color(theme.text2);
-                                ui.text(if is_fav {
-                                    tr(
-                                        lang,
-                                        "★ Favorited (Shift+Click to remove)",
-                                        "★ В избранном (Shift+клик — убрать)",
-                                    )
-                                } else {
-                                    tr(lang, "Shift+Click to favorite", "Shift+клик — в избранное")
-                                })
-                                .text_size(11)
-                                .text_color(theme.link);
-                            });
-                        });
-                    });
+                // Interactive `ui.hover_card` emote tooltip (56x56 preview, provider/scope,
+                // modifiers, clickable "View on 7TV/BTTV/FFZ" + "Add/Remove favorite")
+                let disp_name = alias.as_deref().unwrap_or(&emote.name);
+                let preview_bmp = cached.as_ref().map(|(b, _)| b);
+                if let Some(fav_entry) = render_emote_hover_card(
+                    ui,
+                    runtime,
+                    &emote_resp,
+                    &catalog_entry,
+                    disp_name,
+                    preview_bmp,
+                    aspect,
+                    modifiers,
+                    lang,
+                ) {
+                    action = Some(RowAction::ToggleFavoriteEmote(fav_entry));
+                }
             }
         }
     }
@@ -1837,12 +2652,16 @@ fn render_mention_token(
     text: &str,
     username: &str,
     message: &NormalizedChatMessage,
+    row_idx: usize,
+    unit: UnitId,
+    chat_font: FontKind,
     mention_style: MentionAvatarStyle,
     raw_font_size: f32,
     font_size: f32,
     line_h: f32,
     rt_handle: &tokio::runtime::Handle,
-) {
+    sel_ctx: &mut SelectionFrameCtx,
+) -> Option<RowAction> {
     let theme = runtime.resolved_theme;
     let clean_username = username.trim().trim_start_matches('@');
     let appearance =
@@ -1862,79 +2681,221 @@ fn render_mention_token(
         None
     };
     let dpi_scale = ui.scale_factor();
-    let paint_font = effective_paint_font_family(
-        runtime
-            .preview_app_settings
-            .as_ref()
-            .unwrap_or(&runtime.prefs.app_settings),
-    );
+    let paint_font = effective_paint_font_family(runtime.effective_app_settings()).to_string();
+    let trimmed = text.trim_end();
+    let trailing_ws = &text[trimmed.len()..];
     let painted_mention = paint.as_ref().and_then(|p| {
         runtime
             .paint_cache
-            .get_or_render(text.trim_end(), p, paint_font, raw_font_size, dpi_scale)
+            .get_or_render(trimmed, p, &paint_font, raw_font_size, dpi_scale)
             .ok()
     });
     let av_sz = (raw_font_size * 1.15).round().max(12.0);
+    let font = exact_font(ui, chat_font, font_size, FontWeight::SEMIBOLD, false);
 
-    let render_mention_label = |ui: &mut Ui<'_>| {
+    let make_user_card_action = || {
+        let user_id = appearance
+            .as_ref()
+            .and_then(|a| a.user_id.clone())
+            .unwrap_or_default();
+        let display_name = appearance
+            .as_ref()
+            .map(|a| a.display_name.clone())
+            .filter(|d| !d.is_empty())
+            .unwrap_or_else(|| clean_username.to_string());
+        RowAction::OpenMentionUserCard {
+            platform: message.platform,
+            user_id,
+            username: clean_username.to_string(),
+            display_name,
+            channel_id: message.channel_id.clone(),
+        }
+    };
+
+    let render_painted_or_text_label = |ui: &mut Ui<'_>,
+                                        display: &str,
+                                        record_text_len: usize,
+                                        sel_ctx: &mut SelectionFrameCtx|
+     -> Response {
         if let Some(painted) = &painted_mention {
-            ui.row()
+            let is_selected = sel_ctx.row_selected(row_idx)
+                && sel_ctx
+                    .active_range
+                    .and_then(|r| selected_byte_range(r, row_idx, unit, record_text_len))
+                    .is_some();
+            let (_, r) = ui
+                .stack()
                 .mx(-painted.pad_x)
                 .my(-painted.pad_y)
-                .children(|ui| {
+                .children_with_response(|ui| {
                     ui.image(&painted.bitmap)
                         .size(painted.logical_w, painted.logical_h);
+                    if is_selected {
+                        ui.row()
+                            .absolute()
+                            .left(painted.pad_x)
+                            .top(painted.pad_y)
+                            .w((painted.logical_w - painted.pad_x * 2.0).max(1.0))
+                            .h((painted.logical_h - painted.pad_y * 2.0).max(1.0))
+                            .rounded(2)
+                            .bg(sel_ctx.selection_bg);
+                    }
                 });
+            let raw_rect = r.rect();
+            let trimmed_rect = cpui::Rect::new(
+                raw_rect.x + painted.pad_x,
+                raw_rect.y + painted.pad_y,
+                (raw_rect.w - painted.pad_x * 2.0).max(1.0),
+                (raw_rect.h - painted.pad_y * 2.0).max(1.0),
+            );
+            sel_ctx.record_unit(HitUnit {
+                row_idx,
+                unit,
+                rect: trimmed_rect,
+                font,
+                atomic: true,
+                text_len: record_text_len,
+                is_link: false,
+                is_interactive: true,
+            });
+            r
         } else {
-            ui.text(text)
-                .text_size(font_size)
-                .font_semibold()
-                .line_height(line_h)
-                .text_color(mention_color);
+            render_selectable_text(
+                ui,
+                sel_ctx,
+                row_idx,
+                unit,
+                display,
+                chat_font,
+                font_size,
+                line_h,
+                FontWeight::SEMIBOLD,
+                false,
+                mention_color,
+                0.0,
+                false,
+                true,
+            )
         }
     };
 
     match mention_style {
         MentionAvatarStyle::Pill => {
-            ui.row()
-                .pl(3)
-                .pr(6)
-                .py(1)
-                .gap(4)
-                .rounded_full()
-                .bg(theme.fill)
-                .border(1, theme.hairline)
-                .items_center()
-                .hover(|s| s.bg(theme.fill_hover))
-                .children(|ui| {
-                    avatar_circle(
-                        ui,
-                        &mut runtime.image_cache,
-                        Some(rt_handle),
-                        appearance.as_ref().and_then(|a| a.avatar_url.as_deref()),
-                        clean_username,
-                        appearance.as_ref().and_then(|a| a.color.as_deref()),
-                        av_sz,
-                    );
-                    render_mention_label(ui);
-                });
+            let mut clicked = false;
+            ui.row().items_center().children(|ui| {
+                let (_, pill_resp) = ui
+                    .row()
+                    .pl(3)
+                    .pr(6)
+                    .py(1)
+                    .gap(4)
+                    .rounded_full()
+                    .bg(theme.fill)
+                    .border(1, theme.hairline)
+                    .items_center()
+                    .hover(|s| s.bg(theme.fill_hover))
+                    .children_with_response(|ui| {
+                        avatar_circle(
+                            ui,
+                            &mut runtime.image_cache,
+                            Some(rt_handle),
+                            appearance.as_ref().and_then(|a| a.avatar_url.as_deref()),
+                            clean_username,
+                            appearance.as_ref().and_then(|a| a.color.as_deref()),
+                            av_sz,
+                        );
+                        let label_resp =
+                            render_painted_or_text_label(ui, trimmed, text.len(), sel_ctx);
+                        if label_resp.clicked() {
+                            clicked = true;
+                        }
+                    });
+                if pill_resp.hovered() && !sel_ctx.is_dragging {
+                    ui.set_cursor(CursorIcon::Pointer);
+                }
+                if pill_resp.clicked() {
+                    clicked = true;
+                }
+                if !trailing_ws.is_empty() {
+                    ui.text(trailing_ws)
+                        .text_size(font_size)
+                        .line_height(line_h)
+                        .text_color(theme.text);
+                }
+            });
+            if clicked && !sel_ctx.suppress_click {
+                return Some(make_user_card_action());
+            }
+            None
         }
         MentionAvatarStyle::Inline => {
-            ui.row().gap(4).items_center().children(|ui| {
-                avatar_circle(
-                    ui,
-                    &mut runtime.image_cache,
-                    Some(rt_handle),
-                    appearance.as_ref().and_then(|a| a.avatar_url.as_deref()),
-                    clean_username,
-                    appearance.as_ref().and_then(|a| a.color.as_deref()),
-                    av_sz,
-                );
-                render_mention_label(ui);
+            let mut clicked = false;
+            ui.row().items_center().children(|ui| {
+                let (_, inline_resp) =
+                    ui.row().gap(4).items_center().children_with_response(|ui| {
+                        avatar_circle(
+                            ui,
+                            &mut runtime.image_cache,
+                            Some(rt_handle),
+                            appearance.as_ref().and_then(|a| a.avatar_url.as_deref()),
+                            clean_username,
+                            appearance.as_ref().and_then(|a| a.color.as_deref()),
+                            av_sz,
+                        );
+                        let label_resp =
+                            render_painted_or_text_label(ui, trimmed, text.len(), sel_ctx);
+                        if label_resp.clicked() {
+                            clicked = true;
+                        }
+                    });
+                if inline_resp.hovered() && !sel_ctx.is_dragging {
+                    ui.set_cursor(CursorIcon::Pointer);
+                }
+                if inline_resp.clicked() {
+                    clicked = true;
+                }
+                if !trailing_ws.is_empty() {
+                    ui.text(trailing_ws)
+                        .text_size(font_size)
+                        .line_height(line_h)
+                        .text_color(theme.text);
+                }
             });
+            if clicked && !sel_ctx.suppress_click {
+                return Some(make_user_card_action());
+            }
+            None
         }
         MentionAvatarStyle::Chip | MentionAvatarStyle::Off => {
-            render_mention_label(ui);
+            if painted_mention.is_some() && !trailing_ws.is_empty() {
+                let mut clicked = false;
+                ui.row().items_center().children(|ui| {
+                    let r = render_painted_or_text_label(ui, trimmed, text.len(), sel_ctx);
+                    if r.hovered() && !sel_ctx.is_dragging {
+                        ui.set_cursor(CursorIcon::Pointer);
+                    }
+                    if r.clicked() {
+                        clicked = true;
+                    }
+                    ui.text(trailing_ws)
+                        .text_size(font_size)
+                        .line_height(line_h)
+                        .text_color(theme.text);
+                });
+                if clicked && !sel_ctx.suppress_click {
+                    return Some(make_user_card_action());
+                }
+                None
+            } else {
+                let resp = render_painted_or_text_label(ui, text, text.len(), sel_ctx);
+                if resp.hovered() && !sel_ctx.is_dragging {
+                    ui.set_cursor(CursorIcon::Pointer);
+                }
+                if resp.clicked() && !sel_ctx.suppress_click {
+                    return Some(make_user_card_action());
+                }
+                None
+            }
         }
     }
 }

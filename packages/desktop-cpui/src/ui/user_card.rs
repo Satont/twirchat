@@ -13,7 +13,8 @@ use crate::model::{
     ChatBadge, IgnoreAction, IgnoreRule, IgnoreTarget, Language, ModerationAction,
     NormalizedChatMessage, Platform, StreamerMode,
 };
-use crate::platforms::twitch::{HelixStream, HelixUserCardInfo};
+use crate::net::BackendUserCardMetadataRequest;
+use crate::platforms::twitch::{HelixStream, HelixUser, HelixUserCardInfo};
 use crate::runtime::AppRuntime;
 use crate::store::{ChatHistoryCursor, ChatHistoryQuery};
 use crate::theme::ResolvedTheme;
@@ -73,6 +74,7 @@ pub struct LoadedUserCardMetadata {
     pub stream: Option<HelixStream>,
     pub follower_count: Option<u64>,
     pub channel_roles: Vec<String>,
+    pub sub_months: Option<u32>,
     pub seventv: Option<SevenTvUserCosmetics>,
     pub is_followed: Option<bool>,
     pub error: Option<String>,
@@ -105,6 +107,7 @@ pub struct UserCardUiState {
     pub stream: Option<HelixStream>,
     pub follower_count: Option<u64>,
     pub channel_roles: Vec<String>,
+    pub sub_months: Option<u32>,
     pub seventv: Option<SevenTvUserCosmetics>,
     pub is_followed: Option<bool>,
     pub is_blocked: bool,
@@ -147,6 +150,7 @@ impl Default for UserCardUiState {
             stream: None,
             follower_count: None,
             channel_roles: Vec::new(),
+            sub_months: None,
             seventv: None,
             is_followed: None,
             is_blocked: false,
@@ -208,6 +212,7 @@ impl UserCardUiState {
                     self.stream = loaded.stream;
                     self.follower_count = loaded.follower_count;
                     self.channel_roles = loaded.channel_roles;
+                    self.sub_months = loaded.sub_months;
                     if let Some(stv) = loaded.seventv {
                         if !self.resolved_user_id.is_empty() {
                             runtime.cosmetics.set_user_cosmetics(
@@ -311,6 +316,7 @@ impl UserCardUiState {
             self.stream = None;
             self.follower_count = None;
             self.channel_roles.clear();
+            self.sub_months = None;
             self.seventv = runtime
                 .cosmetics
                 .get_user_cosmetics(key.platform, &key.user_id);
@@ -366,6 +372,7 @@ impl UserCardUiState {
         let waker = runtime.clone_waker();
         let helix = runtime.coordinator.helix().clone();
         let creds = runtime.twitch_helix_credentials();
+        let backend = runtime.backend.clone();
         let stv = runtime.seventv_client.clone();
         let req_key = key.clone();
 
@@ -375,27 +382,30 @@ impl UserCardUiState {
             let mut stream: Option<HelixStream> = None;
             let mut follower_count: Option<u64> = None;
             let mut channel_roles: Vec<String> = Vec::new();
+            let mut sub_months: Option<u32> = None;
             let mut error: Option<String> = None;
             let mut is_followed: Option<bool> = None;
 
-            if req_key.platform == Platform::Twitch {
-                if let Some(c) = creds {
-                    let broadcaster_id = if !req_key.channel_id.is_empty() {
-                        helix.resolve_user_id(&c, &req_key.channel_id).await.ok()
-                    } else {
-                        None
-                    };
-                    let target_login = req_key.username.clone();
-                    let bid_ref = broadcaster_id.as_deref().unwrap_or("");
+            if req_key.platform == Platform::Twitch
+                && let Some(c) = creds.clone()
+            {
+                let broadcaster_id = if !req_key.channel_id.is_empty() {
+                    helix.resolve_user_id(&c, &req_key.channel_id).await.ok()
+                } else {
+                    None
+                };
+                let target_login = req_key.username.clone();
+                let bid_ref = broadcaster_id.as_deref().unwrap_or("");
 
-                    match helix.get_user_card_info(&c, bid_ref, &target_login).await {
-                        Ok(info) => {
-                            let uid = info.user.id.clone();
-                            resolved_uid = Some(uid.clone());
-                            is_followed = Some(info.followed_at.is_some());
+                match helix.get_user_card_info(&c, bid_ref, &target_login).await {
+                    Ok(info) => {
+                        let uid = info.user.id.clone();
+                        resolved_uid = Some(uid.clone());
 
-                            // Fetch stream status, follower count, and channel roles concurrently.
-                            let (streams_res, followers_res, mods_res, vips_res) = tokio::join!(
+                        // Fetch stream status, follower count, channel roles, and whether
+                        // the signed-in user follows this target user concurrently.
+                        let (streams_res, followers_res, mods_res, vips_res, followed_res) =
+                            tokio::join!(
                                 helix.get_streams(&c, std::slice::from_ref(&uid)),
                                 helix.get_channel_followers_total(&c, &uid),
                                 async {
@@ -412,36 +422,217 @@ impl UserCardUiState {
                                         None
                                     }
                                 },
+                                helix.get_followed_channels(&c, &c.user_id),
                             );
 
-                            if let Ok(mut list) = streams_res {
-                                stream = list.pop();
-                            }
-                            if let Ok(total) = followers_res {
-                                follower_count = Some(total);
-                            }
-                            if broadcaster_id.as_deref() == Some(uid.as_str()) {
-                                channel_roles.push("BROADCASTER".to_string());
-                            }
-                            if mods_res
-                                .as_ref()
-                                .is_some_and(|list| list.iter().any(|u| u.user_id == uid))
-                            {
-                                channel_roles.push("MOD".to_string());
-                            }
-                            if vips_res
-                                .as_ref()
-                                .is_some_and(|list| list.iter().any(|u| u.user_id == uid))
-                            {
-                                channel_roles.push("VIP".to_string());
-                            }
-                            helix_info = Some(info);
+                        if let Ok(list) = followed_res {
+                            is_followed = Some(list.iter().any(|ch| ch.broadcaster_id == uid));
                         }
-                        Err(err) => {
-                            error = Some(err.to_string());
+                        if let Ok(mut list) = streams_res {
+                            stream = list.pop();
+                        }
+                        if let Ok(total) = followers_res {
+                            follower_count = Some(total);
+                        }
+                        if broadcaster_id.as_deref() == Some(uid.as_str()) {
+                            channel_roles.push("BROADCASTER".to_string());
+                        }
+                        if mods_res
+                            .as_ref()
+                            .is_some_and(|list| list.iter().any(|u| u.user_id == uid))
+                        {
+                            channel_roles.push("MOD".to_string());
+                        }
+                        if vips_res
+                            .as_ref()
+                            .is_some_and(|list| list.iter().any(|u| u.user_id == uid))
+                        {
+                            channel_roles.push("VIP".to_string());
+                        }
+                        helix_info = Some(info);
+                    }
+                    Err(err) => {
+                        error = Some(err.to_string());
+                    }
+                }
+            }
+
+            // Fallback to TwirChat backend `/api/user-profile` + `/api/user-card-metadata` for
+            // Kick user cards and anonymous (or Helix-failed) Twitch user cards.
+            if helix_info.is_none()
+                && matches!(req_key.platform, Platform::Twitch | Platform::Kick)
+            {
+                if let Some(be) = backend {
+                    let mut fallback_twitch_user = None;
+                    if resolved_uid.is_none()
+                        && req_key.platform == Platform::Twitch
+                        && !req_key.username.is_empty()
+                        && let Ok(tu) = be.fetch_twitch_user(&req_key.username, false).await
+                    {
+                        if !tu.id.is_empty() {
+                            resolved_uid = Some(tu.id.clone());
+                        }
+                        fallback_twitch_user = Some(tu);
+                    }
+
+                    let lookup_uid = resolved_uid
+                        .as_deref()
+                        .unwrap_or(&req_key.username)
+                        .trim()
+                        .to_string();
+                    if !lookup_uid.is_empty() {
+                        let channel_slug = (!req_key.channel_id.is_empty())
+                            .then_some(req_key.channel_id.as_str());
+                        let meta_req = BackendUserCardMetadataRequest {
+                            platform: req_key.platform,
+                            platform_user_id: lookup_uid.clone(),
+                            username: (!req_key.username.is_empty())
+                                .then(|| req_key.username.clone()),
+                            channel_id: None,
+                            channel_slug: channel_slug.map(str::to_string),
+                        };
+                        let (profile_res, meta_res) = tokio::join!(
+                            be.fetch_user_profile(req_key.platform, &lookup_uid, channel_slug),
+                            be.fetch_user_card_metadata(&meta_req),
+                        );
+
+                        let mut loaded_any = false;
+                        let mut user = HelixUser {
+                            id: fallback_twitch_user
+                                .as_ref()
+                                .map(|u| u.id.clone())
+                                .unwrap_or_else(|| lookup_uid.clone()),
+                            login: fallback_twitch_user
+                                .as_ref()
+                                .map(|u| u.login.clone())
+                                .unwrap_or_else(|| req_key.username.clone()),
+                            display_name: fallback_twitch_user
+                                .as_ref()
+                                .map(|u| u.display_name.clone())
+                                .unwrap_or_else(|| req_key.username.clone()),
+                            profile_image_url: fallback_twitch_user
+                                .as_ref()
+                                .and_then(|u| u.profile_image_url.clone())
+                                .unwrap_or_default(),
+                            offline_image_url: String::new(),
+                            broadcaster_type: String::new(),
+                            description: String::new(),
+                            created_at: String::new(),
+                        };
+                        let mut followed_at: Option<String> = None;
+                        let mut subscription_tier: Option<String> = None;
+                        let mut is_gift_sub = false;
+                        let mut chat_color: Option<String> = None;
+
+                        if let Ok(profile) = profile_res {
+                            loaded_any = true;
+                            if !profile.id.is_empty() {
+                                resolved_uid = Some(profile.id.clone());
+                                user.id = profile.id;
+                            }
+                            if let Some(login) = profile.login.filter(|s| !s.is_empty()) {
+                                user.login = login;
+                            }
+                            if let Some(dn) = profile.display_name.filter(|s| !s.is_empty()) {
+                                user.display_name = dn;
+                            }
+                            if let Some(av) = profile.avatar_url.filter(|s| !s.is_empty()) {
+                                user.profile_image_url = av;
+                            }
+                            if let Some(bn) = profile.banner_url.filter(|s| !s.is_empty()) {
+                                user.offline_image_url = bn;
+                            }
+                            if let Some(bt) = profile.broadcaster_type.filter(|s| !s.is_empty()) {
+                                user.broadcaster_type = bt;
+                            }
+                            if let Some(desc) = profile.description.filter(|s| !s.is_empty()) {
+                                user.description = desc;
+                            }
+                            if let Some(col) = profile.color.filter(|s| !s.is_empty()) {
+                                chat_color = Some(col);
+                            }
+                            if let Some(followers) = profile.followers {
+                                follower_count = Some(followers);
+                            }
+                            if let Some(live) = profile.live {
+                                stream = Some(HelixStream {
+                                    id: String::new(),
+                                    user_id: user.id.clone(),
+                                    user_login: user.login.clone(),
+                                    user_name: user.display_name.clone(),
+                                    game_id: String::new(),
+                                    game_name: live.category,
+                                    title: live.title,
+                                    viewer_count: live.viewers,
+                                    started_at: live.started_at,
+                                });
+                            }
+                            if let Some(roles) = profile.roles {
+                                if roles.broadcaster == Some(true) {
+                                    channel_roles.push("BROADCASTER".to_string());
+                                }
+                                if roles.moderator == Some(true) {
+                                    channel_roles.push("MOD".to_string());
+                                }
+                                if roles.vip == Some(true) {
+                                    channel_roles.push("VIP".to_string());
+                                }
+                                if roles.editor == Some(true) {
+                                    channel_roles.push("EDITOR".to_string());
+                                }
+                            }
+                        }
+
+                        if let Ok(meta) = meta_res {
+                            loaded_any = true;
+                            if !meta.platform_user_id.is_empty() && resolved_uid.is_none() {
+                                resolved_uid = Some(meta.platform_user_id.clone());
+                                user.id = meta.platform_user_id;
+                            }
+                            if let Some(created_at) =
+                                meta.account_age.created_at.filter(|s| !s.is_empty())
+                            {
+                                user.created_at = created_at;
+                            }
+                            if let Some(fa) = meta.follow_age.followed_at.filter(|s| !s.is_empty())
+                            {
+                                followed_at = Some(fa);
+                            }
+                            if meta.subscription_duration.currently_subscribed == Some(true)
+                                || meta.subscription_duration.tier.is_some()
+                            {
+                                subscription_tier = meta
+                                    .subscription_duration
+                                    .tier
+                                    .filter(|s| !s.is_empty())
+                                    .or_else(|| Some("1000".to_string()));
+                                is_gift_sub = meta.subscription_duration.is_gift.unwrap_or(false);
+                            }
+                            if let Some(months) = meta.sub_age.months {
+                                sub_months = Some(months);
+                            }
+                        }
+
+                        if loaded_any || fallback_twitch_user.is_some() {
+                            error = None;
+                            helix_info = Some(HelixUserCardInfo {
+                                user,
+                                followed_at,
+                                subscription_tier,
+                                is_gift_sub,
+                                chat_color,
+                            });
+                        } else if req_key.platform == Platform::Twitch
+                            && creds.is_none()
+                            && error.is_none()
+                        {
+                            error = Some(
+                                "Sign in to Twitch to load live Helix profile, follow age, and sub status."
+                                    .to_string(),
+                            );
                         }
                     }
-                } else {
+                } else if req_key.platform == Platform::Twitch && creds.is_none() {
                     error = Some(
                         "Sign in to Twitch to load live Helix profile, follow age, and sub status."
                             .to_string(),
@@ -465,6 +656,7 @@ impl UserCardUiState {
                     stream,
                     follower_count,
                     channel_roles,
+                    sub_months,
                     seventv,
                     is_followed,
                     error,
@@ -519,7 +711,14 @@ pub fn render_user_card_dialog(
     let max_h = (win_h * 0.88).max(320.0);
 
     let pinned = ui_state.dialogs_ui.user_card.pinned;
-    let mut dismissed = ui.key_pressed(Key::Escape);
+    let mut dismissed = false;
+    if ui.take_key(Key::Escape) {
+        if ui_state.dialogs_ui.user_card.warn_dropdown_open {
+            ui_state.dialogs_ui.user_card.warn_dropdown_open = false;
+        } else {
+            dismissed = true;
+        }
+    }
     let mut toggle_pin = false;
     let mut open_channel_url = false;
     let mut open_seventv_url: Option<String> = None;
@@ -714,6 +913,7 @@ pub fn render_user_card_dialog(
                     );
 
                     // 4 Segmented Tabs
+                    let prev_tab = ui_state.dialogs_ui.user_card.active_tab;
                     ui.row().w_fill().px(16).pb(12).children(|ui| {
                         render_user_card_tabs(
                             ui,
@@ -723,6 +923,19 @@ pub fn render_user_card_dialog(
                             &mut ui_state.dialogs_ui.user_card.active_tab,
                         );
                     });
+                    if prev_tab != UserCardTab::History
+                        && ui_state.dialogs_ui.user_card.active_tab == UserCardTab::History
+                    {
+                        runtime.flush_persistence();
+                        ui_state.dialogs_ui.user_card.load_history_page(
+                            runtime,
+                            platform,
+                            &effective_uid,
+                            &effective_login,
+                            channel_id,
+                            false,
+                        );
+                    }
 
                     // Scrollable Tab Content Body
                     ui.scroll()
@@ -826,6 +1039,7 @@ pub fn render_user_card_dialog(
             let pane = ui_state.pane_mut(&pid);
             pane.open_thread = None;
             pane.open_whisper = Some(whisper_target);
+            ui_state.dialogs_ui.whisper_drawer_focus_next = true;
         }
         dismissed = true;
     }
@@ -1452,7 +1666,10 @@ fn render_profile_tab(
         .and_then(|h| h.followed_at.as_deref())
         .map(format_age_from_iso)
         .unwrap_or_else(|| tr(lang, "Not following", "Не отслеживает").to_string());
-    let sub_duration = find_user_sub_months(runtime, platform, user_id, username)
+    let resolved_sub_months = card
+        .sub_months
+        .or_else(|| find_user_sub_months(runtime, platform, user_id, username));
+    let sub_duration = resolved_sub_months
         .map(|m| match lang {
             Language::En => format!("{m} months"),
             Language::Ru => format!("{m} мес."),
@@ -1480,6 +1697,12 @@ fn render_profile_tab(
         .map(|tier| match lang {
             Language::En => format!("Active · Tier {}", format_sub_tier(tier)),
             Language::Ru => format!("Активна · Уровень {}", format_sub_tier(tier)),
+        })
+        .or_else(|| {
+            resolved_sub_months.map(|m| match lang {
+                Language::En => format!("{m} months"),
+                Language::Ru => format!("{m} мес."),
+            })
         })
         .unwrap_or_else(|| "—".to_string());
 
@@ -2223,16 +2446,18 @@ fn render_actions_tab(
                 user_id.parse::<u64>(),
             )
         {
-            let kick_api = runtime.coordinator.kick_api().clone();
+            let coord = std::sync::Arc::clone(&runtime.coordinator);
             let ch = channel_id.to_string();
             card.spawn_helix_action(runtime, move |tx, waker| async move {
-                let res = if let Ok(bid) = ch.parse::<u64>() {
-                    kick_api.unban_user(&acc.id, bid, target_num).await
-                } else {
-                    Err(crate::net::error::NetError::InvalidArgument(
-                        "Kick unban requires numeric broadcaster ID".to_string(),
-                    ))
-                };
+                let res = async {
+                    let bid = if let Ok(parsed) = ch.parse::<u64>() {
+                        parsed
+                    } else {
+                        coord.resolve_kick_broadcaster_id(&ch, None).await?
+                    };
+                    coord.kick_api().unban_user(&acc.id, bid, target_num).await
+                }
+                .await;
                 let ev = match res {
                     Ok(()) => UserCardAsyncEvent::ActionFinished {
                         message: "Kick user unbanned".to_string(),

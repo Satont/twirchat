@@ -17,6 +17,7 @@ use crate::ui::settings::{
     RulesSubTab, SettingsUiState, settings_row, settings_section_card_with_desc,
     settings_small_input,
 };
+use crate::ui::state::ModalKind;
 use crate::ui::widgets::{
     ActionButtonVariant, action_button, color_picker_widget, form_input, format_timestamp,
     hairline_h, switch_toggle, toggle_group,
@@ -49,6 +50,7 @@ pub fn render_chat_category(
     ui: &mut Ui<'_>,
     runtime: &mut AppRuntime,
     settings_ui: &mut SettingsUiState,
+    active_modal: &mut ModalKind,
     dirty: bool,
     narrow: bool,
 ) {
@@ -72,10 +74,52 @@ pub fn render_chat_category(
     let mut do_disconnect_twir = false;
     let mut do_import_sharex = false;
     let mut do_export_sharex = false;
+    let mut open_chat_appearance = false;
 
     let _ = settings_ui.ensure_draft(&runtime.prefs);
     let draft = settings_ui.draft.as_mut().expect("draft ready");
     let lang = draft.app_settings.language;
+
+    // Quick banner to open the live Chat Appearance dialog
+    ui.row()
+        .w_fill()
+        .px(16)
+        .py(12)
+        .gap(12)
+        .rounded(12)
+        .bg(theme.surface)
+        .border(1, theme.border)
+        .justify_between()
+        .items_center()
+        .children(|ui| {
+            ui.column().fill().gap(2).children(|ui| {
+                ui.text(tr(lang, "Chat appearance", "Оформление чата"))
+                    .text_size(14)
+                    .font_semibold()
+                    .text_color(theme.text);
+                ui.text(tr(
+                    lang,
+                    "Font size, avatars, badges, layout, and pane header buttons with live preview",
+                    "Размер шрифта, аватары, значки, макет и кнопки панели с живым предпросмотром",
+                ))
+                .text_size(11)
+                .text_color(theme.text2);
+            });
+            if action_button(
+                ui,
+                &theme,
+                tr(lang, "Open chat appearance…", "Открыть оформление чата…"),
+                ActionButtonVariant::Accent,
+                false,
+            )
+            .clicked()
+            {
+                open_chat_appearance = true;
+            }
+        });
+    if open_chat_appearance {
+        *active_modal = ModalKind::ChatAppearance;
+    }
 
     // ── Section 1: Local R9K Similarity ─────────────────────────────────────
     settings_section_card_with_desc(
@@ -1654,9 +1698,13 @@ fn render_rules_editor(
             let mut delete_idx: Option<usize> = None;
             let len = rules.highlights.len();
             if len == 0 {
-                ui.text("No highlight rules configured yet.")
-                    .text_size(12)
-                    .text_color(theme.text2);
+                ui.text(tr(
+                    lang,
+                    "No highlight rules configured yet.",
+                    "Правила подсветки пока не добавлены.",
+                ))
+                .text_size(12)
+                .text_color(theme.text2);
             }
             for idx in 0..len {
                 let rule_id = rules.highlights[idx].id.clone();
@@ -1668,7 +1716,7 @@ fn render_rules_editor(
                     .as_deref()
                     .filter(|s| !s.trim().is_empty())
                     .unwrap_or(if rule.pattern.is_empty() {
-                        "(untitled highlight)"
+                        tr(lang, "(untitled highlight)", "(подсветка без названия)")
                     } else {
                         rule.pattern.as_str()
                     })
@@ -1707,7 +1755,7 @@ fn render_rules_editor(
                                             && action_button(
                                                 ui,
                                                 theme,
-                                                "Up",
+                                                tr(lang, "Up", "Вверх"),
                                                 ActionButtonVariant::Ghost,
                                                 false,
                                             )
@@ -1719,7 +1767,7 @@ fn render_rules_editor(
                                             && action_button(
                                                 ui,
                                                 theme,
-                                                "Down",
+                                                tr(lang, "Down", "Вниз"),
                                                 ActionButtonVariant::Ghost,
                                                 false,
                                             )
@@ -1730,7 +1778,11 @@ fn render_rules_editor(
                                         if action_button(
                                             ui,
                                             theme,
-                                            if is_open { "Collapse" } else { "Edit" },
+                                            if is_open {
+                                                tr(lang, "Collapse", "Свернуть")
+                                            } else {
+                                                tr(lang, "Edit", "Изменить")
+                                            },
                                             ActionButtonVariant::Default,
                                             false,
                                         )
@@ -1742,7 +1794,7 @@ fn render_rules_editor(
                                         if action_button(
                                             ui,
                                             theme,
-                                            "Delete",
+                                            tr(lang, "Delete", "Удалить"),
                                             ActionButtonVariant::Danger,
                                             false,
                                         )
@@ -1755,23 +1807,40 @@ fn render_rules_editor(
 
                             if is_open {
                                 let mut name_buf = rule.name.clone().unwrap_or_default();
-                                if form_input(ui, theme, &mut name_buf, "Rule name (optional)")
-                                    .changed()
+                                if form_input(
+                                    ui,
+                                    theme,
+                                    &mut name_buf,
+                                    tr(
+                                        lang,
+                                        "Rule name (optional)",
+                                        "Название правила (необязательно)",
+                                    ),
+                                )
+                                .changed()
                                 {
                                     let t = name_buf.trim().to_string();
                                     rule.name = (!t.is_empty()).then_some(t);
                                 }
                                 ui.row().w_fill().gap(8).items_center().children(|ui| {
-                                    ui.text("Target").text_size(12).text_color(theme.text2);
+                                    ui.text(tr(lang, "Target", "Цель"))
+                                        .text_size(12)
+                                        .text_color(theme.text2);
                                     toggle_group(
                                         ui,
                                         theme,
                                         &mut rule.target,
                                         &[
-                                            (HighlightTarget::Message, "Message"),
-                                            (HighlightTarget::User, "User"),
-                                            (HighlightTarget::Badge, "Badge"),
-                                            (HighlightTarget::Filter, "Filter"),
+                                            (
+                                                HighlightTarget::Message,
+                                                tr(lang, "Message", "Сообщение"),
+                                            ),
+                                            (
+                                                HighlightTarget::User,
+                                                tr(lang, "User", "Пользователь"),
+                                            ),
+                                            (HighlightTarget::Badge, tr(lang, "Badge", "Значок")),
+                                            (HighlightTarget::Filter, tr(lang, "Filter", "Фильтр")),
                                         ],
                                     );
                                 });
@@ -1780,14 +1849,47 @@ fn render_rules_editor(
                                     theme,
                                     &mut rule.pattern,
                                     if rule.target == HighlightTarget::Filter {
-                                        "Filter expression, e.g. flags.first_message"
+                                        tr(
+                                            lang,
+                                            "Filter expression, e.g. flags.first_message",
+                                            "Выражение фильтра, напр. flags.first_message",
+                                        )
                                     } else {
-                                        "Pattern or regex..."
+                                        tr(
+                                            lang,
+                                            "Pattern or regex...",
+                                            "Шаблон или регулярное выражение...",
+                                        )
                                     },
                                 );
                                 if rule.target == HighlightTarget::Filter {
                                     ui.flow().w_fill().gap(4).children(|ui| {
                                         for &(lbl, expr) in FILTER_PRESETS {
+                                            let localized_lbl = match expr {
+                                                "flags.first_message" => {
+                                                    tr(lang, "First message", "Первое сообщение")
+                                                }
+                                                "flags.sub_message" => {
+                                                    tr(lang, "Sub message", "Подписка")
+                                                }
+                                                "flags.reward_message" => {
+                                                    tr(lang, "Reward", "Награда")
+                                                }
+                                                "flags.whisper" => tr(lang, "Whisper", "Шёпот"),
+                                                "flags.announcement" => {
+                                                    tr(lang, "Announcement", "Объявление")
+                                                }
+                                                "flags.restricted" => {
+                                                    tr(lang, "Restricted", "Ограниченный")
+                                                }
+                                                "flags.watch_streak" => {
+                                                    tr(lang, "Watch streak", "Серия просмотров")
+                                                }
+                                                "flags.follow_message" => {
+                                                    tr(lang, "Follow", "Фоллов")
+                                                }
+                                                _ => lbl,
+                                            };
                                             let (_, chip_r) = ui
                                                 .row()
                                                 .px(7)
@@ -1797,7 +1899,7 @@ fn render_rules_editor(
                                                 .border(1, theme.border)
                                                 .hover(|s| s.bg(theme.accent.tint15))
                                                 .children_with_response(|ui| {
-                                                    ui.text(lbl)
+                                                    ui.text(localized_lbl)
                                                         .text_size(10)
                                                         .text_color(theme.text2);
                                                 });
@@ -1812,9 +1914,15 @@ fn render_rules_editor(
                                 } else {
                                     ui.flow().w_fill().gap(12).children(|ui| {
                                         for (lbl, flag) in [
-                                            ("Regex", &mut rule.regex),
-                                            ("Case sensitive", &mut rule.case_sensitive),
-                                            ("Whole word", &mut rule.whole_word),
+                                            (tr(lang, "Regex", "Рег. выражение"), &mut rule.regex),
+                                            (
+                                                tr(lang, "Case sensitive", "Учитывать регистр"),
+                                                &mut rule.case_sensitive,
+                                            ),
+                                            (
+                                                tr(lang, "Whole word", "Слово целиком"),
+                                                &mut rule.whole_word,
+                                            ),
                                         ] {
                                             ui.row().gap(5).items_center().children(|ui| {
                                                 switch_toggle(ui, theme, flag, true);
@@ -1826,9 +1934,15 @@ fn render_rules_editor(
 
                                 ui.flow().w_fill().gap(12).children(|ui| {
                                     for (lbl, flag) in [
-                                        ("Add to mentions", &mut rule.mentions),
-                                        ("Play sound", &mut rule.sound),
-                                        ("Flash header", &mut rule.flash),
+                                        (
+                                            tr(lang, "Add to mentions", "В упоминания"),
+                                            &mut rule.mentions,
+                                        ),
+                                        (tr(lang, "Play sound", "Звук"), &mut rule.sound),
+                                        (
+                                            tr(lang, "Flash header", "Подсветить вкладку"),
+                                            &mut rule.flash,
+                                        ),
                                     ] {
                                         ui.row().gap(5).items_center().children(|ui| {
                                             switch_toggle(ui, theme, flag, true);
@@ -1856,17 +1970,26 @@ fn render_rules_editor(
                                             .iter()
                                             .filter(|m| engine.classify(m, &ctx).highlighted)
                                             .count();
-                                        ui.text(format!(
-                                            "Matches {hits} of {} retained messages",
-                                            sample_messages.len()
-                                        ))
+                                        ui.text(match lang {
+                                            Language::En => format!(
+                                                "Matches {hits} of {} retained messages",
+                                                sample_messages.len()
+                                            ),
+                                            Language::Ru => format!(
+                                                "Совпадений: {hits} из {} сообщений в буфере",
+                                                sample_messages.len()
+                                            ),
+                                        })
                                         .text_size(11)
                                         .text_color(theme.success_text);
                                     }
                                     Err(err) => {
-                                        ui.text(format!("Rule error: {err}"))
-                                            .text_size(11)
-                                            .text_color(theme.danger_text);
+                                        ui.text(match lang {
+                                            Language::En => format!("Rule error: {err}"),
+                                            Language::Ru => format!("Ошибка правила: {err}"),
+                                        })
+                                        .text_size(11)
+                                        .text_color(theme.danger_text);
                                     }
                                 }
                             }
@@ -1885,9 +2008,13 @@ fn render_rules_editor(
             let mut delete_idx: Option<usize> = None;
             let len = rules.ignores.len();
             if len == 0 {
-                ui.text("No ignore rules configured yet.")
-                    .text_size(12)
-                    .text_color(theme.text2);
+                ui.text(tr(
+                    lang,
+                    "No ignore rules configured yet.",
+                    "Правила игнорирования пока не добавлены.",
+                ))
+                .text_size(12)
+                .text_color(theme.text2);
             }
             for idx in 0..len {
                 let rule_id = rules.ignores[idx].id.clone();
@@ -1898,7 +2025,7 @@ fn render_rules_editor(
                     .as_deref()
                     .filter(|s| !s.trim().is_empty())
                     .unwrap_or(if rule.pattern.is_empty() {
-                        "(untitled ignore)"
+                        tr(lang, "(untitled ignore)", "(игнор без названия)")
                     } else {
                         rule.pattern.as_str()
                     })
@@ -1931,7 +2058,7 @@ fn render_rules_editor(
                                             && action_button(
                                                 ui,
                                                 theme,
-                                                "Up",
+                                                tr(lang, "Up", "Вверх"),
                                                 ActionButtonVariant::Ghost,
                                                 false,
                                             )
@@ -1943,7 +2070,7 @@ fn render_rules_editor(
                                             && action_button(
                                                 ui,
                                                 theme,
-                                                "Down",
+                                                tr(lang, "Down", "Вниз"),
                                                 ActionButtonVariant::Ghost,
                                                 false,
                                             )
@@ -1954,7 +2081,11 @@ fn render_rules_editor(
                                         if action_button(
                                             ui,
                                             theme,
-                                            if is_open { "Collapse" } else { "Edit" },
+                                            if is_open {
+                                                tr(lang, "Collapse", "Свернуть")
+                                            } else {
+                                                tr(lang, "Edit", "Изменить")
+                                            },
                                             ActionButtonVariant::Default,
                                             false,
                                         )
@@ -1966,7 +2097,7 @@ fn render_rules_editor(
                                         if action_button(
                                             ui,
                                             theme,
-                                            "Delete",
+                                            tr(lang, "Delete", "Удалить"),
                                             ActionButtonVariant::Danger,
                                             false,
                                         )
@@ -1979,38 +2110,66 @@ fn render_rules_editor(
 
                             if is_open {
                                 let mut name_buf = rule.name.clone().unwrap_or_default();
-                                if form_input(ui, theme, &mut name_buf, "Rule name (optional)")
-                                    .changed()
+                                if form_input(
+                                    ui,
+                                    theme,
+                                    &mut name_buf,
+                                    tr(
+                                        lang,
+                                        "Rule name (optional)",
+                                        "Название правила (необязательно)",
+                                    ),
+                                )
+                                .changed()
                                 {
                                     let t = name_buf.trim().to_string();
                                     rule.name = (!t.is_empty()).then_some(t);
                                 }
-                                form_input(ui, theme, &mut rule.pattern, "Pattern or username...");
+                                form_input(
+                                    ui,
+                                    theme,
+                                    &mut rule.pattern,
+                                    tr(
+                                        lang,
+                                        "Pattern or username...",
+                                        "Шаблон или имя пользователя...",
+                                    ),
+                                );
                                 ui.row().gap(8).items_center().children(|ui| {
-                                    ui.text("Target").text_size(12).text_color(theme.text2);
+                                    ui.text(tr(lang, "Target", "Цель"))
+                                        .text_size(12)
+                                        .text_color(theme.text2);
                                     toggle_group(
                                         ui,
                                         theme,
                                         &mut rule.target,
                                         &[
-                                            (IgnoreTarget::Message, "Message"),
-                                            (IgnoreTarget::User, "User"),
+                                            (
+                                                IgnoreTarget::Message,
+                                                tr(lang, "Message", "Сообщение"),
+                                            ),
+                                            (IgnoreTarget::User, tr(lang, "User", "Пользователь")),
                                         ],
                                     );
                                 });
                                 let mut action = rule.action.unwrap_or(IgnoreAction::Hide);
                                 ui.row().gap(8).items_center().children(|ui| {
-                                    ui.text("Action").text_size(12).text_color(theme.text2);
+                                    ui.text(tr(lang, "Action", "Действие"))
+                                        .text_size(12)
+                                        .text_color(theme.text2);
                                     if toggle_group(
                                         ui,
                                         theme,
                                         &mut action,
                                         &[
-                                            (IgnoreAction::Hide, "Hide"),
-                                            (IgnoreAction::Replace, "Replace"),
+                                            (IgnoreAction::Hide, tr(lang, "Hide", "Скрыть")),
+                                            (
+                                                IgnoreAction::Replace,
+                                                tr(lang, "Replace", "Заменить"),
+                                            ),
                                             (
                                                 IgnoreAction::SuppressHighlights,
-                                                "Suppress highlights",
+                                                tr(lang, "Suppress highlights", "Без подсветки"),
                                             ),
                                         ],
                                     ) {
@@ -2019,24 +2178,39 @@ fn render_rules_editor(
                                 });
                                 if action == IgnoreAction::Replace {
                                     let mut rep = rule.replacement.clone().unwrap_or_default();
-                                    if form_input(ui, theme, &mut rep, "Replacement text...")
-                                        .changed()
+                                    if form_input(
+                                        ui,
+                                        theme,
+                                        &mut rep,
+                                        tr(lang, "Replacement text...", "Текст замены..."),
+                                    )
+                                    .changed()
                                     {
                                         rule.replacement = Some(rep);
                                     }
                                 } else if action == IgnoreAction::Hide {
                                     ui.row().gap(6).items_center().children(|ui| {
                                         switch_toggle(ui, theme, &mut rule.placeholder, true);
-                                        ui.text("Show ignored placeholder line")
-                                            .text_size(12)
-                                            .text_color(theme.text);
+                                        ui.text(tr(
+                                            lang,
+                                            "Show ignored placeholder line",
+                                            "Показывать заглушку скрытого сообщения",
+                                        ))
+                                        .text_size(12)
+                                        .text_color(theme.text);
                                     });
                                 }
                                 ui.flow().gap(12).children(|ui| {
                                     for (lbl, flag) in [
-                                        ("Regex", &mut rule.regex),
-                                        ("Case sensitive", &mut rule.case_sensitive),
-                                        ("Whole word", &mut rule.whole_word),
+                                        (tr(lang, "Regex", "Рег. выражение"), &mut rule.regex),
+                                        (
+                                            tr(lang, "Case sensitive", "Учитывать регистр"),
+                                            &mut rule.case_sensitive,
+                                        ),
+                                        (
+                                            tr(lang, "Whole word", "Слово целиком"),
+                                            &mut rule.whole_word,
+                                        ),
                                     ] {
                                         ui.row().gap(5).items_center().children(|ui| {
                                             switch_toggle(ui, theme, flag, true);
@@ -2059,8 +2233,12 @@ fn render_rules_editor(
             settings_row(
                 ui,
                 theme,
-                "Filter own messages",
-                Some("Apply active pane filters to your own sent messages"),
+                tr(lang, "Filter own messages", "Фильтровать свои сообщения"),
+                Some(tr(
+                    lang,
+                    "Apply active pane filters to your own sent messages",
+                    "Применять активные фильтры панели к вашим собственным сообщениям",
+                )),
                 narrow,
                 |ui| {
                     switch_toggle(ui, theme, &mut rules.filter_own_messages, true);
@@ -2070,9 +2248,13 @@ fn render_rules_editor(
 
             let mut delete_idx: Option<usize> = None;
             if rules.filters.is_empty() {
-                ui.text("No saved filters configured yet.")
-                    .text_size(12)
-                    .text_color(theme.text2);
+                ui.text(tr(
+                    lang,
+                    "No saved filters configured yet.",
+                    "Сохранённые фильтры пока не добавлены.",
+                ))
+                .text_size(12)
+                .text_color(theme.text2);
             }
             for (idx, flt) in rules.filters.iter_mut().enumerate() {
                 let fid = flt.id.clone();
@@ -2100,7 +2282,11 @@ fn render_rules_editor(
                                         if action_button(
                                             ui,
                                             theme,
-                                            if is_open { "Collapse" } else { "Edit" },
+                                            if is_open {
+                                                tr(lang, "Collapse", "Свернуть")
+                                            } else {
+                                                tr(lang, "Edit", "Изменить")
+                                            },
                                             ActionButtonVariant::Default,
                                             false,
                                         )
@@ -2115,7 +2301,7 @@ fn render_rules_editor(
                                         if action_button(
                                             ui,
                                             theme,
-                                            "Delete",
+                                            tr(lang, "Delete", "Удалить"),
                                             ActionButtonVariant::Danger,
                                             false,
                                         )
@@ -2127,7 +2313,12 @@ fn render_rules_editor(
                                 });
 
                             if is_open {
-                                form_input(ui, theme, &mut flt.name, "Filter name");
+                                form_input(
+                                    ui,
+                                    theme,
+                                    &mut flt.name,
+                                    tr(lang, "Filter name", "Название фильтра"),
+                                );
                                 ui.textarea(&mut flt.expression)
                                     .placeholder(
                                         r#"author.badges contains "moderator" || flags.highlighted"#,
@@ -2137,8 +2328,14 @@ fn render_rules_editor(
                                     .w_fill();
                                 ui.row().gap(6).children(|ui| {
                                     for (lbl, expr) in [
-                                        ("Mods & VIPs", r#"author.badges contains "moderator" || author.badges contains "vip""#),
-                                        ("Highlighted only", "flags.highlighted"),
+                                        (
+                                            tr(lang, "Mods & VIPs", "Модераторы и VIP"),
+                                            r#"author.badges contains "moderator" || author.badges contains "vip""#,
+                                        ),
+                                        (
+                                            tr(lang, "Highlighted only", "Только подсвеченные"),
+                                            "flags.highlighted",
+                                        ),
                                     ] {
                                         if action_button(
                                             ui,
@@ -2161,11 +2358,18 @@ fn render_rules_editor(
                                                 .iter()
                                                 .filter(|m| compiled.matches(m, &ctx))
                                                 .collect();
-                                        ui.text(format!(
-                                            "Matches {} of {} retained messages",
-                                            matched.len(),
-                                            sample_messages.len()
-                                        ))
+                                        ui.text(match lang {
+                                            Language::En => format!(
+                                                "Matches {} of {} retained messages",
+                                                matched.len(),
+                                                sample_messages.len()
+                                            ),
+                                            Language::Ru => format!(
+                                                "Совпадений: {} из {} сообщений в буфере",
+                                                matched.len(),
+                                                sample_messages.len()
+                                            ),
+                                        })
                                         .text_size(11)
                                         .text_color(theme.success_text);
                                         for m in matched.iter().rev().take(3) {
@@ -2180,9 +2384,14 @@ fn render_rules_editor(
                                         }
                                     }
                                     Err(err) => {
-                                        ui.text(format!("Filter syntax error: {err}"))
-                                            .text_size(11)
-                                            .text_color(theme.danger_text);
+                                        ui.text(match lang {
+                                            Language::En => format!("Filter syntax error: {err}"),
+                                            Language::Ru => {
+                                                format!("Ошибка синтаксиса фильтра: {err}")
+                                            }
+                                        })
+                                        .text_size(11)
+                                        .text_color(theme.danger_text);
                                     }
                                 }
                             }

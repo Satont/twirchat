@@ -11,9 +11,12 @@ use crate::model::{
     Account, ModerationAction, NormalizedChatMessage, Platform, PlatformConnectionState,
     WatchedChannel, chat_message_identity,
 };
-use crate::net::auth::{KickAuth, YouTubeAuth};
+use crate::net::auth::{
+    KickAuth, TwitchAuth, YouTubeAuth, load_persisted_twitch_client_id, persist_twitch_client_id,
+};
 use crate::net::backend_ws::BackendClient;
 use crate::net::error::NetError;
+use crate::net::http::now_unix_secs;
 use crate::platforms::events::PlatformRuntimeEvent;
 use crate::platforms::kick::{KickAdapter, KickAdapterConfig, KickApiClient, KickChannelResolver};
 use crate::platforms::status_poller::{StatusPoller, StatusPollerDeps};
@@ -136,7 +139,9 @@ pub enum SendChatOutcome {
 /// 200-msg buffers, history preload, per-pane -> per-watched -> default sender routing).
 pub struct PlatformCoordinator {
     config: AppConfig,
+    db: Database,
     twitch_client_id: Arc<StdRwLock<Option<String>>>,
+    twitch_auth: Option<TwitchAuth>,
     accounts: AccountStore,
     watched_store: WatchedChannelStore,
     badges: TwitchBadgeCatalog,
@@ -170,10 +175,22 @@ impl PlatformCoordinator {
         let accounts = AccountStore::new(db.clone());
         let watched_store = WatchedChannelStore::new(db.clone());
         let badges = TwitchBadgeCatalog::new();
+        let initial_twitch_client_id = config
+            .oauth_clients
+            .twitch_client_id
+            .clone()
+            .or_else(|| load_persisted_twitch_client_id(&db));
+        let twitch_client_id = Arc::new(StdRwLock::new(initial_twitch_client_id));
+        let twitch_auth =
+            TwitchAuth::with_shared_client_id(&config, db.clone(), Arc::clone(&twitch_client_id))
+                .ok();
         let twitch_sender_pool =
-            TwitchSenderPool::new(config.endpoints.twitch_irc_ws_url.clone(), accounts.clone());
+            TwitchSenderPool::new(config.endpoints.twitch_irc_ws_url.clone(), accounts.clone())
+                .with_twitch_auth(twitch_auth.clone())
+                .with_badges(badges.clone());
         let twitch_history = TwitchHistoryClient::new(backend.clone(), badges.clone())?;
-        let twitch_helix = TwitchHelixClient::new(config.endpoints.twitch_helix_url.clone())?;
+        let twitch_helix = TwitchHelixClient::new(config.endpoints.twitch_helix_url.clone())?
+            .with_auth(accounts.clone(), twitch_auth.clone());
         let twitch_commands = TwitchCommandDispatcher::new(twitch_helix.clone());
         let kick_resolver =
             KickChannelResolver::new(config.endpoints.kick_api_url.clone(), backend.clone())?;
@@ -186,10 +203,7 @@ impl PlatformCoordinator {
             accounts.clone(),
             kick_auth.clone(),
         )?;
-        let youtube_auth = YouTubeAuth::new(&config, db).ok();
-        let twitch_client_id = Arc::new(StdRwLock::new(
-            config.oauth_clients.twitch_client_id.clone(),
-        ));
+        let youtube_auth = YouTubeAuth::new(&config, db.clone()).ok();
 
         let status_poller = StatusPoller::new(StatusPollerDeps {
             backend: backend.clone(),
@@ -214,7 +228,9 @@ impl PlatformCoordinator {
 
         Ok(Self {
             config,
+            db,
             twitch_client_id,
+            twitch_auth,
             accounts,
             watched_store,
             badges,
@@ -290,6 +306,10 @@ impl PlatformCoordinator {
         self.youtube_auth.clone()
     }
 
+    pub fn twitch_auth(&self) -> Option<TwitchAuth> {
+        self.twitch_auth.clone()
+    }
+
     pub fn twitch_client_id_lock(&self) -> Arc<StdRwLock<Option<String>>> {
         Arc::clone(&self.twitch_client_id)
     }
@@ -309,6 +329,44 @@ impl PlatformCoordinator {
         if let Ok(mut guard) = self.twitch_client_id.write() {
             *guard = Some(trimmed.to_string());
         }
+        persist_twitch_client_id(&self.db, trimmed);
+    }
+
+    pub async fn retain_twitch_sender_channel(
+        &self,
+        account_id: &str,
+        channel: &str,
+    ) -> Result<(), NetError> {
+        self.twitch_sender_pool
+            .retain_channel(account_id, channel)
+            .await
+    }
+
+    pub async fn invalidate_twitch_sender(&self, account_id: &str) {
+        self.twitch_sender_pool.invalidate_account(account_id).await;
+    }
+
+    pub async fn resolve_valid_twitch_token(
+        &self,
+        account_id: &str,
+        force_refresh: bool,
+    ) -> Result<String, NetError> {
+        let tokens = self.accounts.get_tokens(account_id)?.ok_or_else(|| {
+            NetError::AuthRequired(format!("missing Twitch tokens for {account_id}"))
+        })?;
+        let expiring_soon = tokens
+            .expires_at
+            .is_some_and(|exp| exp <= now_unix_secs() + 300);
+        if (force_refresh || expiring_soon)
+            && let Some(auth) = &self.twitch_auth
+        {
+            match auth.refresh_token(account_id).await {
+                Ok(fresh) => return Ok(fresh),
+                Err(err) if force_refresh => return Err(err),
+                Err(_) => {}
+            }
+        }
+        Ok(tokens.access_token)
     }
 
     pub async fn start_status_poller(&self, interval: Duration) {
@@ -408,12 +466,15 @@ impl PlatformCoordinator {
             entry.adapter.disconnect().await;
         }
 
-        // 2. Identify newly requested channels not yet active.
+        // 2. Identify newly requested channels not yet active, preserving priority order
+        //    from `active_ids` (active tab first).
         let missing_ids: Vec<String> = {
             let active = self.watched_active.lock().await;
-            wanted
-                .into_iter()
-                .filter(|id| !active.contains_key(id))
+            let mut seen_missing = HashSet::new();
+            active_ids
+                .iter()
+                .filter(|id| !active.contains_key(*id) && seen_missing.insert((*id).clone()))
+                .cloned()
                 .collect()
         };
 
@@ -423,12 +484,6 @@ impl PlatformCoordinator {
             let Some(channel) = self.watched_store.find_by_id(&wid)? else {
                 continue;
             };
-            let permit = self
-                .activation_sem
-                .clone()
-                .acquire_owned()
-                .await
-                .map_err(|_| NetError::Cancelled)?;
 
             let sender_account =
                 self.resolve_sender_account(channel.platform, None, Some(&channel.id))?;
@@ -461,10 +516,13 @@ impl PlatformCoordinator {
                 let history_client = self.twitch_history.clone();
                 let slug = channel.channel_slug.clone();
                 let event_tx = self.internal_tx.clone();
+                let sem = Arc::clone(&self.activation_sem);
                 tokio::spawn(async move {
-                    // Hold the activation semaphore permit until history preload completes
-                    // so at most MAX_CONCURRENT_ACTIVATIONS (4) channels preload at once.
-                    let _permit = permit;
+                    // Throttle ONLY async HTTP history preloads via `activation_sem` so live IRC
+                    // readers connect immediately without blocking behind HTTP timeouts.
+                    let Ok(_permit) = sem.acquire_owned().await else {
+                        return;
+                    };
                     let query = TwitchHistoryQuery {
                         channel: slug.clone(),
                         limit: WATCHED_BUFFER_CAPACITY,
@@ -480,8 +538,6 @@ impl PlatformCoordinator {
                         }
                     }
                 });
-            } else {
-                drop(permit);
             }
         }
 
@@ -559,58 +615,74 @@ impl PlatformCoordinator {
         match platform {
             Platform::Twitch => {
                 let norm_channel = Platform::Twitch.normalize_channel_id(channel_slug);
-                // Dispatch slash commands through Helix when starting with `/`.
-                if text.trim_start().starts_with('/') {
-                    if let Some(client_id) = self.current_twitch_client_id()
-                        && let Some(tokens) = self.accounts.get_tokens(&sender.id)?
-                    {
-                        let creds = TwitchHelixCredentials {
-                            access_token: tokens.access_token,
-                            client_id,
-                            user_id: sender.platform_user_id.clone(),
-                        };
-                        let broadcaster_id = self
-                            .twitch_helix
-                            .resolve_user_id(&creds, &norm_channel)
-                            .await?;
-                        match self
-                            .twitch_commands
-                            .execute(&creds, &broadcaster_id, text)
-                            .await?
-                        {
-                            CommandExecutionResult::Handled { feedback } => {
-                                return Ok(SendChatOutcome::TwitchCommandHandled(feedback));
-                            }
-                            CommandExecutionResult::PassThrough {
-                                text: pass_text,
-                                is_action,
-                            } => {
-                                let outcome = self
-                                    .twitch_sender_pool
-                                    .send_message(
-                                        &sender.id,
-                                        &norm_channel,
-                                        &pass_text,
-                                        reply_to_message_id,
-                                        is_action,
-                                    )
-                                    .await?;
-                                return Ok(SendChatOutcome::TwitchSent(outcome));
-                            }
-                        }
-                    } else if let Some(action_text) = text.trim().strip_prefix("/me ") {
-                        let outcome = self
-                            .twitch_sender_pool
-                            .send_message(
-                                &sender.id,
-                                &norm_channel,
-                                action_text.trim(),
-                                reply_to_message_id,
-                                true,
-                            )
-                            .await?;
-                        return Ok(SendChatOutcome::TwitchSent(outcome));
+                let trimmed = text.trim();
+                // Handle `/me` directly as an IRC CTCP ACTION even without a Helix client ID.
+                if let Some(after_me) = trimmed
+                    .strip_prefix("/me")
+                    .filter(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace))
+                {
+                    let action_text = after_me.trim();
+                    if action_text.is_empty() {
+                        return Err(NetError::InvalidArgument(
+                            "Usage: /me <message>".to_string(),
+                        ));
                     }
+                    let outcome = self
+                        .twitch_sender_pool
+                        .send_message(
+                            &sender.id,
+                            &norm_channel,
+                            action_text,
+                            reply_to_message_id,
+                            true,
+                        )
+                        .await?;
+                    return Ok(SendChatOutcome::TwitchSent(outcome));
+                }
+
+                // Dispatch recognized Helix slash commands via Helix ONLY — never fall through
+                // to IRC PRIVMSG when `twitch_client_id` is missing!
+                if TwitchCommandDispatcher::is_helix_slash_command(trimmed) {
+                    let client_id = self.current_twitch_client_id().ok_or_else(|| {
+                        NetError::OAuth(
+                            "Twitch client ID is required for slash commands (set TWIRCHAT_TWITCH_CLIENT_ID)".to_string(),
+                        )
+                    })?;
+                    let access_token = self.resolve_valid_twitch_token(&sender.id, false).await?;
+                    let creds = TwitchHelixCredentials {
+                        access_token,
+                        client_id,
+                        user_id: sender.platform_user_id.clone(),
+                    };
+                    let broadcaster_id = self
+                        .twitch_helix
+                        .resolve_user_id(&creds, &norm_channel)
+                        .await?;
+                    return match self
+                        .twitch_commands
+                        .execute(&creds, &broadcaster_id, trimmed)
+                        .await?
+                    {
+                        CommandExecutionResult::Handled { feedback } => {
+                            Ok(SendChatOutcome::TwitchCommandHandled(feedback))
+                        }
+                        CommandExecutionResult::PassThrough {
+                            text: pass_text,
+                            is_action,
+                        } => {
+                            let outcome = self
+                                .twitch_sender_pool
+                                .send_message(
+                                    &sender.id,
+                                    &norm_channel,
+                                    &pass_text,
+                                    reply_to_message_id,
+                                    is_action,
+                                )
+                                .await?;
+                            Ok(SendChatOutcome::TwitchSent(outcome))
+                        }
+                    };
                 }
 
                 let outcome = self
@@ -707,12 +779,9 @@ impl PlatformCoordinator {
                 let client_id = self
                     .current_twitch_client_id()
                     .ok_or_else(|| NetError::OAuth("missing Twitch client_id".to_string()))?;
-                let tokens = self
-                    .accounts
-                    .get_tokens(&sender.id)?
-                    .ok_or_else(|| NetError::AuthRequired("missing Twitch tokens".to_string()))?;
+                let access_token = self.resolve_valid_twitch_token(&sender.id, false).await?;
                 let creds = TwitchHelixCredentials {
-                    access_token: tokens.access_token,
+                    access_token,
                     client_id,
                     user_id: sender.platform_user_id,
                 };
@@ -890,11 +959,12 @@ impl PlatformCoordinator {
                         .ok()
                         .flatten()
                         .map(|tok| TwitchIrcAuth {
+                            account_id: Some(acc.id.clone()),
                             login: acc.username.clone(),
                             access_token: tok.access_token,
                         })
                 });
-                let reader = TwitchIrcReader::spawn(
+                let reader = TwitchIrcReader::spawn_with_auth(
                     TwitchIrcReaderConfig {
                         owner_id: owner_id.to_string(),
                         channel_slug: channel_slug.to_string(),
@@ -904,6 +974,8 @@ impl PlatformCoordinator {
                         reconnect_delay: Duration::from_secs(5),
                     },
                     self.badges.clone(),
+                    Some(self.accounts.clone()),
+                    self.twitch_auth.clone(),
                     self.internal_tx.clone(),
                 );
                 Ok(ActiveAdapter::Twitch(reader))

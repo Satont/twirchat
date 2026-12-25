@@ -288,4 +288,79 @@ mod tests {
             persisted_theme
         );
     }
+
+    #[test]
+    fn home_composer_target_prefers_active_account_before_saved_home_channels() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut cfg = crate::config::AppConfig::from_env();
+        cfg.db_path = dir.path().join("home_target_test.db");
+        cfg.image_cache_dir = dir.path().join("cache");
+
+        let mut rt = crate::runtime::AppRuntime::new(cfg, false).unwrap();
+        rt.saved_home_channels.insert(
+            crate::model::Platform::Twitch,
+            vec!["justovich221337".to_string()],
+        );
+
+        // Without an active account, falls back to saved_home_channels.
+        assert_eq!(
+            crate::ui::composer::resolve_home_target_channel(&rt, crate::model::Platform::Twitch),
+            "justovich221337"
+        );
+
+        // With an active account, active_accounts takes precedence over stale saved_home_channels.
+        rt.active_accounts.insert(
+            crate::model::Platform::Twitch,
+            crate::model::Account {
+                id: "acc-1".to_string(),
+                platform: crate::model::Platform::Twitch,
+                platform_user_id: "42".to_string(),
+                username: "oceanofapathy".to_string(),
+                display_name: "oceanofapathy".to_string(),
+                avatar_url: None,
+                scopes: Vec::new(),
+                created_at: 0,
+                updated_at: 0,
+            },
+        );
+        assert_eq!(
+            crate::ui::composer::resolve_home_target_channel(&rt, crate::model::Platform::Twitch),
+            "oceanofapathy"
+        );
+    }
+
+    #[test]
+    fn font_picker_escape_returns_to_chat_appearance_and_supports_bilingual_tags() {
+        let mut ui_state = crate::ui::state::UiState::default();
+        ui_state
+            .settings_ui
+            .open_font_picker(FontPickerTarget::ChatAppearanceChatFont, "inherit");
+        ui_state.modal = crate::ui::state::ModalKind::FontPicker;
+
+        assert!(ui_state.settings_ui.font_picker_return_to_appearance);
+        assert!(crate::ui::hotkeys::handle_escape_layered(&mut ui_state));
+        assert_eq!(ui_state.modal, crate::ui::state::ModalKind::ChatAppearance);
+
+        // Next Escape dismisses ChatAppearance completely.
+        assert!(crate::ui::hotkeys::handle_escape_layered(&mut ui_state));
+        assert_eq!(ui_state.modal, crate::ui::state::ModalKind::None);
+
+        // Bilingual kind-tag search matches Russian "Системный" and "Встроенный".
+        let discovered = vec!["JetBrains Mono".to_string()];
+        let sys_ru = build_font_picker_entries(
+            FontPickerTarget::ChatAppearanceChatFont,
+            &discovered,
+            FontFilter::All,
+            "системный",
+        );
+        assert!(sys_ru.iter().any(|e| e.label == "JetBrains Mono"));
+        let bundled_ru = build_font_picker_entries(
+            FontPickerTarget::ChatAppearanceChatFont,
+            &discovered,
+            FontFilter::All,
+            "встроенный",
+        );
+        assert!(bundled_ru.iter().any(|e| e.value == "inter"));
+        assert!(bundled_ru.iter().any(|e| e.value == "manrope"));
+    }
 }

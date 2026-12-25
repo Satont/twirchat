@@ -26,8 +26,8 @@ use crate::ui::state::{ActiveMainView, ModalKind, ReplyTarget, UiState};
 use crate::ui::user_card::UserCardUiState;
 use crate::ui::widgets::{
     ActionButtonVariant, action_button, avatar_circle, clicked_outside_rects, form_input,
-    format_reply_preview_snippet, format_timestamp, format_viewer_count, hairline_h, icon_button,
-    modal_backdrop_and_card, platform_icon, toggle_group, ui_icon,
+    form_input_autofocus, format_reply_preview_snippet, format_timestamp, format_viewer_count,
+    hairline_h, icon_button, modal_backdrop_and_card, platform_icon, toggle_group, ui_icon,
 };
 
 // ============================================================
@@ -74,7 +74,6 @@ pub enum ComposerImageUploadState {
     },
 }
 
-#[derive(Default)]
 pub struct DialogsUiState {
     pub user_card: UserCardUiState,
     pub feed_sources: FeedSourcesUiState,
@@ -86,8 +85,42 @@ pub struct DialogsUiState {
     pub whispers_search: String,
     pub whispers_new_user: String,
     pub whisper_drafts: HashMap<String, String>,
+    pub whisper_drawer_focus_next: bool,
+    whisper_error_tx: mpsc::Sender<String>,
+    whisper_error_rx: mpsc::Receiver<String>,
     pub image_preview_window: Option<String>,
     pub channel_points: ChannelPointsUiState,
+}
+
+impl Default for DialogsUiState {
+    fn default() -> Self {
+        let (whisper_error_tx, whisper_error_rx) = mpsc::channel();
+        Self {
+            user_card: UserCardUiState::default(),
+            feed_sources: FeedSourcesUiState::default(),
+            tab_selector_index: 0,
+            search_all: SearchAllChatsUiState::default(),
+            chat_history: ChatHistoryUiState::default(),
+            chatters: ChattersUiState::default(),
+            activities: TwitchActivitiesUiState::default(),
+            whispers_search: String::new(),
+            whispers_new_user: String::new(),
+            whisper_drafts: HashMap::new(),
+            whisper_drawer_focus_next: false,
+            whisper_error_tx,
+            whisper_error_rx,
+            image_preview_window: None,
+            channel_points: ChannelPointsUiState::default(),
+        }
+    }
+}
+
+impl DialogsUiState {
+    pub fn poll_whisper_errors(&mut self, runtime: &mut AppRuntime) {
+        while let Ok(err) = self.whisper_error_rx.try_recv() {
+            runtime.push_toast(err, true);
+        }
+    }
 }
 
 // ============================================================
@@ -301,15 +334,22 @@ pub fn render_add_channel_modal(
                             "Имя канала или live.vkvideo.ru/...",
                         ),
                     };
-                    let input_resp =
-                        form_input(ui, &theme, &mut ui_state.add_channel_input, placeholder);
+                    let input_resp = form_input_autofocus(
+                        ui,
+                        &theme,
+                        &mut ui_state.add_channel_input,
+                        placeholder,
+                        &mut ui_state.focus_modal_input_next,
+                    );
                     if input_resp.changed()
                         && let Some((detected_plat, slug)) =
                             parse_channel_url(&ui_state.add_channel_input)
                     {
+                        let end = slug.len();
                         ui_state.add_channel_platform = detected_plat;
                         ui_state.add_channel_input = slug;
                         ui_state.add_channel_error = None;
+                        ui.select_text(&input_resp, end..end);
                     }
                     if input_resp.submitted() {
                         submit = true;
@@ -633,11 +673,12 @@ pub fn render_feed_sources_modal(
 
                 // Search filter
                 if watched.len() > 5 {
-                    form_input(
+                    form_input_autofocus(
                         ui,
                         &theme,
                         &mut fs.search_query,
                         tr(lang, "Filter channels...", "Фильтр каналов..."),
+                        &mut ui_state.focus_modal_input_next,
                     );
                 }
 
@@ -945,6 +986,10 @@ pub fn render_tab_selector_modal(
     } else if ui.take_key(Key::Down) && !entries.is_empty() {
         let len = entries.len();
         ui_state.dialogs_ui.tab_selector_index = (ui_state.dialogs_ui.tab_selector_index + 1) % len;
+    } else if ui.take_key(Key::Enter)
+        && let Some((id, _, _, _)) = entries.get(ui_state.dialogs_ui.tab_selector_index)
+    {
+        picked = Some(id.clone());
     }
 
     let dismissed = modal_backdrop_and_card(
@@ -955,11 +1000,12 @@ pub fn render_tab_selector_modal(
         &mut runtime.icon_cache,
         |ui, icon_cache| {
             ui.column().w_fill().p(12).gap(8).children(|ui| {
-                let r = form_input(
+                let r = form_input_autofocus(
                     ui,
                     &theme,
                     &mut ui_state.quick_switcher_query,
                     tr(lang, "Jump to tab...", "Перейти к вкладке..."),
+                    &mut ui_state.focus_modal_input_next,
                 );
                 if r.submitted()
                     && let Some((id, _, _, _)) = entries.get(ui_state.dialogs_ui.tab_selector_index)
@@ -1289,6 +1335,20 @@ pub fn render_search_all_chats_dialog(
     } else if ui.take_key(Key::Down) && result_count > 0 {
         let cur = ui_state.dialogs_ui.search_all.selected_result;
         ui_state.dialogs_ui.search_all.selected_result = (cur + 1) % result_count;
+    } else if ui.take_key(Key::Enter)
+        && result_count > 0
+        && let Some(&snap_idx) = ui_state
+            .dialogs_ui
+            .search_all
+            .filtered_indices
+            .get(ui_state.dialogs_ui.search_all.selected_result)
+        && let Some(entry) = ui_state
+            .dialogs_ui
+            .search_all
+            .snapshot_entries
+            .get(snap_idx)
+    {
+        jump_entry = Some(entry.clone());
     }
 
     let (_, win_h) = ui.window_size();
@@ -1339,7 +1399,7 @@ pub fn render_search_all_chats_dialog(
                     });
 
                 // Search input
-                let inp = form_input(
+                let inp = form_input_autofocus(
                     ui,
                     &theme,
                     &mut ui_state.global_search_query,
@@ -1348,6 +1408,7 @@ pub fn render_search_all_chats_dialog(
                         "Search across all open chats (from:, in:, platform:, has:link, regex:)...",
                         "Поиск по всем открытым чатам (from:, in:, platform:, has:link, regex:)...",
                     ),
+                    &mut ui_state.focus_modal_input_next,
                 );
                 if inp.submitted()
                     && let Some(&snap_idx) = sa.filtered_indices.get(sa.selected_result)
@@ -1630,6 +1691,7 @@ pub fn render_chat_history_panel(
     let scope_key = (initial_platform, initial_channel.map(str::to_string));
 
     if ui_state.dialogs_ui.chat_history.initialized_scope.as_ref() != Some(&scope_key) {
+        runtime.flush_persistence();
         let ch = &mut ui_state.dialogs_ui.chat_history;
         ch.initialized_scope = Some(scope_key);
         ch.platform_filter = initial_platform;
@@ -2816,7 +2878,7 @@ pub fn render_twitch_activities_panel(
     let (win_w, win_h) = ui.window_size();
     let card_w = 800.0f32.min((win_w - 32.0).max(320.0));
     let max_h = (win_h * 0.86).max(280.0);
-    let mut dismissed = ui.key_pressed(Key::Escape);
+    let mut dismissed = ui.take_key(Key::Escape);
 
     ui.overlay(Place::Fill)
         .fill()
@@ -4617,7 +4679,7 @@ pub fn render_rewards_popup(
         None => return,
     };
 
-    let mut close = ui.key_pressed(Key::Escape);
+    let mut close = ui.take_key(Key::Escape);
     let place = Place::Anchored {
         anchor: anchor.rect(),
         side: Side::Top,
@@ -4866,7 +4928,7 @@ pub fn render_chat_thread_drawer(
     let theme = runtime.resolved_theme;
     let lang = ui_state.effective_language(&runtime.prefs.app_settings);
     let ts_fmt = runtime.prefs.app_settings.timestamp_format;
-    let mut close = ui.key_pressed(Key::Escape);
+    let mut close = ui.take_key(Key::Escape);
     let mut click_reply = false;
 
     let root_row = all_pane_rows.iter().find(|r| {
@@ -5119,11 +5181,12 @@ pub fn render_whisper_conversations_dialog(
         &mut runtime.icon_cache,
         |ui, _| {
             ui.column().w_fill().p(12).gap(10).children(|ui| {
-                form_input(
+                form_input_autofocus(
                     ui,
                     &theme,
                     &mut ui_state.dialogs_ui.whispers_search,
                     tr(lang, "Search whisper contacts...", "Поиск собеседников..."),
+                    &mut ui_state.focus_modal_input_next,
                 );
 
                 // Quick-open whisper thread with any Twitch username
@@ -5238,6 +5301,7 @@ pub fn render_whisper_conversations_dialog(
             let pane = ui_state.pane_mut(&pid);
             pane.open_thread = None;
             pane.open_whisper = Some(target);
+            ui_state.dialogs_ui.whisper_drawer_focus_next = true;
         }
         ui_state.modal = ModalKind::None;
     } else if dismissed {
@@ -5260,7 +5324,7 @@ pub fn render_whisper_thread_drawer(
     let lang = ui_state.effective_language(&runtime.prefs.app_settings);
     let ts_fmt = runtime.prefs.app_settings.timestamp_format;
     let rt_handle = runtime.tokio_rt.handle().clone();
-    let mut close = ui.key_pressed(Key::Escape);
+    let mut close = ui.take_key(Key::Escape);
     let mut send_text: Option<String> = None;
 
     let messages: Vec<TwitchWhisperEvent> = runtime
@@ -5380,16 +5444,18 @@ pub fn render_whisper_thread_drawer(
             // Footer send input
             hairline_h(ui, theme.divider);
             ui.row().w_fill().p(6).gap(6).items_center().children(|ui| {
+                let mut focus_whisper = ui_state.dialogs_ui.whisper_drawer_focus_next;
                 let draft = ui_state
                     .dialogs_ui
                     .whisper_drafts
                     .entry(draft_key.clone())
                     .or_default();
-                let inp = form_input(
+                let inp = form_input_autofocus(
                     ui,
                     &theme,
                     draft,
                     tr(lang, "Send a whisper...", "Отправить шёпот..."),
+                    &mut focus_whisper,
                 );
                 let ready = !draft.trim().is_empty();
                 if (inp.submitted()
@@ -5406,6 +5472,7 @@ pub fn render_whisper_thread_drawer(
                     send_text = Some(draft.trim().to_string());
                     draft.clear();
                 }
+                ui_state.dialogs_ui.whisper_drawer_focus_next = focus_whisper;
             });
         });
 
@@ -5432,7 +5499,7 @@ pub fn render_whisper_thread_drawer(
                 text: text.clone(),
                 timestamp_ms: Utc::now().timestamp_millis(),
             });
-            let tx = ui_state.dialogs_ui.activities.tx.clone();
+            let tx = ui_state.dialogs_ui.whisper_error_tx.clone();
             let waker = runtime.clone_waker();
             runtime.tokio_rt.spawn(async move {
                 let res = async {
@@ -5445,11 +5512,7 @@ pub fn render_whisper_thread_drawer(
                 }
                 .await;
                 if let Err(err) = res {
-                    let _ = tx.send(ActivitiesAsyncEvent::ActionResult {
-                        message: format!("Whisper failed: {err}"),
-                        is_error: true,
-                        reload: false,
-                    });
+                    let _ = tx.send(format!("Whisper failed: {err}"));
                     if let Some(w) = waker {
                         w.wake();
                     }

@@ -135,13 +135,18 @@ impl YouTubeAuth {
         self
     }
 
-    fn credentials(&self) -> Result<(&str, Option<&str>), NetError> {
+    fn credentials(&self) -> Result<(&str, &str), NetError> {
         let client_id = self.client_id.as_deref().ok_or_else(|| {
             NetError::OAuth(
                 "TWIRCHAT_YOUTUBE_CLIENT_ID is not configured for YouTube OAuth".to_string(),
             )
         })?;
-        Ok((client_id, self.client_secret.as_deref()))
+        let client_secret = self.client_secret.as_deref().ok_or_else(|| {
+            NetError::OAuth(
+                "TWIRCHAT_YOUTUBE_CLIENT_SECRET is not configured for YouTube OAuth".to_string(),
+            )
+        })?;
+        Ok((client_id, client_secret))
     }
 
     pub async fn start_auth(&self) -> Result<(String, String), NetError> {
@@ -194,16 +199,14 @@ impl YouTubeAuth {
             return Err(NetError::OAuth("YouTube OAuth session expired".to_string()));
         }
 
-        let mut form: Vec<(&str, &str)> = vec![
+        let form: Vec<(&str, &str)> = vec![
             ("client_id", client_id),
+            ("client_secret", client_secret),
             ("grant_type", "authorization_code"),
             ("code", code),
             ("code_verifier", &session.code_verifier),
             ("redirect_uri", &self.redirect_uri),
         ];
-        if let Some(secret) = client_secret {
-            form.push(("client_secret", secret));
-        }
 
         let resp = self.http.post(&self.token_url).form(&form).send().await?;
         let status = resp.status();
@@ -337,14 +340,12 @@ impl YouTubeAuth {
                 platform: "youtube".to_string(),
             })?;
         let (client_id, client_secret) = self.credentials()?;
-        let mut form: Vec<(&str, &str)> = vec![
+        let form: Vec<(&str, &str)> = vec![
             ("client_id", client_id),
+            ("client_secret", client_secret),
             ("grant_type", "refresh_token"),
             ("refresh_token", &refresh_token),
         ];
-        if let Some(secret) = client_secret {
-            form.push(("client_secret", secret));
-        }
 
         let resp = self.http.post(&self.token_url).form(&form).send().await?;
         let status = resp.status();

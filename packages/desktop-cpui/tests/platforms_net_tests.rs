@@ -379,10 +379,16 @@ async fn handle_fake_twitch_irc(mut socket: WebSocket, log: Arc<Mutex<Vec<String
         };
         for line in text.split("\r\n").filter(|l| !l.is_empty()) {
             log.lock().await.push(line.to_string());
-            if line.starts_with("NICK senderbot") {
-                is_sender = true;
-            }
-            if line.starts_with("JOIN #forsen") {
+            if let Some(nick) = line.strip_prefix("NICK ") {
+                if nick == "senderbot" {
+                    is_sender = true;
+                }
+                let _ = socket
+                    .send(AxumWsMessage::Text(
+                        format!(":tmi.twitch.tv 001 {nick} :Welcome, GLHF!\r\n").into(),
+                    ))
+                    .await;
+            } else if line.starts_with("JOIN #forsen") {
                 if is_sender {
                     let _ = socket
                         .send(AxumWsMessage::Text(
@@ -1918,6 +1924,7 @@ async fn oauth_loopback_server_twitch_device_code_and_backend_ws() {
         .send_ws(DesktopToBackendMessage::SeventvSubscribe {
             platform: Platform::Twitch,
             channel_id: "123".to_string(),
+            platform_user_id: None,
         })
         .await
         .unwrap();
@@ -1953,6 +1960,14 @@ async fn coordinator_lazy_activation_per_pane_sender_routing_and_status_poller()
                             for line in txt.split("\r\n").filter(|l| !l.is_empty()) {
                                 if let Some(n) = line.strip_prefix("NICK ") {
                                     nick = n.to_string();
+                                    let _ = socket
+                                        .send(AxumWsMessage::Text(
+                                            format!(
+                                                ":tmi.twitch.tv 001 {nick} :Welcome, GLHF!\r\n"
+                                            )
+                                            .into(),
+                                        ))
+                                        .await;
                                 } else if let Some(ch) = line.strip_prefix("JOIN #") {
                                     joined.lock().await.push(ch.to_string());
                                     if !nick.starts_with("justinfan") {
@@ -2259,4 +2274,637 @@ async fn backend_client_fetch_twitch_user_uses_userid_and_unwraps_envelope() {
         by_login.profile_image_url.as_deref(),
         Some("https://cdn.example/camel.png")
     );
+}
+
+// ============================================================
+// 10. TwitchSenderPool 001 Welcome Barrier, Auth Failure Token Refresh,
+//     Unknown Channel NOTICE Rejection & Helix Slash Command Guard
+// ============================================================
+
+#[tokio::test]
+async fn twitch_sender_pool_queues_until_001_refreshes_on_auth_fail_and_rejects_unknown_notice() {
+    let seen_lines: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let seen_clone = seen_lines.clone();
+    let refresh_hits = Arc::new(AtomicUsize::new(0));
+    let refresh_clone = refresh_hits.clone();
+    let saw_privmsg_before_001 = Arc::new(AtomicUsize::new(0));
+    let pre001_clone = saw_privmsg_before_001.clone();
+
+    let app = Router::new()
+        .route(
+            "/oauth2/token",
+            post(move |body: String| {
+                let hits = refresh_clone.clone();
+                async move {
+                    assert!(body.contains("grant_type=refresh_token"));
+                    hits.fetch_add(1, Ordering::SeqCst);
+                    Json(serde_json::json!({
+                        "access_token": "fresh-tok-2",
+                        "refresh_token": "fresh-ref-2",
+                        "expires_in": 3600
+                    }))
+                }
+            }),
+        )
+        .route(
+            "/irc",
+            get(move |ws: WebSocketUpgrade| {
+                let log = seen_clone.clone();
+                let pre001 = pre001_clone.clone();
+                async move {
+                    ws.on_upgrade(move |mut socket: WebSocket| async move {
+                        let mut authed_with = String::new();
+                        let mut sent_001 = false;
+                        while let Some(Ok(AxumWsMessage::Text(txt))) = socket.recv().await {
+                            for line in txt.split("\r\n").filter(|l| !l.is_empty()) {
+                                log.lock().await.push(line.to_string());
+                                if let Some(pass) = line.strip_prefix("PASS oauth:") {
+                                    authed_with = pass.to_string();
+                                } else if let Some(nick) = line.strip_prefix("NICK ") {
+                                    if authed_with == "expired-tok-1" {
+                                        let _ = socket
+                                            .send(AxumWsMessage::Text(
+                                                ":tmi.twitch.tv NOTICE * :Login authentication failed\r\n"
+                                                    .into(),
+                                            ))
+                                            .await;
+                                        return;
+                                    }
+                                    // Delay 001 slightly so the queued PRIVMSG must wait behind the barrier.
+                                    tokio::time::sleep(Duration::from_millis(80)).await;
+                                    sent_001 = true;
+                                    let _ = socket
+                                        .send(AxumWsMessage::Text(
+                                            format!(":tmi.twitch.tv 001 {nick} :Welcome, GLHF!\r\n")
+                                                .into(),
+                                        ))
+                                        .await;
+                                } else if line.starts_with("JOIN #forsen") {
+                                    let _ = socket
+                                        .send(AxumWsMessage::Text(
+                                            "@color=#1E90FF;display-name=SenderBot;badges=moderator/1;mod=1 :tmi.twitch.tv USERSTATE #forsen\r\n"
+                                                .into(),
+                                        ))
+                                        .await;
+                                } else if line.contains("PRIVMSG #forsen :") {
+                                    if !sent_001 {
+                                        pre001.fetch_add(1, Ordering::SeqCst);
+                                    }
+                                    if line.contains("unknown_notice_trigger") {
+                                        let _ = socket
+                                            .send(AxumWsMessage::Text(
+                                                "@msg-id=msg_custom_rule_blocked :tmi.twitch.tv NOTICE #forsen :Blocked by custom room policy\r\n"
+                                                    .into(),
+                                            ))
+                                            .await;
+                                    } else {
+                                        let _ = socket
+                                            .send(AxumWsMessage::Text(
+                                                "@id=after-refresh-77;color=#1E90FF;display-name=SenderBot;badges=moderator/1;mod=1 :tmi.twitch.tv USERSTATE #forsen\r\n"
+                                                    .into(),
+                                            ))
+                                            .await;
+                                    }
+                                }
+                            }
+                        }
+                    })
+                }
+            }),
+        );
+
+    let addr = spawn_axum(app).await;
+    let db = Database::open_in_memory().unwrap();
+    let accounts = AccountStore::new(db.clone());
+    accounts
+        .upsert(&AccountUpsert {
+            id: "twitch:100".to_string(),
+            platform: Platform::Twitch,
+            platform_user_id: "100".to_string(),
+            username: "senderbot".to_string(),
+            display_name: "SenderBot".to_string(),
+            avatar_url: None,
+            access_token: "expired-tok-1".to_string(),
+            refresh_token: Some("ref-1".to_string()),
+            expires_at: Some(chrono::Utc::now().timestamp() + 3600),
+            scopes: vec!["chat:edit".to_string()],
+        })
+        .unwrap();
+
+    let cfg = test_config_with_env(&[
+        ("TWIRCHAT_TWITCH_AUTH_URL", &format!("http://{addr}/oauth2")),
+        ("TWIRCHAT_TWITCH_IRC_WS_URL", &format!("ws://{addr}/irc")),
+        ("TWIRCHAT_TWITCH_CLIENT_ID", "cid-refresh"),
+    ]);
+    let twitch_auth = TwitchAuth::new(&cfg, db).unwrap();
+    let pool = TwitchSenderPool::new(format!("ws://{addr}/irc"), accounts.clone())
+        .with_twitch_auth(Some(twitch_auth))
+        .with_outcome_timeout(Duration::from_secs(2));
+
+    // First send hits `expired-tok-1` -> IRC NOTICE * :Login authentication failed ->
+    // refreshes token -> reconnects -> waits for 001 -> sends queued PRIVMSG -> succeeds!
+    let outcome = pool
+        .send_message("twitch:100", "forsen", "queued after refresh", None, false)
+        .await
+        .unwrap();
+    assert_eq!(
+        outcome,
+        TwitchSendOutcome::Sent {
+            message_id: Some("after-refresh-77".to_string())
+        }
+    );
+    assert_eq!(refresh_hits.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        saw_privmsg_before_001.load(Ordering::SeqCst),
+        0,
+        "PRIVMSG must never be sent before IRC 001 welcome"
+    );
+
+    // Local echo carries USERSTATE color/display_name/badges and Twitch message_id.
+    let acc = accounts.find_by_id("twitch:100").unwrap().unwrap();
+    let echo = pool
+        .build_local_echo_with_state(&acc, "forsen", "queued after refresh", false, &outcome)
+        .await;
+    assert_eq!(echo.id, "after-refresh-77");
+    assert_eq!(echo.author.color.as_deref(), Some("#1E90FF"));
+    assert_eq!(echo.author.badges.len(), 1);
+    assert_eq!(echo.author.badges[0].id, "moderator/1");
+
+    // Unknown channel NOTICE `@msg-id=...` must settle immediately as Rejected (never Sent).
+    let start = Instant::now();
+    let rejected = pool
+        .send_message(
+            "twitch:100",
+            "forsen",
+            "unknown_notice_trigger",
+            None,
+            false,
+        )
+        .await
+        .unwrap();
+    assert!(
+        start.elapsed() < Duration::from_secs(1),
+        "unknown NOTICE must settle immediately rather than timing out as Sent"
+    );
+    assert_eq!(
+        rejected,
+        TwitchSendOutcome::Rejected {
+            code: "msg_custom_rule_blocked".to_string(),
+            reason: "Blocked by custom room policy".to_string(),
+        }
+    );
+
+    pool.shutdown_all().await;
+}
+
+#[tokio::test]
+async fn helix_slash_command_never_falls_through_to_irc_without_client_id() {
+    let db = Database::open_in_memory().unwrap();
+    let accounts = AccountStore::new(db.clone());
+    accounts
+        .upsert(&AccountUpsert {
+            id: "twitch:50".to_string(),
+            platform: Platform::Twitch,
+            platform_user_id: "50".to_string(),
+            username: "moduser".to_string(),
+            display_name: "ModUser".to_string(),
+            avatar_url: None,
+            access_token: "tok-50".to_string(),
+            refresh_token: None,
+            expires_at: None,
+            scopes: vec!["chat:edit".to_string()],
+        })
+        .unwrap();
+
+    let cfg = test_config_with_env(&[("TWIRCHAT_TWITCH_IRC_WS_URL", "ws://127.0.0.1:1/irc")]);
+    let coordinator = PlatformCoordinator::new(cfg, db, None).unwrap();
+
+    let err = coordinator
+        .send_message(
+            Platform::Twitch,
+            "forsen",
+            "/timeout baduser 60",
+            None,
+            None,
+            None,
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        err.to_string().contains("client ID")
+            || err.to_string().contains("TWIRCHAT_TWITCH_CLIENT_ID"),
+        "expected OAuth client_id error instead of falling through to IRC: {err}"
+    );
+    coordinator.shutdown().await;
+}
+
+// ============================================================
+// 11. ComposerState::complete_send Trailing-Space Clearing
+// ============================================================
+
+#[test]
+fn composer_complete_send_clears_trailing_space_drafts_and_keeps_new_edits() {
+    use twirchat_cpui::domain::ComposerState;
+
+    let mut composer = ComposerState::default();
+    composer.edit("hello KEKW ");
+    composer.history_index = Some(0);
+    composer.saved_draft = Some("draft".to_string());
+
+    // Emote/mention insertion leaves a trailing space while submitted text may be trimmed.
+    composer.complete_send("hello KEKW", false, true);
+    assert!(composer.text.is_empty());
+    assert_eq!(composer.history_index, None);
+    assert_eq!(composer.saved_draft, None);
+    assert_eq!(composer.history, vec!["hello KEKW".to_string()]);
+
+    // Reverse: submitted has trailing space, text trimmed.
+    composer.edit("gg");
+    composer.complete_send("gg ", false, true);
+    assert!(composer.text.is_empty());
+
+    // If the user started typing a DIFFERENT message during async send, keep their new draft!
+    composer.edit("next message");
+    composer.complete_send("older message", false, true);
+    assert_eq!(composer.text, "next message");
+}
+
+// ============================================================
+// 12. BackendClient HTTP & WS Wire Contracts
+// ============================================================
+
+#[tokio::test]
+async fn backend_client_wire_contracts_channels_status_stream_status_categories_and_youtube_relay()
+{
+    let seen_channels_body: Arc<Mutex<serde_json::Value>> =
+        Arc::new(Mutex::new(serde_json::Value::Null));
+    let seen_channels_clone = seen_channels_body.clone();
+    let seen_category_params: Arc<Mutex<HashMap<String, String>>> =
+        Arc::new(Mutex::new(HashMap::new()));
+    let seen_cat_clone = seen_category_params.clone();
+    let seen_update_body: Arc<Mutex<serde_json::Value>> =
+        Arc::new(Mutex::new(serde_json::Value::Null));
+    let seen_update_clone = seen_update_body.clone();
+
+    let app = Router::new()
+        .route(
+            "/api/channels-status",
+            post(move |Json(body): Json<serde_json::Value>| {
+                let slot = seen_channels_clone.clone();
+                async move {
+                    *slot.lock().await = body;
+                    Json(serde_json::json!({
+                        "channels": [
+                            {
+                                "platform": "twitch",
+                                "channelLogin": "satont",
+                                "isLive": true,
+                                "title": "Coding Rust",
+                                "categoryName": "Software and Game Development",
+                                "viewerCount": 420
+                            },
+                            {
+                                "platform": "kick",
+                                "channelLogin": "xqc",
+                                "isLive": false,
+                                "title": "Offline"
+                            }
+                        ]
+                    }))
+                }
+            }),
+        )
+        .route(
+            "/api/stream-status",
+            get(|Query(q): Query<HashMap<String, String>>| async move {
+                assert_eq!(q.get("platform").map(String::as_str), Some("kick"));
+                assert_eq!(q.get("channelId").map(String::as_str), Some("xqc"));
+                // Backend omits `platform` and `channelId` from response JSON.
+                Json(serde_json::json!({
+                    "isLive": true,
+                    "title": "Kick Live Title",
+                    "categoryId": "15",
+                    "categoryName": "Just Chatting",
+                    "viewerCount": 12345
+                }))
+            }),
+        )
+        .route(
+            "/api/search-categories",
+            get(move |Query(q): Query<HashMap<String, String>>| {
+                let slot = seen_cat_clone.clone();
+                async move {
+                    *slot.lock().await = q;
+                    Json(serde_json::json!({
+                        "categories": [
+                            {
+                                "id": "15",
+                                "name": "Just Chatting",
+                                "thumbnailUrl": "https://cdn.kick.example/jc.jpg"
+                            }
+                        ]
+                    }))
+                }
+            }),
+        )
+        .route(
+            "/api/update-stream",
+            post(move |Json(body): Json<serde_json::Value>| {
+                let slot = seen_update_clone.clone();
+                async move {
+                    *slot.lock().await = body;
+                    Json(serde_json::json!({ "ok": true }))
+                }
+            }),
+        );
+
+    let addr = spawn_axum(app).await;
+    let client = BackendClient::with_urls(
+        format!("http://{addr}"),
+        format!("ws://{addr}/ws"),
+        "secret-wire".to_string(),
+    )
+    .unwrap();
+
+    // 1) POST /api/channels-status filters out YouTube/VKPlay and maps `channelLogin` -> `channel_id`.
+    let statuses = client
+        .fetch_channels_status(&[
+            ChannelStatusQuery {
+                platform: Platform::Twitch,
+                channel_login: "satont".to_string(),
+                channel_id: None,
+            },
+            ChannelStatusQuery {
+                platform: Platform::Kick,
+                channel_login: "xqc".to_string(),
+                channel_id: None,
+            },
+            ChannelStatusQuery {
+                platform: Platform::YouTube,
+                channel_login: "UC123".to_string(),
+                channel_id: None,
+            },
+            ChannelStatusQuery {
+                platform: Platform::VkPlay,
+                channel_login: "vkchan".to_string(),
+                channel_id: None,
+            },
+        ])
+        .await
+        .unwrap();
+    let sent_arr = seen_channels_body.lock().await["channels"]
+        .as_array()
+        .cloned()
+        .unwrap();
+    assert_eq!(
+        sent_arr.len(),
+        2,
+        "YouTube and VKPlay must be filtered before POST /api/channels-status"
+    );
+    assert_eq!(statuses.len(), 2);
+    assert_eq!(statuses[0].channel_id, "satont");
+    assert!(statuses[0].is_live);
+    assert_eq!(statuses[0].viewer_count, Some(420));
+    assert_eq!(statuses[1].channel_id, "xqc");
+
+    // 2) GET /api/stream-status attaches `(platform, channel_id)`.
+    let stream_status = client
+        .fetch_stream_status(Platform::Kick, "xqc")
+        .await
+        .unwrap();
+    assert_eq!(stream_status.platform, Platform::Kick);
+    assert_eq!(stream_status.channel_id, "xqc");
+    assert!(stream_status.is_live);
+    assert_eq!(stream_status.title, "Kick Live Title");
+    assert_eq!(stream_status.category_id.as_deref(), Some("15"));
+    assert_eq!(stream_status.viewer_count, Some(12345));
+
+    // 3) GET /api/search-categories uses `?platform=kick&query=...` and aliases `thumbnailUrl`.
+    let cats = client
+        .search_categories(Platform::Kick, "Just Chat")
+        .await
+        .unwrap();
+    let params = seen_category_params.lock().await;
+    assert_eq!(params.get("platform").map(String::as_str), Some("kick"));
+    assert_eq!(params.get("query").map(String::as_str), Some("Just Chat"));
+    assert_eq!(cats.len(), 1);
+    assert_eq!(
+        cats[0].box_art_url.as_deref(),
+        Some("https://cdn.kick.example/jc.jpg")
+    );
+
+    // 4) POST /api/update-stream
+    client
+        .update_kick_stream("xqc", "kick-tok-9", Some("New Title"), Some("15"))
+        .await
+        .unwrap();
+    let upd = seen_update_body.lock().await.clone();
+    assert_eq!(upd["platform"], "kick");
+    assert_eq!(upd["channelId"], "xqc");
+    assert_eq!(upd["userAccessToken"], "kick-tok-9");
+    assert_eq!(upd["title"], "New Title");
+    assert_eq!(upd["categoryId"], "15");
+
+    // 5) WS wire contracts: youtube_chat_event (nested subscriptionId + event.batch.messages),
+    //    seventv_system_message (actorName), shared_donation, seventv_resubscribe, donation_watch.
+    let yt_json = serde_json::json!({
+        "type": "youtube_chat_event",
+        "event": {
+            "type": "batch",
+            "subscriptionId": "sub-yt-1",
+            "batch": {
+                "messages": [{
+                    "id": "yt-m-1",
+                    "platform": "youtube",
+                    "channelId": "UCChan",
+                    "author": {
+                        "id": "UCUser",
+                        "displayName": "Viewer",
+                        "badges": []
+                    },
+                    "text": "hello from relay batch",
+                    "emotes": [],
+                    "timestamp": 1730000000000i64,
+                    "type": "message"
+                }],
+                "events": [],
+                "moderation": []
+            }
+        }
+    });
+    let yt_msg: BackendToDesktopMessage = serde_json::from_value(yt_json).unwrap();
+    assert_eq!(yt_msg.youtube_subscription_id(), Some("sub-yt-1"));
+    match yt_msg {
+        BackendToDesktopMessage::YoutubeChatEvent { event, .. } => {
+            let msgs = event["batch"]["messages"].as_array().unwrap();
+            assert_eq!(msgs.len(), 1);
+            assert_eq!(msgs[0]["text"], "hello from relay batch");
+        }
+        other => panic!("unexpected variant: {other:?}"),
+    }
+
+    let stv_sys: BackendToDesktopMessage = serde_json::from_value(serde_json::json!({
+        "type": "seventv_system_message",
+        "platform": "twitch",
+        "channelId": "forsen",
+        "action": "added",
+        "actorName": "EditorUser"
+    }))
+    .unwrap();
+    assert!(matches!(
+        stv_sys,
+        BackendToDesktopMessage::SeventvSystemMessage { ref actor, .. }
+            if actor.as_deref() == Some("EditorUser")
+    ));
+
+    let shared_don: BackendToDesktopMessage = serde_json::from_value(serde_json::json!({
+        "type": "shared_donation",
+        "channel": { "platform": "twitch", "channel": "satont" },
+        "donation": { "id": "d1", "amount": "500" }
+    }))
+    .unwrap();
+    assert!(matches!(
+        shared_don,
+        BackendToDesktopMessage::SharedDonation { ref channel, .. }
+            if channel.platform == Platform::Twitch && channel.channel == "satont"
+    ));
+
+    let resub_val = serde_json::to_value(DesktopToBackendMessage::SeventvResubscribe {
+        subscriptions: vec![twirchat_cpui::net::backend_ws::SevenTvChannelRef {
+            platform: Platform::Twitch,
+            channel_id: "123".to_string(),
+            platform_user_id: None,
+        }],
+    })
+    .unwrap();
+    assert!(resub_val.get("subscriptions").is_some());
+    assert!(resub_val.get("channels").is_none());
+
+    let watch_val = serde_json::to_value(DesktopToBackendMessage::DonationWatch {
+        channels: vec![twirchat_cpui::net::backend_ws::DonationShareChannel {
+            platform: Platform::Twitch,
+            channel: "satont".to_string(),
+        }],
+    })
+    .unwrap();
+    assert_eq!(watch_val["type"], "donation_watch");
+    assert_eq!(watch_val["channels"][0]["channel"], "satont");
+}
+
+#[test]
+fn app_runtime_home_target_alignment_font_clamp_and_local_echo_upgrade() {
+    use twirchat_cpui::model::{ChatAuthor, NormalizedChatMessage};
+    use twirchat_cpui::runtime::{AppRuntime, HOME_TAB_ID, channel_buffer_key};
+    use twirchat_cpui::store::ChannelStore;
+
+    let tmp = tempfile::TempDir::new().unwrap();
+    let db_path = tmp.path().join("db.sqlite");
+    {
+        let db = Database::open(&db_path).unwrap();
+        let channels = ChannelStore::new(db.clone());
+        // Alphabetically earlier saved home channel must NOT override active account's channel!
+        channels.save(Platform::Twitch, "justovich221337").unwrap();
+        let accounts = AccountStore::new(db);
+        accounts
+            .upsert(&AccountUpsert {
+                id: "twitch:42".to_string(),
+                platform: Platform::Twitch,
+                platform_user_id: "42".to_string(),
+                username: "satont".to_string(),
+                display_name: "Satont".to_string(),
+                avatar_url: None,
+                access_token: "tok-42".to_string(),
+                refresh_token: Some("ref-42".to_string()),
+                expires_at: None,
+                scopes: vec!["chat:edit".to_string()],
+            })
+            .unwrap();
+        accounts
+            .set_active(Platform::Twitch, Some("twitch:42"))
+            .unwrap();
+    }
+
+    let db_str = db_path.to_string_lossy().to_string();
+    let cfg = AppConfig::from_lookup(
+        |k| match k {
+            "DB_PATH" => Some(db_str.clone()),
+            _ => None,
+        },
+        tmp.path(),
+    );
+
+    let mut rt = AppRuntime::new(cfg, false).unwrap();
+    assert_eq!(
+        rt.home_target_channel_for_platform(Platform::Twitch)
+            .as_deref(),
+        Some("satont")
+    );
+
+    // Chat font size clamps to 11..=22.
+    rt.prefs.app_settings.font_size = 11;
+    rt.step_chat_font_size(-5);
+    assert_eq!(rt.prefs.app_settings.font_size, 11);
+    rt.step_chat_font_size(50);
+    assert_eq!(rt.prefs.app_settings.font_size, 22);
+
+    // Synthetic local-echo-... row upgrades in-place when real PRIVMSG arrives within 5s.
+    let now_ms = chrono::Utc::now().timestamp_millis();
+    let echo = NormalizedChatMessage {
+        id: "local-echo-abc".to_string(),
+        local_twitch_echo_id: Some("abc".to_string()),
+        platform: Platform::Twitch,
+        channel_id: "satont".to_string(),
+        author: ChatAuthor {
+            id: "42".to_string(),
+            username: Some("satont".to_string()),
+            display_name: "Satont".to_string(),
+            color: None,
+            avatar_url: None,
+            badges: Vec::new(),
+        },
+        text: "test echo".to_string(),
+        emotes: Vec::new(),
+        timestamp_ms: now_ms,
+        kind: MessageKind::Message,
+        metadata: None,
+        reply: None,
+        delivery: None,
+    };
+    rt.ingest_message(echo, true);
+
+    let real_privmsg = NormalizedChatMessage {
+        id: "twitch-real-msg-999".to_string(),
+        local_twitch_echo_id: None,
+        platform: Platform::Twitch,
+        channel_id: "satont".to_string(),
+        author: ChatAuthor {
+            id: "42".to_string(),
+            username: Some("satont".to_string()),
+            display_name: "Satont".to_string(),
+            color: Some("#FF0000".to_string()),
+            avatar_url: None,
+            badges: Vec::new(),
+        },
+        text: "test echo".to_string(),
+        emotes: Vec::new(),
+        timestamp_ms: now_ms + 300,
+        kind: MessageKind::Message,
+        metadata: None,
+        reply: None,
+        delivery: None,
+    };
+    rt.ingest_message(real_privmsg, true);
+
+    let chan_key = channel_buffer_key(Platform::Twitch, "satont");
+    let rows = rt.channel_messages.get(&chan_key).unwrap();
+    assert_eq!(
+        rows.len(),
+        1,
+        "synthetic local echo must upgrade in-place without duplicates"
+    );
+    assert_eq!(rows[0].message.id, "twitch-real-msg-999");
+    assert_eq!(rows[0].message.author.color.as_deref(), Some("#FF0000"));
+    let home_rows = rt.channel_messages.get(HOME_TAB_ID).unwrap();
+    assert_eq!(home_rows.len(), 1);
+    assert_eq!(home_rows[0].message.id, "twitch-real-msg-999");
 }

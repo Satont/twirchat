@@ -46,7 +46,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .size(1280, 800)
         .min_size(320, 240)
         .resizable(true)
-        .app_id("app.twir.chat")
+        .app_id("dev.twirchat.app")
+        .transparent(runtime.resolved_theme.window_background.is_some())
         .appearance(if is_light {
             Appearance::Light
         } else {

@@ -357,6 +357,8 @@ pub struct SettingsUiState {
     pub font_picker_search: String,
     pub font_picker_filter: FontFilter,
     pub font_picker_highlighted: Option<String>,
+    pub font_picker_selected_index: usize,
+    pub font_picker_focus_search: bool,
     pub font_picker_return_to_appearance: bool,
 }
 
@@ -401,6 +403,8 @@ impl Default for SettingsUiState {
             font_picker_search: String::new(),
             font_picker_filter: FontFilter::All,
             font_picker_highlighted: None,
+            font_picker_selected_index: 0,
+            font_picker_focus_search: false,
             font_picker_return_to_appearance: false,
         }
     }
@@ -585,6 +589,8 @@ impl SettingsUiState {
         self.font_picker_search.clear();
         self.font_picker_filter = FontFilter::All;
         self.font_picker_highlighted = Some(current_value.to_string());
+        self.font_picker_selected_index = 0;
+        self.font_picker_focus_search = true;
         self.font_picker_return_to_appearance = target == FontPickerTarget::ChatAppearanceChatFont;
     }
 }
@@ -1234,6 +1240,7 @@ fn render_settings_content_pane(
                                 ui,
                                 runtime,
                                 settings_ui,
+                                active_modal,
                                 is_dirty,
                                 narrow,
                             ),

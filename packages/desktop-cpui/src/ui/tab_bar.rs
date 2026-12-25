@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use cpui::{Color, CursorIcon, Ui};
+use cpui::{Color, CursorIcon, Key, Place, Rect, Ui};
 
 use crate::assets::UiIcon;
 use crate::i18n::tr;
@@ -8,8 +8,10 @@ use crate::model::{Language, Platform, TabStyle};
 use crate::runtime::{AppRuntime, HOME_TAB_ID};
 use crate::theme::color::parse_color;
 use crate::ui::nav::render_app_navigation;
-use crate::ui::state::{ActiveMainView, TabContextMenuState, UiState};
+use crate::ui::state::{ActiveMainView, ModalKind, TabContextMenuState, TabDragState, UiState};
 use crate::ui::widgets::{hairline_h, ui_icon};
+
+const TAB_DRAG_THRESHOLD_PX: f32 = 5.0;
 
 struct TabDisplayInfo {
     id: String,
@@ -35,6 +37,15 @@ pub fn render_app_header(ui: &mut Ui<'_>, runtime: &mut AppRuntime, ui_state: &m
         )
     };
     let show_chat_tabs = ui_state.main_view == ActiveMainView::Chat;
+
+    // Update or finish active tab drag-and-drop reorder before laying out tabs.
+    let suppress_tab_click = if show_chat_tabs {
+        handle_active_tab_drag(ui, runtime, ui_state)
+    } else {
+        ui_state.tab_drag = None;
+        false
+    };
+
     let tab_infos = if show_chat_tabs {
         collect_tab_display_infos(runtime, lang)
     } else {
@@ -64,10 +75,19 @@ pub fn render_app_header(ui: &mut Ui<'_>, runtime: &mut AppRuntime, ui_state: &m
     let _ = min_y;
 
     let mut select_tab: Option<String> = None;
-    let mut close_tab: Option<String> = None;
+    let mut confirm_close_tab: Option<String> = None;
+    let mut locked_close_toast = false;
     let mut open_context: Option<TabContextMenuState> = None;
+    let mut start_drag: Option<(String, f32, f32)> = None;
     let mut open_add = false;
     let mut next_row_y: HashMap<String, f32> = HashMap::with_capacity(tab_infos.len());
+    let mut next_tab_rects: HashMap<String, Rect> = HashMap::with_capacity(tab_infos.len());
+
+    let dragged_tab_id = ui_state
+        .tab_drag
+        .as_ref()
+        .filter(|d| d.active)
+        .map(|d| d.tab_id.clone());
 
     ui.column().w_fill().bg(theme.nav_bg).children(|ui| {
         ui.flow()
@@ -88,6 +108,7 @@ pub fn render_app_header(ui: &mut Ui<'_>, runtime: &mut AppRuntime, ui_state: &m
                 for info in &tab_infos {
                     let is_active =
                         ui_state.main_view == ActiveMainView::Chat && info.id == active_tab_id;
+                    let is_dragged = dragged_tab_id.as_deref() == Some(info.id.as_str());
                     let (pt, pb, px) = if compact { (3, 4, 6) } else { (5, 6, 9) };
                     let should_extend = has_multi_row
                         && ui_state
@@ -118,6 +139,9 @@ pub fn render_app_header(ui: &mut Ui<'_>, runtime: &mut AppRuntime, ui_state: &m
                             ui.stack().rounded_t(6).bg(bg).hover(|s| s.bg(hover_bg));
                         if should_extend {
                             tab_stack = tab_stack.w_fill();
+                        }
+                        if is_dragged {
+                            tab_stack = tab_stack.opacity(0.55);
                         }
                         let (_, resp) = tab_stack.children_with_response(|ui| {
                             let mut inner_row = ui.row().pt(pt).pb(pb).px(px).gap(5).items_center();
@@ -181,18 +205,31 @@ pub fn render_app_header(ui: &mut Ui<'_>, runtime: &mut AppRuntime, ui_state: &m
                         });
 
                         let rect = resp.rect();
-                        if rect.h > 0.0 {
+                        if rect.h > 0.0 && rect.w > 0.0 {
                             next_row_y.insert(info.id.clone(), rect.y);
+                            next_tab_rects.insert(info.id.clone(), rect);
                         }
 
-                        if resp.hovered() {
+                        if resp.hovered() && dragged_tab_id.is_none() {
                             ui.set_cursor(CursorIcon::Pointer);
                         }
-                        if resp.clicked() {
+                        if resp.pressed()
+                            && !info.is_home
+                            && !info.is_locked
+                            && ui_state.tab_drag.is_none()
+                            && let Some((px, py)) = ui.input().pointer
+                        {
+                            start_drag = Some((info.id.clone(), px, py));
+                        }
+                        if resp.clicked() && !suppress_tab_click {
                             select_tab = Some(info.id.clone());
                         }
                         if resp.middle_clicked() && !info.is_home {
-                            close_tab = Some(info.id.clone());
+                            if info.is_locked {
+                                locked_close_toast = true;
+                            } else {
+                                confirm_close_tab = Some(info.id.clone());
+                            }
                         }
                         if resp.secondary_clicked() && !info.is_home {
                             open_context = Some(TabContextMenuState {
@@ -231,17 +268,41 @@ pub fn render_app_header(ui: &mut Ui<'_>, runtime: &mut AppRuntime, ui_state: &m
 
     if show_chat_tabs {
         ui_state.tab_row_y = next_row_y;
+        ui_state.tab_rects = next_tab_rects;
+        render_tab_drop_indicator(ui, runtime, ui_state);
     }
 
+    if let Some((tab_id, sx, sy)) = start_drag {
+        ui_state.tab_drag = Some(TabDragState {
+            tab_id,
+            start_x: sx,
+            start_y: sy,
+            active: false,
+            drop_index: None,
+        });
+    }
     if let Some(tab_id) = select_tab {
+        if tab_id != active_tab_id {
+            crate::ui::chat_view::selection::clear_active_selection();
+        }
         ui_state.main_view = ActiveMainView::Chat;
         ui_state.tab_context_menu = None;
         ui_state.pending_cache_trim = true;
         runtime.select_tab(&tab_id);
     }
-    if let Some(tab_id) = close_tab {
-        ui_state.pending_cache_trim = true;
-        runtime.close_tab(&tab_id);
+    if locked_close_toast {
+        runtime.push_toast(
+            tr(
+                lang,
+                "Unlock tab before closing",
+                "Разблокируйте вкладку перед закрытием",
+            )
+            .to_string(),
+            false,
+        );
+    }
+    if let Some(tab_id) = confirm_close_tab {
+        ui_state.modal = ModalKind::ConfirmCloseTab { tab_id };
     }
     if let Some(ctx) = open_context {
         ui_state.tab_context_menu = Some(ctx);
@@ -249,6 +310,133 @@ pub fn render_app_header(ui: &mut Ui<'_>, runtime: &mut AppRuntime, ui_state: &m
     if open_add {
         ui_state.open_add_channel(None, None);
     }
+}
+
+/// Updates active tab drag reorder state. Returns `true` if a drag just completed/cancelled
+/// so the trailing mouse-up click doesn't trigger a spurious tab switch.
+fn handle_active_tab_drag(
+    ui: &mut Ui<'_>,
+    runtime: &mut AppRuntime,
+    ui_state: &mut UiState,
+) -> bool {
+    let Some(mut drag) = ui_state.tab_drag.clone() else {
+        return false;
+    };
+
+    if !ui.window_focused() || ui.take_key(Key::Escape) {
+        let was_active = drag.active;
+        ui_state.tab_drag = None;
+        return was_active;
+    }
+
+    let open_ids = runtime.prefs.chat_tabs.open_ids.clone();
+
+    if !ui.input().down {
+        let was_active = drag.active;
+        if drag.active
+            && let Some(target_idx) = drag.drop_index
+            && let Some(cur_pos) = open_ids.iter().position(|id| id == &drag.tab_id)
+        {
+            let final_idx = if target_idx > cur_pos {
+                target_idx.saturating_sub(1)
+            } else {
+                target_idx
+            };
+            let delta = final_idx as isize - cur_pos as isize;
+            if delta != 0 {
+                runtime.move_tab(&drag.tab_id, delta);
+            }
+        }
+        ui_state.tab_drag = None;
+        return was_active;
+    }
+
+    if let Some((px, py)) = ui.input().pointer {
+        if !drag.active {
+            let dist = ((px - drag.start_x).powi(2) + (py - drag.start_y).powi(2)).sqrt();
+            if dist >= TAB_DRAG_THRESHOLD_PX {
+                drag.active = true;
+            }
+        }
+        if drag.active {
+            ui.set_cursor(CursorIcon::Grabbing);
+            drag.drop_index = compute_tab_drop_index(&open_ids, &ui_state.tab_rects, px, py);
+        }
+    }
+
+    let is_active = drag.active;
+    ui_state.tab_drag = Some(drag);
+    is_active
+}
+
+fn compute_tab_drop_index(
+    open_ids: &[String],
+    tab_rects: &HashMap<String, Rect>,
+    px: f32,
+    py: f32,
+) -> Option<usize> {
+    if open_ids.is_empty() {
+        return None;
+    }
+
+    // Find the best matching row first (supports wrapped multi-row tab bars).
+    let mut best_idx = 0usize;
+    let mut best_dist = f32::INFINITY;
+    for (idx, tid) in open_ids.iter().enumerate() {
+        let Some(&r) = tab_rects.get(tid) else {
+            continue;
+        };
+        let cx = r.x + r.w * 0.5;
+        let cy = r.y + r.h * 0.5;
+        let dy = (py - cy).abs();
+        let dx = (px - cx).abs();
+        let score = dy * 8.0 + dx;
+        if score < best_dist {
+            best_dist = score;
+            best_idx = idx;
+        }
+    }
+
+    let r = tab_rects.get(&open_ids[best_idx])?;
+    if px < r.x + r.w * 0.5 {
+        Some(best_idx)
+    } else {
+        Some(best_idx + 1)
+    }
+}
+
+fn render_tab_drop_indicator(ui: &mut Ui<'_>, runtime: &AppRuntime, ui_state: &UiState) {
+    let Some(drag) = ui_state.tab_drag.as_ref() else {
+        return;
+    };
+    if !drag.active {
+        return;
+    }
+    let Some(drop_idx) = drag.drop_index else {
+        return;
+    };
+    let open_ids = &runtime.prefs.chat_tabs.open_ids;
+    if open_ids.is_empty() {
+        return;
+    }
+
+    let (x, y, h) = if drop_idx < open_ids.len() {
+        let Some(&r) = ui_state.tab_rects.get(&open_ids[drop_idx]) else {
+            return;
+        };
+        (r.x - 1.5, r.y + 2.0, (r.h - 4.0).max(14.0))
+    } else {
+        let Some(&r) = ui_state.tab_rects.get(open_ids.last().unwrap()) else {
+            return;
+        };
+        (r.x + r.w + 0.5, r.y + 2.0, (r.h - 4.0).max(14.0))
+    };
+
+    let theme = runtime.resolved_theme;
+    ui.overlay(Place::At(x.max(0.0), y.max(0.0)))
+        .size(2.0, h)
+        .bg(theme.accent.primary)
+        .rounded(1);
 }
 
 fn collect_tab_display_infos(runtime: &AppRuntime, lang: Language) -> Vec<TabDisplayInfo> {

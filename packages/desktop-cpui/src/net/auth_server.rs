@@ -27,9 +27,9 @@ pub const TWIR_UPLOAD_CALLBACK_PATH: &str = "/auth/twir/callback";
 
 #[derive(Clone)]
 struct AuthServerState {
-    youtube: YouTubeAuth,
-    kick: KickAuth,
-    vkplay: VkPlayAuth,
+    youtube: Option<YouTubeAuth>,
+    kick: Option<KickAuth>,
+    vkplay: Option<VkPlayAuth>,
     sign_in_tx: broadcast::Sender<AuthSignInEvent>,
 }
 
@@ -68,20 +68,22 @@ impl Drop for AuthServerHandle {
 }
 
 /// Starts the local OAuth callback server on `127.0.0.1:{port}` (pass `0` for ephemeral port).
+/// Each platform provider is optional so YouTube/VKPlay callbacks still start even when Kick
+/// backend auth is unavailable.
 pub async fn start_auth_server(
     port: u16,
-    youtube: YouTubeAuth,
-    kick: KickAuth,
-    vkplay: VkPlayAuth,
+    youtube: impl Into<Option<YouTubeAuth>>,
+    kick: impl Into<Option<KickAuth>>,
+    vkplay: impl Into<Option<VkPlayAuth>>,
 ) -> Result<AuthServerHandle, NetError> {
     let listener = TcpListener::bind(("127.0.0.1", port)).await?;
     let addr = listener.local_addr()?;
     let (sign_in_tx, _) = broadcast::channel(32);
 
     let state = AuthServerState {
-        youtube,
-        kick,
-        vkplay,
+        youtube: youtube.into(),
+        kick: kick.into(),
+        vkplay: vkplay.into(),
         sign_in_tx: sign_in_tx.clone(),
     };
 
@@ -124,7 +126,10 @@ async fn handle_youtube_callback(
     let (Some(code), Some(oauth_state)) = (params.get("code"), params.get("state")) else {
         return error_html("Missing code or state in YouTube callback.".to_string());
     };
-    match state.youtube.handle_callback(code, oauth_state).await {
+    let Some(youtube) = &state.youtube else {
+        return error_html("YouTube OAuth is not configured.".to_string());
+    };
+    match youtube.handle_callback(code, oauth_state).await {
         Ok(event) => {
             let _ = state.sign_in_tx.send(event);
             success_html("YouTube")
@@ -144,7 +149,10 @@ async fn handle_kick_callback(
     let (Some(code), Some(oauth_state)) = (params.get("code"), params.get("state")) else {
         return error_html("Missing code or state in Kick callback.".to_string());
     };
-    match state.kick.handle_callback(code, oauth_state).await {
+    let Some(kick) = &state.kick else {
+        return error_html("Kick OAuth is not configured.".to_string());
+    };
+    match kick.handle_callback(code, oauth_state).await {
         Ok(event) => {
             let _ = state.sign_in_tx.send(event);
             success_html("Kick")
@@ -192,7 +200,10 @@ async fn handle_vkplay_post(State(state): State<AuthServerState>, body: String) 
     let params: HashMap<String, String> = url::form_urlencoded::parse(body.as_bytes())
         .into_owned()
         .collect();
-    match state.vkplay.handle_token_params(&params).await {
+    let Some(vkplay) = &state.vkplay else {
+        return error_html("VK Play Live OAuth is not configured.".to_string());
+    };
+    match vkplay.handle_token_params(&params).await {
         Ok(event) => {
             let _ = state.sign_in_tx.send(event);
             success_html("VK Play Live")
@@ -262,6 +273,7 @@ fn error_html(message: String) -> Response {
 pub struct TwirUploadTokens {
     pub access_token: String,
     pub refresh_token: String,
+    #[serde(alias = "expiresAt")]
     pub expires_at_ms: i64,
 }
 

@@ -3,8 +3,9 @@ use cpui::{Align, Color, CursorIcon, Key, Place, Response, Scrollbar, Side, Ui};
 use crate::assets::{UiIcon, provider_logo_bitmap_for_theme};
 use crate::cosmetics::EmotePickerSectionKind;
 use crate::i18n::tr;
-use crate::model::{EmoteProvider, Language, Platform};
+use crate::model::{EmoteCatalogEntry, EmoteProvider, Language, Platform};
 use crate::runtime::AppRuntime;
+use crate::ui::message_row::{is_channel_points_emote, render_emote_hover_card};
 use crate::ui::state::UiState;
 use crate::ui::widgets::{clicked_outside_rects, hairline_h, ui_icon};
 
@@ -33,6 +34,8 @@ pub fn render_emote_picker(
     let mut search_query = ui_state.pane_mut(panel_id).emote_picker_search.clone();
     let mut active_section = ui_state.pane_mut(panel_id).emote_picker_section;
     let mut insert_emote: Option<(String, bool)> = None;
+    let mut toggle_favorite: Option<EmoteCatalogEntry> = None;
+    let mut locked_clicked_name: Option<String> = None;
 
     let sections =
         runtime
@@ -229,7 +232,10 @@ pub fn render_emote_picker(
                                         &sub.emotes,
                                         frame_no,
                                         &rt_handle,
+                                        lang,
                                         &mut insert_emote,
+                                        &mut toggle_favorite,
+                                        &mut locked_clicked_name,
                                     );
                                 }
                             } else {
@@ -240,7 +246,10 @@ pub fn render_emote_picker(
                                     &section.emotes,
                                     frame_no,
                                     &rt_handle,
+                                    lang,
                                     &mut insert_emote,
+                                    &mut toggle_favorite,
+                                    &mut locked_clicked_name,
                                 );
                             }
                         }
@@ -248,8 +257,23 @@ pub fn render_emote_picker(
             });
         });
 
-    if clicked_outside_rects(ui, &[card_resp.rect(), toggle_button.rect()]) {
+    if toggle_favorite.is_none()
+        && clicked_outside_rects(ui, &[card_resp.rect(), toggle_button.rect()])
+    {
         close_picker = true;
+    }
+
+    if let Some(entry) = toggle_favorite {
+        runtime.toggle_favorite_emote(entry);
+    }
+    if let Some(name) = locked_clicked_name {
+        let msg = match lang {
+            Language::En => format!("{name} is locked — subscribe or unlock it on the channel"),
+            Language::Ru => {
+                format!("Эмоут {name} заблокирован — оформите подписку или откройте его на канале")
+            }
+        };
+        runtime.push_toast(msg, true);
     }
 
     let pane = ui_state.pane_mut(panel_id);
@@ -266,14 +290,18 @@ pub fn render_emote_picker(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_emote_grid_rows(
     ui: &mut Ui<'_>,
     runtime: &mut AppRuntime,
     theme: &crate::theme::ResolvedTheme,
-    emotes: &[crate::model::EmoteCatalogEntry],
+    emotes: &[EmoteCatalogEntry],
     frame_no: u64,
     rt_handle: &tokio::runtime::Handle,
+    lang: Language,
     insert_emote: &mut Option<(String, bool)>,
+    toggle_favorite: &mut Option<EmoteCatalogEntry>,
+    locked_clicked_name: &mut Option<String>,
 ) {
     for chunk in emotes.chunks(5) {
         ui.row()
@@ -289,8 +317,15 @@ fn render_emote_grid_rows(
                         frame_no,
                         Some(rt_handle),
                     );
+                    let aspect = cached
+                        .as_ref()
+                        .map(|(_, a)| *a)
+                        .or(emote.aspect_ratio)
+                        .unwrap_or(1.0);
+                    let is_channel_pts = !emote.locked && is_channel_points_emote(emote);
+
                     let mut cell = ui
-                        .row()
+                        .stack()
                         .size(38, 38)
                         .rounded(6)
                         .bg(theme.accent.tint06)
@@ -300,24 +335,83 @@ fn render_emote_grid_rows(
                         cell = cell.opacity(0.45);
                     }
                     let (_, cell_resp) = cell.children_with_response(|ui| {
-                        if let Some((bmp, aspect)) = &cached {
-                            let (w, h) = if *aspect >= 1.0 {
-                                (32.0, (32.0 / aspect).clamp(14.0, 32.0))
+                        if let Some((bmp, img_aspect)) = &cached {
+                            let (w, h) = if *img_aspect >= 1.0 {
+                                (32.0, (32.0 / img_aspect).clamp(14.0, 32.0))
                             } else {
-                                ((32.0 * aspect).clamp(14.0, 32.0), 32.0)
+                                ((32.0 * img_aspect).clamp(14.0, 32.0), 32.0)
                             };
                             ui.image(bmp).size(w, h);
                         } else {
                             let short: String = emote.name.chars().take(4).collect();
                             ui.text(short).text_size(9).text_color(theme.text2);
                         }
+
+                        // 14x14 corner Lock / ChannelPoints badge
+                        if emote.locked {
+                            ui.row()
+                                .absolute()
+                                .right(1)
+                                .bottom(1)
+                                .size(14, 14)
+                                .rounded(4)
+                                .bg(theme.bg.alpha(0.85))
+                                .center()
+                                .children(|ui| {
+                                    ui_icon(
+                                        ui,
+                                        &mut runtime.icon_cache,
+                                        UiIcon::Lock,
+                                        10.0,
+                                        theme.text2,
+                                    );
+                                });
+                        } else if is_channel_pts {
+                            ui.row()
+                                .absolute()
+                                .right(1)
+                                .bottom(1)
+                                .size(14, 14)
+                                .rounded(4)
+                                .bg(theme.bg.alpha(0.85))
+                                .center()
+                                .children(|ui| {
+                                    ui_icon(
+                                        ui,
+                                        &mut runtime.icon_cache,
+                                        UiIcon::ChannelPoints,
+                                        10.0,
+                                        theme.link,
+                                    );
+                                });
+                        }
                     });
                     if cell_resp.hovered() {
                         ui.set_cursor(CursorIcon::Pointer);
                     }
-                    ui.tooltip(&cell_resp, &emote.name);
-                    if cell_resp.clicked() && !emote.locked {
-                        *insert_emote = Some((format!("{} ", emote.name), ui.input().shift));
+
+                    // Shared interactive `ui.hover_card` emote tooltip
+                    let preview_bmp = cached.as_ref().map(|(b, _)| b);
+                    if let Some(fav_entry) = render_emote_hover_card(
+                        ui,
+                        runtime,
+                        &cell_resp,
+                        emote,
+                        &emote.name,
+                        preview_bmp,
+                        aspect,
+                        &[],
+                        lang,
+                    ) {
+                        *toggle_favorite = Some(fav_entry);
+                    }
+
+                    if cell_resp.clicked() {
+                        if emote.locked {
+                            *locked_clicked_name = Some(emote.name.clone());
+                        } else {
+                            *insert_emote = Some((format!("{} ", emote.name), ui.input().shift));
+                        }
                     }
                 }
             });

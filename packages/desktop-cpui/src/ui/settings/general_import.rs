@@ -85,6 +85,7 @@ pub fn render_general_category(
 ) {
     let theme = runtime.resolved_theme;
     let mut open_font: Option<(FontPickerTarget, String)> = None;
+    let mut open_chat_appearance = false;
     let mut check_updates = false;
 
     let draft = settings_ui.ensure_draft(&runtime.prefs);
@@ -103,6 +104,33 @@ pub fn render_general_category(
         dirty,
         narrow,
         |ui, icon_cache| {
+            // Chat Appearance dialog shortcut
+            settings_row(
+                ui,
+                &theme,
+                tr(lang, "Chat appearance", "Оформление чата"),
+                Some(tr(
+                    lang,
+                    "Customize chat font size, avatars, badges, layout, and pane header buttons with live preview",
+                    "Размер шрифта чата, аватары, значки, макет и кнопки панели с живым предпросмотром",
+                )),
+                narrow,
+                |ui| {
+                    if action_button(
+                        ui,
+                        &theme,
+                        tr(lang, "Open chat appearance…", "Открыть оформление чата…"),
+                        ActionButtonVariant::Accent,
+                        false,
+                    )
+                    .clicked()
+                    {
+                        open_chat_appearance = true;
+                    }
+                },
+            );
+            hairline_h(ui, theme.border);
+
             // Language
             settings_row(
                 ui,
@@ -899,6 +927,9 @@ pub fn render_general_category(
         },
     );
 
+    if open_chat_appearance {
+        *active_modal = ModalKind::ChatAppearance;
+    }
     if let Some((target, current_val)) = open_font {
         settings_ui.open_font_picker(target, &current_val);
         if !runtime.system_fonts_loaded {

@@ -1,6 +1,9 @@
+#[path = "selection.rs"]
+pub mod selection;
+
 use std::sync::Arc;
 
-use cpui::{CursorIcon, Scrollbar, Style, Ui};
+use cpui::{CursorIcon, Key, Scrollbar, Shortcut, Style, Ui};
 
 use crate::assets::UiIcon;
 use crate::domain::{FilterContext, SearchDetails};
@@ -87,6 +90,8 @@ pub fn render_chat_view(
         .get(panel_id)
         .is_some_and(|v| !v.is_empty());
 
+    let selection_paused = selection::is_pane_selection_paused(panel_id);
+
     let (
         mentions_only,
         search_active,
@@ -97,10 +102,12 @@ pub fn render_chat_view(
         scroll_page_delta,
         scroll_to_message_id,
         revealed_message_id,
+        pane_has_popup,
         cache_hit,
     ) = {
         let pane = ui_state.pane_mut(panel_id);
-        if pane.is_paused() {
+        let paused_now = pane.is_paused() || selection_paused;
+        if paused_now {
             if raw_total > pane.last_seen_total {
                 pane.missed_while_paused += raw_total - pane.last_seen_total;
             }
@@ -118,21 +125,29 @@ pub fn render_chat_view(
             mentions_only: pane.mentions_only,
             has_pane_filters,
         };
-        let hit = pane.filtered_cache.key.as_ref() == Some(&expected_key);
+        // Freeze `filtered_cache.rows` while a selection is active/armed/dragging so `row_idx`
+        // indices stay valid across live traffic and offscreen virtualized middle rows!
+        let frozen_for_selection = selection_paused && !pane.filtered_cache.rows.is_empty();
+        let hit = frozen_for_selection || pane.filtered_cache.key.as_ref() == Some(&expected_key);
         if !hit {
             pane.filtered_cache.key = Some(expected_key);
             pane.filtered_cache.raw_total = raw_total;
         }
+        let pane_has_popup = pane.emote_picker_open
+            || pane.sender_menu_open
+            || pane.more_menu_open
+            || pane.rewards_popup_open;
         (
             pane.mentions_only,
             search_active,
             pane.search_query_rev,
-            pane.is_paused(),
+            paused_now,
             pane.scroll_to_end_next,
             pane.scroll_to_top_next,
             pane.scroll_page_delta,
             pane.scroll_to_message_id.take(),
             pane.revealed_message_id.clone(),
+            pane_has_popup,
             hit,
         )
     };
@@ -242,12 +257,13 @@ pub fn render_chat_view(
             Vec::new()
         };
 
-    let modern = runtime.prefs.app_settings.chat_theme == ChatTheme::Modern;
-    let est_height = if modern { 52 } else { 28 };
-    let show_platform_context = is_home || is_feed;
-    let (lang, chat_font_kind, ui_text_scale) = {
-        let eff = ui_state.effective_app_settings(&runtime.prefs.app_settings);
+    let (modern, show_ts, ts_fmt, username_mode, lang, chat_font_kind, ui_text_scale) = {
+        let eff = runtime.effective_app_settings();
         (
+            eff.chat_theme == ChatTheme::Modern,
+            eff.show_timestamp,
+            eff.timestamp_format,
+            eff.username_display_mode,
             eff.language,
             ui_state
                 .registered_fonts
@@ -255,9 +271,64 @@ pub fn render_chat_view(
             f32::from(clamp_app_font_size(eff.app_font_size)) / 14.0,
         )
     };
+    let est_height = if modern { 52 } else { 28 };
+    let show_platform_context = is_home || is_feed;
     let pane_mod_mode = ui_state.pane_mut(panel_id).moderation_mode;
     let copied_row_key = ui_state.pane_mut(panel_id).copied_row_key;
     let missed = ui_state.pane_mut(panel_id).missed_while_paused;
+    let open_menu_row_key = ui_state
+        .message_menu
+        .as_ref()
+        .filter(|m| m.pane_id == panel_id)
+        .map(|m| m.row_key);
+
+    let popup_or_modal_open = !matches!(ui_state.modal, ModalKind::None)
+        || ui_state.dialogs_ui.image_preview_window.is_some()
+        || ui_state.tab_context_menu.is_some()
+        || pane_has_popup;
+    let message_menu_open = ui_state.message_menu.is_some();
+
+    let sel_fmt = selection::SelectionRowFormat {
+        compact: !modern,
+        show_ts,
+        ts_fmt,
+        username_mode,
+        user_aliases: &runtime.user_aliases,
+    };
+    let selection::BeginFrameResult {
+        ctx: mut sel_ctx,
+        edge_scroll_delta,
+    } = selection::begin_pane_selection_frame(
+        ui,
+        panel_id,
+        &visible_rows,
+        &sel_fmt,
+        theme.accent.primary.alpha(0.35),
+        runtime.prefs.chat_pause.double_click_links,
+        popup_or_modal_open,
+        message_menu_open,
+    );
+
+    // Self-contained Ctrl+C (Latin 'c' & Cyrillic 'с') and Escape handling for active chat
+    // selection when no text input is focused.
+    let composer_focused = ui.local((panel_id, "composer_focused"), || false);
+    if !composer_focused
+        && !popup_or_modal_open
+        && let Some(selected_text) = selection::selected_text_for_pane(panel_id)
+    {
+        let copy_pressed = ui.key_pressed(Key::Copy)
+            || ui.shortcut_pressed(Shortcut::command('c'))
+            || ui.shortcut_pressed(Shortcut::command('с'));
+        if copy_pressed {
+            ui.take_key(Key::Copy);
+            ui.copy_text(&selected_text);
+        } else if !message_menu_open && ui.key_pressed(Key::Escape) {
+            ui.take_key(Key::Escape);
+            selection::clear_pane_selection(panel_id);
+            sel_ctx.active_range = None;
+            sel_ctx.has_active_selection = false;
+        }
+    }
 
     let mut pending_actions: Vec<RowAction> = Vec::new();
     let mut resume_clicked = false;
@@ -274,18 +345,22 @@ pub fn render_chat_view(
         }
         let list_resp = list.row_key(|i| visible_rows[i].row_key).show(|ui, i| {
             let row = &visible_rows[i];
+            let menu_open_for_row = open_menu_row_key == Some(row.row_key);
             if let Some(action) = render_message_row(
                 ui,
                 runtime,
                 row,
+                i,
                 show_platform_context,
                 is_feed,
                 pane_mod_mode,
                 copied_row_key,
                 revealed_message_id.as_deref(),
+                menu_open_for_row,
                 chat_font_kind,
                 ui_text_scale,
                 lang,
+                &mut sel_ctx,
             ) {
                 pending_actions.push(action);
             }
@@ -311,7 +386,11 @@ pub fn render_chat_view(
                 .bg(theme.scrollbar);
         }
 
-        if scroll_to_end_next {
+        if edge_scroll_delta.abs() > 0.01 {
+            let cur = ui.scroll_offset(&list_resp);
+            ui.set_scroll_offset(&list_resp, (cur + edge_scroll_delta).max(0.0));
+            ui.request_repaint();
+        } else if scroll_to_end_next {
             ui.scroll_to_end(&list_resp);
         } else if scroll_to_top_next {
             ui.set_scroll_offset(&list_resp, 0.0);
@@ -362,14 +441,24 @@ pub fn render_chat_view(
                         .font_medium()
                         .text_color(theme.text);
                 });
+            sel_ctx.exclude_rect(pill_resp.rect());
             if pill_resp.hovered() {
                 ui.set_cursor(CursorIcon::Pointer);
             }
             if pill_resp.clicked() {
+                selection::clear_pane_selection(panel_id);
                 ui.scroll_to_end(&list_resp);
                 resume_clicked = true;
             }
         }
+
+        selection::end_pane_selection_frame(
+            ui,
+            panel_id,
+            sel_ctx,
+            list_resp.rect(),
+            popup_or_modal_open || message_menu_open,
+        );
 
         // Pane-anchored ChatThreadPanel & WhisperThreadPanel drawers (bottom-right)
         render_chat_thread_drawer(ui, runtime, ui_state, panel_id, &all_rows_snapshot);
@@ -447,6 +536,39 @@ pub fn render_chat_view(
                     display_name: msg.author.display_name.clone(),
                     channel_id: msg.channel_id.clone(),
                 };
+            }
+            RowAction::OpenMentionUserCard {
+                platform,
+                user_id,
+                username,
+                display_name,
+                channel_id,
+            } => {
+                ui_state.modal = ModalKind::UserCard {
+                    platform,
+                    user_id,
+                    username,
+                    display_name,
+                    channel_id,
+                };
+            }
+            RowAction::MentionAuthor(msg) => {
+                let username = msg
+                    .author
+                    .username
+                    .as_deref()
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(msg.author.display_name.as_str());
+                let pane = ui_state.pane_mut(panel_id);
+                let mut next = pane.composer.text.clone();
+                if !next.is_empty() && !next.ends_with(char::is_whitespace) {
+                    next.push(' ');
+                }
+                next.push('@');
+                next.push_str(username);
+                next.push(' ');
+                pane.composer.edit(next);
+                pane.focus_composer_next = true;
             }
             RowAction::OpenLink(url) => {
                 runtime.open_url_in_browser(url);

@@ -561,10 +561,11 @@ async fn run_anonymous_backend_relay(
             }
             msg = rx.recv() => {
                 match msg {
-                    Ok(BackendToDesktopMessage::YoutubeChatEvent { subscription_id, event })
-                        if subscription_id == sub_id =>
+                    Ok(
+                        ref frame @ BackendToDesktopMessage::YoutubeChatEvent { ref event, .. },
+                    ) if frame.youtube_subscription_id() == Some(sub_id.as_str()) =>
                     {
-                        handle_relay_event(&config.owner_id, &channel_key, &event, &event_tx).await;
+                        handle_relay_event(&config.owner_id, &channel_key, event, &event_tx).await;
                     }
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
                     _ => {}
@@ -604,7 +605,8 @@ async fn handle_relay_event(
             .await;
         }
         "batch" => {
-            if let Some(msgs_val) = event.get("messages")
+            let payload = event.get("batch").unwrap_or(event);
+            if let Some(msgs_val) = payload.get("messages")
                 && let Ok(msgs) =
                     serde_json::from_value::<Vec<NormalizedChatMessage>>(msgs_val.clone())
             {
@@ -614,7 +616,7 @@ async fn handle_relay_event(
                         .await;
                 }
             }
-            if let Some(evs_val) = event.get("events")
+            if let Some(evs_val) = payload.get("events")
                 && let Ok(evs) = serde_json::from_value::<Vec<NormalizedEvent>>(evs_val.clone())
             {
                 for ev in evs {
@@ -623,7 +625,7 @@ async fn handle_relay_event(
                         .await;
                 }
             }
-            if let Some(mods_val) = event.get("moderation")
+            if let Some(mods_val) = payload.get("moderation")
                 && let Ok(mods) = serde_json::from_value::<Vec<ModerationOutcome>>(mods_val.clone())
             {
                 for m in mods {

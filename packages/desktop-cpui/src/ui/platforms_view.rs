@@ -1213,7 +1213,7 @@ fn render_add_account_dropdown(
     };
     let theme = runtime.resolved_theme;
     let lang = runtime.prefs.app_settings.language;
-    let mut close = ui.key_pressed(Key::Escape);
+    let mut close = ui.take_key(Key::Escape);
 
     let (_, resp) = ui
         .overlay(Place::At(x, y))
@@ -1306,7 +1306,7 @@ fn render_saved_account_menu(
         .active_accounts
         .get(&platform)
         .is_some_and(|a| a.id == account_id);
-    let mut close = ui.key_pressed(Key::Escape);
+    let mut close = ui.take_key(Key::Escape);
 
     let (_, resp) = ui
         .overlay(Place::At(x, y))
