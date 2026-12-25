@@ -21,23 +21,24 @@ use crate::domain::{
     CompiledRulesEngine, FilterContext, MessageSimilarityClassifier, MessageSimilarityFlags,
     PrefixedBotCommand, RenderToken, RowClassification, TokenizeOptions, build_message_tokens,
 };
-use crate::domain::{extract_image_preview_urls, format_author_name, format_timestamp};
+use crate::domain::{format_author_name, format_timestamp};
 use crate::i18n::tr;
 use crate::integrations::{
-    BotIntegrationsClient, BotProvider, DonationChatEntry, DonationConnectorHandle,
-    DonationCredential, DonationEndpoints, DonationProvider, DonationStatus,
-    DonationSupervisorConfig, ImageUploadResult, ImageUploaderClient, ImageUploaderError,
-    NotificationContext, NotificationDispatcher, ObsRemoteClient, ObsRemoteEvent,
-    ObsRemoteSnapshot, OverlayServerHandle, PluginChannel, PluginCommandInput, PluginHost,
-    PluginHostAction, PluginHostEvent, PluginManifest, PluginRegistration, PluginTransportMessage,
-    REMOTE_UPDATE_INTERVAL, ScannedPlugin, TranslationClient, TranslationRequest,
-    TranslationResult, TwirNowPlayingTrack, TwirUploadTokens, build_plugin_http_client,
-    compare_semver, delete_donation_credential, detect_raster_image, download_remote_plugin,
-    install_local_plugin_package, install_remote_plugin_package, load_donation_sharing,
-    load_saved_donation_credential, open_external_url, play_notification_sound,
-    read_remote_plugin_manifest, remote_manifest_url, remove_plugin_package, revoke_donatex_token,
-    save_donation_credential, save_donation_sharing, scan_installed_plugins,
-    spawn_oauth_donation_connector, spawn_supervised_donation_connector,
+    BotIntegrationsClient, BotProvider, ChatImagePreviewCache, ClipboardUploadImage,
+    DonationChatEntry, DonationConnectorHandle, DonationCredential, DonationEndpoints,
+    DonationProvider, DonationStatus, DonationSupervisorConfig, ImageUploadResult,
+    ImageUploaderClient, ImageUploaderError, NotificationContext, NotificationDispatcher,
+    ObsRemoteClient, ObsRemoteEvent, ObsRemoteSnapshot, OverlayServerHandle, PluginChannel,
+    PluginCommandInput, PluginHost, PluginHostAction, PluginHostEvent, PluginManifest,
+    PluginRegistration, PluginTransportMessage, REMOTE_UPDATE_INTERVAL, ResolvedChatPreview,
+    ScannedPlugin, TranslationClient, TranslationRequest, TranslationResult, TwirNowPlayingTrack,
+    TwirUploadTokens, build_plugin_http_client, collect_clipboard_upload_images, compare_semver,
+    delete_donation_credential, detect_raster_image, download_remote_plugin,
+    extract_candidate_preview_urls, install_local_plugin_package, install_remote_plugin_package,
+    load_donation_sharing, load_saved_donation_credential, open_external_url,
+    play_notification_sound, read_remote_plugin_manifest, remote_manifest_url,
+    remove_plugin_package, revoke_donatex_token, save_donation_credential, save_donation_sharing,
+    scan_installed_plugins, spawn_oauth_donation_connector, spawn_supervised_donation_connector,
     stage_remote_plugin_update, start_overlay_server, write_plugin_enabled_marker,
 };
 use crate::model::ActiveMainView;
@@ -67,7 +68,7 @@ use crate::platforms::manager::{
     HOME_BUFFER_CAPACITY, PlatformCoordinator, SendChatOutcome, WATCHED_BUFFER_CAPACITY,
 };
 use crate::platforms::status_poller::DEFAULT_STATUS_POLL_INTERVAL;
-use crate::platforms::twitch::{TwitchHelixCredentials, TwitchSendOutcome};
+use crate::platforms::twitch::{TwitchEventSubClient, TwitchHelixCredentials, TwitchSendOutcome};
 use crate::store::{
     AccountStore, AllPreferences, ChannelStore, ChatFileLogger, ChatHistoryQuery, Database,
     GLOBAL_TWITCH_BADGE_SCOPE, HistoryRetention, MessageBatchWriter, MessageStore, SettingsStore,
@@ -565,6 +566,15 @@ pub enum RuntimeSignal {
         pane_id: String,
         result: Result<ImageUploadResult, String>,
     },
+    ClipboardImagesPrepared {
+        pane_id: String,
+        images: Vec<ClipboardUploadImage>,
+    },
+    TwirUploaderSessionExpired,
+    ChatPreviewResolved {
+        url: String,
+        preview: Option<ResolvedChatPreview>,
+    },
     TranslationFinished {
         identity_key: String,
         result: Result<TranslationResult, String>,
@@ -652,6 +662,23 @@ pub enum RuntimeSignal {
     },
     PluginEvent(PluginHostEvent),
     SystemFontsLoaded(Vec<String>),
+    StreamingProcessDetected(bool),
+    AutoModStatusUpdated {
+        message_id: String,
+        status: String,
+    },
+    PaintLayerImageLoaded {
+        url: String,
+        bitmap: cpui::Bitmap,
+    },
+    ActivePollUpdated {
+        channel_key: String,
+        poll: Option<crate::platforms::twitch::GqlPoll>,
+    },
+    ActivePredictionUpdated {
+        channel_key: String,
+        prediction: Option<crate::platforms::twitch::GqlPrediction>,
+    },
 }
 
 /// Completed send or upload callback delivered to the UI layer so pane composer state can update.
@@ -670,6 +697,10 @@ pub enum UiRuntimeCallback {
     ImageUploadFailed {
         pane_id: String,
         error: String,
+    },
+    ClipboardImagesReady {
+        pane_id: String,
+        images: Vec<ClipboardUploadImage>,
     },
     DeviceCodeOpened(DeviceCodePrompt),
     DeviceCodeClosed,
@@ -731,6 +762,9 @@ pub struct AppRuntime {
     pub automod_held: Vec<AutoModHeldEvent>,
     pub whispers: Vec<TwitchWhisperEvent>,
     pub pinned_messages: HashMap<String, PinnedChatMessage>,
+    pub active_polls: HashMap<String, crate::platforms::twitch::GqlPoll>,
+    pub active_predictions: HashMap<String, crate::platforms::twitch::GqlPrediction>,
+    requested_paint_layer_images: HashSet<String>,
     pub now_playing: HashMap<String, TwirNowPlayingTrack>,
     pub bot_commands: HashMap<String, Vec<PrefixedBotCommand>>,
     pub recent_authors: HashMap<String, Vec<AuthorEntry>>,
@@ -796,15 +830,21 @@ pub struct AppRuntime {
     pub system_fonts: Vec<String>,
     pub system_fonts_loaded: bool,
     pub pending_copy_text: Option<String>,
+    pub pending_taskbar_flash: bool,
+    pub streaming_process_detected: bool,
     twitch_auth_cancel_tx: Option<tokio::sync::watch::Sender<bool>>,
     banner_targets_tx: tokio::sync::watch::Sender<BannerPollTargets>,
     banner_shutdown_tx: Option<tokio::sync::watch::Sender<bool>>,
     banner_force_refresh_seq: Cell<u64>,
     pub image_uploader: ImageUploaderClient,
+    pub preview_cache: ChatImagePreviewCache,
     pub translation_client: TranslationClient,
     pub bot_client: BotIntegrationsClient,
     pub notifications: Arc<NotificationDispatcher>,
     pub plugin_host: Option<Arc<PluginHost>>,
+    eventsub_client: Option<Arc<TwitchEventSubClient>>,
+    eventsub_account_id: Option<String>,
+    eventsub_watched_channels: HashSet<String>,
     pub updater: UpdateService,
     last_updater_revision: u64,
 
@@ -1031,9 +1071,38 @@ impl AppRuntime {
         let bot_client = BotIntegrationsClient::new();
         let notifications = Arc::new(NotificationDispatcher::new());
 
-        let obs_profiles: Vec<ObsConnectionProfile> = settings_store
+        let mut obs_profiles: Vec<ObsConnectionProfile> = settings_store
             .load_json_or_default(KEY_OBS_PROFILES)
             .unwrap_or_default();
+        if obs_profiles.is_empty()
+            && let Ok(Some(legacy_raw)) = db.get_encrypted_secret("obs-remote-connections")
+        {
+            #[derive(serde::Deserialize)]
+            struct LegacyObsProfile {
+                id: String,
+                name: String,
+                url: String,
+                secret: Option<String>,
+            }
+            if let Ok(legacy_list) = serde_json::from_str::<Vec<LegacyObsProfile>>(&legacy_raw)
+                && !legacy_list.is_empty()
+            {
+                for item in legacy_list {
+                    let has_password = item.secret.as_deref().is_some_and(|s| !s.trim().is_empty());
+                    if let Some(secret) = item.secret.as_deref().filter(|s| !s.trim().is_empty()) {
+                        let key = Self::obs_password_secret_name(&item.id);
+                        let _ = db.set_encrypted_secret(&key, secret);
+                    }
+                    obs_profiles.push(ObsConnectionProfile {
+                        id: item.id,
+                        name: item.name,
+                        url: item.url,
+                        has_password,
+                    });
+                }
+                let _ = settings_store.save_json(KEY_OBS_PROFILES, &obs_profiles);
+            }
+        }
         let saved_plugins: Vec<InstalledPluginRecord> = settings_store
             .load_json_or_default(KEY_INSTALLED_PLUGINS)
             .unwrap_or_default();
@@ -1200,6 +1269,9 @@ impl AppRuntime {
             automod_held: Vec::new(),
             whispers: Vec::new(),
             pinned_messages: HashMap::new(),
+            active_polls: HashMap::new(),
+            active_predictions: HashMap::new(),
+            requested_paint_layer_images: HashSet::new(),
             now_playing: HashMap::new(),
             bot_commands: HashMap::new(),
             recent_authors: HashMap::new(),
@@ -1261,15 +1333,21 @@ impl AppRuntime {
             system_fonts: Vec::new(),
             system_fonts_loaded: false,
             pending_copy_text: None,
+            pending_taskbar_flash: false,
+            streaming_process_detected: false,
             twitch_auth_cancel_tx: None,
             banner_targets_tx,
             banner_shutdown_tx: None,
             banner_force_refresh_seq: Cell::new(0),
             image_uploader,
+            preview_cache: ChatImagePreviewCache::new(),
             translation_client,
             bot_client,
             notifications,
             plugin_host: Some(plugin_host),
+            eventsub_client: None,
+            eventsub_account_id: None,
+            eventsub_watched_channels: HashSet::new(),
             updater,
             last_updater_revision,
             ui_tx,
@@ -2283,7 +2361,12 @@ impl AppRuntime {
         }
 
         // 4. Start local OBS Browser Overlay HTTP+WS server (gracefully warn if port busy).
-        let overlay_port = self.prefs.app_settings.overlay.port;
+        let overlay_port =
+            if self.prefs.app_settings.overlay.port == crate::config::DEFAULT_OVERLAY_SERVER_PORT {
+                self.config.overlay_server_port
+            } else {
+                self.prefs.app_settings.overlay.port
+            };
         match self.tokio_rt.block_on(start_overlay_server(overlay_port)) {
             Ok(overlay_handle) => {
                 info!(port = overlay_handle.port(), "OBS overlay server listening");
@@ -2294,7 +2377,25 @@ impl AppRuntime {
             }
         }
 
+        // 4b. Background streaming process detector for StreamerMode::Auto (10s interval).
+        {
+            let tx_sm = tx.clone();
+            let waker_sm = Arc::clone(&waker);
+            handle.spawn(async move {
+                loop {
+                    let running = crate::integrations::detect_streaming_process_running().await;
+                    Self::emit_signal_from_task(
+                        &tx_sm,
+                        &waker_sm,
+                        RuntimeSignal::StreamingProcessDetected(running),
+                    );
+                    tokio::time::sleep(Duration::from_secs(10)).await;
+                }
+            });
+        }
+
         // 5. Start status poller & feed targets.
+        self.sync_twitch_eventsub();
         let coord = Arc::clone(&self.coordinator);
         let status_targets = self.collect_status_targets();
         handle.spawn(async move {
@@ -2740,6 +2841,57 @@ impl AppRuntime {
                     .or_default()
                     .insert(user_id.as_str().into(), retry_state);
                 let has_paint = cosmetics.paint.is_some();
+                if let Some(paint) = &cosmetics.paint {
+                    for layer in &paint.layers {
+                        if let crate::cosmetics::CosmeticPaintLayer::Image {
+                            image_url: url, ..
+                        } = layer
+                            && !url.is_empty()
+                            && self.requested_paint_layer_images.insert(url.clone())
+                        {
+                            let fetch_url = url.clone();
+                            let tx = self.ui_tx.clone();
+                            let waker = Arc::clone(&self.waker);
+                            self.tokio_rt.spawn(async move {
+                                let http = crate::net::http::shared_http_client();
+                                if let Ok(resp) = http.get(&fetch_url).send().await
+                                    && resp.status().is_success()
+                                    && let Ok(bytes) = resp.bytes().await
+                                    && bytes.len() <= 2 * 1024 * 1024
+                                {
+                                    let decoded = tokio::task::spawn_blocking(move || {
+                                        let img = image::load_from_memory(&bytes).ok()?;
+                                        let resized = if img.width() > 256 || img.height() > 256 {
+                                            img.resize(
+                                                256,
+                                                256,
+                                                image::imageops::FilterType::Triangle,
+                                            )
+                                        } else {
+                                            img
+                                        };
+                                        let rgba = resized.to_rgba8();
+                                        let (w, h) = rgba.dimensions();
+                                        cpui::Bitmap::from_rgba(w, h, rgba.into_raw())
+                                    })
+                                    .await
+                                    .ok()
+                                    .flatten();
+                                    if let Some(bitmap) = decoded {
+                                        Self::emit_signal_from_task(
+                                            &tx,
+                                            &waker,
+                                            RuntimeSignal::PaintLayerImageLoaded {
+                                                url: fetch_url,
+                                                bitmap,
+                                            },
+                                        );
+                                    }
+                                }
+                            });
+                        }
+                    }
+                }
                 let active_badges = cosmetics.badges.clone();
                 self.cosmetics
                     .set_user_cosmetics(platform, &user_id, cosmetics);
@@ -3274,6 +3426,28 @@ impl AppRuntime {
                     }
                 }
                 true
+            }
+            RuntimeSignal::ClipboardImagesPrepared { pane_id, images } => {
+                if !images.is_empty() {
+                    self.pending_callbacks
+                        .push_back(UiRuntimeCallback::ClipboardImagesReady { pane_id, images });
+                    true
+                } else {
+                    false
+                }
+            }
+            RuntimeSignal::TwirUploaderSessionExpired => {
+                let _ = self.db.delete_encrypted_secret(SECRET_TWIR_UPLOAD_TOKENS);
+                let _ = self
+                    .db
+                    .delete_encrypted_secret(LEGACY_SECRET_TWIR_UPLOAD_TOKENS);
+                self.twir_upload_connected = false;
+                true
+            }
+            RuntimeSignal::ChatPreviewResolved { url, preview } => {
+                let has_preview = preview.is_some();
+                self.preview_cache.insert_result(url, preview);
+                has_preview
             }
             RuntimeSignal::TranslationFinished {
                 identity_key,
@@ -3942,6 +4116,47 @@ impl AppRuntime {
                 self.system_fonts_loaded = true;
                 true
             }
+            RuntimeSignal::StreamingProcessDetected(running) => {
+                if self.streaming_process_detected != running {
+                    self.streaming_process_detected = running;
+                    true
+                } else {
+                    false
+                }
+            }
+            RuntimeSignal::AutoModStatusUpdated { message_id, status } => {
+                self.update_automod_status(&message_id, &status)
+            }
+            RuntimeSignal::PaintLayerImageLoaded { url, bitmap } => {
+                self.paint_cache.register_layer_image(url, bitmap);
+                self.paint_cache.clear();
+                true
+            }
+            RuntimeSignal::ActivePollUpdated { channel_key, poll } => match poll {
+                Some(p) => {
+                    let changed = self
+                        .active_polls
+                        .get(&channel_key)
+                        .is_none_or(|prev| prev.id != p.id || prev.status != p.status);
+                    self.active_polls.insert(channel_key, p);
+                    changed
+                }
+                None => self.active_polls.remove(&channel_key).is_some(),
+            },
+            RuntimeSignal::ActivePredictionUpdated {
+                channel_key,
+                prediction,
+            } => match prediction {
+                Some(p) => {
+                    let changed = self
+                        .active_predictions
+                        .get(&channel_key)
+                        .is_none_or(|prev| prev.id != p.id || prev.status != p.status);
+                    self.active_predictions.insert(channel_key, p);
+                    changed
+                }
+                None => self.active_predictions.remove(&channel_key).is_some(),
+            },
         }
     }
 
@@ -4191,7 +4406,7 @@ impl AppRuntime {
         };
         let tokens = build_message_tokens(&classified_msg, tok_opts);
         let preview_urls: Arc<[String]> = if classified_msg.text.contains("http") {
-            extract_image_preview_urls(&classified_msg.text).into()
+            extract_candidate_preview_urls(&classified_msg.text).into()
         } else {
             Arc::from([])
         };
@@ -4200,6 +4415,7 @@ impl AppRuntime {
 
         let mention_flag = row_classification.mention;
         let sound_flag = row_classification.sound;
+        let flash_flag = row_classification.flash;
 
         // Share ONE Arc<EnrichedChatRow> across channel buffer & Home (1x in RAM, never 3x!).
         let row = Arc::new(EnrichedChatRow {
@@ -4247,11 +4463,14 @@ impl AppRuntime {
 
             // Persist to SQLite batch writer & file logger.
             self.batch_writer.enqueue(row.message.clone());
-            self.file_logger
-                .enqueue(&row.message, &self.prefs.chat_logging);
+            self.file_logger.enqueue_with_default_dir(
+                &row.message,
+                &self.prefs.chat_logging,
+                Some(&self.config.chat_logs_dir),
+            );
 
-            // Broadcast to OBS browser overlay.
-            if let Some(overlay) = &self.overlay_server {
+            // Broadcast Home channel messages to OBS browser overlay.
+            if is_home_channel && let Some(overlay) = &self.overlay_server {
                 overlay.push_message(row.message.clone());
             }
 
@@ -4286,6 +4505,36 @@ impl AppRuntime {
                 });
             }
 
+            // Auto-translate incoming live messages when enabled globally or per channel.
+            if row.message.kind != MessageKind::System && !row.message.text.trim().is_empty() {
+                let is_self_author =
+                    self.active_accounts
+                        .get(&row.message.platform)
+                        .is_some_and(|acc| {
+                            (!acc.platform_user_id.is_empty()
+                                && acc.platform_user_id == row.message.author.id)
+                                || row
+                                    .message
+                                    .author
+                                    .username
+                                    .as_deref()
+                                    .is_some_and(|u| u.eq_ignore_ascii_case(&acc.username))
+                        });
+                let resolved_tr = crate::integrations::resolve_channel_translation(
+                    &self.prefs.translation,
+                    row.message.platform,
+                    &row.message.channel_id,
+                );
+                if !is_self_author && resolved_tr.auto_incoming && self.network_enabled {
+                    self.translate_message(&row.message);
+                }
+            }
+
+            // Trigger OS taskbar attention flash if a highlight rule requests it while unfocused.
+            if flash_flag && similarity.trigger_highlights && !self.window_focused {
+                self.pending_taskbar_flash = true;
+            }
+
             // Dispatch desktop/sound notification if highlight/mention triggered.
             if (mention_flag || sound_flag) && similarity.trigger_highlights && self.network_enabled
             {
@@ -4296,6 +4545,8 @@ impl AppRuntime {
                 let msg = row.message.clone();
                 let title = format!("{} in #{}", msg.author.display_name, msg.channel_id);
                 let body = msg.text.clone();
+                let play_sound = sound_flag && prefs.sound_enabled;
+                let streamer_active = self.is_streamer_mode_active();
                 self.tokio_rt.spawn(async move {
                     let ctx = NotificationContext {
                         platform: msg.platform,
@@ -4310,9 +4561,9 @@ impl AppRuntime {
                         body: &body,
                         icon_path: None,
                         window_focused,
-                        streamer_mode_active: streamer.mode == crate::model::StreamerMode::On,
-                        is_mention: true,
-                        play_sound: prefs.sound_enabled,
+                        streamer_mode_active: streamer_active,
+                        is_mention: mention_flag,
+                        play_sound,
                     };
                     let _ = dispatcher.dispatch(&ctx, &prefs, &streamer).await;
                 });
@@ -4326,7 +4577,138 @@ impl AppRuntime {
             || (tab_bar_visually_changed && self.active_main_view == ActiveMainView::Chat)
     }
 
+    fn sync_twitch_eventsub(&mut self) {
+        if !self.network_enabled {
+            return;
+        }
+        let Some(creds) = self.twitch_helix_credentials() else {
+            self.eventsub_client = None;
+            self.eventsub_account_id = None;
+            self.eventsub_watched_channels.clear();
+            return;
+        };
+        let active_uid = creds.user_id.clone();
+        if self.eventsub_account_id.as_deref() != Some(active_uid.as_str()) {
+            let (ev_tx, mut ev_rx) = mpsc::channel::<PlatformRuntimeEvent>(256);
+            let tx = self.ui_tx.clone();
+            let waker = Arc::clone(&self.waker);
+            self.tokio_rt.spawn(async move {
+                while let Some(ev) = ev_rx.recv().await {
+                    Self::emit_signal_from_task(&tx, &waker, RuntimeSignal::PlatformEvent(ev));
+                }
+            });
+            let client = {
+                let _guard = self.tokio_rt.enter();
+                Arc::new(TwitchEventSubClient::spawn(
+                    self.config.endpoints.twitch_eventsub_ws_url.clone(),
+                    self.coordinator.helix().clone(),
+                    creds,
+                    ev_tx,
+                ))
+            };
+            self.eventsub_client = Some(client);
+            self.eventsub_account_id = Some(active_uid);
+            self.eventsub_watched_channels.clear();
+        }
+
+        let Some(client) = self.eventsub_client.clone() else {
+            return;
+        };
+        let mut to_watch: Vec<(String, Option<String>)> = Vec::new();
+        if let Some((slug, bid)) = self.home_twitch_channel()
+            && self.eventsub_watched_channels.insert(slug.clone())
+        {
+            to_watch.push((slug, bid));
+        }
+        for wc in &self.watched_channels {
+            if wc.platform == Platform::Twitch {
+                let slug = Platform::Twitch.normalize_channel_id(&wc.channel_slug);
+                if self.eventsub_watched_channels.insert(slug.clone()) {
+                    to_watch.push((slug, None));
+                }
+            }
+        }
+        if !to_watch.is_empty()
+            && let Some(creds) = self.twitch_helix_credentials()
+        {
+            let helix = self.coordinator.helix().clone();
+            self.tokio_rt.spawn(async move {
+                let missing_logins: Vec<String> = to_watch
+                    .iter()
+                    .filter(|(_, bid)| bid.as_deref().is_none_or(str::is_empty))
+                    .map(|(slug, _)| slug.clone())
+                    .collect();
+                let mut resolved_ids: HashMap<String, String> = HashMap::new();
+                if !missing_logins.is_empty()
+                    && let Ok(users) = helix.get_users_by_login(&creds, &missing_logins).await
+                {
+                    for u in users {
+                        resolved_ids.insert(u.login.to_ascii_lowercase(), u.id);
+                    }
+                }
+                for (slug, bid_opt) in to_watch {
+                    let bid = bid_opt
+                        .filter(|id| !id.is_empty())
+                        .or_else(|| resolved_ids.get(&slug.to_ascii_lowercase()).cloned());
+                    if let Some(broadcaster_id) = bid {
+                        client.watch_channel(&slug, &broadcaster_id).await;
+                    }
+                }
+            });
+        }
+    }
+
+    fn update_automod_status(&mut self, message_id: &str, status: &str) -> bool {
+        let mut changed = false;
+        for item in &mut self.automod_held {
+            if item.message_id == message_id {
+                item.status = status.to_string();
+                changed = true;
+            }
+        }
+        let target_id = format!("automod-{message_id}");
+        let mut touched = Vec::new();
+        for (buf_key, deque) in &mut self.channel_messages {
+            let mut buf_changed = false;
+            for row in deque.iter_mut() {
+                if row.message.id == target_id
+                    && let Some(held) = &row.automod_held
+                    && held.status != status
+                {
+                    let mut_row = Arc::make_mut(row);
+                    if let Some(h) = mut_row.automod_held.as_mut() {
+                        h.status = status.to_string();
+                    }
+                    buf_changed = true;
+                }
+            }
+            if buf_changed {
+                touched.push(buf_key.clone());
+                changed = true;
+            }
+        }
+        for key in touched {
+            self.bump_buffer_revision(&key);
+        }
+        changed
+    }
+
     fn ingest_automod_held(&mut self, held: AutoModHeldEvent) {
+        if let Some(existing) = self
+            .automod_held
+            .iter_mut()
+            .find(|e| e.message_id == held.message_id)
+        {
+            existing.status = held.status.clone();
+            if !held.text.is_empty() {
+                existing.text = held.text.clone();
+            }
+            if !held.category.is_empty() {
+                existing.category = held.category.clone();
+            }
+            self.update_automod_status(&held.message_id, &held.status);
+            return;
+        }
         self.automod_held.push(held.clone());
         if self.automod_held.len() > 100 {
             let excess = self.automod_held.len() - 100;
@@ -4510,6 +4892,20 @@ impl AppRuntime {
         }
         for key in touched {
             self.bump_buffer_revision(&key);
+        }
+        if let Some(overlay) = &self.overlay_server
+            && self.is_home_channel(outcome.platform, &norm_channel)
+        {
+            match outcome.action {
+                ModerationAction::DeleteMessage => {
+                    if let Some(mid) = &outcome.message_id {
+                        overlay.delete_message(mid);
+                    }
+                }
+                ModerationAction::Timeout | ModerationAction::Ban => {
+                    overlay.clear_user(outcome.target_user_id.as_deref().unwrap_or(""), "");
+                }
+            }
         }
     }
 
@@ -5168,6 +5564,21 @@ impl AppRuntime {
         let k = self.next_row_key;
         self.next_row_key = self.next_row_key.saturating_add(1);
         k
+    }
+
+    pub fn is_streamer_mode_active(&self) -> bool {
+        match self.prefs.streamer_mode.mode {
+            crate::model::StreamerMode::On => true,
+            crate::model::StreamerMode::Off => false,
+            crate::model::StreamerMode::Auto => {
+                self.streaming_process_detected
+                    || self.obs_snapshot.as_ref().is_some_and(|s| s.stream.active)
+            }
+        }
+    }
+
+    pub fn take_pending_taskbar_flash(&mut self) -> bool {
+        std::mem::take(&mut self.pending_taskbar_flash)
     }
 
     pub fn push_toast(&mut self, text: String, is_error: bool) {
@@ -5943,6 +6354,16 @@ impl AppRuntime {
         let bot_client = self.bot_client.clone();
         let twir_enabled = self.prefs.app_settings.twir_integration_enabled;
         let jeetbot_enabled = self.prefs.app_settings.jeetbot_integration_enabled;
+        let fossabot_enabled = self.prefs.app_settings.fossabot_integration_enabled;
+        let nightbot_enabled = self.prefs.app_settings.nightbot_integration_enabled;
+        let potat_enabled = self.prefs.app_settings.potat_integration_enabled;
+        let supibot_enabled = self.prefs.app_settings.supibot_integration_enabled;
+        let active_twitch_uid = self
+            .active_accounts
+            .get(&Platform::Twitch)
+            .map(|a| a.platform_user_id.clone())
+            .filter(|s| !s.is_empty());
+        let send_seventv_presence = self.prefs.emote_preferences.send_presence;
 
         let sem = Arc::clone(&self.channel_cosmetics_sem);
 
@@ -6060,6 +6481,16 @@ impl AppRuntime {
                     );
                 }
 
+                if send_seventv_presence
+                    && let Some(uid) = active_twitch_uid.as_deref()
+                    && let Some(bid) = broadcaster_id.as_deref()
+                {
+                    let own_cos = stv.fetch_user_cosmetics(Platform::Twitch, uid, false).await;
+                    if let Some(own_stv_id) = own_cos.seven_tv_user_id.as_deref() {
+                        let _ = stv.send_presence(own_stv_id, Platform::Twitch, bid).await;
+                    }
+                }
+
                 if let Some(bid) = broadcaster_id.as_deref() {
                     if let Ok(emotes) = providers.fetch_bttv_channel(bid).await {
                         Self::emit_signal_from_task(
@@ -6077,8 +6508,12 @@ impl AppRuntime {
                         );
                     }
                     if let Some(auth) = &twitch_auth
-                        && let Ok((channel_sub_emotes, _user_emotes)) = providers
-                            .fetch_twitch_channel_helix_emotes(auth, Some(bid), None)
+                        && let Ok((channel_sub_emotes, user_emotes)) = providers
+                            .fetch_twitch_channel_helix_emotes(
+                                auth,
+                                Some(bid),
+                                active_twitch_uid.as_deref(),
+                            )
                             .await
                     {
                         let ch_emotes: Vec<Arc<crate::model::EmoteCatalogEntry>> =
@@ -6101,30 +6536,55 @@ impl AppRuntime {
                                 },
                             );
                         }
+                        if !user_emotes.is_empty() {
+                            let unlocked: Vec<Arc<crate::model::EmoteCatalogEntry>> =
+                                user_emotes.into_iter().map(Arc::new).collect();
+                            Self::emit_signal_from_task(
+                                &tx,
+                                &waker,
+                                RuntimeSignal::GlobalEmotesLoaded {
+                                    provider: EmoteProvider::Twitch,
+                                    emotes: unlocked,
+                                },
+                            );
+                        }
                     }
                 }
+            }
 
-                // Bot commands & Now Playing
-                let mut merged_cmds = Vec::new();
-                if twir_enabled {
-                    let entries = bot_client
-                        .fetch_bot_commands(
-                            BotProvider::Twir,
-                            platform,
-                            &norm,
-                            broadcaster_id.as_deref(),
-                            None,
-                        )
-                        .await;
+            // Public & private bot commands across all 6 enabled providers (Twir works on Twitch,
+            // Kick, and YouTube; Jeetbot/Fossabot/Nightbot/Potat/Supibot run on Twitch).
+            let mut merged_cmds = Vec::new();
+            let push_bot_entries =
+                |dst: &mut Vec<PrefixedBotCommand>,
+                 entries: Vec<crate::integrations::BotCommandEntry>| {
                     for e in entries {
-                        merged_cmds.push(PrefixedBotCommand {
+                        dst.push(PrefixedBotCommand {
                             prefix: e.prefix,
                             name: e.name,
                             description: e.description,
-                            alias_for: None,
+                            alias_for: e.alias_for,
                         });
                     }
-                }
+                };
+            if twir_enabled
+                && matches!(
+                    platform,
+                    Platform::Twitch | Platform::Kick | Platform::YouTube
+                )
+            {
+                let entries = bot_client
+                    .fetch_bot_commands(
+                        BotProvider::Twir,
+                        platform,
+                        &norm,
+                        broadcaster_id.as_deref(),
+                        None,
+                    )
+                    .await;
+                push_bot_entries(&mut merged_cmds, entries);
+            }
+            if platform == Platform::Twitch {
                 if jeetbot_enabled {
                     let entries = bot_client
                         .fetch_bot_commands(
@@ -6132,30 +6592,77 @@ impl AppRuntime {
                             platform,
                             &norm,
                             broadcaster_id.as_deref(),
+                            active_twitch_uid.as_deref(),
+                        )
+                        .await;
+                    push_bot_entries(&mut merged_cmds, entries);
+                }
+                if fossabot_enabled {
+                    let entries = bot_client
+                        .fetch_bot_commands(
+                            BotProvider::Fossabot,
+                            platform,
+                            &norm,
+                            broadcaster_id.as_deref(),
                             None,
                         )
                         .await;
-                    for e in entries {
-                        merged_cmds.push(PrefixedBotCommand {
-                            prefix: e.prefix,
-                            name: e.name,
-                            description: e.description,
-                            alias_for: None,
-                        });
-                    }
+                    push_bot_entries(&mut merged_cmds, entries);
                 }
-                if !merged_cmds.is_empty() {
-                    Self::emit_signal_from_task(
-                        &tx,
-                        &waker,
-                        RuntimeSignal::BotCommandsLoaded {
-                            channel_key: channel_buffer_key(platform, &norm),
-                            commands: merged_cmds,
-                        },
-                    );
+                if nightbot_enabled {
+                    let entries = bot_client
+                        .fetch_bot_commands(
+                            BotProvider::Nightbot,
+                            platform,
+                            &norm,
+                            broadcaster_id.as_deref(),
+                            None,
+                        )
+                        .await;
+                    push_bot_entries(&mut merged_cmds, entries);
+                }
+                if potat_enabled {
+                    let entries = bot_client
+                        .fetch_bot_commands(
+                            BotProvider::Potat,
+                            platform,
+                            &norm,
+                            broadcaster_id.as_deref(),
+                            None,
+                        )
+                        .await;
+                    push_bot_entries(&mut merged_cmds, entries);
+                }
+                if supibot_enabled {
+                    let entries = bot_client
+                        .fetch_bot_commands(
+                            BotProvider::Supibot,
+                            platform,
+                            &norm,
+                            broadcaster_id.as_deref(),
+                            None,
+                        )
+                        .await;
+                    push_bot_entries(&mut merged_cmds, entries);
                 }
             }
+            if !merged_cmds.is_empty() {
+                Self::emit_signal_from_task(
+                    &tx,
+                    &waker,
+                    RuntimeSignal::BotCommandsLoaded {
+                        channel_key: channel_buffer_key(platform, &norm),
+                        commands: merged_cmds,
+                    },
+                );
+            }
         });
+    }
+
+    pub fn reload_bot_commands_uncached(&mut self, platform: Platform, channel_slug: &str) {
+        let bot_client = self.bot_client.clone();
+        self.tokio_rt.block_on(bot_client.clear_commands_cache());
+        self.reload_channel_emotes(platform, channel_slug);
     }
 
     // ============================================================
@@ -6174,11 +6681,74 @@ impl AppRuntime {
         watched_channel_id: Option<String>,
         keep_input: bool,
     ) {
+        self.send_chat_message_with_translation_override(
+            pane_id,
+            platform,
+            channel_slug,
+            text,
+            reply_to_message_id,
+            pane_account_id,
+            watched_channel_id,
+            keep_input,
+            None,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn send_chat_message_with_translation_override(
+        &mut self,
+        pane_id: String,
+        platform: Platform,
+        channel_slug: String,
+        text: String,
+        reply_to_message_id: Option<String>,
+        pane_account_id: Option<String>,
+        watched_channel_id: Option<String>,
+        keep_input: bool,
+        target_lang_override: Option<String>,
+    ) {
         let coord = Arc::clone(&self.coordinator);
         let tx = self.ui_tx.clone();
         let waker = Arc::clone(&self.waker);
         let submitted = text.clone();
+        let resolved_tr = crate::integrations::resolve_channel_translation(
+            &self.prefs.translation,
+            platform,
+            &channel_slug,
+        );
+        let outgoing_target = target_lang_override.or_else(|| {
+            if !text.trim_start().starts_with('/')
+                && resolved_tr.outgoing_mode == crate::model::OutgoingTranslationMode::Send
+            {
+                Some(resolved_tr.target_language.clone())
+            } else {
+                None
+            }
+        });
+        let translation_client = self.translation_client.clone();
+        let translation_settings = self.prefs.translation.clone();
+        let translation_api_key = self.get_translation_api_key(translation_settings.provider);
+
         self.tokio_rt.spawn(async move {
+            let text = if let Some(target_lang) = outgoing_target {
+                let req = TranslationRequest {
+                    text: text.clone(),
+                    source_language: Some("auto".to_string()),
+                    target_language: Some(target_lang),
+                    provider: Some(translation_settings.provider),
+                    protected_terms: Vec::new(),
+                    decode_morse: Some(false),
+                };
+                match translation_client
+                    .translate(&req, &translation_settings, translation_api_key.as_deref())
+                    .await
+                {
+                    Ok(tr) if !tr.text.trim().is_empty() => tr.text,
+                    _ => text,
+                }
+            } else {
+                text
+            };
             let result = coord
                 .send_message(
                     platform,
@@ -6237,6 +6807,116 @@ impl AppRuntime {
                 },
             );
         });
+    }
+
+    pub fn reply_last_whisper(&mut self, text: String) {
+        let lang = self.effective_app_settings().language;
+        let self_login = self
+            .active_accounts
+            .get(&Platform::Twitch)
+            .map(|a| a.username.clone())
+            .unwrap_or_default();
+        let last_target = self.whispers.iter().rev().find_map(|w| {
+            if !w.from_user_login.eq_ignore_ascii_case(&self_login) && !w.from_user_login.is_empty()
+            {
+                Some((w.from_user_id.clone(), w.from_user_login.clone()))
+            } else if !w.to_user_login.eq_ignore_ascii_case(&self_login)
+                && !w.to_user_login.is_empty()
+            {
+                Some((w.to_user_id.clone(), w.to_user_login.clone()))
+            } else {
+                None
+            }
+        });
+        let Some((uid, login)) = last_target else {
+            self.push_toast(
+                tr(
+                    lang,
+                    "No recent whisper conversation to reply to",
+                    "Нет недавних шёпотов для ответа",
+                )
+                .to_string(),
+                true,
+            );
+            return;
+        };
+        self.send_whisper_async(uid, login, text);
+    }
+
+    pub fn set_channel_autotranslate_override(
+        &mut self,
+        platform: Platform,
+        channel_slug: &str,
+        target_lang: Option<String>,
+    ) {
+        let lang = self.effective_app_settings().language;
+        let norm = platform.normalize_channel_id(channel_slug);
+        if norm.is_empty() {
+            return;
+        }
+        let existing = self.prefs.translation.channels.iter_mut().find(|c| {
+            c.platform == platform
+                && platform
+                    .normalize_channel_id(&c.channel_id)
+                    .eq_ignore_ascii_case(&norm)
+        });
+        match target_lang {
+            Some(target) => {
+                if let Some(ov) = existing {
+                    ov.outgoing_mode = Some(crate::model::OutgoingTranslationMode::Send);
+                    ov.target_language = Some(target.clone());
+                } else {
+                    self.prefs.translation.channels.push(
+                        crate::model::ChannelTranslationOverride {
+                            platform,
+                            channel_id: norm.clone(),
+                            incoming: None,
+                            outgoing_mode: Some(crate::model::OutgoingTranslationMode::Send),
+                            source_language: None,
+                            target_language: Some(target.clone()),
+                        },
+                    );
+                }
+                let _ = self
+                    .settings_store
+                    .save_translation(&self.prefs.translation);
+                self.push_toast(
+                    if lang == Language::Ru {
+                        format!("Автоперевод отправки в #{norm} -> {target}")
+                    } else {
+                        format!("Auto-translate outgoing in #{norm} -> {target}")
+                    },
+                    false,
+                );
+            }
+            None => {
+                if let Some(ov) = existing {
+                    ov.outgoing_mode = Some(crate::model::OutgoingTranslationMode::Off);
+                } else {
+                    self.prefs.translation.channels.push(
+                        crate::model::ChannelTranslationOverride {
+                            platform,
+                            channel_id: norm.clone(),
+                            incoming: None,
+                            outgoing_mode: Some(crate::model::OutgoingTranslationMode::Off),
+                            source_language: None,
+                            target_language: None,
+                        },
+                    );
+                }
+                let _ = self
+                    .settings_store
+                    .save_translation(&self.prefs.translation);
+                self.push_toast(
+                    if lang == Language::Ru {
+                        format!("Автоперевод отправки в #{norm} отключён")
+                    } else {
+                        format!("Auto-translate outgoing disabled in #{norm}")
+                    },
+                    false,
+                );
+            }
+        }
     }
 
     pub fn send_whisper_async(
@@ -6439,6 +7119,20 @@ impl AppRuntime {
                 .helix()
                 .manage_automod_message(&creds, &message_id, allow)
                 .await;
+            if res.is_ok() {
+                Self::emit_signal_from_task(
+                    &tx,
+                    &waker,
+                    RuntimeSignal::AutoModStatusUpdated {
+                        message_id: message_id.clone(),
+                        status: if allow {
+                            "allowed".to_string()
+                        } else {
+                            "denied".to_string()
+                        },
+                    },
+                );
+            }
             let signal = match res {
                 Ok(()) => RuntimeSignal::Notice {
                     text: format!("AutoMod message {action_str}"),
@@ -6453,7 +7147,44 @@ impl AppRuntime {
         });
     }
 
-    pub fn upload_clipboard_png(&mut self, pane_id: String, png_bytes: Vec<u8>) {
+    pub fn request_chat_preview(&mut self, url: &str) -> Option<Arc<ResolvedChatPreview>> {
+        let rt_handle = self.tokio_rt.handle().clone();
+        let tx = self.ui_tx.clone();
+        let waker = Arc::clone(&self.waker);
+        self.preview_cache
+            .get_or_request(url, &rt_handle, move |u, res| {
+                Self::emit_signal_from_task(
+                    &tx,
+                    &waker,
+                    RuntimeSignal::ChatPreviewResolved {
+                        url: u,
+                        preview: res,
+                    },
+                );
+            })
+    }
+
+    pub fn prepare_clipboard_upload(
+        &mut self,
+        pane_id: String,
+        png_fallback: Option<Vec<u8>>,
+        clipboard_text: Option<String>,
+    ) {
+        let tx = self.ui_tx.clone();
+        let waker = Arc::clone(&self.waker);
+        self.tokio_rt.spawn(async move {
+            let images = collect_clipboard_upload_images(png_fallback, clipboard_text).await;
+            if !images.is_empty() {
+                Self::emit_signal_from_task(
+                    &tx,
+                    &waker,
+                    RuntimeSignal::ClipboardImagesPrepared { pane_id, images },
+                );
+            }
+        });
+    }
+
+    pub fn upload_clipboard_image(&mut self, pane_id: String, image: ClipboardUploadImage) {
         let lang = self.effective_app_settings().language;
         let settings = self.prefs.image_uploader.clone();
         if !settings.enabled {
@@ -6468,6 +7199,41 @@ impl AppRuntime {
             );
             return;
         }
+        let uploader = self.image_uploader.clone();
+        let db = self.db.clone();
+        let tx = self.ui_tx.clone();
+        let waker = Arc::clone(&self.waker);
+        self.tokio_rt.spawn(async move {
+            let result = if settings.provider == ImageUploaderProvider::Twir {
+                match upload_clipboard_via_twir(&uploader, &db, &image, lang).await {
+                    Ok(res) => Ok(res),
+                    Err((err, reconnect_required)) => {
+                        if reconnect_required {
+                            Self::emit_signal_from_task(
+                                &tx,
+                                &waker,
+                                RuntimeSignal::TwirUploaderSessionExpired,
+                            );
+                        }
+                        Err(err)
+                    }
+                }
+            } else {
+                uploader
+                    .upload_custom(&image, &settings)
+                    .await
+                    .map_err(|e| e.to_string())
+            };
+            Self::emit_signal_from_task(
+                &tx,
+                &waker,
+                RuntimeSignal::ImageUploaded { pane_id, result },
+            );
+        });
+    }
+
+    pub fn upload_clipboard_png(&mut self, pane_id: String, png_bytes: Vec<u8>) {
+        let lang = self.effective_app_settings().language;
         let (mime_type, extension) = match detect_raster_image(&png_bytes) {
             Ok((m, e)) => (m.to_string(), e.to_string()),
             Err(err) => {
@@ -6485,47 +7251,30 @@ impl AppRuntime {
                 return;
             }
         };
-        let image = crate::integrations::ClipboardUploadImage {
-            mime_type,
-            extension,
-            bytes: png_bytes,
-        };
-        let uploader = self.image_uploader.clone();
-        let db = self.db.clone();
-        let tx = self.ui_tx.clone();
-        let waker = Arc::clone(&self.waker);
-        self.tokio_rt.spawn(async move {
-            let result = if settings.provider == ImageUploaderProvider::Twir {
-                upload_clipboard_via_twir(&uploader, &db, &image, lang).await
-            } else {
-                uploader
-                    .upload_custom(&image, &settings)
-                    .await
-                    .map_err(|e| e.to_string())
-            };
-            Self::emit_signal_from_task(
-                &tx,
-                &waker,
-                RuntimeSignal::ImageUploaded { pane_id, result },
-            );
-        });
+        self.upload_clipboard_image(
+            pane_id,
+            ClipboardUploadImage {
+                mime_type,
+                extension,
+                bytes: png_bytes,
+            },
+        );
     }
 
     pub fn translate_message(&mut self, message: &NormalizedChatMessage) {
         let client = self.translation_client.clone();
         let settings = self.prefs.translation.clone();
-        let api_key = self
-            .db
-            .get_encrypted_secret(Self::translation_key_secret_name(settings.provider))
-            .ok()
-            .flatten()
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty());
+        let resolved = crate::integrations::resolve_channel_translation(
+            &settings,
+            message.platform,
+            &message.channel_id,
+        );
+        let api_key = self.get_translation_api_key(settings.provider);
         let identity_key = message.identity_key();
         let req = TranslationRequest {
             text: message.text.clone(),
-            source_language: Some(settings.source_language.clone()),
-            target_language: Some(settings.target_language.clone()),
+            source_language: Some(resolved.source_language),
+            target_language: Some(resolved.target_language),
             provider: Some(settings.provider),
             protected_terms: message.emotes.iter().map(|e| e.name.clone()).collect(),
             decode_morse: Some(settings.decode_morse),
@@ -7968,6 +8717,13 @@ impl AppRuntime {
 
     pub fn disconnect_twir_uploader(&mut self) {
         let lang = self.effective_app_settings().language;
+        if let Some(stored) = load_twir_upload_tokens(&self.db) {
+            let uploader = self.image_uploader.clone();
+            let refresh_token = stored.refresh_token;
+            self.tokio_rt.spawn(async move {
+                let _ = uploader.revoke_twir_tokens(&refresh_token).await;
+            });
+        }
         let _ = self.db.delete_encrypted_secret(SECRET_TWIR_UPLOAD_TOKENS);
         let _ = self
             .db
@@ -7999,12 +8755,36 @@ impl AppRuntime {
         }
     }
 
-    pub fn has_translation_api_key(&self, provider: TranslationProvider) -> bool {
+    fn legacy_translation_key_secret_name(provider: TranslationProvider) -> &'static str {
+        match provider {
+            TranslationProvider::GoogleFree => "translation:google_free",
+            TranslationProvider::MicrosoftFree => "translation:microsoft_free",
+            TranslationProvider::Deepl => "translation:deepl",
+            TranslationProvider::Libretranslate => "translation:libretranslate",
+            TranslationProvider::GoogleCloud => "translation:google_cloud",
+            TranslationProvider::Azure => "translation:azure",
+        }
+    }
+
+    pub fn get_translation_api_key(&self, provider: TranslationProvider) -> Option<String> {
         self.db
             .get_encrypted_secret(Self::translation_key_secret_name(provider))
             .ok()
             .flatten()
-            .is_some_and(|s| !s.trim().is_empty())
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .or_else(|| {
+                self.db
+                    .get_encrypted_secret(Self::legacy_translation_key_secret_name(provider))
+                    .ok()
+                    .flatten()
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty())
+            })
+    }
+
+    pub fn has_translation_api_key(&self, provider: TranslationProvider) -> bool {
+        self.get_translation_api_key(provider).is_some()
     }
 
     pub fn save_translation_api_key(&mut self, provider: TranslationProvider, key: &str) {
@@ -8054,6 +8834,9 @@ impl AppRuntime {
         let _ = self
             .db
             .delete_encrypted_secret(Self::translation_key_secret_name(provider));
+        let _ = self
+            .db
+            .delete_encrypted_secret(Self::legacy_translation_key_secret_name(provider));
         self.push_toast(
             tr(
                 lang,
@@ -10013,14 +10796,17 @@ async fn upload_clipboard_via_twir(
     db: &Database,
     image: &crate::integrations::ClipboardUploadImage,
     lang: Language,
-) -> Result<ImageUploadResult, String> {
+) -> Result<ImageUploadResult, (String, bool)> {
     let stored = load_twir_upload_tokens(db).ok_or_else(|| {
-        tr(
-            lang,
-            "Twir image uploader is not connected (connect in Settings -> Image Uploader)",
-            "Загрузчик изображений Twir не подключён (подключите в Настройках -> Загрузчик изображений)",
+        (
+            tr(
+                lang,
+                "Twir image uploader is not connected (connect in Settings -> Image Uploader)",
+                "Загрузчик изображений Twir не подключён (подключите в Настройках -> Загрузчик изображений)",
+            )
+            .to_string(),
+            false,
         )
-        .to_string()
     })?;
 
     let mut access_token = stored.access_token;
@@ -10029,7 +10815,10 @@ async fn upload_clipboard_via_twir(
         let refreshed = uploader
             .refresh_twir_tokens(&refresh_token)
             .await
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| {
+                let expired = matches!(e, ImageUploaderError::TwirReconnectRequired);
+                (e.to_string(), expired)
+            })?;
         persist_twir_upload_tokens(db, &refreshed);
         access_token = refreshed.access_token;
         refresh_token = refreshed.refresh_token;
@@ -10041,14 +10830,17 @@ async fn upload_clipboard_via_twir(
             let refreshed = uploader
                 .refresh_twir_tokens(&refresh_token)
                 .await
-                .map_err(|e| e.to_string())?;
+                .map_err(|e| {
+                    let expired = matches!(e, ImageUploaderError::TwirReconnectRequired);
+                    (e.to_string(), expired)
+                })?;
             persist_twir_upload_tokens(db, &refreshed);
             uploader
                 .upload_twir(image, &refreshed.access_token)
                 .await
-                .map_err(|e| e.to_string())
+                .map_err(|e| (e.to_string(), false))
         }
-        Err(err) => Err(err.to_string()),
+        Err(err) => Err((err.to_string(), false)),
     }
 }
 

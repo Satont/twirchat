@@ -8,7 +8,7 @@ use crate::domain::sanitize_display_text;
 use crate::i18n::{combined_feed_title, live_viewers_badge, search_matches_count, tr};
 use crate::integrations::TwirNowPlayingTrack;
 use crate::model::{
-    ChatHeaderAction, Language, PanelContent, Platform, SplitDirection, StreamStatus, StreamerMode,
+    ChatHeaderAction, Language, PanelContent, Platform, SplitDirection, StreamStatus,
     WatchedChannel,
 };
 use crate::net::http::now_unix_ms;
@@ -305,7 +305,7 @@ pub fn render_pane_header_and_subbars(
     let theme = runtime.resolved_theme;
     let lang = ui_state.effective_language(&runtime.prefs.app_settings);
     let (watched_ch, buffer_key, pane_account_id) = resolve_panel_channel(runtime, content);
-    let hide_viewers = runtime.prefs.streamer_mode.mode == StreamerMode::On
+    let hide_viewers = runtime.is_streamer_mode_active()
         && runtime.prefs.streamer_mode.hide_viewer_count_and_duration;
     let pinned_actions = runtime.prefs.app_settings.chat_header_actions.clone();
     let twitch_activities_channel: Option<String> = match content {
@@ -1030,6 +1030,92 @@ pub fn render_pane_header_and_subbars(
         }
     }
 
+    // Sub-header 2a: Live Poll / Prediction compact banners (clickable -> TwitchActivities)
+    if let Some(ch_slug) = &twitch_activities_channel {
+        let key = channel_buffer_key(Platform::Twitch, ch_slug);
+        if let Some(poll) = runtime.active_polls.get(&key).cloned() {
+            let mut open_polls = false;
+            ui.column().w_fill().bg(theme.accent.tint10).children(|ui| {
+                let (_, r) = ui
+                    .row()
+                    .w_fill()
+                    .px(10)
+                    .py(5)
+                    .gap(6)
+                    .items_center()
+                    .hover(|s| s.bg(theme.accent.tint15))
+                    .children_with_response(|ui| {
+                        ui.text(tr(lang, "POLL", "ОПРОС"))
+                            .text_size(10)
+                            .font_bold()
+                            .text_color(theme.accent.primary);
+                        ui.text(&poll.title)
+                            .text_size(12)
+                            .font_medium()
+                            .text_color(theme.text)
+                            .truncate()
+                            .w_fill();
+                    });
+                if r.hovered() {
+                    ui.set_cursor(CursorIcon::Pointer);
+                }
+                if r.clicked() {
+                    open_polls = true;
+                }
+                hairline_h(ui, theme.border);
+            });
+            if open_polls {
+                ui_state.dialogs_ui.activities.active_tab =
+                    crate::ui::drawers_modals::ActivitiesTab::Polls;
+                ui_state.modal = ModalKind::TwitchActivities {
+                    channel_id: ch_slug.clone(),
+                };
+            }
+        }
+        if let Some(pred) = runtime.active_predictions.get(&key).cloned() {
+            let mut open_preds = false;
+            ui.column()
+                .w_fill()
+                .bg(theme.semantic.info.alpha(0.10))
+                .children(|ui| {
+                    let (_, r) = ui
+                        .row()
+                        .w_fill()
+                        .px(10)
+                        .py(5)
+                        .gap(6)
+                        .items_center()
+                        .hover(|s| s.bg(theme.semantic.info.alpha(0.16)))
+                        .children_with_response(|ui| {
+                            ui.text(tr(lang, "PREDICTION", "ПРОГНОЗ"))
+                                .text_size(10)
+                                .font_bold()
+                                .text_color(theme.link);
+                            ui.text(&pred.title)
+                                .text_size(12)
+                                .font_medium()
+                                .text_color(theme.text)
+                                .truncate()
+                                .w_fill();
+                        });
+                    if r.hovered() {
+                        ui.set_cursor(CursorIcon::Pointer);
+                    }
+                    if r.clicked() {
+                        open_preds = true;
+                    }
+                    hairline_h(ui, theme.border);
+                });
+            if open_preds {
+                ui_state.dialogs_ui.activities.active_tab =
+                    crate::ui::drawers_modals::ActivitiesTab::Predictions;
+                ui_state.modal = ModalKind::TwitchActivities {
+                    channel_id: ch_slug.clone(),
+                };
+            }
+        }
+    }
+
     // Sub-header 2b: Twir Now Playing bar (stacked below pinned message, 1-to-1 with GPUIX)
     if let Some(track) = resolve_pane_now_playing(runtime, content, watched_ch.as_ref()) {
         let mut copy_clicked = false;
@@ -1061,14 +1147,15 @@ pub fn render_pane_header_and_subbars(
                 .items_center()
                 .overflow_hidden()
                 .children(|ui| {
-                    // 24x24 rounded album artwork (falls back to Music icon while loading or absent)
-                    ui.row()
+                    // 24x24 rounded album artwork (clickable -> full image preview)
+                    let (_, art_resp) = ui
+                        .row()
                         .size(24, 24)
                         .rounded(4)
                         .bg(theme.surface2)
                         .center()
                         .overflow_hidden()
-                        .children(|ui| {
+                        .children_with_response(|ui| {
                             if let Some(bmp) = &artwork_bmp {
                                 ui.image(bmp).size(24.0, 24.0);
                             } else {
@@ -1081,6 +1168,14 @@ pub fn render_pane_header_and_subbars(
                                 );
                             }
                         });
+                    if let Some(img_url) = track.image_url.as_ref().filter(|s| !s.is_empty()) {
+                        if art_resp.hovered() {
+                            ui.set_cursor(CursorIcon::Pointer);
+                        }
+                        if art_resp.clicked() {
+                            ui_state.dialogs_ui.image_preview_window = Some(img_url.clone());
+                        }
+                    }
 
                     // Track title + muted dot + artist
                     let (_, info_resp) = ui
@@ -1161,11 +1256,11 @@ pub fn render_pane_header_and_subbars(
         let mut focus_search = ui_state.pane_mut(panel_id).focus_search_next;
         let search_err = ui_state.pane_mut(panel_id).compiled_search.error.clone();
 
-        let match_count = buffer_key
-            .as_deref()
-            .and_then(|k| runtime.channel_messages.get(k))
-            .map(|rows| {
-                let compiled = &ui_state.pane_mut(panel_id).compiled_search;
+        let match_count = {
+            let compiled = &ui_state.pane_mut(panel_id).compiled_search;
+            let count_buf = |rows: &std::collections::VecDeque<
+                std::sync::Arc<crate::runtime::EnrichedChatRow>,
+            >| {
                 if compiled.is_empty() {
                     rows.len()
                 } else {
@@ -1183,8 +1278,25 @@ pub fn render_pane_header_and_subbars(
                         })
                         .count()
                 }
-            })
-            .unwrap_or(0);
+            };
+            match content {
+                PanelContent::Feed { sources } => sources
+                    .iter()
+                    .filter_map(|s| runtime.watched_channel_by_id(&s.channel_id))
+                    .filter_map(|wc| {
+                        runtime
+                            .channel_messages
+                            .get(&channel_buffer_key(wc.platform, &wc.channel_slug))
+                    })
+                    .map(count_buf)
+                    .sum(),
+                _ => buffer_key
+                    .as_deref()
+                    .and_then(|k| runtime.channel_messages.get(k))
+                    .map(count_buf)
+                    .unwrap_or(0),
+            }
+        };
 
         ui.column().w_fill().bg(theme.surface).children(|ui| {
             ui.row().w_fill().p(8).gap(6).items_center().children(|ui| {
@@ -1367,6 +1479,37 @@ pub fn render_pane_header_and_subbars(
                                 toggled_filter = Some(filter.id.clone());
                             }
                         }
+                    }
+                    let (_, edit_btn) = ui
+                        .row()
+                        .px(6)
+                        .py(3)
+                        .rounded(5)
+                        .hover(|s| s.bg(theme.fill_hover))
+                        .children_with_response(|ui| {
+                            ui.text(tr(lang, "Edit filters…", "Настроить фильтры…"))
+                                .text_size(11)
+                                .text_color(theme.link);
+                        });
+                    if edit_btn.hovered() {
+                        ui.set_cursor(CursorIcon::Pointer);
+                    }
+                    if edit_btn.clicked() {
+                        ui_state.main_view = crate::ui::state::ActiveMainView::Settings;
+                        ui_state.settings_ui.active_category =
+                            crate::ui::settings::SettingsCategory::Chat;
+                    }
+                    if header_icon_button(
+                        ui,
+                        &mut runtime.icon_cache,
+                        &theme,
+                        UiIcon::Close,
+                        false,
+                        tr(lang, "Close filters", "Закрыть фильтры"),
+                    )
+                    .clicked()
+                    {
+                        ui_state.pane_mut(panel_id).filters_open = false;
                     }
                 });
             hairline_h(ui, theme.border);

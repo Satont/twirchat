@@ -12,7 +12,7 @@ use crate::model::{
     CHAT_FONT_INHERIT, ChatTheme, EmoteCatalogEntry, EmoteProvider, EmoteScalePreference,
     EmoteSource, FeedSourceIndicator, Language, MentionAvatarStyle, MessageKind, ModerationAction,
     ModerationButtonConfig, NormalizedChatMessage, NoticeKind, Platform, SevenTvSystemAction,
-    StreamerMode, resolve_emote_scale_preference,
+    resolve_emote_scale_preference,
 };
 use crate::runtime::{AppRuntime, EnrichedChatRow};
 use crate::theme::ResolvedTheme;
@@ -54,6 +54,14 @@ pub enum RowAction {
         duration_seconds: Option<u32>,
         reason: Option<String>,
     },
+    WarnUser {
+        message: NormalizedChatMessage,
+        reason: Option<String>,
+    },
+    UnbanUser {
+        message: NormalizedChatMessage,
+    },
+    PauseForDoubleClickLink,
     AutoModDecision {
         message_id: String,
         allow: bool,
@@ -711,11 +719,30 @@ fn render_automod_row(
     let font_size = raw_font_size / scale;
     let line_h = (raw_font_size * 1.45).round() / scale;
     let mut action = None;
+    let status_low = held.status.to_ascii_lowercase();
+    let is_pending = status_low.is_empty() || status_low == "pending";
+    let hide_blocked =
+        runtime.is_streamer_mode_active() && runtime.prefs.streamer_mode.hide_blocked_term_text;
+    let display_text = if hide_blocked {
+        tr(
+            lang,
+            "[Hidden by Streamer Mode]",
+            "[Скрыто режимом стримера]",
+        )
+    } else {
+        held.text.as_str()
+    };
+    let row_bg = match status_low.as_str() {
+        "allowed" | "approved" => theme.semantic.success.alpha(0.08),
+        "denied" => theme.semantic.error.alpha(0.08),
+        "expired" => theme.fill,
+        _ => theme.semantic.warning.alpha(0.10),
+    };
 
     ui.column()
         .w_fill()
         .font(chat_font)
-        .bg(theme.semantic.warning.alpha(0.10))
+        .bg(row_bg)
         .children(|ui| {
             ui.row()
                 .w_fill()
@@ -747,7 +774,7 @@ fn render_automod_row(
                             sel_ctx,
                             row_idx,
                             UnitId::NoticeBody,
-                            &held.text,
+                            display_text,
                             chat_font,
                             font_size,
                             line_h,
@@ -759,51 +786,73 @@ fn render_automod_row(
                             false,
                         );
                     });
-                    let (_, allow_resp) = ui
-                        .row()
-                        .px(8)
-                        .py(4)
-                        .rounded(5)
-                        .bg(theme.semantic.success.alpha(0.20))
-                        .hover(|s| s.bg(theme.semantic.success.alpha(0.32)))
-                        .children_with_response(|ui| {
-                            ui.text(tr(lang, "Approve", "Разрешить"))
-                                .text_size(11.0 / scale)
-                                .font_semibold()
-                                .text_color(theme.success_text);
-                        });
-                    sel_ctx.exclude_rect(allow_resp.rect());
-                    if allow_resp.hovered() && !sel_ctx.is_dragging {
-                        ui.set_cursor(CursorIcon::Pointer);
-                    }
-                    if allow_resp.clicked() && !sel_ctx.suppress_click {
-                        action = Some(RowAction::AutoModDecision {
-                            message_id: held.message_id.clone(),
-                            allow: true,
-                        });
-                    }
-                    let (_, deny_resp) = ui
-                        .row()
-                        .px(8)
-                        .py(4)
-                        .rounded(5)
-                        .bg(theme.semantic.error.alpha(0.20))
-                        .hover(|s| s.bg(theme.semantic.error.alpha(0.32)))
-                        .children_with_response(|ui| {
-                            ui.text(tr(lang, "Deny", "Отклонить"))
-                                .text_size(11.0 / scale)
-                                .font_semibold()
-                                .text_color(theme.danger_text);
-                        });
-                    sel_ctx.exclude_rect(deny_resp.rect());
-                    if deny_resp.hovered() && !sel_ctx.is_dragging {
-                        ui.set_cursor(CursorIcon::Pointer);
-                    }
-                    if deny_resp.clicked() && !sel_ctx.suppress_click {
-                        action = Some(RowAction::AutoModDecision {
-                            message_id: held.message_id.clone(),
-                            allow: false,
-                        });
+                    if is_pending {
+                        let (_, allow_resp) = ui
+                            .row()
+                            .px(8)
+                            .py(4)
+                            .rounded(5)
+                            .bg(theme.semantic.success.alpha(0.20))
+                            .hover(|s| s.bg(theme.semantic.success.alpha(0.32)))
+                            .children_with_response(|ui| {
+                                ui.text(tr(lang, "Approve", "Разрешить"))
+                                    .text_size(11.0 / scale)
+                                    .font_semibold()
+                                    .text_color(theme.success_text);
+                            });
+                        sel_ctx.exclude_rect(allow_resp.rect());
+                        if allow_resp.hovered() && !sel_ctx.is_dragging {
+                            ui.set_cursor(CursorIcon::Pointer);
+                        }
+                        if allow_resp.clicked() && !sel_ctx.suppress_click {
+                            action = Some(RowAction::AutoModDecision {
+                                message_id: held.message_id.clone(),
+                                allow: true,
+                            });
+                        }
+                        let (_, deny_resp) = ui
+                            .row()
+                            .px(8)
+                            .py(4)
+                            .rounded(5)
+                            .bg(theme.semantic.error.alpha(0.20))
+                            .hover(|s| s.bg(theme.semantic.error.alpha(0.32)))
+                            .children_with_response(|ui| {
+                                ui.text(tr(lang, "Deny", "Отклонить"))
+                                    .text_size(11.0 / scale)
+                                    .font_semibold()
+                                    .text_color(theme.danger_text);
+                            });
+                        sel_ctx.exclude_rect(deny_resp.rect());
+                        if deny_resp.hovered() && !sel_ctx.is_dragging {
+                            ui.set_cursor(CursorIcon::Pointer);
+                        }
+                        if deny_resp.clicked() && !sel_ctx.suppress_click {
+                            action = Some(RowAction::AutoModDecision {
+                                message_id: held.message_id.clone(),
+                                allow: false,
+                            });
+                        }
+                    } else {
+                        let (status_label, status_color) = match status_low.as_str() {
+                            "allowed" | "approved" => {
+                                (tr(lang, "Approved", "Разрешено"), theme.success_text)
+                            }
+                            "denied" => (tr(lang, "Denied", "Отклонено"), theme.danger_text),
+                            "expired" => (tr(lang, "Expired", "Истекло"), theme.text2),
+                            _ => (held.status.as_str(), theme.text2),
+                        };
+                        ui.row()
+                            .px(8)
+                            .py(3)
+                            .rounded(5)
+                            .bg(theme.surface2)
+                            .children(|ui| {
+                                ui.text(status_label)
+                                    .text_size(11.0 / scale)
+                                    .font_semibold()
+                                    .text_color(status_color);
+                            });
                     }
                 });
             if show_borders {
@@ -1110,6 +1159,12 @@ fn render_twitch_notice_row(
     sel_ctx: &mut SelectionFrameCtx,
 ) {
     let theme = runtime.resolved_theme;
+    if kind == NoticeKind::Moderation
+        && runtime.is_streamer_mode_active()
+        && runtime.prefs.streamer_mode.hide_mod_actions
+    {
+        return;
+    }
     let eff = runtime.effective_app_settings();
     let show_ts = eff.show_timestamp;
     let ts_fmt = eff.timestamp_format;
@@ -1440,8 +1495,14 @@ fn render_standard_message_row(
     let show_stripe = show_platform_context && eff.show_platform_color_stripe;
     let show_badges = eff.show_badges;
     let show_ts = eff.show_timestamp;
-    let show_mod_btns = pane_mod_mode && eff.show_moderation_buttons;
-    let show_feed_chip = is_feed && eff.feed_source_indicator != FeedSourceIndicator::Hidden;
+    let hide_mod_actions =
+        runtime.is_streamer_mode_active() && runtime.prefs.streamer_mode.hide_mod_actions;
+    let show_mod_btns = pane_mod_mode
+        && !hide_mod_actions
+        && (eff.show_moderation_buttons || eff.show_moderation_rail);
+    let show_feed_chip = is_feed
+        && eff.show_channel_label
+        && eff.feed_source_indicator != FeedSourceIndicator::Hidden;
     let mod_buttons_cfg = if show_mod_btns {
         eff.moderation_buttons.clone()
     } else {
@@ -1454,12 +1515,20 @@ fn render_standard_message_row(
         .as_ref()
         .and_then(|m| m.first_message)
         .unwrap_or(false);
+    let is_reward_msg = row
+        .message
+        .metadata
+        .as_ref()
+        .and_then(|m| m.reward_id.as_deref())
+        .is_some_and(|id| !id.trim().is_empty());
     let is_moderated = row.moderation.is_some();
     let is_similar_gray = row.similarity.gray;
 
     // Row background precedence matching GPUIX spec (NO zebra striping!).
     let base_bg = if inside_announcement {
         Color::hex(0x000000).alpha(0.0)
+    } else if is_reward_msg && !is_moderated {
+        theme.accent.tint12
     } else if is_first_msg {
         let bg_hex = color_to_hex(theme.bg);
         parse_color(&hex_mix(&bg_hex, "#fcd34d", 0.15)).unwrap_or(Color::hex(0x393223))
@@ -1517,8 +1586,8 @@ fn render_standard_message_row(
     }
 
     let is_revealed = revealed_message_id == Some(row.message.id.as_str());
-    let hide_thumbnails = runtime.prefs.streamer_mode.mode == StreamerMode::On
-        && runtime.prefs.streamer_mode.hide_link_thumbnails;
+    let hide_thumbnails =
+        runtime.is_streamer_mode_active() && runtime.prefs.streamer_mode.hide_link_thumbnails;
     let preview_urls: &[String] = if show_chat_image_previews && !hide_thumbnails && !is_moderated {
         &row.preview_urls
     } else {
@@ -1637,6 +1706,12 @@ fn render_standard_message_row(
                                 );
                             });
                             sel_ctx.exclude_rect(r.rect());
+                            if r.hovered() && !sel_ctx.is_dragging {
+                                ui.set_cursor(CursorIcon::Pointer);
+                            }
+                            if r.clicked() && !sel_ctx.suppress_click {
+                                action = Some(RowAction::OpenUserCard(row.message.clone()));
+                            }
                         }
 
                         if show_platform_icon {
@@ -1857,6 +1932,12 @@ fn render_standard_message_row(
                         );
                     });
                 sel_ctx.exclude_rect(r.rect());
+                if r.hovered() && !sel_ctx.is_dragging {
+                    ui.set_cursor(CursorIcon::Pointer);
+                }
+                if r.clicked() && !sel_ctx.suppress_click {
+                    action = Some(RowAction::OpenUserCard(row.message.clone()));
+                }
                 content_left += avatar_sz + gap_x;
             }
 
@@ -1869,6 +1950,26 @@ fn render_standard_message_row(
                 .pr(14)
                 .gap(2)
                 .children(|ui| {
+                    if is_reward_msg && !is_moderated {
+                        let (_, rr) = ui.row().gap(5).items_center().children_with_response(|ui| {
+                            ui_icon(
+                                ui,
+                                &mut runtime.icon_cache,
+                                UiIcon::ChannelPoints,
+                                12.0,
+                                theme.accent.primary,
+                            );
+                            ui.text(tr(
+                                lang,
+                                "Redeemed Channel Points Reward",
+                                "Активирована награда за баллы канала",
+                            ))
+                            .text_size((raw_font_size * 0.78).round().max(10.0) / scale)
+                            .font_semibold()
+                            .text_color(theme.accent.primary);
+                        });
+                        sel_ctx.exclude_rect(rr.rect());
+                    }
                     // 1. Optional ReplyPreview (clickable to open ChatThreadPanel)
                     if let Some(reply) = &row.message.reply
                         && !is_moderated
@@ -2240,18 +2341,27 @@ fn render_reply_preview(
     resp.clicked() && !sel_ctx.suppress_click
 }
 
-/// Renders up to 2 clickable `244×164` letterboxed inline image preview thumbnails below links.
+/// Renders up to 2 clickable inline image previews or rich Telegram post cards below links.
 fn render_inline_image_previews(
     ui: &mut Ui<'_>,
     runtime: &mut AppRuntime,
     theme: &ResolvedTheme,
     urls: &[String],
-    lang: Language,
+    _lang: Language,
     sel_ctx: &mut SelectionFrameCtx,
 ) -> Option<String> {
-    let mut clicked: Option<String> = None;
-    let frame_no = runtime.frame_no;
-    let rt_handle = runtime.tokio_rt.handle().clone();
+    let mut clicked_image: Option<String> = None;
+    let mut open_browser_url: Option<String> = None;
+
+    let mut resolved = Vec::new();
+    for url in urls.iter().take(2) {
+        if let Some(preview) = runtime.request_chat_preview(url) {
+            resolved.push(preview);
+        }
+    }
+    if resolved.is_empty() {
+        return None;
+    }
 
     let (_, wrap_resp) = ui
         .flow()
@@ -2259,45 +2369,177 @@ fn render_inline_image_previews(
         .mt(4)
         .gap(8)
         .children_with_response(|ui| {
-            for url in urls.iter().take(2) {
-                let cached =
-                    runtime
-                        .image_cache
-                        .get_or_request_preview(url, frame_no, Some(&rt_handle));
-                let (_, thumb_resp) = ui
-                    .row()
-                    .size(244, 164)
-                    .rounded(5)
-                    .bg(Color::hex(0x0A0A0D))
-                    .border(1, theme.border)
-                    .hover(|s| s.border(1, theme.accent.primary))
-                    .center()
-                    .overflow_hidden()
-                    .children_with_response(|ui| {
-                        if let Some((bmp, aspect)) = &cached {
+            for preview in &resolved {
+                if preview.is_telegram_card() {
+                    let (_, card_resp) = ui
+                        .column()
+                        .w(244)
+                        .pb(8)
+                        .rounded(5)
+                        .bg(theme.surface)
+                        .border(1, theme.border)
+                        .hover(|s| s.border(1, theme.accent.primary))
+                        .overflow_hidden()
+                        .children_with_response(|ui| {
+                            let img_h = if preview.avatar { 88.0 } else { 104.0 };
+                            let (_, media_resp) = ui
+                                .row()
+                                .w_fill()
+                                .h(img_h)
+                                .bg(Color::hex(0x0A0A0D))
+                                .center()
+                                .overflow_hidden()
+                                .children_with_response(|ui| {
+                                    if preview.avatar {
+                                        ui.row()
+                                            .size(80, 80)
+                                            .rounded(40)
+                                            .overflow_hidden()
+                                            .children(|ui| {
+                                                ui.image(&preview.thumbnail).size(80.0, 80.0);
+                                            });
+                                    } else {
+                                        let mut w = 242.0f32;
+                                        let mut h = w / preview.thumb_aspect.max(0.1);
+                                        if h > img_h - 2.0 {
+                                            h = img_h - 2.0;
+                                            w = h * preview.thumb_aspect.max(0.1);
+                                        }
+                                        ui.image(&preview.thumbnail).size(w.round(), h.round());
+                                    }
+                                });
+                            if media_resp.hovered() && !sel_ctx.is_dragging {
+                                ui.set_cursor(CursorIcon::Pointer);
+                            }
+                            if media_resp.clicked() && !sel_ctx.suppress_click {
+                                clicked_image = Some(preview.source_url.clone());
+                            }
+
+                            if let Some(title) = &preview.title {
+                                ui.row().w_fill().px(8).pt(6).children(|ui| {
+                                    ui.text(title)
+                                        .text_size(12)
+                                        .font_semibold()
+                                        .text_color(theme.text)
+                                        .truncate()
+                                        .w_fill();
+                                });
+                            }
+
+                            let tokens: Vec<crate::integrations::CaptionToken> =
+                                if !preview.caption.is_empty() {
+                                    preview.caption.clone()
+                                } else if let Some(desc) = &preview.description {
+                                    vec![crate::integrations::CaptionToken {
+                                        text: desc.clone(),
+                                        bold: false,
+                                        italic: false,
+                                        underline: false,
+                                        strikethrough: false,
+                                        href: None,
+                                    }]
+                                } else {
+                                    Vec::new()
+                                };
+
+                            if !tokens.is_empty() {
+                                // Split tokens into lines on `\n` and wrap words cleanly.
+                                let mut lines: Vec<Vec<crate::integrations::CaptionToken>> =
+                                    vec![Vec::new()];
+                                for tok in tokens {
+                                    for (idx, piece) in tok.text.split('\n').enumerate() {
+                                        if idx > 0 {
+                                            lines.push(Vec::new());
+                                        }
+                                        if piece.is_empty() {
+                                            continue;
+                                        }
+                                        if let Some(line) = lines.last_mut() {
+                                            line.push(crate::integrations::CaptionToken {
+                                                text: piece.to_string(),
+                                                ..tok.clone()
+                                            });
+                                        }
+                                    }
+                                }
+                                ui.column().w_fill().px(8).pt(4).gap(2).children(|ui| {
+                                    for line in lines.into_iter().take(10) {
+                                        ui.flow().w_fill().children(|ui| {
+                                            for part in line {
+                                                let color = if part.href.is_some() {
+                                                    theme.link
+                                                } else if part.bold {
+                                                    theme.text
+                                                } else if part.italic {
+                                                    theme.text2.alpha(0.75)
+                                                } else {
+                                                    theme.text2
+                                                };
+                                                let mut txt = ui
+                                                    .text(&part.text)
+                                                    .text_size(11)
+                                                    .text_color(color);
+                                                if part.bold {
+                                                    txt = txt.font_semibold();
+                                                }
+                                                let resp = txt.response();
+                                                if let Some(href) = part.href {
+                                                    if resp.hovered() && !sel_ctx.is_dragging {
+                                                        ui.set_cursor(CursorIcon::Pointer);
+                                                    }
+                                                    if resp.clicked() && !sel_ctx.suppress_click {
+                                                        open_browser_url = Some(href);
+                                                    }
+                                                }
+                                            }
+                                        });
+                                    }
+                                });
+                            }
+                        });
+                    if card_resp.hovered() && !sel_ctx.is_dragging {
+                        ui.set_cursor(CursorIcon::Pointer);
+                    }
+                    if card_resp.clicked()
+                        && clicked_image.is_none()
+                        && open_browser_url.is_none()
+                        && !sel_ctx.suppress_click
+                    {
+                        open_browser_url = Some(preview.source_url.clone());
+                    }
+                } else {
+                    let (_, thumb_resp) = ui
+                        .row()
+                        .size(244, 164)
+                        .rounded(5)
+                        .bg(Color::hex(0x0A0A0D))
+                        .border(1, theme.border)
+                        .hover(|s| s.border(1, theme.accent.primary))
+                        .center()
+                        .overflow_hidden()
+                        .children_with_response(|ui| {
                             let mut w = 242.0f32;
-                            let mut h = w / aspect.max(0.1);
+                            let mut h = w / preview.thumb_aspect.max(0.1);
                             if h > 162.0 {
                                 h = 162.0;
-                                w = h * aspect.max(0.1);
+                                w = h * preview.thumb_aspect.max(0.1);
                             }
-                            ui.image(bmp).size(w.round(), h.round());
-                        } else {
-                            ui.text(tr(lang, "Loading image…", "Загрузка изображения…"))
-                                .text_size(11)
-                                .text_color(theme.text2);
-                        }
-                    });
-                if thumb_resp.hovered() && !sel_ctx.is_dragging {
-                    ui.set_cursor(CursorIcon::Pointer);
-                }
-                if thumb_resp.clicked() && !sel_ctx.suppress_click {
-                    clicked = Some(url.clone());
+                            ui.image(&preview.thumbnail).size(w.round(), h.round());
+                        });
+                    if thumb_resp.hovered() && !sel_ctx.is_dragging {
+                        ui.set_cursor(CursorIcon::Pointer);
+                    }
+                    if thumb_resp.clicked() && !sel_ctx.suppress_click {
+                        clicked_image = Some(preview.source_url.clone());
+                    }
                 }
             }
         });
     sel_ctx.exclude_rect(wrap_resp.rect());
-    clicked
+    if let Some(url) = open_browser_url {
+        runtime.open_url_in_browser(url);
+    }
+    clicked_image
 }
 
 fn render_feed_chip(
@@ -2485,6 +2727,70 @@ fn render_inline_mod_buttons(
                             action: ModerationAction::DeleteMessage,
                             duration_seconds: None,
                             reason: None,
+                        });
+                    }
+                }
+                ModerationButtonConfig::Warn {
+                    enabled: true,
+                    label,
+                    reason,
+                    ..
+                } => {
+                    let text = label
+                        .clone()
+                        .unwrap_or_else(|| tr(lang, "Warn", "Пред.").to_string());
+                    let (_, r) = ui
+                        .row()
+                        .h(17)
+                        .px(4)
+                        .rounded(4)
+                        .bg(theme.fill)
+                        .hover(|s| s.bg(theme.semantic.warning.alpha(0.25)))
+                        .center()
+                        .children_with_response(|ui| {
+                            ui.text(text)
+                                .text_size(10.0 / scale)
+                                .text_color(theme.semantic.warning_soft);
+                        });
+                    if r.hovered() && !sel_ctx.is_dragging {
+                        ui.set_cursor(CursorIcon::Pointer);
+                    }
+                    ui.tooltip(&r, tr(lang, "Warn user", "Предупредить пользователя"));
+                    if r.clicked() && !sel_ctx.suppress_click {
+                        act = Some(RowAction::WarnUser {
+                            message: message.clone(),
+                            reason: Some(reason.clone()),
+                        });
+                    }
+                }
+                ModerationButtonConfig::Unban {
+                    enabled: true,
+                    label,
+                    ..
+                } => {
+                    let text = label
+                        .clone()
+                        .unwrap_or_else(|| tr(lang, "Unban", "Разбан").to_string());
+                    let (_, r) = ui
+                        .row()
+                        .h(17)
+                        .px(4)
+                        .rounded(4)
+                        .bg(theme.fill)
+                        .hover(|s| s.bg(theme.semantic.success.alpha(0.25)))
+                        .center()
+                        .children_with_response(|ui| {
+                            ui.text(text)
+                                .text_size(10.0 / scale)
+                                .text_color(theme.success_text);
+                        });
+                    if r.hovered() && !sel_ctx.is_dragging {
+                        ui.set_cursor(CursorIcon::Pointer);
+                    }
+                    ui.tooltip(&r, tr(lang, "Unban user", "Разбанить пользователя"));
+                    if r.clicked() && !sel_ctx.suppress_click {
+                        act = Some(RowAction::UnbanUser {
+                            message: message.clone(),
                         });
                     }
                 }
@@ -2789,6 +3095,9 @@ fn render_token_flow_children(
                     ui.set_cursor(CursorIcon::Pointer);
                 }
                 let open_link = if double_click_links {
+                    if resp.clicked() && !resp.double_clicked() && !sel_ctx.suppress_click {
+                        action = Some(RowAction::PauseForDoubleClickLink);
+                    }
                     resp.double_clicked() || resp.middle_clicked()
                 } else {
                     resp.clicked() || resp.middle_clicked()
@@ -2867,7 +3176,25 @@ fn render_token_flow_children(
                 let (_, emote_resp) =
                     stack.children_with_response(|ui| {
                         if let Some((bmp, _)) = &cached {
-                            ui.image(bmp).size(w, emote_h);
+                            let has_pixel_mod = modifiers.iter().any(|m| {
+                                matches!(
+                                    m,
+                                    EmoteModifier::FlipHorizontal
+                                        | EmoteModifier::FlipVertical
+                                        | EmoteModifier::RotateLeft
+                                        | EmoteModifier::RotateRight
+                                        | EmoteModifier::Cursed
+                                        | EmoteModifier::Party
+                                        | EmoteModifier::Shake
+                                )
+                            });
+                            if has_pixel_mod {
+                                let modified =
+                                    apply_emote_modifiers_bitmap(bmp, modifiers, frame_no);
+                                ui.image(&modified).size(w, emote_h);
+                            } else {
+                                ui.image(bmp).size(w, emote_h);
+                            }
                         } else {
                             ui.text(&emote.name)
                                 .text_size((raw_font_size * 0.85).round() / ui_scale)
@@ -3234,4 +3561,108 @@ fn render_mention_token(
             }
         }
     }
+}
+
+/// Applies visual emote modifiers (`FlipHorizontal`, `FlipVertical`, `RotateLeft`, `RotateRight`,
+/// `Cursed`, `Party`, `Shake`) to a cached `cpui::Bitmap`.
+fn apply_emote_modifiers_bitmap(
+    src: &cpui::Bitmap,
+    modifiers: &[EmoteModifier],
+    frame_no: u64,
+) -> cpui::Bitmap {
+    let (w, h) = src.size();
+    if w == 0 || h == 0 {
+        return src.clone();
+    }
+    let flip_h = modifiers.contains(&EmoteModifier::FlipHorizontal);
+    let flip_v = modifiers.contains(&EmoteModifier::FlipVertical);
+    let rot_l = modifiers.contains(&EmoteModifier::RotateLeft);
+    let rot_r = modifiers.contains(&EmoteModifier::RotateRight);
+    let cursed = modifiers.contains(&EmoteModifier::Cursed);
+    let party = modifiers.contains(&EmoteModifier::Party);
+    let shake = modifiers.contains(&EmoteModifier::Shake);
+
+    let (out_w, out_h) = if rot_l ^ rot_r { (h, w) } else { (w, h) };
+    let rgba = src.rgba();
+    let mut out = vec![0u8; (out_w * out_h * 4) as usize];
+
+    let shake_dx: i32 = if shake {
+        match (frame_no / 2) % 4 {
+            0 => -1,
+            1 => 1,
+            2 => 1,
+            _ => -1,
+        }
+    } else {
+        0
+    };
+    let shake_dy: i32 = if shake {
+        match (frame_no / 2) % 4 {
+            0 => -1,
+            1 => 1,
+            2 => -1,
+            _ => 1,
+        }
+    } else {
+        0
+    };
+    let party_phase = (frame_no / 4) % 6;
+
+    for y in 0..out_h {
+        for x in 0..out_w {
+            let sx_i = (x as i32 - shake_dx).clamp(0, out_w as i32 - 1) as u32;
+            let sy_i = (y as i32 - shake_dy).clamp(0, out_h as i32 - 1) as u32;
+            let (mut ux, mut uy) = if rot_l && !rot_r {
+                (out_h - 1 - sy_i, sx_i)
+            } else if rot_r && !rot_l {
+                (sy_i, out_w - 1 - sx_i)
+            } else {
+                (sx_i, sy_i)
+            };
+            if flip_h {
+                ux = w - 1 - ux;
+            }
+            if flip_v {
+                uy = h - 1 - uy;
+            }
+            let src_idx = ((uy * w + ux) * 4) as usize;
+            let dst_idx = ((y * out_w + x) * 4) as usize;
+            if src_idx + 3 >= rgba.len() || dst_idx + 3 >= out.len() {
+                continue;
+            }
+            let mut r = rgba[src_idx];
+            let mut g = rgba[src_idx + 1];
+            let mut b = rgba[src_idx + 2];
+            let a = rgba[src_idx + 3];
+            if cursed && a > 0 {
+                let luma = (u16::from(r) * 77 + u16::from(g) * 150 + u16::from(b) * 29) >> 8;
+                let high = if luma > 120 {
+                    (luma + 60).min(255)
+                } else {
+                    luma.saturating_sub(50)
+                } as u8;
+                r = high;
+                g = high.saturating_mul(9) / 10;
+                b = high.saturating_mul(9) / 10;
+            }
+            if party && a > 0 {
+                let (tr, tg, tb) = match party_phase {
+                    0 => (255u16, 120u16, 120u16),
+                    1 => (255, 220, 110),
+                    2 => (120, 255, 140),
+                    3 => (120, 230, 255),
+                    4 => (160, 140, 255),
+                    _ => (255, 130, 230),
+                };
+                r = ((u16::from(r) * 160 + tr * 96) / 256) as u8;
+                g = ((u16::from(g) * 160 + tg * 96) / 256) as u8;
+                b = ((u16::from(b) * 160 + tb * 96) / 256) as u8;
+            }
+            out[dst_idx] = r;
+            out[dst_idx + 1] = g;
+            out[dst_idx + 2] = b;
+            out[dst_idx + 3] = a;
+        }
+    }
+    cpui::Bitmap::from_rgba(out_w, out_h, out).unwrap_or_else(|| src.clone())
 }

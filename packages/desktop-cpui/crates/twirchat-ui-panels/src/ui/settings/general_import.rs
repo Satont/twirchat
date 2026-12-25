@@ -960,6 +960,22 @@ pub fn render_general_category(
                                         }
                                     });
                                     ui.row().gap(6).items_center().children(|ui| {
+                                        if let Some(notes) = release_notes
+                                            && !notes.trim().is_empty()
+                                            && action_button(
+                                                ui,
+                                                &theme,
+                                                tr(lang, "Release notes", "Список изменений"),
+                                                ActionButtonVariant::Default,
+                                                false,
+                                            )
+                                            .clicked()
+                                        {
+                                            *active_modal = ModalKind::Changelog {
+                                                version: version.clone(),
+                                                notes: notes.clone(),
+                                            };
+                                        }
                                         if action_button(
                                             ui,
                                             &theme,

@@ -689,7 +689,8 @@ fn render_stream_editor(
                         })
                         .text_size(12)
                         .text_color(theme.text2);
-                    } else if just_saved {
+                    }
+                    if just_saved {
                         ui.text(tr(lang, "Saved", "Сохранено"))
                             .text_size(11)
                             .font_semibold()

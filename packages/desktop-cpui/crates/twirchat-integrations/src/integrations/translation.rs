@@ -1005,6 +1005,46 @@ impl Default for BotIntegrationsClient {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedChannelTranslation {
+    pub auto_incoming: bool,
+    pub outgoing_mode: crate::model::OutgoingTranslationMode,
+    pub source_language: String,
+    pub target_language: String,
+}
+
+/// Resolves effective incoming/outgoing translation settings for `(platform, channel_id)`,
+/// applying per-channel overrides over global defaults.
+pub fn resolve_channel_translation(
+    settings: &TranslationSettings,
+    platform: Platform,
+    channel_id: &str,
+) -> ResolvedChannelTranslation {
+    let norm = platform.normalize_channel_id(channel_id);
+    let ov = settings.channels.iter().find(|c| {
+        c.platform == platform
+            && platform
+                .normalize_channel_id(&c.channel_id)
+                .eq_ignore_ascii_case(&norm)
+    });
+    ResolvedChannelTranslation {
+        auto_incoming: ov
+            .and_then(|c| c.incoming)
+            .unwrap_or(settings.auto_incoming),
+        outgoing_mode: ov
+            .and_then(|c| c.outgoing_mode)
+            .unwrap_or(settings.outgoing_mode),
+        source_language: ov
+            .and_then(|c| c.source_language.clone())
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| settings.source_language.clone()),
+        target_language: ov
+            .and_then(|c| c.target_language.clone())
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| settings.target_language.clone()),
+    }
+}
+
 impl BotIntegrationsClient {
     pub fn new() -> Self {
         Self::with_twir_api_base("https://twir.app/api".to_string())
@@ -1020,6 +1060,10 @@ impl BotIntegrationsClient {
             now_playing_cache: Arc::new(Mutex::new(HashMap::new())),
             now_playing_retry_at: Arc::new(Mutex::new(None)),
         }
+    }
+
+    pub async fn clear_commands_cache(&self) {
+        self.commands_cache.lock().await.clear();
     }
 
     /// Fetches and caches (5m TTL) commands from any of the 6 public bot APIs.

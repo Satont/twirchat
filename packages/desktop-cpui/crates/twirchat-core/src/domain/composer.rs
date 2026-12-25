@@ -229,3 +229,223 @@ pub fn cycle_history_match(
         None
     }
 }
+
+/// Expands a matching user-defined `CustomCommand` (if `text` starts with `/<name>` and matches
+/// platform/channel scope), replacing `{1}`, `{2}`, `{1+}`, `{2+}`, `{input}`, `{channel.name}`,
+/// `{my.name}`, and `{user}`.
+pub fn expand_custom_command(
+    text: &str,
+    commands: &[crate::model::CustomCommand],
+    platform: crate::model::Platform,
+    channel_slug: &str,
+    sender_name: &str,
+) -> Option<String> {
+    let trimmed = text.trim();
+    let rest = trimmed.strip_prefix('/')?;
+    let mut parts = rest.splitn(2, char::is_whitespace);
+    let trigger = parts.next()?.trim();
+    if trigger.is_empty() {
+        return None;
+    }
+    let raw_args = parts.next().unwrap_or("").trim();
+    let norm_channel = platform.normalize_channel_id(channel_slug);
+
+    let cmd = commands.iter().find(|c| {
+        let cname = c.name.trim().trim_start_matches('/');
+        if !cname.eq_ignore_ascii_case(trigger) {
+            return false;
+        }
+        if let Some(p) = c.platform
+            && p != platform
+        {
+            return false;
+        }
+        if let Some(ch) = c
+            .channel
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            && !platform
+                .normalize_channel_id(ch)
+                .eq_ignore_ascii_case(&norm_channel)
+        {
+            return false;
+        }
+        true
+    })?;
+
+    Some(render_custom_command_template(
+        &cmd.template,
+        raw_args,
+        &norm_channel,
+        sender_name,
+        None,
+    ))
+}
+
+pub fn render_custom_command_template(
+    template: &str,
+    raw_args: &str,
+    channel_name: &str,
+    sender_name: &str,
+    target_user: Option<&str>,
+) -> String {
+    let words: Vec<&str> = raw_args.split_whitespace().collect();
+    let mut out = String::with_capacity(template.len() + raw_args.len());
+    let chars: Vec<char> = template.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i] == '{'
+            && let Some(close_rel) = chars[i + 1..].iter().position(|&c| c == '}')
+        {
+            let token: String = chars[i + 1..i + 1 + close_rel].iter().collect();
+            let replaced: Option<String> = match token.as_str() {
+                "channel.name" | "channel" => Some(channel_name.to_string()),
+                "my.name" => Some(sender_name.to_string()),
+                "input" => Some(raw_args.to_string()),
+                "user" | "user.name" => Some(
+                    target_user
+                        .or_else(|| words.first().copied())
+                        .unwrap_or("")
+                        .trim_start_matches('@')
+                        .to_string(),
+                ),
+                other => {
+                    if let Some(num_str) = other.strip_suffix('+')
+                        && let Ok(idx) = num_str.parse::<usize>()
+                        && idx >= 1
+                    {
+                        Some(if idx - 1 < words.len() {
+                            words[idx - 1..].join(" ")
+                        } else {
+                            String::new()
+                        })
+                    } else if let Ok(idx) = other.parse::<usize>()
+                        && idx >= 1
+                    {
+                        Some(words.get(idx - 1).copied().unwrap_or("").to_string())
+                    } else {
+                        None
+                    }
+                }
+            };
+            if let Some(val) = replaced {
+                out.push_str(&val);
+                i += close_rel + 2;
+                continue;
+            }
+        }
+        out.push(chars[i]);
+        i += 1;
+    }
+    out.trim().to_string()
+}
+
+/// Parses `/translate <lang> <text>`, `/tl <lang> <text>`, `/translateto <lang> <text>`,
+/// or `/saytranslate <lang> <text>`.
+pub fn parse_translation_slash_command(text: &str) -> Option<(String, String)> {
+    let trimmed = text.trim();
+    let rest = trimmed.strip_prefix('/')?;
+    let mut parts = rest.splitn(2, char::is_whitespace);
+    let cmd = parts.next()?.to_ascii_lowercase();
+    if !matches!(
+        cmd.as_str(),
+        "translate" | "tl" | "translateto" | "saytranslate"
+    ) {
+        return None;
+    }
+    let args = parts.next()?.trim();
+    let mut arg_parts = args.splitn(2, char::is_whitespace);
+    let lang = arg_parts.next()?.trim().to_ascii_lowercase();
+    let body = arg_parts.next()?.trim().to_string();
+    if lang.is_empty() || body.is_empty() {
+        return None;
+    }
+    Some((lang, body))
+}
+
+/// Parses `/autotranslate <lang|off>` -> `Some(Some(lang))` or `Some(None)` (disable).
+pub fn parse_autotranslate_command(text: &str) -> Option<Option<String>> {
+    let trimmed = text.trim();
+    let rest = trimmed.strip_prefix('/')?;
+    let mut parts = rest.splitn(2, char::is_whitespace);
+    let cmd = parts.next()?.to_ascii_lowercase();
+    if cmd != "autotranslate" {
+        return None;
+    }
+    let arg = parts.next().unwrap_or("").trim().to_ascii_lowercase();
+    if arg.is_empty() || arg == "off" || arg == "none" || arg == "disable" {
+        Some(None)
+    } else {
+        Some(Some(arg))
+    }
+}
+
+/// Parses `/r <text>` reply-to-last-whisper command.
+pub fn parse_reply_whisper_command(text: &str) -> Option<String> {
+    let trimmed = text.trim();
+    let rest = trimmed.strip_prefix('/')?;
+    let mut parts = rest.splitn(2, char::is_whitespace);
+    let cmd = parts.next()?.to_ascii_lowercase();
+    if cmd != "r" {
+        return None;
+    }
+    let body = parts.next()?.trim();
+    if body.is_empty() {
+        None
+    } else {
+        Some(body.to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{CustomCommand, Platform};
+
+    #[test]
+    fn expands_custom_command_with_placeholders_and_scope() {
+        let cmds = vec![CustomCommand {
+            id: "1".to_string(),
+            name: "/so".to_string(),
+            template: "Check out {1} on {channel.name} from {my.name}: {2+}".to_string(),
+            platform: Some(Platform::Twitch),
+            channel: None,
+            show_in_message_menu: true,
+        }];
+        let out = expand_custom_command(
+            "/so satont great stream",
+            &cmds,
+            Platform::Twitch,
+            "forsen",
+            "mod1",
+        );
+        assert_eq!(
+            out.as_deref(),
+            Some("Check out satont on forsen from mod1: great stream")
+        );
+        assert!(
+            expand_custom_command("/so satont", &cmds, Platform::Kick, "forsen", "mod1").is_none()
+        );
+    }
+
+    #[test]
+    fn parses_translation_and_reply_slash_commands() {
+        assert_eq!(
+            parse_translation_slash_command("/tl en привет мир"),
+            Some(("en".to_string(), "привет мир".to_string()))
+        );
+        assert_eq!(
+            parse_autotranslate_command("/autotranslate ru"),
+            Some(Some("ru".to_string()))
+        );
+        assert_eq!(
+            parse_autotranslate_command("/autotranslate off"),
+            Some(None)
+        );
+        assert_eq!(
+            parse_reply_whisper_command("/r hello back"),
+            Some("hello back".to_string())
+        );
+    }
+}

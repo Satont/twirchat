@@ -3,7 +3,7 @@ use cpui::{Key, Place, Scrollbar, Ui};
 use crate::assets::UiIcon;
 use crate::i18n::tr;
 use crate::integrations::channel_stream_url;
-use crate::model::{IgnoreTarget, ModerationAction};
+use crate::model::{IgnoreTarget, ModerationAction, Platform};
 use crate::runtime::AppRuntime;
 use crate::ui::drawers_modals::{
     render_add_channel_modal, render_chat_history_panel, render_chatters_dialog,
@@ -130,6 +130,20 @@ pub fn render_message_actions_menu(
                         ),
                         (
                             Some(UiIcon::Copy),
+                            tr(lang, "Copy timestamp (ISO)", "Скопировать время (ISO)"),
+                            false,
+                            true,
+                            MsgMenuChoice::CopyTimestamp,
+                        ),
+                        (
+                            Some(UiIcon::Copy),
+                            tr(lang, "Copy message JSON", "Скопировать JSON сообщения"),
+                            false,
+                            true,
+                            MsgMenuChoice::CopyJson,
+                        ),
+                        (
+                            Some(UiIcon::Copy),
                             tr(lang, "Copy username", "Скопировать имя пользователя"),
                             false,
                             true,
@@ -248,9 +262,43 @@ pub fn render_message_actions_menu(
                             true,
                             MsgMenuChoice::HighlightUser,
                         ),
+                        (
+                            Some(UiIcon::Ban),
+                            tr(lang, "Block on Twitch", "Заблокировать на Twitch"),
+                            true,
+                            msg_plat == Platform::Twitch && can_moderate && !msg_uid.is_empty(),
+                            MsgMenuChoice::BlockUser,
+                        ),
+                        (
+                            Some(UiIcon::Pin),
+                            tr(lang, "Pin message", "Закрепить сообщение"),
+                            false,
+                            msg_plat == Platform::Twitch
+                                && runtime.twitch_web_or_points_session().is_some(),
+                            MsgMenuChoice::PinMessage,
+                        ),
                     ];
+                    let menu_custom_cmds: Vec<(String, String)> = runtime
+                        .prefs
+                        .custom_commands
+                        .iter()
+                        .filter(|c| {
+                            c.show_in_message_menu
+                                && c.platform.is_none_or(|p| p == msg_plat)
+                                && c.channel
+                                    .as_deref()
+                                    .map(str::trim)
+                                    .filter(|s| !s.is_empty())
+                                    .is_none_or(|ch| {
+                                        msg_plat
+                                            .normalize_channel_id(ch)
+                                            .eq_ignore_ascii_case(&target.message.channel_id)
+                                    })
+                        })
+                        .map(|c| (c.name.clone(), c.template.clone()))
+                        .collect();
                     for (idx, (icon, label, danger, enabled, choice)) in items.iter().enumerate() {
-                        if idx == 12 || idx == 18 {
+                        if idx == 14 || idx == 20 {
                             ui.row()
                                 .my(3)
                                 .w_fill()
@@ -268,7 +316,29 @@ pub fn render_message_actions_menu(
                         .clicked()
                             && *enabled
                         {
-                            chosen = Some(*choice);
+                            chosen = Some(choice.clone());
+                        }
+                    }
+                    if !menu_custom_cmds.is_empty() {
+                        ui.row()
+                            .my(3)
+                            .w_fill()
+                            .children(|ui| hairline_h(ui, theme.border));
+                        for (cname, template) in menu_custom_cmds {
+                            let label = format!("/{}", cname.trim_start_matches('/'));
+                            if menu_item_row_enabled(
+                                ui,
+                                &mut runtime.icon_cache,
+                                &theme,
+                                Some(UiIcon::Chat),
+                                &label,
+                                false,
+                                true,
+                            )
+                            .clicked()
+                            {
+                                chosen = Some(MsgMenuChoice::RunCustomCommand(template));
+                            }
                         }
                     }
                 });
@@ -313,15 +383,18 @@ pub fn render_message_actions_menu(
                 );
             }
             MsgMenuChoice::CopyFullMessage => {
-                let ts = format_timestamp(
-                    msg.timestamp_ms,
-                    runtime.prefs.app_settings.timestamp_format,
+                let iso = chrono::DateTime::from_timestamp_millis(msg.timestamp_ms)
+                    .map(|dt| dt.to_rfc3339_opts(chrono::SecondsFormat::Secs, true))
+                    .unwrap_or_else(|| {
+                        format_timestamp(
+                            msg.timestamp_ms,
+                            runtime.prefs.app_settings.timestamp_format,
+                        )
+                    });
+                let full = format!(
+                    "[{iso}] #{} {}: {}",
+                    msg.channel_id, msg.author.display_name, msg.text
                 );
-                let full = if ts.is_empty() {
-                    format!("{}: {}", msg.author.display_name, msg.text)
-                } else {
-                    format!("[{ts}] {}: {}", msg.author.display_name, msg.text)
-                };
                 ui.copy_text(&full);
                 runtime.push_toast(
                     tr(lang, "Copied full message", "Полное сообщение скопировано").to_string(),
@@ -334,6 +407,25 @@ pub fn render_message_actions_menu(
                     tr(lang, "Copied message ID", "ID сообщения скопирован").to_string(),
                     false,
                 );
+            }
+            MsgMenuChoice::CopyTimestamp => {
+                let iso = chrono::DateTime::from_timestamp_millis(msg.timestamp_ms)
+                    .map(|dt| dt.to_rfc3339_opts(chrono::SecondsFormat::Millis, true))
+                    .unwrap_or_else(|| msg.timestamp_ms.to_string());
+                ui.copy_text(&iso);
+                runtime.push_toast(
+                    tr(lang, "Copied timestamp", "Время скопировано").to_string(),
+                    false,
+                );
+            }
+            MsgMenuChoice::CopyJson => {
+                if let Ok(json) = serde_json::to_string_pretty(&msg) {
+                    ui.copy_text(&json);
+                    runtime.push_toast(
+                        tr(lang, "Copied message JSON", "JSON сообщения скопирован").to_string(),
+                        false,
+                    );
+                }
             }
             MsgMenuChoice::CopyUsername => {
                 ui.copy_text(&uname);
@@ -356,9 +448,10 @@ pub fn render_message_actions_menu(
                 };
             }
             MsgMenuChoice::FindUserMessages => {
-                ui_state.global_search_query = format!("from:{uname}");
-                ui_state.dialogs_ui.search_all.snapshot_taken = false;
-                ui_state.modal = ModalKind::SearchAllChats;
+                let pane = ui_state.pane_mut(&target.pane_id);
+                pane.search_open = true;
+                pane.update_search_query(format!("from:\"{uname}\""));
+                pane.focus_search_next = true;
             }
             MsgMenuChoice::Translate => {
                 runtime.translate_message(&msg);
@@ -456,6 +549,67 @@ pub fn render_message_actions_menu(
                 runtime.rebuild_rules_engine();
                 runtime.push_toast(format!("Highlighted user @{uname}"), false);
             }
+            MsgMenuChoice::BlockUser => {
+                runtime.send_chat_message(
+                    target.pane_id.clone(),
+                    Platform::Twitch,
+                    msg.channel_id.clone(),
+                    format!("/block {uname}"),
+                    None,
+                    None,
+                    None,
+                    false,
+                );
+            }
+            MsgMenuChoice::PinMessage => {
+                if let (Some(sess), Ok(gql), Some(creds)) = (
+                    runtime.twitch_web_or_points_session(),
+                    runtime.twitch_gql_client(),
+                    runtime.twitch_helix_credentials(),
+                ) {
+                    let helix = runtime.coordinator.helix().clone();
+                    let slug = msg.channel_id.clone();
+                    let mid = msg.id.clone();
+                    runtime.tokio_rt.spawn(async move {
+                        if let Ok(bid) = helix.resolve_user_id(&creds, &slug).await {
+                            let _ = gql
+                                .pin_chat_message_with_duration(&sess, &bid, &mid, Some(1200))
+                                .await;
+                        }
+                    });
+                    runtime.refresh_pinned_messages_now();
+                    runtime.push_toast(
+                        tr(lang, "Pinned message", "Сообщение закреплено").to_string(),
+                        false,
+                    );
+                }
+            }
+            MsgMenuChoice::RunCustomCommand(template) => {
+                let sender = runtime
+                    .active_accounts
+                    .get(&msg.platform)
+                    .map(|a| a.username.clone())
+                    .unwrap_or_default();
+                let expanded = crate::domain::render_custom_command_template(
+                    &template,
+                    &uname,
+                    &msg.channel_id,
+                    &sender,
+                    Some(&uname),
+                );
+                if !expanded.is_empty() {
+                    runtime.send_chat_message(
+                        target.pane_id.clone(),
+                        msg.platform,
+                        msg.channel_id.clone(),
+                        expanded,
+                        None,
+                        None,
+                        None,
+                        false,
+                    );
+                }
+            }
         }
     }
 
@@ -464,13 +618,15 @@ pub fn render_message_actions_menu(
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 enum MsgMenuChoice {
     CopySelectedText,
     Reply,
     CopyMessage,
     CopyFullMessage,
     CopyId,
+    CopyTimestamp,
+    CopyJson,
     CopyUsername,
     CopyUserId,
     OpenUserCard,
@@ -484,6 +640,9 @@ enum MsgMenuChoice {
     Ban,
     ToggleIgnoreUser,
     HighlightUser,
+    BlockUser,
+    PinMessage,
+    RunCustomCommand(String),
 }
 
 /// Renders the right-click Tab Context Menu (`Rename / Color`, `Duplicate`, `Lock/Unlock`,
@@ -716,6 +875,11 @@ pub fn render_active_modal(ui: &mut Ui<'_>, runtime: &mut AppRuntime, ui_state: 
         }
         ModalKind::Whispers => render_whisper_conversations_dialog(ui, runtime, ui_state),
         ModalKind::Diagnostics => render_diagnostics_modal(ui, runtime, ui_state),
+        ModalKind::Changelog { version, notes } => {
+            crate::ui::drawers_modals::render_changelog_modal(
+                ui, runtime, ui_state, &version, &notes,
+            )
+        }
         ModalKind::ChatAppearance => crate::ui::settings_view::render_chat_appearance_modal(
             ui,
             runtime,

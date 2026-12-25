@@ -33,7 +33,7 @@ pub fn render_emote_picker(
     let max_h = (win_h - 48.0).max(208.0);
     let body_h = (max_h - 48.0).clamp(160.0, 340.0);
 
-    let mut close_picker = ui.key_pressed(Key::Escape);
+    let mut close_picker = ui.take_key(Key::Escape);
     let mut search_query = ui_state.pane_mut(panel_id).emote_picker_search.clone();
     let mut active_section = ui_state.pane_mut(panel_id).emote_picker_section;
     let mut insert_emote: Option<(String, bool)> = None;

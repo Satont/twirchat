@@ -60,6 +60,17 @@ pub struct GqlPredictionOutcome {
     pub color: String,
 }
 
+#[derive(Debug, Clone, Default)]
+pub struct GqlChannelPointsContext {
+    pub rewards: Vec<crate::platforms::twitch::helix::HelixCustomReward>,
+    pub points_balance: Option<u64>,
+    pub points_name: Option<String>,
+    pub points_image_url: Option<String>,
+}
+
+const CHANNEL_POINTS_CONTEXT_HASH: &str =
+    "7fe050e3761eb2cf258d70ee1a21cbd76fa8cf3d7e7b12fc437e7029d446b5e3";
+
 #[derive(Clone)]
 pub struct TwitchGqlClient {
     endpoint: String,
@@ -314,6 +325,161 @@ impl TwitchGqlClient {
         check_mutation_error(&resp, "/data/makePrediction/error/code")
     }
 
+    pub async fn fetch_channel_points_context(
+        &self,
+        session: &TwitchWebSession,
+        channel_login: &str,
+    ) -> Result<GqlChannelPointsContext, NetError> {
+        let login = channel_login
+            .trim()
+            .trim_start_matches('#')
+            .to_ascii_lowercase();
+        let body = serde_json::json!({
+            "operationName": "ChannelPointsContext",
+            "variables": {
+                "channelLogin": login,
+                "includeGoalTypes": ["CREATOR", "BOOST"],
+            },
+            "extensions": {
+                "persistedQuery": {
+                    "version": 1,
+                    "sha256Hash": CHANNEL_POINTS_CONTEXT_HASH,
+                }
+            }
+        });
+        let resp = self
+            .http
+            .post(&self.endpoint)
+            .header("Client-ID", &session.client_id)
+            .header("Authorization", format!("OAuth {}", session.token))
+            .json(&body)
+            .send()
+            .await?;
+        let status = resp.status();
+        let json: serde_json::Value = resp.json().await.unwrap_or(serde_json::Value::Null);
+        if !status.is_success() {
+            return Err(NetError::HttpStatus {
+                status: status.as_u16(),
+                body: format!("Twitch GQL ChannelPointsContext HTTP {status}"),
+            });
+        }
+
+        let mut ctx = GqlChannelPointsContext::default();
+        let Some(channel) = json.pointer("/data/community/channel") else {
+            return Ok(ctx);
+        };
+        let Some(settings) = channel.get("communityPointsSettings") else {
+            return Ok(ctx);
+        };
+        if settings.get("isEnabled").and_then(|v| v.as_bool()) == Some(false) {
+            return Ok(ctx);
+        }
+        ctx.points_name = settings
+            .get("name")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        ctx.points_image_url = [
+            "/image/url",
+            "/image/url4x",
+            "/defaultImage/url",
+            "/defaultImage/url4x",
+        ]
+        .iter()
+        .find_map(|p| settings.pointer(p).and_then(|v| v.as_str()))
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+        ctx.points_balance = channel
+            .pointer("/self/communityPoints/balance")
+            .and_then(|v| v.as_u64());
+
+        if let Some(autos) = settings.get("automaticRewards").and_then(|v| v.as_array()) {
+            for r in autos {
+                let id = r
+                    .get("id")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let rtype = r.get("type").and_then(|v| v.as_str()).unwrap_or("");
+                let title = match rtype {
+                    "SEND_HIGHLIGHTED_MESSAGE" => "Highlight My Message",
+                    "SINGLE_MESSAGE_BYPASS_SUB_MODE" => "Send a Message in Sub-Only Mode",
+                    "RANDOM_SUB_EMOTE_UNLOCK" => "Unlock a Random Sub Emote",
+                    "CHOSEN_SUB_EMOTE_UNLOCK" => "Choose an Emote to Unlock",
+                    "CHOSEN_MODIFIED_SUB_EMOTE_UNLOCK" => "Modify a Single Emote",
+                    _ => continue,
+                };
+                let cost = r
+                    .get("cost")
+                    .or_else(|| r.get("defaultCost"))
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(0);
+                let is_enabled = r.get("isEnabled").and_then(|v| v.as_bool()).unwrap_or(true);
+                if id.is_empty() || cost == 0 || !is_enabled {
+                    continue;
+                }
+                ctx.rewards
+                    .push(crate::platforms::twitch::helix::HelixCustomReward {
+                        id,
+                        title: title.to_string(),
+                        prompt: String::new(),
+                        cost,
+                        is_enabled,
+                        is_paused: false,
+                        is_user_input_required: matches!(
+                            rtype,
+                            "SEND_HIGHLIGHTED_MESSAGE" | "SINGLE_MESSAGE_BYPASS_SUB_MODE"
+                        ),
+                    });
+            }
+        }
+
+        if let Some(customs) = settings.get("customRewards").and_then(|v| v.as_array()) {
+            for r in customs {
+                if r.get("pricingType")
+                    .and_then(|v| v.as_str())
+                    .is_some_and(|p| p != "POINTS")
+                {
+                    continue;
+                }
+                let id = r
+                    .get("id")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let title = r
+                    .get("title")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let cost = r.get("cost").and_then(|v| v.as_u64()).unwrap_or(0);
+                if id.is_empty() || title.is_empty() || cost == 0 {
+                    continue;
+                }
+                ctx.rewards
+                    .push(crate::platforms::twitch::helix::HelixCustomReward {
+                        id,
+                        title,
+                        prompt: r
+                            .get("prompt")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("")
+                            .to_string(),
+                        cost,
+                        is_enabled: r.get("isEnabled").and_then(|v| v.as_bool()).unwrap_or(true),
+                        is_paused: r.get("isPaused").and_then(|v| v.as_bool()).unwrap_or(false),
+                        is_user_input_required: r
+                            .get("isUserInputRequired")
+                            .and_then(|v| v.as_bool())
+                            .unwrap_or(false),
+                    });
+            }
+        }
+
+        Ok(ctx)
+    }
+
     pub async fn redeem_custom_reward(
         &self,
         session: &TwitchWebSession,
@@ -397,17 +563,32 @@ impl TwitchGqlClient {
         channel_id: &str,
         message_id: &str,
     ) -> Result<(), NetError> {
+        self.pin_chat_message_with_duration(session, channel_id, message_id, None)
+            .await
+    }
+
+    pub async fn pin_chat_message_with_duration(
+        &self,
+        session: &TwitchWebSession,
+        channel_id: &str,
+        message_id: &str,
+        duration_secs: Option<u32>,
+    ) -> Result<(), NetError> {
+        let mut input = serde_json::json!({
+            "channelID": channel_id,
+            "messageID": message_id,
+        });
+        if let Some(secs) = duration_secs.filter(|&s| s > 0)
+            && let Some(obj) = input.as_object_mut()
+        {
+            obj.insert("duration".to_string(), serde_json::json!(secs));
+        }
         let resp = self
             .execute(
                 session,
                 "PinChatMessage",
                 PIN_MESSAGE_MUTATION,
-                serde_json::json!({
-                    "input": {
-                        "channelID": channel_id,
-                        "messageID": message_id,
-                    }
-                }),
+                serde_json::json!({ "input": input }),
             )
             .await?;
         check_mutation_error(&resp, "/data/pinChatMessage/error/code")

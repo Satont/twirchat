@@ -66,7 +66,9 @@ pub fn render_chat_category(
         .collect();
     let live_accounts = runtime.accounts.clone();
     let twir_connected = runtime.twir_upload_connected;
-    let pending_log_count = runtime.batch_writer.pending_len();
+    let file_log_status = runtime.file_logger.status();
+    let default_log_dir = runtime.config.chat_logs_dir.to_string_lossy().into_owned();
+    let pending_log_count = runtime.batch_writer.pending_len() + file_log_status.queued;
 
     let mut do_test_sound: Option<Option<String>> = None;
     let mut do_flush_logs = false;
@@ -955,13 +957,13 @@ pub fn render_chat_category(
                 tr(lang, "Log directory", "Папка для логов"),
                 Some(tr(
                     lang,
-                    "Folder where per-channel text logs are saved",
-                    "Абсолютный путь к папке для текстовых логов",
+                    "Leave empty to use default profile chat-logs folder",
+                    "Оставьте пустым для стандартной папки chat-logs в профиле",
                 )),
                 narrow,
                 |ui| {
                     ui.row().w(260).children(|ui| {
-                        form_input(ui, &theme, &mut log.directory, "/path/to/twirchat/logs");
+                        form_input(ui, &theme, &mut log.directory, &default_log_dir);
                     });
                 },
             );
@@ -1128,12 +1130,17 @@ pub fn render_chat_category(
                 .justify_between()
                 .items_center()
                 .children(|ui| {
-                    ui.text(match lang {
-                        Language::En => format!("Pending queued messages: {pending_log_count}"),
-                        Language::Ru => format!("Ожидает сохранения: {pending_log_count}"),
-                    })
-                    .text_size(12)
-                    .text_color(theme.text2);
+                    ui.column().fill().gap(2).children(|ui| {
+                        ui.text(match lang {
+                            Language::En => format!("Pending queued messages: {pending_log_count}"),
+                            Language::Ru => format!("Ожидает сохранения: {pending_log_count}"),
+                        })
+                        .text_size(12)
+                        .text_color(theme.text2);
+                        if let Some(err) = &file_log_status.last_error {
+                            ui.text(err).text_size(11).text_color(theme.danger_text);
+                        }
+                    });
                     if action_button(
                         ui,
                         &theme,

@@ -157,4 +157,8 @@ pub enum ModalKind {
         tab_id: String,
     },
     Diagnostics,
+    Changelog {
+        version: String,
+        notes: String,
+    },
 }

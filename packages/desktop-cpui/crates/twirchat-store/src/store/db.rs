@@ -275,11 +275,16 @@ fn run_migrations(conn: &Connection) -> Result<(), StoreError> {
 
     let mut has_data = false;
     let mut has_echo_id = false;
+    let mut pk_columns = 0usize;
     {
         let mut stmt = conn.prepare("PRAGMA table_info(chat_messages)")?;
         let mut rows = stmt.query([])?;
         while let Some(row) = rows.next()? {
             let name: String = row.get(1)?;
+            let pk: i64 = row.get(5)?;
+            if pk > 0 {
+                pk_columns += 1;
+            }
             if name == "data" {
                 has_data = true;
             } else if name == "local_twitch_echo_id" {
@@ -294,6 +299,34 @@ fn run_migrations(conn: &Connection) -> Result<(), StoreError> {
         conn.execute(
             "ALTER TABLE chat_messages ADD COLUMN local_twitch_echo_id TEXT",
             [],
+        )?;
+    }
+    if pk_columns < 3 {
+        conn.execute_batch(
+            r#"
+            BEGIN;
+            CREATE TABLE chat_messages_v2 (
+                id TEXT NOT NULL,
+                platform TEXT NOT NULL,
+                channel_id TEXT NOT NULL,
+                author_id TEXT NOT NULL,
+                author_name TEXT NOT NULL,
+                text TEXT NOT NULL,
+                type TEXT NOT NULL,
+                created_at INTEGER NOT NULL,
+                data TEXT,
+                local_twitch_echo_id TEXT,
+                PRIMARY KEY (platform, channel_id, id)
+            );
+            INSERT OR IGNORE INTO chat_messages_v2(
+                id, platform, channel_id, author_id, author_name, text, type, created_at, data, local_twitch_echo_id
+            )
+            SELECT id, platform, channel_id, author_id, author_name, text, type, created_at, data, local_twitch_echo_id
+            FROM chat_messages;
+            DROP TABLE chat_messages;
+            ALTER TABLE chat_messages_v2 RENAME TO chat_messages;
+            COMMIT;
+            "#,
         )?;
     }
 
