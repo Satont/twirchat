@@ -151,7 +151,7 @@ impl SettingsCategory {
 
     pub const fn section_count(self) -> usize {
         match self {
-            SettingsCategory::General => 2,
+            SettingsCategory::General => 3,
             SettingsCategory::Chat => 11,
             SettingsCategory::Commands => 3,
             _ => 1,
@@ -162,7 +162,7 @@ impl SettingsCategory {
     pub const fn search_keywords(self) -> &'static str {
         match self {
             SettingsCategory::General => {
-                "general appearance theme dark light custom palette color font size inter manrope language english russian updates version общие внешний вид тема палитра шрифт язык обновления"
+                "general appearance theme dark light custom palette color font size inter manrope language english russian updates version tray close minimize background общие внешний вид тема палитра шрифт язык обновления трей свернуть закрыть"
             }
             SettingsCategory::Import => {
                 "import migration chatterino chatterino7 dankerino leafyrino moltorino homies settings json импорт миграция чаттерино"
@@ -468,7 +468,9 @@ impl SettingsUiState {
             || d.app_settings.font_family != live.app_settings.font_family
             || d.app_settings.app_font_size != live.app_settings.app_font_size
             || d.app_settings.chat_font_family != live.app_settings.chat_font_family
-            || d.app_settings.auto_check_updates != live.app_settings.auto_check_updates;
+            || d.app_settings.auto_check_updates != live.app_settings.auto_check_updates
+            || d.app_settings.close_to_tray != live.app_settings.close_to_tray
+            || d.app_settings.start_minimized != live.app_settings.start_minimized;
         if general_dirty {
             out.push(SettingsCategory::General);
         }

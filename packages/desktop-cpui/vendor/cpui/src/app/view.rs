@@ -192,6 +192,8 @@ pub(super) struct View {
     pub(super) held: bool,
     /// Take the keyboard once shown.
     pub(super) focus_on_show: bool,
+    /// Activation token (Wayland) to forward when focusing on show.
+    pub(super) focus_token: Option<String>,
     /// Move to the middle before it first shows.
     center: bool,
     /// The maximize button of a title bar of the app's own as last sent, in physical pixels.
@@ -321,6 +323,7 @@ impl View {
             visible: !hidden,
             held: false,
             focus_on_show: false,
+            focus_token: None,
             center,
             maximize_button: None,
             hidden_at: None,
@@ -368,7 +371,9 @@ impl View {
     }
 
     pub(super) fn redraw(&self) {
-        if let Some(window) = self.window() {
+        if self.visible
+            && let Some(window) = self.window()
+        {
             window.request_redraw();
         }
     }
@@ -794,7 +799,10 @@ impl View {
         let parent = self.parent.as_ref().and_then(|(_, parent)| parent.upgrade());
         platform::show_window(window, self.options.focused, parent.as_deref());
         if std::mem::take(&mut self.focus_on_show) {
-            platform::focus_window(window, None);
+            let token = self.focus_token.take();
+            platform::focus_window(window, token.as_deref());
+        } else {
+            self.focus_token = None;
         }
         (self.shown, self.held) = (true, false);
     }
@@ -829,6 +837,7 @@ impl View {
     pub(super) fn hide(&mut self) {
         self.visible = false;
         (self.held, self.focus_on_show) = (false, false);
+        self.focus_token = None;
         // Shown again where the pointer then is, with no press carried over.
         self.ctx.input.pointer = None;
         self.edge = None;

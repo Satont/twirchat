@@ -1120,6 +1120,62 @@ pub fn render_general_category(
         },
     );
 
+    // Section 3: System Tray & Window Behavior
+    settings_section_card_with_desc(
+        ui,
+        &mut runtime.icon_cache,
+        &theme,
+        Some(UiIcon::Settings),
+        tr(lang, "System tray", "Системный трей"),
+        Some(tr(
+            lang,
+            "Background tray icon and window close behavior",
+            "Значок в системном трее и поведение при закрытии окна",
+        )),
+        lang,
+        dirty,
+        narrow,
+        |ui, _| {
+            settings_row(
+                ui,
+                &theme,
+                tr(
+                    lang,
+                    "Close to system tray",
+                    "Сворачивать в трей при закрытии",
+                ),
+                Some(tr(
+                    lang,
+                    "Hide the main window to the system tray instead of quitting when clicking close",
+                    "Скрывать главное окно в системный трей вместо выхода при нажатии закрыть",
+                )),
+                narrow,
+                |ui| {
+                    switch_toggle(ui, &theme, &mut app.close_to_tray, false);
+                },
+            );
+            hairline_h(ui, theme.border);
+            settings_row(
+                ui,
+                &theme,
+                tr(
+                    lang,
+                    "Start minimized to tray",
+                    "Запускать свёрнутым в трей",
+                ),
+                Some(tr(
+                    lang,
+                    "Launch TwirChat in the background with only the system tray icon visible",
+                    "Запускать TwirChat в фоне с отображением только значка в системном трее",
+                )),
+                narrow,
+                |ui| {
+                    switch_toggle(ui, &theme, &mut app.start_minimized, false);
+                },
+            );
+        },
+    );
+
     if open_chat_appearance {
         *active_modal = ModalKind::ChatAppearance;
     }

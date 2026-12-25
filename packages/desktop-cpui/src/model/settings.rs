@@ -704,6 +704,10 @@ pub struct AppSettings {
     #[serde(default = "default_true")]
     pub auto_check_updates: bool,
     #[serde(default = "default_true")]
+    pub close_to_tray: bool,
+    #[serde(default = "default_false")]
+    pub start_minimized: bool,
+    #[serde(default = "default_true")]
     pub twir_integration_enabled: bool,
     #[serde(default = "default_false")]
     pub twir_now_playing_enabled: bool,
@@ -763,6 +767,8 @@ impl Default for AppSettings {
             hotkeys: HotkeyConfig::default(),
             overlay: OverlayConfig::default(),
             auto_check_updates: true,
+            close_to_tray: true,
+            start_minimized: false,
             twir_integration_enabled: true,
             twir_now_playing_enabled: false,
             jeetbot_integration_enabled: true,

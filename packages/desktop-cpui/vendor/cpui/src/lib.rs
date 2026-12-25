@@ -249,12 +249,77 @@ pub mod __test_support {
         ctx.images.copies_len()
     }
 
+    /// Snapshot of window/lifecycle requests produced by a single [`App::update`] pass.
+    #[derive(Debug, Default, Clone, PartialEq, Eq)]
+    pub struct UpdateRequestsSnapshot {
+        pub opened: Vec<crate::Window>,
+        pub closed: Vec<crate::Window>,
+        pub request_closed: Vec<crate::Window>,
+        pub shown: Vec<crate::Window>,
+        pub hidden: Vec<crate::Window>,
+        pub focused: Vec<(crate::Window, Option<String>)>,
+        pub minimized: Vec<crate::Window>,
+        pub quit: bool,
+        pub skip_wake_redraw: bool,
+    }
+
+    pub fn run_app_update_with_state(
+        app: &mut impl crate::App,
+        windows: &[crate::Window],
+        hidden: &[crate::Window],
+        minimized: bool,
+        can_hide: bool,
+        reopened: bool,
+    ) -> UpdateRequestsSnapshot {
+        let waker = crate::Waker::new(|| {});
+        let mut requests = crate::app::Requests::default();
+        let hideable: &[crate::Window] = if can_hide { windows } else { &[] };
+        let is_minimized = |_| minimized;
+        let mut ctrl = crate::AppControl::new(
+            windows,
+            hidden,
+            hideable,
+            &is_minimized,
+            &waker,
+            reopened,
+            &mut requests,
+        );
+        app.update(&mut ctrl);
+        let mut shown = Vec::new();
+        let mut hidden_req = Vec::new();
+        for (window, show) in requests.show {
+            if show {
+                shown.push(window);
+            } else {
+                hidden_req.push(window);
+            }
+        }
+        UpdateRequestsSnapshot {
+            opened: requests.open.into_iter().map(|(w, _)| w).collect(),
+            closed: requests.close,
+            request_closed: requests.request_close,
+            shown,
+            hidden: hidden_req,
+            focused: requests.focus,
+            minimized: requests.minimize,
+            quit: requests.quit,
+            skip_wake_redraw: requests.skip_wake_redraw,
+        }
+    }
+
     pub fn run_app_update_skip_wake_redraw(app: &mut impl crate::App) -> bool {
         let windows = [crate::Window::MAIN];
         let waker = crate::Waker::new(|| {});
         let mut requests = crate::app::Requests::default();
-        let mut ctrl =
-            crate::AppControl::new(&windows, &[], &|_| false, &waker, false, &mut requests);
+        let mut ctrl = crate::AppControl::new(
+            &windows,
+            &[],
+            &windows,
+            &|_| false,
+            &waker,
+            false,
+            &mut requests,
+        );
         app.update(&mut ctrl);
         let structural = !requests.open.is_empty()
             || !requests.close.is_empty()

@@ -88,6 +88,8 @@ pub(super) struct Runner<A: App> {
     windows: Vec<Window>,
     /// The keys of the hidden ones.
     hidden: Vec<Window>,
+    /// The keys of open windows that support hiding in place (`hide_window`).
+    hideable: Vec<Window>,
     /// The windows `App::update` may ask the system about.
     handles: Vec<(Window, Arc<winit::window::Window>)>,
     /// Wakes the event loop, which runs `App::update` and draws the windows.
@@ -163,6 +165,7 @@ impl<A: App> Runner<A> {
             app,
             windows: views.iter().map(|v| v.key).collect(),
             hidden: Vec::new(),
+            hideable: Vec::new(),
             handles: Vec::new(),
             views,
             #[cfg(windows)]
@@ -224,6 +227,13 @@ impl<A: App> Runner<A> {
         self.hidden.clear();
         let hidden = self.views.iter().filter(|v| !v.visible).map(|v| v.key);
         self.hidden.extend(hidden);
+        self.hideable.clear();
+        let hideable = self
+            .views
+            .iter()
+            .filter(|v| !v.shown || v.window().is_some_and(|window| platform::can_hide(window)))
+            .map(|v| v.key);
+        self.hideable.extend(hideable);
         let mut requests = Requests::default();
         self.handles.clear();
         let handles = self.views.iter().filter_map(|v| Some((v.key, Arc::clone(v.window()?))));
@@ -236,6 +246,7 @@ impl<A: App> Runner<A> {
         let mut app = AppControl::new(
             &self.windows,
             &self.hidden,
+            &self.hideable,
             &minimized,
             &self.waker,
             reopened,
@@ -286,7 +297,13 @@ impl<A: App> Runner<A> {
         }
         for window in requests.request_close {
             if let Some(index) = self.index(window) {
-                closed |= self.close_if_agreed(index);
+                if self.close_if_agreed(index) {
+                    closed = true;
+                } else if let Some(index) = self.index(window)
+                    && self.views[index].visible
+                {
+                    self.views[index].redraw();
+                }
             }
         }
         if !requests.show.is_empty() {
@@ -337,7 +354,12 @@ impl<A: App> Runner<A> {
         let keyboard = keyboard || view.options.focused;
         match view.window() {
             // Shown with its next frame.
-            _ if !view.shown => view.focus_on_show |= keyboard && view.visible,
+            _ if !view.shown => {
+                view.focus_on_show |= keyboard && view.visible;
+                if keyboard && view.visible && token.is_some() {
+                    view.focus_token = token.map(str::to_owned);
+                }
+            }
             Some(window) if keyboard => platform::focus_window(window, token),
             Some(window) if !MOBILE => window.set_minimized(false),
             _ => {}
@@ -653,9 +675,15 @@ impl<A: App> Runner<A> {
         self.redraw_all();
     }
 
-    /// Asks each window in turn, as closing it would, and exits if all agree. One that refuses
-    /// keeps the application, and the windows asked before it, open.
+    /// Asks the app whether quitting is allowed, falling back to asking each window in turn.
+    /// One that refuses keeps the application, and the windows asked before it, open.
     fn quit_requested(&mut self, event_loop: &ActiveEventLoop) {
+        if let Some(allow) = self.app.quit_requested() {
+            if allow {
+                event_loop.exit();
+            }
+            return;
+        }
         for view in &self.views {
             if !self.app.close_requested(view.key) {
                 view.redraw();
@@ -673,7 +701,6 @@ impl<A: App> Runner<A> {
             self.remove(index);
             return true;
         }
-        self.views[index].redraw();
         false
     }
 
@@ -854,9 +881,16 @@ impl<A: App> ApplicationHandler<Event> for Runner<A> {
         }
         match event {
             WindowEvent::CloseRequested => {
-                // Then `App::update`, which by default exits if no window is left.
-                if self.close_if_agreed(index) {
-                    let _ = self.update(event_loop, false);
+                // Run `App::update` whether the close was accepted or intercepted (e.g. close-to-tray),
+                // then redraw only if the window remained open and visible.
+                let key = self.views[index].key;
+                let closed = self.close_if_agreed(index);
+                let _ = self.update(event_loop, false);
+                if !closed
+                    && let Some(index) = self.index(key)
+                    && self.views[index].visible
+                {
+                    self.views[index].redraw();
                 }
             }
             WindowEvent::RedrawRequested => self.redraw_frame(event_loop, index, false),
