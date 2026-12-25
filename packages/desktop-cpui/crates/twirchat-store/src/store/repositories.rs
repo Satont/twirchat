@@ -35,8 +35,45 @@ pub const KEY_PLAYER_SETTINGS: &str = "gpuix_ui_player_settings_v1";
 pub const KEY_SKIPPED_UPDATE_SHA256: &str = "gpuix_ui_skipped_update_sha256";
 pub const KEY_TRANSLATION_SETTINGS: &str = "translation_settings_v1";
 pub const KEY_CHAT_PAUSE: &str = "gpuix_ui_chat_pause_v1";
+pub const LEGACY_KEY_CHAT_PAUSE: &str = "gpuix_ui_ui.chatPause";
 pub const KEY_IMAGE_UPLOADER: &str = "gpuix_ui_image_uploader_v1";
+pub const LEGACY_SECRET_IMAGE_UPLOADER: &str = "image-uploader";
+pub const LEGACY_SECRET_IMAGE_UPLOADER_TWIR: &str = "image-uploader:twir";
+pub const LEGACY_KEY_IMAGE_UPLOADER_TWIR_PREFS: &str = "image-uploader:twir-preferences";
 pub const KEY_HOME_COMPOSER_DISABLED_PLATFORMS: &str = "gpuix_ui_ui.homeComposerDisabledPlatforms";
+pub const KEY_WINDOW_SESSION: &str = "desktop_windows_v1";
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SavedWindowBounds {
+    #[serde(default)]
+    pub x: f32,
+    #[serde(default)]
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+    #[serde(default = "default_window_mode")]
+    pub mode: String,
+}
+
+fn default_window_mode() -> String {
+    "windowed".to_string()
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WindowSessionRecord {
+    #[serde(default = "default_window_session_version")]
+    pub version: u32,
+    #[serde(default)]
+    pub main_bounds: Option<SavedWindowBounds>,
+    #[serde(default)]
+    pub windows: Vec<serde_json::Value>,
+}
+
+fn default_window_session_version() -> u32 {
+    1
+}
 
 pub const MAX_USER_NOTE_CHARS: usize = 50_000;
 pub const GLOBAL_TWITCH_BADGE_SCOPE: &str = "global";
@@ -505,7 +542,18 @@ impl SettingsStore {
     }
 
     pub fn load_chat_pause(&self) -> Result<ChatPausePreferences, StoreError> {
-        self.load_json_or_default(KEY_CHAT_PAUSE)
+        if let Some(raw) = self.get_raw(KEY_CHAT_PAUSE)?
+            && let Ok(parsed) = serde_json::from_str::<ChatPausePreferences>(&raw)
+        {
+            return Ok(parsed);
+        }
+        if let Some(legacy_raw) = self.get_raw(LEGACY_KEY_CHAT_PAUSE)?
+            && let Ok(parsed) = serde_json::from_str::<ChatPausePreferences>(&legacy_raw)
+        {
+            let _ = self.save_chat_pause(&parsed);
+            return Ok(parsed);
+        }
+        Ok(ChatPausePreferences::default())
     }
 
     pub fn save_chat_pause(&self, prefs: &ChatPausePreferences) -> Result<(), StoreError> {
@@ -513,7 +561,101 @@ impl SettingsStore {
     }
 
     pub fn load_image_uploader(&self) -> Result<ImageUploaderSettings, StoreError> {
-        self.load_json_or_default(KEY_IMAGE_UPLOADER)
+        if let Some(raw) = self.get_raw(KEY_IMAGE_UPLOADER)?
+            && let Ok(parsed) = serde_json::from_str::<ImageUploaderSettings>(&raw)
+        {
+            return Ok(parsed);
+        }
+
+        // Migrate from legacy GPUIX `client_identity` storage (`secret:image-uploader:twir` +
+        // `image-uploader:twir-preferences`, or encrypted custom `secret:image-uploader`).
+        let has_twir_tokens = self
+            .db
+            .get_encrypted_secret("twir_upload_tokens")
+            .ok()
+            .flatten()
+            .or_else(|| {
+                self.db
+                    .get_encrypted_secret(LEGACY_SECRET_IMAGE_UPLOADER_TWIR)
+                    .ok()
+                    .flatten()
+            })
+            .is_some();
+
+        if has_twir_tokens {
+            #[derive(Deserialize)]
+            struct LegacyTwirPrefs {
+                #[serde(default = "default_true_bool")]
+                enabled: bool,
+                #[serde(default = "default_true_bool")]
+                confirm: bool,
+            }
+            fn default_true_bool() -> bool {
+                true
+            }
+            let (enabled, confirm) = self
+                .db
+                .get_client_identity(LEGACY_KEY_IMAGE_UPLOADER_TWIR_PREFS)
+                .ok()
+                .flatten()
+                .and_then(|raw| serde_json::from_str::<LegacyTwirPrefs>(&raw).ok())
+                .map_or((true, true), |p| (p.enabled, p.confirm));
+            let migrated = ImageUploaderSettings {
+                provider: crate::model::ImageUploaderProvider::Twir,
+                enabled,
+                confirm,
+                request_url: "https://twir.app/api/v1/uploader/files".to_string(),
+                form_field: "file".to_string(),
+                headers: String::new(),
+                image_link: "{data.link}".to_string(),
+                deletion_link: "{data.delete_link}".to_string(),
+            };
+            let _ = self.save_image_uploader(&migrated);
+            return Ok(migrated);
+        }
+
+        if let Ok(Some(legacy_json)) = self.db.get_encrypted_secret(LEGACY_SECRET_IMAGE_UPLOADER) {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct LegacyCustomUploader {
+                provider: Option<crate::model::ImageUploaderProvider>,
+                #[serde(default)]
+                enabled: bool,
+                #[serde(default = "default_true_bool")]
+                confirm: bool,
+                #[serde(default)]
+                request_url: String,
+                #[serde(default)]
+                form_field: String,
+                #[serde(default)]
+                headers: String,
+                #[serde(default)]
+                image_link: String,
+                #[serde(default)]
+                deletion_link: String,
+            }
+            fn default_true_bool() -> bool {
+                true
+            }
+            if let Ok(legacy) = serde_json::from_str::<LegacyCustomUploader>(&legacy_json) {
+                let migrated = ImageUploaderSettings {
+                    provider: legacy
+                        .provider
+                        .unwrap_or(crate::model::ImageUploaderProvider::Custom),
+                    enabled: legacy.enabled,
+                    confirm: legacy.confirm,
+                    request_url: legacy.request_url,
+                    form_field: legacy.form_field,
+                    headers: legacy.headers,
+                    image_link: legacy.image_link,
+                    deletion_link: legacy.deletion_link,
+                };
+                let _ = self.save_image_uploader(&migrated);
+                return Ok(migrated);
+            }
+        }
+
+        Ok(ImageUploaderSettings::default())
     }
 
     pub fn save_image_uploader(&self, settings: &ImageUploaderSettings) -> Result<(), StoreError> {
@@ -529,6 +671,53 @@ impl SettingsStore {
             Some(v) if !v.trim().is_empty() => self.set_raw(KEY_SKIPPED_UPDATE_SHA256, v.trim()),
             _ => self.delete_key(KEY_SKIPPED_UPDATE_SHA256),
         }
+    }
+
+    pub fn load_main_window_size(&self) -> Option<(f32, f32)> {
+        let raw = self.get_raw(KEY_WINDOW_SESSION).ok().flatten()?;
+        let session = serde_json::from_str::<WindowSessionRecord>(&raw).ok()?;
+        let bounds = session.main_bounds?;
+        if bounds.width.is_finite()
+            && bounds.height.is_finite()
+            && bounds.width >= 320.0
+            && bounds.height >= 240.0
+        {
+            Some((
+                bounds.width.clamp(320.0, 7680.0),
+                bounds.height.clamp(240.0, 4320.0),
+            ))
+        } else {
+            None
+        }
+    }
+
+    pub fn save_main_window_size(&self, width: f32, height: f32) -> Result<(), StoreError> {
+        if !width.is_finite() || !height.is_finite() || width < 320.0 || height < 240.0 {
+            return Ok(());
+        }
+        let mut session = self
+            .get_raw(KEY_WINDOW_SESSION)
+            .ok()
+            .flatten()
+            .and_then(|raw| serde_json::from_str::<WindowSessionRecord>(&raw).ok())
+            .unwrap_or(WindowSessionRecord {
+                version: 1,
+                main_bounds: None,
+                windows: Vec::new(),
+            });
+        let (x, y, mode) = session
+            .main_bounds
+            .as_ref()
+            .map(|b| (b.x, b.y, b.mode.clone()))
+            .unwrap_or_else(|| (0.0, 0.0, "windowed".to_string()));
+        session.main_bounds = Some(SavedWindowBounds {
+            x,
+            y,
+            width: width.round(),
+            height: height.round(),
+            mode,
+        });
+        self.save_json(KEY_WINDOW_SESSION, &session)
     }
 
     pub fn load_home_composer_disabled_platforms(&self) -> Result<Vec<Platform>, StoreError> {
@@ -1195,5 +1384,87 @@ impl TwitchBadgeCatalogStore {
             out.insert(row?);
         }
         Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::ImageUploaderProvider;
+
+    #[test]
+    fn migrates_legacy_image_uploader_custom_and_twir_configs() {
+        let db = Database::open_in_memory().unwrap();
+        let store = SettingsStore::new(db.clone());
+
+        // 1. Legacy custom ShareX config under encrypted `secret:image-uploader`
+        let custom_json = serde_json::json!({
+            "enabled": true,
+            "confirm": false,
+            "requestUrl": "https://img.example.com/upload",
+            "formField": "file",
+            "headers": "X-Key: abc",
+            "imageLink": "{json:data.url}",
+            "deletionLink": "{json:data.delete}"
+        })
+        .to_string();
+        db.set_encrypted_secret(LEGACY_SECRET_IMAGE_UPLOADER, &custom_json)
+            .unwrap();
+
+        let migrated = store.load_image_uploader().unwrap();
+        assert!(migrated.enabled);
+        assert!(!migrated.confirm);
+        assert_eq!(migrated.provider, ImageUploaderProvider::Custom);
+        assert_eq!(migrated.request_url, "https://img.example.com/upload");
+        assert_eq!(migrated.form_field, "file");
+        assert_eq!(migrated.headers, "X-Key: abc");
+        assert_eq!(migrated.image_link, "{json:data.url}");
+        assert_eq!(migrated.deletion_link, "{json:data.delete}");
+
+        // 2. Legacy Twir preferences + token in a fresh DB
+        let db2 = Database::open_in_memory().unwrap();
+        let store2 = SettingsStore::new(db2.clone());
+        let twir_tokens = serde_json::json!({
+            "accessToken": "tok-123",
+            "refreshToken": "ref-456"
+        })
+        .to_string();
+        db2.set_encrypted_secret(LEGACY_SECRET_IMAGE_UPLOADER_TWIR, &twir_tokens)
+            .unwrap();
+        db2.set_client_identity(
+            LEGACY_KEY_IMAGE_UPLOADER_TWIR_PREFS,
+            r#"{"enabled":true,"confirm":false}"#,
+        )
+        .unwrap();
+
+        let migrated_twir = store2.load_image_uploader().unwrap();
+        assert!(migrated_twir.enabled);
+        assert!(!migrated_twir.confirm);
+        assert_eq!(migrated_twir.provider, ImageUploaderProvider::Twir);
+    }
+
+    #[test]
+    fn migrates_legacy_chat_pause_and_roundtrips_window_size() {
+        let db = Database::open_in_memory().unwrap();
+        let store = SettingsStore::new(db);
+
+        store
+            .set_raw(
+                LEGACY_KEY_CHAT_PAUSE,
+                r#"{"hoverSeconds":3,"pauseOnCtrl":true,"doubleClickLinks":true}"#,
+            )
+            .unwrap();
+
+        let pause = store.load_chat_pause().unwrap();
+        assert_eq!(pause.hover_seconds, 3);
+        assert!(pause.pause_on_ctrl);
+        assert!(pause.double_click_links);
+
+        assert_eq!(store.load_main_window_size(), None);
+        store.save_main_window_size(1440.0, 900.0).unwrap();
+        assert_eq!(store.load_main_window_size(), Some((1440.0, 900.0)));
+        // Too-small sizes are ignored and preserve the previous valid bounds.
+        store.save_main_window_size(100.0, 100.0).unwrap();
+        assert_eq!(store.load_main_window_size(), Some((1440.0, 900.0)));
     }
 }

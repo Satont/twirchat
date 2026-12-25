@@ -1474,12 +1474,49 @@ fn execute_split_input_action(
             false
         }
         ActionKind::IncrementalSearchHistory => {
-            let dir = if arg0.eq_ignore_ascii_case("forward") {
+            let dir: i8 = if arg0.eq_ignore_ascii_case("forward") {
                 1
             } else {
                 -1
             };
-            ui_state.pane_mut(&pid).composer.browse_history(dir);
+            let p = ui_state.pane_mut(&pid);
+            let query = p
+                .composer
+                .saved_draft
+                .clone()
+                .unwrap_or_else(|| p.composer.text.clone());
+            if query.trim().is_empty() {
+                p.composer.browse_history(dir);
+            } else {
+                let matches = p.composer.find_history(&query);
+                if !matches.is_empty() {
+                    if p.composer.saved_draft.is_none() {
+                        p.composer.saved_draft = Some(p.composer.text.clone());
+                    }
+                    let current_pos = p
+                        .composer
+                        .history_index
+                        .and_then(|hi| matches.iter().position(|m| m.history_index == hi));
+                    let next_pos = match current_pos {
+                        Some(pos) => {
+                            crate::domain::cycle_history_match(pos, matches.len(), dir, true)
+                        }
+                        None => crate::domain::initial_history_match(
+                            &matches,
+                            p.composer.history.len().saturating_sub(1),
+                            dir,
+                            true,
+                        ),
+                    };
+                    if let Some(np) = next_pos
+                        && let Some(matched) = matches.get(np)
+                    {
+                        p.composer.history_index = Some(matched.history_index);
+                        p.composer.text = matched.text.clone();
+                    }
+                }
+            }
+            p.move_caret_to_end_next = true;
             true
         }
         _ => false,

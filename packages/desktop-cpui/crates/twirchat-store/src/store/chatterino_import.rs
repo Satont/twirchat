@@ -196,20 +196,37 @@ pub fn discover_chatterino_sources(home_dir: &Path) -> Vec<DetectedChatterinoSou
     let mut candidates: Vec<(PathBuf, ChatterinoClientKind)> = Vec::new();
     let local_share = home_dir.join(".local/share");
     let config_dir = home_dir.join(".config");
+    let mac_app_support = home_dir.join("Library/Application Support");
+    let win_roaming = std::env::var_os("APPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home_dir.join("AppData/Roaming"));
+    let win_local = std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home_dir.join("AppData/Local"));
 
     let known_dirs = [
         ("chatterino2", ChatterinoClientKind::Chatterino),
+        ("Chatterino2", ChatterinoClientKind::Chatterino),
         ("chatterino", ChatterinoClientKind::Chatterino),
+        ("Chatterino", ChatterinoClientKind::Chatterino),
         ("chatterino7", ChatterinoClientKind::Chatterino7),
+        ("Chatterino7", ChatterinoClientKind::Chatterino7),
         ("dankerino", ChatterinoClientKind::Dankerino),
+        ("Dankerino", ChatterinoClientKind::Dankerino),
         ("leafyrino", ChatterinoClientKind::Leafyrino),
+        ("Leafyrino", ChatterinoClientKind::Leafyrino),
         ("moltorino", ChatterinoClientKind::Moltorino),
+        ("Moltorino", ChatterinoClientKind::Moltorino),
         ("chatterino-homies", ChatterinoClientKind::Homies),
+        ("ChatterinoHomies", ChatterinoClientKind::Homies),
     ];
 
     for (name, kind) in known_dirs {
         candidates.push((local_share.join(name), kind));
         candidates.push((config_dir.join(name), kind));
+        candidates.push((mac_app_support.join(name), kind));
+        candidates.push((win_roaming.join(name), kind));
+        candidates.push((win_local.join(name), kind));
     }
 
     let mut seen = HashSet::new();

@@ -26,6 +26,15 @@ pub enum OverlayBroadcastFrame {
     ChatEvent {
         data: Box<NormalizedEvent>,
     },
+    DeleteMessage {
+        #[serde(rename = "messageId")]
+        message_id: String,
+    },
+    ClearUser {
+        #[serde(rename = "userId")]
+        user_id: String,
+        username: String,
+    },
     Clear,
 }
 
@@ -74,6 +83,25 @@ impl OverlayServerHandle {
             data: Box::new(event),
         };
         self.broadcast(&frame);
+    }
+
+    pub fn delete_message(&self, message_id: impl Into<String>) {
+        if self.tx.receiver_count() == 0 {
+            return;
+        }
+        self.broadcast(&OverlayBroadcastFrame::DeleteMessage {
+            message_id: message_id.into(),
+        });
+    }
+
+    pub fn clear_user(&self, user_id: impl Into<String>, username: impl Into<String>) {
+        if self.tx.receiver_count() == 0 {
+            return;
+        }
+        self.broadcast(&OverlayBroadcastFrame::ClearUser {
+            user_id: user_id.into(),
+            username: username.into(),
+        });
     }
 
     pub fn clear(&self) {
@@ -326,6 +354,9 @@ const OVERLAY_HTML: &str = r#"<!doctype html>
     if (allowedPlatforms && !allowedPlatforms.has(String(msg.platform || '').toLowerCase())) return;
     const row = document.createElement('div');
     row.className = 'msg';
+    if (msg.id) row.dataset.msgId = String(msg.id);
+    if (msg.author && msg.author.id) row.dataset.authorId = String(msg.author.id).toLowerCase();
+    if (msg.author && msg.author.username) row.dataset.authorLogin = String(msg.author.username).toLowerCase();
     if (showPlatform && msg.platform) {
       const p = document.createElement('span');
       p.className = 'plat';
@@ -404,7 +435,17 @@ const OVERLAY_HTML: &str = r#"<!doctype html>
         const frame = JSON.parse(ev.data);
         if (frame.type === 'chat_message' && frame.data && frame.data.message) renderMessage(frame.data.message);
         else if (frame.type === 'chat_event' && frame.data) renderEvent(frame.data);
-        else if (frame.type === 'clear') feed.innerHTML = '';
+        else if (frame.type === 'delete_message' && frame.messageId) {
+          for (const el of feed.querySelectorAll('.msg')) {
+            if (el.dataset.msgId === String(frame.messageId)) el.remove();
+          }
+        } else if (frame.type === 'clear_user') {
+          const uid = String(frame.userId || '').toLowerCase();
+          const uname = String(frame.username || '').toLowerCase();
+          for (const el of feed.querySelectorAll('.msg')) {
+            if ((uid && el.dataset.authorId === uid) || (uname && el.dataset.authorLogin === uname)) el.remove();
+          }
+        } else if (frame.type === 'clear') feed.innerHTML = '';
       } catch (_) {}
     };
     ws.onclose = () => setTimeout(connect, 2000);

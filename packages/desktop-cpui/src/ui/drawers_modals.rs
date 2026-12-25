@@ -57,20 +57,26 @@ pub enum ComposerImageUploadState {
     #[default]
     Idle,
     Confirm {
-        png_bytes: Vec<u8>,
+        images: Vec<crate::integrations::ClipboardUploadImage>,
         preview: Option<Bitmap>,
         host: String,
     },
     Uploading {
-        png_bytes: Vec<u8>,
+        images: Vec<crate::integrations::ClipboardUploadImage>,
+        next_index: usize,
+        deletion_urls: Vec<String>,
+        uploaded_count: usize,
     },
     Failed {
-        png_bytes: Vec<u8>,
+        images: Vec<crate::integrations::ClipboardUploadImage>,
+        next_index: usize,
+        deletion_urls: Vec<String>,
+        uploaded_count: usize,
         error: String,
     },
     Complete {
-        image_url: String,
-        deletion_url: Option<String>,
+        uploaded_count: usize,
+        deletion_urls: Vec<String>,
     },
 }
 
@@ -1500,15 +1506,16 @@ pub fn render_search_all_chats_dialog(
     let (_, win_h) = ui.window_size();
     let list_h = ((win_h * 0.72) - 180.0).clamp(200.0, 420.0);
 
-    let dismissed = modal_backdrop_and_card(
-        ui,
-        &theme,
-        820.0,
-        tr(lang, "Search All Chats", "Поиск по всем чатам"),
-        &mut runtime.icon_cache,
-        |ui, _| {
-            let sa = &mut ui_state.dialogs_ui.search_all;
-            ui.column().w_fill().p(16).gap(10).children(|ui| {
+    let dismissed =
+        modal_backdrop_and_card(
+            ui,
+            &theme,
+            820.0,
+            tr(lang, "Search All Chats", "Поиск по всем чатам"),
+            &mut runtime.icon_cache,
+            |ui, _| {
+                let sa = &mut ui_state.dialogs_ui.search_all;
+                ui.column().w_fill().p(16).gap(10).children(|ui| {
                 // Header meta + Refresh
                 ui.row()
                     .w_fill()
@@ -1643,7 +1650,8 @@ pub fn render_search_all_chats_dialog(
                         } else {
                             let count = sa.filtered_indices.len();
                             let selected_idx = sa.selected_result;
-                            ui.list(count)
+                            let list_r = ui
+                                .list(count)
                                 .estimated_row_height(68)
                                 .scrollbar(Scrollbar::Auto)
                                 .fill()
@@ -1706,11 +1714,20 @@ pub fn render_search_all_chats_dialog(
                                         }
                                     });
                                 });
+                            let sel_changed =
+                                ui.local_mut("search_all_last_sel", || usize::MAX, |last| {
+                                    let changed = *last != selected_idx;
+                                    *last = selected_idx;
+                                    changed
+                                });
+                            if sel_changed {
+                                ui.scroll_to_row(&list_r, selected_idx);
+                            }
                         }
                     });
             });
-        },
-    );
+            },
+        );
 
     if do_refresh {
         ui_state.dialogs_ui.search_all.capture_snapshot(runtime);
@@ -2524,12 +2541,15 @@ pub fn render_chatters_dialog(
             hairline_h(ui, theme.hairline);
 
             ui.column().w_fill().p(16).gap(10).children(|ui| {
-                form_input(
+                let mut focus_chatters = ui_state.focus_modal_input_next;
+                form_input_autofocus(
                     ui,
                     &theme,
                     &mut ui_state.dialogs_ui.chatters.search_query,
                     tr(lang, "Filter chatters...", "Поиск зрителей..."),
+                    &mut focus_chatters,
                 );
+                ui_state.focus_modal_input_next = focus_chatters;
                 if let Some(err) = &ui_state.dialogs_ui.chatters.error {
                     ui.text(err).text_size(11).text_color(theme.warning_text);
                 }
@@ -3901,9 +3921,12 @@ fn render_activities_pins_tab(
                     )
                 {
                     let mid = act.pin_message_id_input.trim().to_string();
+                    let duration = act.pin_duration_secs.trim().parse::<u32>().ok();
                     runtime.refresh_pinned_messages_now();
                     spawn_activity_task(runtime, act.tx.clone(), |tx, waker| async move {
-                        let res = gql.pin_chat_message(&sess, &bid, &mid).await;
+                        let res = gql
+                            .pin_chat_message_with_duration(&sess, &bid, &mid, duration)
+                            .await;
                         let _ = tx.send(ActivitiesAsyncEvent::ActionResult {
                             message: match &res {
                                 Ok(()) => "Pinned message".to_string(),
@@ -4563,7 +4586,19 @@ fn render_activities_whispers_tab(
                                     )
                                     .clicked()
                                     {
-                                        act.whisper_recipient = w.from_user_login.clone();
+                                        let self_login = runtime
+                                            .active_accounts
+                                            .get(&Platform::Twitch)
+                                            .map(|a| a.username.as_str())
+                                            .unwrap_or("");
+                                        act.whisper_recipient =
+                                            if w.from_user_login.eq_ignore_ascii_case(self_login)
+                                                && !w.to_user_login.is_empty()
+                                            {
+                                                w.to_user_login.clone()
+                                            } else {
+                                                w.from_user_login.clone()
+                                            };
                                     }
                                 });
                         }
@@ -4648,6 +4683,8 @@ pub enum ChannelPointsAsyncEvent {
         channel_slug: String,
         broadcaster_id: Option<String>,
         rewards: Vec<HelixCustomReward>,
+        points_balance: Option<u64>,
+        points_image_url: Option<String>,
     },
     RedeemFinished {
         message: String,
@@ -4659,6 +4696,8 @@ pub enum ChannelPointsAsyncEvent {
 pub struct ChannelPointsChannelData {
     pub broadcaster_id: Option<String>,
     pub rewards: Vec<HelixCustomReward>,
+    pub points_balance: Option<u64>,
+    pub points_image_url: Option<String>,
     pub loading: bool,
 }
 
@@ -4695,11 +4734,15 @@ impl ChannelPointsUiState {
                     channel_slug,
                     broadcaster_id,
                     rewards,
+                    points_balance,
+                    points_image_url,
                 } => {
                     let entry = self.by_channel.entry(channel_slug).or_default();
                     entry.loading = false;
                     entry.broadcaster_id = broadcaster_id;
                     entry.rewards = rewards;
+                    entry.points_balance = points_balance;
+                    entry.points_image_url = points_image_url;
                 }
                 ChannelPointsAsyncEvent::RedeemFinished { message, is_error } => {
                     self.feedback = Some((message.clone(), is_error));
@@ -4718,14 +4761,19 @@ impl ChannelPointsUiState {
         if self.by_channel.contains_key(&norm) {
             return;
         }
-        let Some(creds) = runtime.twitch_helix_credentials() else {
+        let creds = runtime.twitch_helix_credentials();
+        let gql_session = runtime.twitch_web_or_points_session();
+        let gql_client = runtime.twitch_gql_client().ok();
+        if creds.is_none() && gql_session.is_none() {
             return;
-        };
+        }
         self.by_channel.insert(
             norm.clone(),
             ChannelPointsChannelData {
                 broadcaster_id: None,
                 rewards: Vec::new(),
+                points_balance: None,
+                points_image_url: None,
                 loading: true,
             },
         );
@@ -4733,19 +4781,32 @@ impl ChannelPointsUiState {
         let tx = self.tx.clone();
         let waker = runtime.clone_waker();
         runtime.tokio_rt.spawn(async move {
-            let broadcaster_id = helix.resolve_user_id(&creds, &norm).await.ok();
-            let rewards = if let Some(bid) = broadcaster_id.as_deref() {
-                helix
-                    .get_custom_rewards(&creds, bid)
-                    .await
-                    .unwrap_or_default()
-            } else {
-                Vec::new()
+            let broadcaster_id = match creds.as_ref() {
+                Some(c) => helix.resolve_user_id(c, &norm).await.ok(),
+                None => None,
             };
+            let mut rewards = Vec::new();
+            let mut points_balance = None;
+            let mut points_image_url = None;
+
+            if let (Some(sess), Some(gql)) = (gql_session.as_ref(), gql_client.as_ref())
+                && let Ok(ctx) = gql.fetch_channel_points_context(sess, &norm).await
+            {
+                rewards = ctx.rewards;
+                points_balance = ctx.points_balance;
+                points_image_url = ctx.points_image_url;
+            }
+            if rewards.is_empty()
+                && let (Some(c), Some(bid)) = (creds.as_ref(), broadcaster_id.as_deref())
+            {
+                rewards = helix.get_custom_rewards(c, bid).await.unwrap_or_default();
+            }
             let _ = tx.send(ChannelPointsAsyncEvent::Loaded {
                 channel_slug: norm,
                 broadcaster_id,
                 rewards,
+                points_balance,
+                points_image_url,
             });
             if let Some(w) = waker {
                 w.wake();
@@ -4770,19 +4831,40 @@ pub fn render_channel_points_control(
         .ensure_loaded(runtime, channel_slug);
 
     let norm = Platform::Twitch.normalize_channel_id(channel_slug);
-    let enabled_count = ui_state
+    let (enabled_count, points_balance, points_image_url) = ui_state
         .dialogs_ui
         .channel_points
         .by_channel
         .get(&norm)
-        .map(|d| d.rewards.iter().filter(|r| r.is_enabled).count())
-        .unwrap_or(0);
-    if enabled_count == 0 {
+        .map(|d| {
+            (
+                d.rewards.iter().filter(|r| r.is_enabled).count(),
+                d.points_balance,
+                d.points_image_url.clone(),
+            )
+        })
+        .unwrap_or((0, None, None));
+    if enabled_count == 0 && points_balance.is_none() {
         return None;
     }
 
+    let badge_text = match points_balance {
+        Some(bal) if bal >= 1_000_000 => format!("{:.1}M", bal as f64 / 1_000_000.0),
+        Some(bal) if bal >= 1_000 => format!("{:.1}K", bal as f64 / 1_000.0),
+        Some(bal) => bal.to_string(),
+        None => enabled_count.to_string(),
+    };
+
     let theme = runtime.resolved_theme;
     let open = ui_state.pane_mut(panel_id).rewards_popup_open;
+    let frame_no = runtime.frame_no;
+    let rt_handle = runtime.tokio_rt.handle().clone();
+    let custom_icon = points_image_url.as_deref().and_then(|u| {
+        runtime
+            .image_cache
+            .get_or_request_badge(u, frame_no, Some(&rt_handle))
+            .map(|(b, _)| b)
+    });
     let (_, btn_resp) = ui
         .row()
         .h(28)
@@ -4797,14 +4879,18 @@ pub fn render_channel_points_control(
         .hover(|s| s.bg(theme.fill_hover))
         .center()
         .children_with_response(|ui| {
-            ui_icon(
-                ui,
-                &mut runtime.icon_cache,
-                UiIcon::ChannelPoints,
-                15.0,
-                if open { theme.link } else { theme.text2 },
-            );
-            ui.text(enabled_count.to_string())
+            if let Some(bmp) = &custom_icon {
+                ui.image(bmp).size(15.0, 15.0);
+            } else {
+                ui_icon(
+                    ui,
+                    &mut runtime.icon_cache,
+                    UiIcon::ChannelPoints,
+                    15.0,
+                    if open { theme.link } else { theme.text2 },
+                );
+            }
+            ui.text(badge_text)
                 .text_size(11)
                 .font_bold()
                 .text_color(if open { theme.link } else { theme.text2 });
@@ -5116,13 +5202,17 @@ pub fn render_chat_thread_drawer(
         })
         .collect();
 
+    let (win_w, win_h) = ui.window_size();
+    let drawer_w = (win_w * 0.45).clamp(240.0, 440.0);
+    let drawer_h = (win_h * 0.48).clamp(200.0, 340.0);
+
     ui.column()
         .absolute()
         .right(4)
         .bottom(0)
-        .w(440)
+        .w(drawer_w)
         .max_w(480)
-        .h(320)
+        .h(drawer_h)
         .max_h(340)
         .bg(theme.bg)
         .border(1, theme.dialog_border)
@@ -5510,14 +5600,17 @@ pub fn render_whisper_thread_drawer(
         .collect();
 
     let draft_key = target.username.to_ascii_lowercase();
+    let (win_w, win_h) = ui.window_size();
+    let drawer_w = (win_w * 0.45).clamp(240.0, 440.0);
+    let drawer_h = (win_h * 0.48).clamp(200.0, 340.0);
 
     ui.column()
         .absolute()
         .right(4)
         .bottom(0)
-        .w(440)
+        .w(drawer_w)
         .max_w(480)
-        .h(320)
+        .h(drawer_h)
         .max_h(340)
         .bg(theme.bg)
         .border(1, theme.dialog_border)
@@ -5702,39 +5795,74 @@ pub fn render_whisper_thread_drawer(
 // 8. ComposerImageUpload Bar + ChatImagePreviews + ChatImageWindow
 // ============================================================
 
-/// Handles a pasted clipboard image in a pane composer: either shows confirmation bar
-/// (`image_uploader.confirm == true`) or starts upload immediately.
-pub fn handle_composer_clipboard_image(
+/// Handles one or more pasted clipboard images in a pane composer: either shows confirmation bar
+/// (`image_uploader.confirm == true`) or starts uploading the queue immediately.
+pub fn handle_composer_clipboard_images(
     runtime: &mut AppRuntime,
     ui_state: &mut UiState,
     panel_id: &str,
-    png_bytes: Vec<u8>,
+    images: Vec<crate::integrations::ClipboardUploadImage>,
 ) {
+    if images.is_empty() {
+        return;
+    }
     let settings = runtime.prefs.image_uploader.clone();
+    let lang = ui_state.effective_language(&runtime.prefs.app_settings);
     if !settings.enabled {
         runtime.push_toast(
-            "Clipboard image upload is disabled (enable in Settings -> Image Uploader)".to_string(),
+            tr(
+                lang,
+                "Clipboard image upload is disabled (enable in Settings -> Image Uploader)",
+                "Загрузка изображений из буфера отключена (включите в Настройках -> Загрузчик изображений)",
+            )
+            .to_string(),
             false,
         );
         return;
     }
 
     if settings.confirm {
-        let preview = Bitmap::from_png(&png_bytes).ok();
+        let preview = images
+            .first()
+            .and_then(|img| crate::integrations::decode_upload_preview_bitmap(&img.bytes));
         let host = Url::parse(&settings.request_url)
             .ok()
             .and_then(|u| u.host_str().map(str::to_string))
             .unwrap_or_else(|| "Twir Uploader".to_string());
         ui_state.pane_mut(panel_id).image_upload = ComposerImageUploadState::Confirm {
-            png_bytes,
+            images,
             preview,
             host,
         };
-    } else {
+    } else if let Some(first) = images.first().cloned() {
         ui_state.pane_mut(panel_id).image_upload = ComposerImageUploadState::Uploading {
-            png_bytes: png_bytes.clone(),
+            images,
+            next_index: 0,
+            deletion_urls: Vec::new(),
+            uploaded_count: 0,
         };
-        runtime.upload_clipboard_png(panel_id.to_string(), png_bytes);
+        runtime.upload_clipboard_image(panel_id.to_string(), first);
+    }
+}
+
+/// Convenience wrapper for a single PNG payload.
+pub fn handle_composer_clipboard_image(
+    runtime: &mut AppRuntime,
+    ui_state: &mut UiState,
+    panel_id: &str,
+    png_bytes: Vec<u8>,
+) {
+    if let Ok((mime, ext)) = crate::integrations::detect_raster_image(&png_bytes) {
+        handle_composer_clipboard_images(
+            runtime,
+            ui_state,
+            panel_id,
+            vec![crate::integrations::ClipboardUploadImage {
+                mime_type: mime.to_string(),
+                extension: ext.to_string(),
+                bytes: png_bytes,
+            }],
+        );
     }
 }
 
@@ -5751,9 +5879,17 @@ pub fn render_composer_image_upload_bar(
         return;
     }
     let theme = runtime.resolved_theme;
-    let mut start_upload: Option<(Vec<u8>, bool)> = None;
+    let lang = ui_state.effective_language(&runtime.prefs.app_settings);
+    struct PendingUploadStart {
+        images: Vec<crate::integrations::ClipboardUploadImage>,
+        next_index: usize,
+        deletion_urls: Vec<String>,
+        uploaded_count: usize,
+        disable_confirm: bool,
+    }
+    let mut start_upload: Option<PendingUploadStart> = None;
     let mut clear_state = false;
-    let mut copy_del: Option<String> = None;
+    let mut copy_del: Option<Vec<String>> = None;
 
     ui.column().w_fill().bg(theme.surface).children(|ui| {
         ui.row()
@@ -5764,7 +5900,7 @@ pub fn render_composer_image_upload_bar(
             .items_center()
             .children(|ui| match &state {
                 ComposerImageUploadState::Confirm {
-                    png_bytes,
+                    images,
                     preview,
                     host,
                 } => {
@@ -5783,8 +5919,20 @@ pub fn render_composer_image_upload_bar(
                                 ui.image(bmp).size(w, h);
                             });
                     }
+                    let count = images.len();
+                    let prompt = if count == 1 {
+                        if lang == Language::Ru {
+                            format!("Загрузить изображение из буфера на {host}?")
+                        } else {
+                            format!("Upload clipboard image to {host}?")
+                        }
+                    } else if lang == Language::Ru {
+                        format!("Загрузить {count} изображений из буфера на {host}?")
+                    } else {
+                        format!("Upload {count} clipboard images to {host}?")
+                    };
                     ui.column().w_fill().gap(6).children(|ui| {
-                        ui.text(format!("Upload clipboard image to {host}?"))
+                        ui.text(prompt)
                             .text_size(12)
                             .font_semibold()
                             .text_color(theme.text);
@@ -5792,29 +5940,45 @@ pub fn render_composer_image_upload_bar(
                             if action_button(
                                 ui,
                                 &theme,
-                                "Upload",
+                                tr(lang, "Upload", "Загрузить"),
                                 ActionButtonVariant::Accent,
                                 false,
                             )
                             .clicked()
                             {
-                                start_upload = Some((png_bytes.clone(), false));
+                                start_upload = Some(PendingUploadStart {
+                                    images: images.clone(),
+                                    next_index: 0,
+                                    deletion_urls: Vec::new(),
+                                    uploaded_count: 0,
+                                    disable_confirm: false,
+                                });
                             }
                             if action_button(
                                 ui,
                                 &theme,
-                                "Upload & don't ask again",
+                                tr(
+                                    lang,
+                                    "Upload & don't ask again",
+                                    "Загрузить и больше не спрашивать",
+                                ),
                                 ActionButtonVariant::Default,
                                 false,
                             )
                             .clicked()
                             {
-                                start_upload = Some((png_bytes.clone(), true));
+                                start_upload = Some(PendingUploadStart {
+                                    images: images.clone(),
+                                    next_index: 0,
+                                    deletion_urls: Vec::new(),
+                                    uploaded_count: 0,
+                                    disable_confirm: true,
+                                });
                             }
                             if action_button(
                                 ui,
                                 &theme,
-                                "Cancel",
+                                tr(lang, "Cancel", "Отмена"),
                                 ActionButtonVariant::Ghost,
                                 false,
                             )
@@ -5825,47 +5989,131 @@ pub fn render_composer_image_upload_bar(
                         });
                     });
                 }
-                ComposerImageUploadState::Uploading { .. } => {
-                    ui.text("Uploading clipboard image…")
-                        .text_size(12)
-                        .text_color(theme.link)
-                        .w_fill();
-                }
-                ComposerImageUploadState::Failed { png_bytes, error } => {
-                    ui.text(format!("Upload failed: {error}"))
-                        .text_size(12)
-                        .text_color(theme.danger_text)
-                        .w_fill();
-                    if action_button(ui, &theme, "Retry", ActionButtonVariant::Accent, false)
-                        .clicked()
-                    {
-                        start_upload = Some((png_bytes.clone(), false));
-                    }
-                    if action_button(ui, &theme, "Dismiss", ActionButtonVariant::Ghost, false)
-                        .clicked()
+                ComposerImageUploadState::Uploading {
+                    images, next_index, ..
+                } => {
+                    let total = images.len().max(1);
+                    let current = (*next_index + 1).min(total);
+                    let label = if total == 1 {
+                        tr(lang, "Uploading clipboard image…", "Загрузка изображения…").to_string()
+                    } else if lang == Language::Ru {
+                        format!("Загрузка изображения {current}/{total}…")
+                    } else {
+                        format!("Uploading image {current}/{total}…")
+                    };
+                    ui.text(label).text_size(12).text_color(theme.link).w_fill();
+                    if action_button(
+                        ui,
+                        &theme,
+                        tr(lang, "Cancel", "Отмена"),
+                        ActionButtonVariant::Ghost,
+                        false,
+                    )
+                    .clicked()
                     {
                         clear_state = true;
                     }
                 }
-                ComposerImageUploadState::Complete { deletion_url, .. } => {
-                    ui.text("Image uploaded and link inserted")
-                        .text_size(12)
-                        .text_color(theme.success_text)
-                        .w_fill();
-                    if let Some(del) = deletion_url
+                ComposerImageUploadState::Failed {
+                    images,
+                    next_index,
+                    deletion_urls,
+                    uploaded_count,
+                    error,
+                } => {
+                    ui.text(format!(
+                        "{}: {error}",
+                        tr(lang, "Upload failed", "Ошибка загрузки")
+                    ))
+                    .text_size(12)
+                    .text_color(theme.danger_text)
+                    .w_fill();
+                    if *next_index < images.len()
                         && action_button(
                             ui,
                             &theme,
-                            "Copy deletion link",
+                            tr(lang, "Retry", "Повторить"),
+                            ActionButtonVariant::Accent,
+                            false,
+                        )
+                        .clicked()
+                    {
+                        start_upload = Some(PendingUploadStart {
+                            images: images.clone(),
+                            next_index: *next_index,
+                            deletion_urls: deletion_urls.clone(),
+                            uploaded_count: *uploaded_count,
+                            disable_confirm: false,
+                        });
+                    }
+                    if !deletion_urls.is_empty()
+                        && action_button(
+                            ui,
+                            &theme,
+                            tr(lang, "Copy deletion link", "Скопировать ссылку удаления"),
                             ActionButtonVariant::Default,
                             false,
                         )
                         .clicked()
                     {
-                        copy_del = Some(del.clone());
+                        copy_del = Some(deletion_urls.clone());
                     }
-                    if action_button(ui, &theme, "Dismiss", ActionButtonVariant::Ghost, false)
+                    if action_button(
+                        ui,
+                        &theme,
+                        tr(lang, "Dismiss", "Скрыть"),
+                        ActionButtonVariant::Ghost,
+                        false,
+                    )
+                    .clicked()
+                    {
+                        clear_state = true;
+                    }
+                }
+                ComposerImageUploadState::Complete {
+                    uploaded_count,
+                    deletion_urls,
+                } => {
+                    let done_text = if *uploaded_count <= 1 {
+                        tr(
+                            lang,
+                            "Image uploaded and link inserted",
+                            "Изображение загружено, ссылка вставлена",
+                        )
+                        .to_string()
+                    } else if lang == Language::Ru {
+                        format!("Загружено изображений: {uploaded_count}")
+                    } else {
+                        format!("Uploaded {uploaded_count} images")
+                    };
+                    ui.text(done_text)
+                        .text_size(12)
+                        .text_color(theme.success_text)
+                        .w_fill();
+                    if !deletion_urls.is_empty()
+                        && action_button(
+                            ui,
+                            &theme,
+                            if deletion_urls.len() == 1 {
+                                tr(lang, "Copy deletion link", "Скопировать ссылку удаления")
+                            } else {
+                                tr(lang, "Copy deletion links", "Скопировать ссылки удаления")
+                            },
+                            ActionButtonVariant::Default,
+                            false,
+                        )
                         .clicked()
+                    {
+                        copy_del = Some(deletion_urls.clone());
+                    }
+                    if action_button(
+                        ui,
+                        &theme,
+                        tr(lang, "Dismiss", "Скрыть"),
+                        ActionButtonVariant::Ghost,
+                        false,
+                    )
+                    .clicked()
                     {
                         clear_state = true;
                     }
@@ -5875,21 +6123,41 @@ pub fn render_composer_image_upload_bar(
         hairline_h(ui, theme.divider);
     });
 
-    if let Some((bytes, disable_confirm)) = start_upload {
+    if let Some(PendingUploadStart {
+        images,
+        next_index,
+        deletion_urls,
+        uploaded_count,
+        disable_confirm,
+    }) = start_upload
+    {
         if disable_confirm {
             runtime.prefs.image_uploader.confirm = false;
             let _ = runtime
                 .settings_store
                 .save_image_uploader(&runtime.prefs.image_uploader);
         }
-        ui_state.pane_mut(panel_id).image_upload = ComposerImageUploadState::Uploading {
-            png_bytes: bytes.clone(),
-        };
-        runtime.upload_clipboard_png(panel_id.to_string(), bytes);
+        if let Some(current) = images.get(next_index).cloned() {
+            ui_state.pane_mut(panel_id).image_upload = ComposerImageUploadState::Uploading {
+                images,
+                next_index,
+                deletion_urls,
+                uploaded_count,
+            };
+            runtime.upload_clipboard_image(panel_id.to_string(), current);
+        }
     }
-    if let Some(del) = copy_del {
-        ui.copy_text(&del);
-        runtime.push_toast("Copied image deletion link".to_string(), false);
+    if let Some(dels) = copy_del {
+        ui.copy_text(dels.join("\n"));
+        runtime.push_toast(
+            tr(
+                lang,
+                "Copied image deletion link",
+                "Ссылка для удаления скопирована",
+            )
+            .to_string(),
+            false,
+        );
     }
     if clear_state {
         ui_state.pane_mut(panel_id).image_upload = ComposerImageUploadState::Idle;
@@ -5916,8 +6184,14 @@ pub fn render_image_preview_window(
     let frame_no = runtime.frame_no;
     let rt_handle = runtime.tokio_rt.handle().clone();
     let cached = runtime
-        .image_cache
-        .get_or_request(&url, frame_no, Some(&rt_handle));
+        .preview_cache
+        .get_cached(&url)
+        .map(|p| (p.full.clone(), p.full_aspect))
+        .or_else(|| {
+            runtime
+                .image_cache
+                .get_or_request_full_preview(&url, frame_no, Some(&rt_handle))
+        });
     let mut open_browser = false;
 
     let dismissed = modal_backdrop_and_card(
@@ -6089,6 +6363,7 @@ pub fn render_diagnostics_modal(ui: &mut Ui<'_>, runtime: &mut AppRuntime, ui_st
     let list_h = ((win_h * 0.85).max(200.0) - 140.0).clamp(160.0, 400.0);
     let json = build_diagnostics_json(runtime, ui_state);
     let mut copy_clicked = false;
+    let mut open_logs_clicked = false;
 
     let dismissed = modal_backdrop_and_card(
         ui,
@@ -6110,17 +6385,30 @@ pub fn render_diagnostics_modal(ui: &mut Ui<'_>, runtime: &mut AppRuntime, ui_st
                         ))
                         .text_size(12)
                         .text_color(theme.text2);
-                        if action_button(
-                            ui,
-                            &theme,
-                            tr(lang, "Copy JSON", "Копировать JSON"),
-                            ActionButtonVariant::Accent,
-                            false,
-                        )
-                        .clicked()
-                        {
-                            copy_clicked = true;
-                        }
+                        ui.row().gap(6).items_center().children(|ui| {
+                            if action_button(
+                                ui,
+                                &theme,
+                                tr(lang, "Open logs folder", "Открыть папку логов"),
+                                ActionButtonVariant::Default,
+                                false,
+                            )
+                            .clicked()
+                            {
+                                open_logs_clicked = true;
+                            }
+                            if action_button(
+                                ui,
+                                &theme,
+                                tr(lang, "Copy JSON", "Копировать JSON"),
+                                ActionButtonVariant::Accent,
+                                false,
+                            )
+                            .clicked()
+                            {
+                                copy_clicked = true;
+                            }
+                        });
                     });
                 ui.scroll()
                     .w_fill()
@@ -6141,11 +6429,117 @@ pub fn render_diagnostics_modal(ui: &mut Ui<'_>, runtime: &mut AppRuntime, ui_st
         },
     );
 
+    if open_logs_clicked {
+        let logs_dir = runtime.config.profile_dir.join("logs");
+        let _ = std::fs::create_dir_all(&logs_dir);
+        if let Ok(url) = Url::from_directory_path(&logs_dir) {
+            runtime.open_url_in_browser(url.to_string());
+        }
+    }
     if copy_clicked {
         ui.copy_text(&json);
         runtime.push_toast("Copied diagnostics JSON".to_string(), false);
     }
     if dismissed {
+        ui_state.modal = ModalKind::None;
+    }
+}
+
+pub fn render_changelog_modal(
+    ui: &mut Ui<'_>,
+    runtime: &mut AppRuntime,
+    ui_state: &mut UiState,
+    version: &str,
+    notes: &str,
+) {
+    let theme = runtime.resolved_theme;
+    let lang = ui_state.effective_language(&runtime.prefs.app_settings);
+    let (_, win_h) = ui.window_size();
+    let list_h = ((win_h * 0.80).max(200.0) - 140.0).clamp(160.0, 460.0);
+    let title = if lang == Language::Ru {
+        format!("Что нового — v{version}")
+    } else {
+        format!("What's new — v{version}")
+    };
+    let mut open_github = false;
+    let mut close_clicked = false;
+
+    let dismissed = modal_backdrop_and_card(
+        ui,
+        &theme,
+        620.0,
+        &title,
+        &mut runtime.icon_cache,
+        |ui, _| {
+            ui.column().w_fill().p(16).gap(12).children(|ui| {
+                ui.scroll()
+                    .w_fill()
+                    .h(list_h)
+                    .scrollbar(Scrollbar::Auto)
+                    .children(|ui| {
+                        ui.column()
+                            .w_fill()
+                            .p(12)
+                            .gap(6)
+                            .rounded(8)
+                            .bg(theme.surface2)
+                            .border(1, theme.border)
+                            .children(|ui| {
+                                for line in notes.lines() {
+                                    let trimmed = line.trim();
+                                    if trimmed.is_empty() {
+                                        ui.row().h(4);
+                                    } else if let Some(h) = trimmed
+                                        .strip_prefix("### ")
+                                        .or_else(|| trimmed.strip_prefix("## "))
+                                        .or_else(|| trimmed.strip_prefix("# "))
+                                    {
+                                        ui.text(h).text_size(13).font_bold().text_color(theme.text);
+                                    } else {
+                                        ui.text(line).text_size(12).text_color(theme.text2);
+                                    }
+                                }
+                            });
+                    });
+                ui.row()
+                    .w_fill()
+                    .justify_between()
+                    .items_center()
+                    .children(|ui| {
+                        if action_button(
+                            ui,
+                            &theme,
+                            tr(lang, "Open on GitHub", "Открыть на GitHub"),
+                            ActionButtonVariant::Default,
+                            false,
+                        )
+                        .clicked()
+                        {
+                            open_github = true;
+                        }
+                        if action_button(
+                            ui,
+                            &theme,
+                            tr(lang, "Close", "Закрыть"),
+                            ActionButtonVariant::Accent,
+                            false,
+                        )
+                        .clicked()
+                        {
+                            close_clicked = true;
+                        }
+                    });
+            });
+        },
+    );
+
+    if open_github {
+        runtime.open_url_in_browser(format!(
+            "https://github.com/Satont/twirchat/releases/tag/v{}",
+            version.trim_start_matches('v')
+        ));
+    }
+    if dismissed || close_clicked {
         ui_state.modal = ModalKind::None;
     }
 }

@@ -11,7 +11,7 @@ use crate::i18n::tr;
 use crate::integrations::channel_stream_url;
 use crate::model::{
     ChatBadge, IgnoreAction, IgnoreRule, IgnoreTarget, Language, ModerationAction,
-    NormalizedChatMessage, Platform, StreamerMode,
+    NormalizedChatMessage, Platform,
 };
 use crate::net::BackendUserCardMetadataRequest;
 use crate::platforms::twitch::{HelixStream, HelixUser, HelixUserCardInfo};
@@ -753,8 +753,8 @@ pub fn render_user_card_dialog(
         .unwrap_or_else(|| username.to_string());
 
     // Resolve avatar, banner, chat color, and badges from Helix + runtime caches + recent messages.
-    let hide_avatars = runtime.prefs.streamer_mode.mode == StreamerMode::On
-        && runtime.prefs.streamer_mode.hide_usercard_avatars;
+    let hide_avatars =
+        runtime.is_streamer_mode_active() && runtime.prefs.streamer_mode.hide_usercard_avatars;
     let avatar_url = if hide_avatars {
         None
     } else {
@@ -3000,7 +3000,22 @@ fn render_user_card_badge_tile(
         });
 
     let title = badge.text.clone();
-    let provider = badge.badge_type.clone();
+    let provider_lower = badge.badge_type.trim().to_ascii_lowercase();
+    let provider = match provider_lower.as_str() {
+        "seventv" | "7tv" => "7TV",
+        "bttv" | "betterttv" => "BetterTTV",
+        "ffz" | "frankerfacez" => "FrankerFaceZ",
+        "ffzap" | "ffz:ap" => "FFZ:AP",
+        "dankchat" => "DankChat",
+        "chatsen" => "ChatSen",
+        "homies" => "Homies",
+        "twir" => "Twir",
+        "twitch" => "Twitch",
+        "kick" => "Kick",
+        "youtube" => "YouTube",
+        "vkplay" => "VK Play",
+        other => other,
+    };
     let desc = badge.description.clone();
     ui.tooltip_with(&resp, &title)
         .side(Side::Top)
@@ -3012,7 +3027,7 @@ fn render_user_card_badge_tile(
                     .text_size(12)
                     .font_semibold()
                     .text_color(theme.text);
-                ui.text(&provider).text_size(11).text_color(theme.text2);
+                ui.text(provider).text_size(11).text_color(theme.text2);
                 if let Some(d) = &desc
                     && !d.is_empty()
                 {

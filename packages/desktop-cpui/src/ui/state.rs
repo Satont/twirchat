@@ -105,6 +105,9 @@ pub struct PaneUiState {
     pub reply_target: Option<ReplyTarget>,
     pub manual_paused: bool,
     pub scroll_paused: bool,
+    pub hover_paused_until: Option<Instant>,
+    pub hover_sticky_paused: bool,
+    pub modifier_paused: bool,
     pub was_paused: bool,
     pub missed_while_paused: usize,
     pub last_seen_total: usize,
@@ -153,6 +156,9 @@ impl Default for PaneUiState {
             reply_target: None,
             manual_paused: false,
             scroll_paused: false,
+            hover_paused_until: None,
+            hover_sticky_paused: false,
+            modifier_paused: false,
             was_paused: false,
             missed_while_paused: 0,
             last_seen_total: 0,
@@ -198,7 +204,14 @@ impl Default for PaneUiState {
 
 impl PaneUiState {
     pub fn is_paused(&self) -> bool {
-        self.manual_paused || self.scroll_paused
+        let timed_hover = self
+            .hover_paused_until
+            .is_some_and(|until| Instant::now() < until);
+        self.manual_paused
+            || self.scroll_paused
+            || self.hover_sticky_paused
+            || self.modifier_paused
+            || timed_hover
     }
 
     pub fn update_search_query(&mut self, next: String) {

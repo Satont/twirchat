@@ -345,11 +345,16 @@ pub fn render_composer(
         } else {
             let is_single_line = !current_draft.contains('\n');
             let browsing_history = ui_state.pane_mut(panel_id).composer.history_index.is_some();
+            let alt_history = ui.input().alt && !ui.input().shift && !ui.input().command;
             let plain_nav = !ui.input().shift && !ui.input().command;
 
-            if plain_nav && (is_single_line || browsing_history) && ui.take_key(Key::Up) {
+            if (alt_history || (plain_nav && (is_single_line || browsing_history)))
+                && ui.take_key(Key::Up)
+            {
                 history_step = Some(-1);
-            } else if plain_nav && (is_single_line || browsing_history) && ui.take_key(Key::Down) {
+            } else if (alt_history || (plain_nav && (is_single_line || browsing_history)))
+                && ui.take_key(Key::Down)
+            {
                 history_step = Some(1);
             } else if ui.take_key(Key::Tab) {
                 do_bare_tab = Some(if ui.input().shift { -1 } else { 1 });
@@ -919,11 +924,24 @@ pub fn render_composer(
             pane.autocomplete_selected = 0;
         }
 
-        if !modal_open
-            && input_resp.pasted()
-            && let Some(clip_img) = ui.clipboard_image()
-        {
-            handle_composer_clipboard_image(runtime, ui_state, panel_id, clip_img.png().to_vec());
+        if !modal_open && input_resp.pasted() {
+            let clip_img = ui.clipboard_image().map(|img| img.png().to_vec());
+            let clip_text = ui.clipboard_text();
+            if runtime.prefs.image_uploader.enabled {
+                let has_file_uris = clip_text.as_deref().is_some_and(|t| {
+                    !crate::integrations::parse_clipboard_image_file_uris(t).is_empty()
+                });
+                if !has_file_uris && let Some(png_bytes) = clip_img {
+                    handle_composer_clipboard_image(runtime, ui_state, panel_id, png_bytes);
+                } else if clip_img.is_some()
+                    || has_file_uris
+                    || clip_text.as_deref().is_none_or(|t| t.trim().is_empty())
+                {
+                    runtime.prepare_clipboard_upload(panel_id.to_string(), clip_img, clip_text);
+                }
+            } else if let Some(png_bytes) = clip_img {
+                handle_composer_clipboard_image(runtime, ui_state, panel_id, png_bytes);
+            }
         }
     } else {
         ui_state.pane_mut(panel_id).composer_has_text_selection = false;
@@ -970,6 +988,19 @@ pub fn render_composer(
             )
         };
         if !wire_text.is_empty() {
+            let sender_login = sender_account
+                .as_ref()
+                .map(|a| a.username.as_str())
+                .unwrap_or("");
+            let wire_text = crate::domain::expand_custom_command(
+                &wire_text,
+                &runtime.prefs.custom_commands,
+                target_platform,
+                &target_channel_slug,
+                sender_login,
+            )
+            .unwrap_or(wire_text);
+
             if let Some(local_cmd) = parse_composer_command(&wire_text) {
                 execute_local_command(
                     ui,
@@ -985,6 +1016,71 @@ pub fn render_composer(
                 pane.composer
                     .complete_send(&raw_draft, keep_input_on_send, true);
                 pane.reply_target = None;
+            } else if let Some(whisper_body) =
+                crate::domain::parse_reply_whisper_command(&wire_text)
+            {
+                runtime.reply_last_whisper(whisper_body);
+                let pane = ui_state.pane_mut(panel_id);
+                pane.composer
+                    .complete_send(&raw_draft, keep_input_on_send, true);
+                pane.reply_target = None;
+            } else if let Some(auto_lang) = crate::domain::parse_autotranslate_command(&wire_text) {
+                runtime.set_channel_autotranslate_override(
+                    target_platform,
+                    &target_channel_slug,
+                    auto_lang,
+                );
+                let pane = ui_state.pane_mut(panel_id);
+                pane.composer
+                    .complete_send(&raw_draft, keep_input_on_send, true);
+                pane.reply_target = None;
+            } else if let Some((tl_lang, tl_body)) =
+                crate::domain::parse_translation_slash_command(&wire_text)
+            {
+                if can_send {
+                    {
+                        let pane = ui_state.pane_mut(panel_id);
+                        if !keep_input_on_send && pane.composer.text != wire_text {
+                            pane.composer.text = wire_text.clone();
+                        }
+                        pane.reply_target = None;
+                    }
+                    if is_home {
+                        for (plat, slug, wid) in send_targets {
+                            runtime.send_chat_message_with_translation_override(
+                                panel_id.to_string(),
+                                plat,
+                                slug,
+                                tl_body.clone(),
+                                reply_id.clone(),
+                                None,
+                                wid,
+                                keep_input_on_send,
+                                Some(tl_lang.clone()),
+                            );
+                        }
+                    } else {
+                        runtime.send_chat_message_with_translation_override(
+                            panel_id.to_string(),
+                            target_platform,
+                            target_channel_slug.clone(),
+                            tl_body,
+                            reply_id,
+                            pane_account_id.clone(),
+                            watched_id.clone(),
+                            keep_input_on_send,
+                            Some(tl_lang),
+                        );
+                    }
+                } else {
+                    runtime.push_toast(
+                        format!(
+                            "Sign in to {} in Platforms to send messages",
+                            target_platform.display_name()
+                        ),
+                        true,
+                    );
+                }
             } else if let Some(rest) = wire_text.strip_prefix("/user ") {
                 let target_user = rest.trim().trim_start_matches('@').to_string();
                 if !target_user.is_empty() {
@@ -1256,7 +1352,7 @@ fn execute_local_command(
         }
         LocalCommandName::TwirReload | LocalCommandName::JeetbotReload => {
             if !channel_slug.is_empty() {
-                runtime.reload_channel_emotes(platform, channel_slug);
+                runtime.reload_bot_commands_uncached(platform, channel_slug);
                 runtime.push_toast("Reloading channel bot commands & emotes".to_string(), false);
             }
         }

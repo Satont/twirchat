@@ -397,7 +397,7 @@ impl Default for SettingsUiState {
             plugin_source_input: String::new(),
             plugin_last_clear_nonce: 0,
             donation_key_inputs: HashMap::new(),
-            overlay_port_buf: "45820".to_string(),
+            overlay_port_buf: "45823".to_string(),
             recording_legacy_hotkey: None,
             new_binding_form: NewActionBindingForm::default(),
             chatterino: ChatterinoImportUiState::default(),

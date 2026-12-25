@@ -363,6 +363,7 @@ pub fn render_chat_view(
     let mut pending_actions: Vec<RowAction> = Vec::new();
     let mut resume_clicked = false;
     let mut list_is_at_end = true;
+    let mut pointer_in_list = false;
 
     ui.stack().fill().children(|ui| {
         let mut list = ui
@@ -398,7 +399,8 @@ pub fn render_chat_view(
 
         // Subtle 5px `theme.scrollbar` thumb overlay whenever the feed overflows (idle state),
         // yielding to CPUI's native interactive scrollbar on hover/drag.
-        if !list_resp.hovered()
+        pointer_in_list = list_resp.hovered();
+        if !pointer_in_list
             && let Some(m) = ui.scroll_metrics(&list_resp)
             && m.extent > m.viewport + 1.0
             && m.viewport > 24.0
@@ -495,20 +497,53 @@ pub fn render_chat_view(
         render_whisper_thread_drawer(ui, runtime, ui_state, panel_id);
     });
 
-    // Update scroll/pause state and trigger cache trim when returning from paused to live tail.
+    // Update scroll/pause state (including ChatPausePreferences hover & modifier pause)
+    // and trigger cache trim when returning from paused to live tail.
     let mut resumed_to_live = false;
+    let chat_pause_prefs = runtime.prefs.chat_pause.clone();
+    let modifier_held = {
+        let inp = ui.input();
+        (chat_pause_prefs.pause_on_ctrl && inp.ctrl)
+            || (chat_pause_prefs.pause_on_alt && inp.alt)
+            || (chat_pause_prefs.pause_on_shift && inp.shift)
+            || (chat_pause_prefs.pause_on_meta && inp.meta)
+    };
     {
         let pane = ui_state.pane_mut(panel_id);
         pane.scroll_to_end_next = false;
         pane.scroll_to_top_next = false;
         pane.scroll_page_delta = 0;
+        pane.modifier_paused = pointer_in_list && modifier_held;
+        if chat_pause_prefs.hover_seconds < 0 {
+            pane.hover_sticky_paused = pointer_in_list;
+            pane.hover_paused_until = None;
+        } else if chat_pause_prefs.hover_seconds > 0 {
+            pane.hover_sticky_paused = false;
+            if pointer_in_list {
+                pane.hover_paused_until = Some(
+                    std::time::Instant::now()
+                        + std::time::Duration::from_secs(chat_pause_prefs.hover_seconds as u64),
+                );
+            }
+        } else {
+            pane.hover_sticky_paused = false;
+            if pane
+                .hover_paused_until
+                .is_some_and(|until| std::time::Instant::now() >= until)
+            {
+                pane.hover_paused_until = None;
+            }
+        }
         if resume_clicked {
             pane.manual_paused = false;
             pane.scroll_paused = false;
+            pane.hover_sticky_paused = false;
+            pane.hover_paused_until = None;
+            pane.modifier_paused = false;
             pane.missed_while_paused = 0;
         } else if !pane.manual_paused {
             pane.scroll_paused = !list_is_at_end;
-            if list_is_at_end {
+            if list_is_at_end && !pane.is_paused() {
                 pane.missed_while_paused = 0;
             }
         }
@@ -644,6 +679,53 @@ pub fn render_chat_view(
                     pane_account_id.clone(),
                     watched_ch.as_ref().map(|w| w.id.clone()),
                 );
+            }
+            RowAction::WarnUser { message, reason } => {
+                let target = message
+                    .author
+                    .username
+                    .clone()
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| message.author.display_name.clone());
+                let r = reason
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("Please follow chat rules");
+                let cmd = format!("/warn {target} {r}");
+                runtime.send_chat_message(
+                    panel_id.to_string(),
+                    message.platform,
+                    message.channel_id.clone(),
+                    cmd,
+                    None,
+                    pane_account_id.clone(),
+                    watched_ch.as_ref().map(|w| w.id.clone()),
+                    false,
+                );
+            }
+            RowAction::UnbanUser { message } => {
+                let target = message
+                    .author
+                    .username
+                    .clone()
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| message.author.display_name.clone());
+                let cmd = format!("/unban {target}");
+                runtime.send_chat_message(
+                    panel_id.to_string(),
+                    message.platform,
+                    message.channel_id.clone(),
+                    cmd,
+                    None,
+                    pane_account_id.clone(),
+                    watched_ch.as_ref().map(|w| w.id.clone()),
+                    false,
+                );
+            }
+            RowAction::PauseForDoubleClickLink => {
+                ui_state.pane_mut(panel_id).hover_paused_until =
+                    Some(std::time::Instant::now() + std::time::Duration::from_secs(2));
             }
             RowAction::AutoModDecision { message_id, allow } => {
                 runtime.resolve_automod_message(message_id, allow);

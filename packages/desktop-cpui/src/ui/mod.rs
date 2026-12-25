@@ -31,12 +31,15 @@ use crate::cosmetics::MIN_ANIMATION_REPAINT_INTERVAL;
 use crate::i18n::cpui_locale;
 use crate::integrations::{
     SystemTray, TrayAction, TrayError, TrayMenuState, drain_tray_actions,
-    mention_notifications_active, set_tray_waker, tray_unavailable_notice,
+    mention_notifications_active, set_single_instance_waker, set_tray_waker,
+    take_activation_requested, tray_unavailable_notice,
 };
 use crate::model::{CustomPalette, Language, Platform, ThemeMode, ThemeSelection};
 use crate::runtime::{AppRuntime, ToastNotice, UiRuntimeCallback};
 use crate::theme::{clamp_app_font_size, resolve_theme_from_settings};
-use crate::ui::drawers_modals::{ComposerImageUploadState, render_image_preview_window};
+use crate::ui::drawers_modals::{
+    ComposerImageUploadState, handle_composer_clipboard_images, render_image_preview_window,
+};
 use crate::ui::hotkeys::handle_global_hotkeys;
 use crate::ui::menus::{render_active_modal, render_message_actions_menu, render_tab_context_menu};
 use crate::ui::obs_remote_view::render_obs_remote_view;
@@ -517,25 +520,89 @@ impl TwirChatApp {
                     image_url,
                     deletion_url,
                 } => {
-                    let pane = self.ui_state.pane_mut(&pane_id);
-                    pane.pending_insert_text = Some(format!("{image_url} "));
-                    pane.image_upload = ComposerImageUploadState::Complete {
-                        image_url,
-                        deletion_url,
+                    let next_upload = {
+                        let pane = self.ui_state.pane_mut(&pane_id);
+                        let existing = pane.pending_insert_text.get_or_insert_with(String::new);
+                        existing.push_str(&image_url);
+                        existing.push(' ');
+                        match std::mem::take(&mut pane.image_upload) {
+                            ComposerImageUploadState::Uploading {
+                                images,
+                                next_index,
+                                mut deletion_urls,
+                                uploaded_count,
+                            } => {
+                                if let Some(del) = deletion_url {
+                                    deletion_urls.push(del);
+                                }
+                                let next_idx = next_index + 1;
+                                let done_count = uploaded_count + 1;
+                                if let Some(next_img) = images.get(next_idx).cloned() {
+                                    pane.image_upload = ComposerImageUploadState::Uploading {
+                                        images,
+                                        next_index: next_idx,
+                                        deletion_urls,
+                                        uploaded_count: done_count,
+                                    };
+                                    Some(next_img)
+                                } else {
+                                    pane.image_upload = ComposerImageUploadState::Complete {
+                                        uploaded_count: done_count,
+                                        deletion_urls,
+                                    };
+                                    None
+                                }
+                            }
+                            _ => {
+                                pane.image_upload = ComposerImageUploadState::Complete {
+                                    uploaded_count: 1,
+                                    deletion_urls: deletion_url.into_iter().collect(),
+                                };
+                                None
+                            }
+                        }
                     };
+                    if let Some(next_img) = next_upload {
+                        self.runtime.upload_clipboard_image(pane_id, next_img);
+                    }
                 }
                 UiRuntimeCallback::ImageUploadFailed { pane_id, error } => {
                     let pane = self.ui_state.pane_mut(&pane_id);
-                    let prev_bytes = match std::mem::take(&mut pane.image_upload) {
-                        ComposerImageUploadState::Uploading { png_bytes }
-                        | ComposerImageUploadState::Confirm { png_bytes, .. }
-                        | ComposerImageUploadState::Failed { png_bytes, .. } => png_bytes,
-                        _ => Vec::new(),
-                    };
+                    let (images, next_index, deletion_urls, uploaded_count) =
+                        match std::mem::take(&mut pane.image_upload) {
+                            ComposerImageUploadState::Uploading {
+                                images,
+                                next_index,
+                                deletion_urls,
+                                uploaded_count,
+                            }
+                            | ComposerImageUploadState::Failed {
+                                images,
+                                next_index,
+                                deletion_urls,
+                                uploaded_count,
+                                ..
+                            } => (images, next_index, deletion_urls, uploaded_count),
+                            ComposerImageUploadState::Confirm { images, .. } => {
+                                (images, 0, Vec::new(), 0)
+                            }
+                            _ => (Vec::new(), 0, Vec::new(), 0),
+                        };
                     pane.image_upload = ComposerImageUploadState::Failed {
-                        png_bytes: prev_bytes,
+                        images,
+                        next_index,
+                        deletion_urls,
+                        uploaded_count,
                         error,
                     };
+                }
+                UiRuntimeCallback::ClipboardImagesReady { pane_id, images } => {
+                    handle_composer_clipboard_images(
+                        &mut self.runtime,
+                        &mut self.ui_state,
+                        &pane_id,
+                        images,
+                    );
                 }
                 UiRuntimeCallback::DeviceCodeOpened(_) => {
                     self.ui_state.modal = ModalKind::TwitchDeviceCode;
@@ -620,7 +687,7 @@ impl cpui::App for TwirChatApp {
             window_visible_after = false;
         }
 
-        if app.reopened() {
+        if app.reopened() || take_activation_requested() {
             self.show_and_focus_main_window(app, None);
             window_visible_after = true;
             visual_dirty = true;
@@ -694,6 +761,10 @@ impl cpui::App for TwirChatApp {
         if window != Window::MAIN {
             return true;
         }
+        let _ = self
+            .runtime
+            .settings_store
+            .save_main_window_size(self.last_window_size.0, self.last_window_size.1);
         self.runtime.flush_persistence();
         if self.should_close_to_tray() {
             self.pending_hide_to_tray = true;
@@ -716,6 +787,7 @@ impl cpui::App for TwirChatApp {
         if !self.waker_bound {
             let waker = ui.waker();
             self.runtime.set_waker(waker.clone());
+            set_single_instance_waker(Some(waker.clone()));
             if self.system_tray_enabled || self.simulated_tray_active {
                 set_tray_waker(Some(waker));
             }
@@ -740,6 +812,9 @@ impl cpui::App for TwirChatApp {
 
         if let Some(copy_text) = self.runtime.pending_copy_text.take() {
             ui.copy_text(&copy_text);
+        }
+        if self.runtime.take_pending_taskbar_flash() {
+            ui.request_attention(cpui::Attention::Informational);
         }
 
         // Apply live theme, text_scale, locale, and subpixel AA at frame start.

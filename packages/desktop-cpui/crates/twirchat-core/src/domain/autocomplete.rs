@@ -171,6 +171,7 @@ pub fn parse_token(text: &str) -> ParsedToken {
     if let Some(rest) = trimmed_start
         .strip_prefix('!')
         .or_else(|| trimmed_start.strip_prefix('$'))
+        .or_else(|| trimmed_start.strip_prefix('#'))
         && !trimmed_start.contains(char::is_whitespace)
     {
         return ParsedToken {
@@ -212,7 +213,8 @@ pub fn replace_token(text: &str, suggestion: &AutocompleteSuggestion) -> String 
             let trimmed_start = text.trim_start();
             if !(trimmed_start.starts_with('/')
                 || trimmed_start.starts_with('!')
-                || trimmed_start.starts_with('$'))
+                || trimmed_start.starts_with('$')
+                || trimmed_start.starts_with('#'))
                 || trimmed_start.contains(char::is_whitespace)
             {
                 return text.to_string();

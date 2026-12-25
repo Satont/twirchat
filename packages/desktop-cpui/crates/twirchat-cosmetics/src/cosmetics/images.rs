@@ -67,6 +67,7 @@ pub const MAX_BADGE_DIM: u32 = 48;
 pub const MAX_ANIMATED_DIM: u32 = 128;
 pub const MAX_PREVIEW_WIDTH: u32 = 488;
 pub const MAX_PREVIEW_HEIGHT: u32 = 328;
+pub const MAX_FULL_PREVIEW_DIM: u32 = 1600;
 
 /// One pre-decoded animated frame holding a permanent `cpui::Bitmap` (stable `Bitmap::key()`).
 #[derive(Clone)]
@@ -82,6 +83,7 @@ pub enum ImageSizeLimit {
     EmoteHover,
     Badge,
     Preview,
+    FullPreview,
 }
 
 impl ImageSizeLimit {
@@ -99,6 +101,7 @@ impl ImageSizeLimit {
             Self::EmoteHover => (MAX_HOVER_EMOTE_WIDTH, MAX_HOVER_EMOTE_HEIGHT),
             Self::Badge => (MAX_BADGE_DIM, MAX_BADGE_DIM),
             Self::Preview => (MAX_PREVIEW_WIDTH, MAX_PREVIEW_HEIGHT),
+            Self::FullPreview => (MAX_FULL_PREVIEW_DIM, MAX_FULL_PREVIEW_DIM),
         }
     }
 
@@ -108,7 +111,7 @@ impl ImageSizeLimit {
             Self::Emote | Self::Badge | Self::Preview => {
                 (MAX_CACHED_ANIM_WIDTH, MAX_CACHED_ANIM_HEIGHT)
             }
-            Self::EmoteHover => (MAX_HOVER_ANIM_WIDTH, MAX_HOVER_ANIM_HEIGHT),
+            Self::EmoteHover | Self::FullPreview => (MAX_HOVER_ANIM_WIDTH, MAX_HOVER_ANIM_HEIGHT),
         }
     }
 
@@ -119,6 +122,7 @@ impl ImageSizeLimit {
             Self::Emote => 64,
             Self::EmoteHover => MAX_HOVER_EMOTE_HEIGHT,
             Self::Preview => 256,
+            Self::FullPreview => 512,
         }
     }
 }
@@ -1771,6 +1775,16 @@ impl ImageCache {
         runtime: Option<&tokio::runtime::Handle>,
     ) -> Option<(Bitmap, f32)> {
         self.get_or_request_with_limit(url, ImageSizeLimit::Preview, current_frame_no, runtime)
+    }
+
+    /// Retrieves a cached full-resolution preview bitmap (max 1600×1600), or schedules an off-thread fetch + decode.
+    pub fn get_or_request_full_preview(
+        &mut self,
+        url: &str,
+        current_frame_no: u64,
+        runtime: Option<&tokio::runtime::Handle>,
+    ) -> Option<(Bitmap, f32)> {
+        self.get_or_request_with_limit(url, ImageSizeLimit::FullPreview, current_frame_no, runtime)
     }
 
     pub fn get_or_request_with_limit(

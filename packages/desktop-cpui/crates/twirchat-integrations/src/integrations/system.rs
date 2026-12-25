@@ -584,3 +584,128 @@ pub async fn play_notification_sound(
 ) -> Result<(), SystemIntegrationError> {
     Err(SystemIntegrationError::HelperUnavailable)
 }
+
+const UNIX_STREAMING_PROCESSES: &[&str] = &["obs", "twitch studio", "streamlabs desktop"];
+const WINDOWS_STREAMING_PROCESSES: &[&str] = &[
+    "obs.exe",
+    "obs64.exe",
+    "prismlivestudio.exe",
+    "xsplit.core.exe",
+    "twitchstudio.exe",
+    "twitch studio.exe",
+    "vmix64.exe",
+    "streamlabs desktop.exe",
+    "streamlabs obs.exe",
+    "streamlabsdesktop.exe",
+];
+
+pub fn has_streaming_process_name(names: &[String], is_windows: bool) -> bool {
+    let targets = if is_windows {
+        WINDOWS_STREAMING_PROCESSES
+    } else {
+        UNIX_STREAMING_PROCESSES
+    };
+    names.iter().any(|raw| {
+        let low = raw.trim().to_ascii_lowercase();
+        targets.iter().any(|t| low == *t)
+    })
+}
+
+/// Detects whether a known streaming/broadcasting process (OBS, Streamlabs, Twitch Studio,
+/// XSplit, PRISM, vMix) is currently running on the host OS without blocking the UI thread.
+pub async fn detect_streaming_process_running() -> bool {
+    tokio::task::spawn_blocking(detect_streaming_process_blocking)
+        .await
+        .unwrap_or(false)
+}
+
+#[cfg(target_os = "linux")]
+fn detect_streaming_process_blocking() -> bool {
+    let Ok(entries) = std::fs::read_dir("/proc") else {
+        return false;
+    };
+    let mut names = Vec::new();
+    for entry in entries.flatten() {
+        let fname = entry.file_name();
+        let s = fname.to_string_lossy();
+        if !s.bytes().all(|b| b.is_ascii_digit()) {
+            continue;
+        }
+        if let Ok(comm) = std::fs::read_to_string(entry.path().join("comm")) {
+            let trimmed = comm.trim();
+            if !trimmed.is_empty() {
+                names.push(trimmed.to_string());
+            }
+        }
+    }
+    has_streaming_process_name(&names, false)
+}
+
+#[cfg(target_os = "macos")]
+fn detect_streaming_process_blocking() -> bool {
+    let Ok(out) = std::process::Command::new("ps")
+        .args(["-A", "-o", "comm="])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+    else {
+        return false;
+    };
+    let text = String::from_utf8_lossy(&out.stdout);
+    let names: Vec<String> = text
+        .lines()
+        .filter_map(|line| std::path::Path::new(line.trim()).file_name())
+        .map(|n| n.to_string_lossy().into_owned())
+        .collect();
+    has_streaming_process_name(&names, false)
+}
+
+#[cfg(target_os = "windows")]
+fn detect_streaming_process_blocking() -> bool {
+    let Ok(out) = std::process::Command::new("tasklist")
+        .args(["/FO", "CSV", "/NH"])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+    else {
+        return false;
+    };
+    let text = String::from_utf8_lossy(&out.stdout);
+    let names: Vec<String> = text
+        .lines()
+        .filter_map(|line| line.split(',').next())
+        .map(|s| s.trim().trim_matches('"').to_string())
+        .collect();
+    has_streaming_process_name(&names, true)
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+fn detect_streaming_process_blocking() -> bool {
+    false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::has_streaming_process_name;
+
+    #[test]
+    fn detects_streaming_process_names_across_os() {
+        assert!(has_streaming_process_name(
+            &["firefox".into(), "OBS".into()],
+            false
+        ));
+        assert!(!has_streaming_process_name(
+            &["obs-helper".into(), "firefox".into()],
+            false
+        ));
+        assert!(has_streaming_process_name(
+            &["explorer.exe".into(), "obs64.exe".into()],
+            true
+        ));
+        assert!(has_streaming_process_name(
+            &["Streamlabs Desktop.exe".into()],
+            true
+        ));
+        assert!(!has_streaming_process_name(&["notepad.exe".into()], true));
+    }
+}

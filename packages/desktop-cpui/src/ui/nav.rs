@@ -4,7 +4,7 @@ use cpui::{Color, CursorIcon, Ui};
 
 use crate::assets::UiIcon;
 use crate::i18n::tr;
-use crate::model::{Language, StreamerMode};
+use crate::model::Language;
 use crate::runtime::AppRuntime;
 use crate::ui::settings_view::request_main_view_switch;
 use crate::ui::state::{ActiveMainView, ModalKind, UiState};
@@ -15,7 +15,7 @@ use crate::updater::UpdateStatus;
 pub fn render_app_navigation(ui: &mut Ui<'_>, runtime: &mut AppRuntime, ui_state: &mut UiState) {
     let theme = runtime.resolved_theme;
     let connected_accounts = runtime.active_accounts.len();
-    let streamer_mode_on = runtime.prefs.streamer_mode.mode == StreamerMode::On;
+    let streamer_mode_on = runtime.is_streamer_mode_active();
     let update_indicator = runtime.updater.has_attention_indicator();
     let (show_obs, lang) = {
         let effective = ui_state.effective_app_settings(&runtime.prefs.app_settings);

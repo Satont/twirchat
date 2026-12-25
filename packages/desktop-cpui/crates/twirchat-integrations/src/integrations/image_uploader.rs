@@ -839,3 +839,265 @@ impl ImageUploaderClient {
         })
     }
 }
+
+pub const MAX_CLIPBOARD_UPLOAD_BATCH: usize = 10;
+
+const CLIPBOARD_IMAGE_EXTENSIONS: &[&str] = &[
+    "png", "jpg", "jpeg", "gif", "webp", "bmp", "tif", "tiff", "ico", "pnm", "ppm", "pgm", "pbm",
+];
+
+/// Decodes any supported raster image bytes into a bounded thumbnail `Bitmap` (max 288×144)
+/// for the inline composer confirmation bar.
+pub fn decode_upload_preview_bitmap(bytes: &[u8]) -> Option<Bitmap> {
+    if bytes.is_empty() || bytes.len() > MAX_CLIPBOARD_IMAGE_BYTES {
+        return None;
+    }
+    let reader = image::ImageReader::new(Cursor::new(bytes))
+        .with_guessed_format()
+        .ok()?;
+    let img = reader.decode().ok()?;
+    let (w, h) = (img.width(), img.height());
+    if w == 0 || h == 0 || (w as u64).saturating_mul(h as u64) > 40_000_000 {
+        return None;
+    }
+    let resized = if w > 288 || h > 144 {
+        img.resize(288, 144, image::imageops::FilterType::Triangle)
+    } else {
+        img
+    };
+    let rgba = resized.to_rgba8();
+    let (rw, rh) = rgba.dimensions();
+    Bitmap::from_rgba(rw, rh, rgba.into_raw())
+}
+
+pub fn is_clipboard_image_path(path: &std::path::Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|ext| {
+            CLIPBOARD_IMAGE_EXTENSIONS
+                .iter()
+                .any(|allowed| ext.eq_ignore_ascii_case(allowed))
+        })
+}
+
+/// Parses `file://` URIs (including `text/uri-list` and `x-special/gnome-copied-files`) into
+/// validated local image file paths.
+pub fn parse_clipboard_image_file_uris(raw: &str) -> Vec<std::path::PathBuf> {
+    let mut out = Vec::new();
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') || trimmed == "copy" || trimmed == "cut" {
+            continue;
+        }
+        let path_opt = if let Ok(url) = Url::parse(trimmed)
+            && url.scheme() == "file"
+        {
+            url.to_file_path().ok()
+        } else {
+            None
+        };
+        if let Some(path) = path_opt
+            && path.is_absolute()
+            && is_clipboard_image_path(&path)
+            && !out.contains(&path)
+        {
+            out.push(path);
+            if out.len() >= MAX_CLIPBOARD_UPLOAD_BATCH {
+                break;
+            }
+        }
+    }
+    out
+}
+
+/// Reads and validates a single local image file for clipboard upload (max 20 MiB).
+pub fn read_clipboard_upload_file(
+    path: &std::path::Path,
+) -> Result<ClipboardUploadImage, ImageUploaderError> {
+    let meta = std::fs::metadata(path)
+        .map_err(|e| ImageUploaderError::InvalidSettings(format!("cannot read file: {e}")))?;
+    if !meta.is_file() {
+        return Err(ImageUploaderError::UnsupportedImage);
+    }
+    if meta.len() as usize > MAX_CLIPBOARD_IMAGE_BYTES {
+        return Err(ImageUploaderError::ImageTooLarge);
+    }
+    let bytes = std::fs::read(path)
+        .map_err(|e| ImageUploaderError::InvalidSettings(format!("cannot read file: {e}")))?;
+    let (mime, ext) = detect_raster_image(&bytes)?;
+    Ok(ClipboardUploadImage {
+        mime_type: mime.to_string(),
+        extension: ext.to_string(),
+        bytes,
+    })
+}
+
+#[cfg(target_os = "linux")]
+fn read_linux_clipboard_payload_blocking() -> Vec<ClipboardUploadImage> {
+    use std::process::{Command, Stdio};
+
+    let run_bounded = |program: &str, args: &[&str]| -> Option<Vec<u8>> {
+        let mut child = Command::new(program)
+            .args(args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .ok()?;
+        let mut stdout = child.stdout.take()?;
+        let handle = std::thread::spawn(move || {
+            use std::io::Read;
+            let mut buf = Vec::new();
+            let mut chunk = [0u8; 8192];
+            while let Ok(n) = stdout.read(&mut chunk) {
+                if n == 0 {
+                    break;
+                }
+                if buf.len().saturating_add(n) > MAX_CLIPBOARD_IMAGE_BYTES {
+                    return None;
+                }
+                buf.extend_from_slice(&chunk[..n]);
+            }
+            Some(buf)
+        });
+        let deadline = std::time::Instant::now() + Duration::from_millis(450);
+        let status = loop {
+            match child.try_wait() {
+                Ok(Some(st)) => break Some(st),
+                Ok(None) if std::time::Instant::now() >= deadline => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    break None;
+                }
+                Ok(None) => std::thread::sleep(Duration::from_millis(5)),
+                Err(_) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    break None;
+                }
+            }
+        };
+        let data = handle.join().ok().flatten()?;
+        if status.is_some_and(|s| s.success()) && !data.is_empty() {
+            Some(data)
+        } else {
+            None
+        }
+    };
+
+    let is_wayland = std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty());
+    let listed_types = if is_wayland {
+        run_bounded("wl-paste", &["--list-types"])
+            .or_else(|| run_bounded("xclip", &["-selection", "clipboard", "-t", "TARGETS", "-o"]))
+    } else {
+        run_bounded("xclip", &["-selection", "clipboard", "-t", "TARGETS", "-o"])
+            .or_else(|| run_bounded("wl-paste", &["--list-types"]))
+    };
+    let Some(types_bytes) = listed_types else {
+        return Vec::new();
+    };
+    let types_text = String::from_utf8_lossy(&types_bytes);
+    let offers: Vec<&str> = types_text
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect();
+
+    let read_mime = |mime: &str| -> Option<Vec<u8>> {
+        if is_wayland {
+            run_bounded("wl-paste", &["--type", mime])
+                .or_else(|| run_bounded("xclip", &["-selection", "clipboard", "-t", mime, "-o"]))
+        } else {
+            run_bounded("xclip", &["-selection", "clipboard", "-t", mime, "-o"])
+                .or_else(|| run_bounded("wl-paste", &["--type", mime]))
+        }
+    };
+
+    // 1. Prefer copied image file URIs (supports multi-file batch upload from file managers).
+    for uri_mime in ["text/uri-list", "x-special/gnome-copied-files"] {
+        if offers.iter().any(|m| m.eq_ignore_ascii_case(uri_mime))
+            && let Some(raw) = read_mime(uri_mime)
+        {
+            let text = String::from_utf8_lossy(&raw);
+            let paths = parse_clipboard_image_file_uris(&text);
+            if !paths.is_empty() {
+                let images: Vec<ClipboardUploadImage> = paths
+                    .iter()
+                    .filter_map(|p| read_clipboard_upload_file(p).ok())
+                    .collect();
+                if !images.is_empty() {
+                    return images;
+                }
+            }
+        }
+    }
+
+    // 2. Otherwise read non-PNG (or PNG) image MIME types directly, preserving original format.
+    for img_mime in [
+        "image/png",
+        "image/jpeg",
+        "image/webp",
+        "image/gif",
+        "image/bmp",
+        "image/tiff",
+    ] {
+        if offers.iter().any(|m| m.eq_ignore_ascii_case(img_mime))
+            && let Some(bytes) = read_mime(img_mime)
+            && let Ok((mime, ext)) = detect_raster_image(&bytes)
+        {
+            return vec![ClipboardUploadImage {
+                mime_type: mime.to_string(),
+                extension: ext.to_string(),
+                bytes,
+            }];
+        }
+    }
+
+    Vec::new()
+}
+
+/// Collects one or more validated `ClipboardUploadImage` items on a blocking worker thread
+/// from pasted file URIs, CPUI's PNG clipboard image, or Linux non-PNG/URI-list clipboard targets.
+pub async fn collect_clipboard_upload_images(
+    png_fallback: Option<Vec<u8>>,
+    clipboard_text: Option<String>,
+) -> Vec<ClipboardUploadImage> {
+    tokio::task::spawn_blocking(move || {
+        // 1. Check file:// URIs in clipboard text (cross-platform multi-file paste).
+        if let Some(text) = clipboard_text.as_deref() {
+            let paths = parse_clipboard_image_file_uris(text);
+            if !paths.is_empty() {
+                let images: Vec<ClipboardUploadImage> = paths
+                    .iter()
+                    .filter_map(|p| read_clipboard_upload_file(p).ok())
+                    .collect();
+                if !images.is_empty() {
+                    return images;
+                }
+            }
+        }
+
+        // 2. Use CPUI's direct clipboard PNG if already captured.
+        if let Some(bytes) = png_fallback
+            && let Ok((mime, ext)) = detect_raster_image(&bytes)
+        {
+            return vec![ClipboardUploadImage {
+                mime_type: mime.to_string(),
+                extension: ext.to_string(),
+                bytes,
+            }];
+        }
+
+        // 3. On Linux, probe Wayland/X11 clipboard for text/uri-list or JPEG/WebP/GIF/BMP/TIFF.
+        #[cfg(target_os = "linux")]
+        {
+            read_linux_clipboard_payload_blocking()
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            Vec::new()
+        }
+    })
+    .await
+    .unwrap_or_default()
+}

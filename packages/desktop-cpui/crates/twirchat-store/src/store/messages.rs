@@ -930,9 +930,26 @@ impl ChatFileLogger {
     }
 
     pub fn enqueue(&mut self, message: &NormalizedChatMessage, settings: &ChatLoggingSettings) {
-        if !settings.enabled || settings.directory.trim().is_empty() {
+        self.enqueue_with_default_dir(message, settings, None);
+    }
+
+    pub fn enqueue_with_default_dir(
+        &mut self,
+        message: &NormalizedChatMessage,
+        settings: &ChatLoggingSettings,
+        default_dir: Option<&Path>,
+    ) {
+        if !settings.enabled {
             return;
         }
+        let target_dir: &Path = if settings.directory.trim().is_empty() {
+            match default_dir {
+                Some(d) => d,
+                None => return,
+            }
+        } else {
+            Path::new(settings.directory.trim())
+        };
         if !settings.channels.is_empty()
             && !settings.channels.iter().any(|c| {
                 c.platform == message.platform
@@ -978,7 +995,7 @@ impl ChatFileLogger {
             ChatLogRotation::Session => self.session_tag.clone(),
             ChatLogRotation::Daily => dt.format("%Y-%m-%d").to_string(),
         };
-        let path = Path::new(&settings.directory)
+        let path = target_dir
             .join(message.platform.as_str())
             .join(channel_dir_component(&message.channel_id))
             .join(format!("{file_stem}.log"));

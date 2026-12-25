@@ -191,6 +191,118 @@ async fn run_kick_adapter(
                                 pinned: None,
                             });
                         }
+                        r"App\Events\MessageDeletedEvent" => {
+                            let msg_id = ev
+                                .data
+                                .pointer("/message/id")
+                                .or_else(|| ev.data.get("id"))
+                                .and_then(|v| v.as_str())
+                                .map(str::to_string);
+                            if let Some(mid) = msg_id {
+                                let _ = tx_events.try_send(PlatformRuntimeEvent::Moderation(
+                                    crate::model::ModerationOutcome {
+                                        platform: Platform::Kick,
+                                        channel_id: slug_events.clone(),
+                                        action: crate::model::ModerationAction::DeleteMessage,
+                                        message_id: Some(mid),
+                                        target_user_id: None,
+                                        duration_seconds: None,
+                                    },
+                                ));
+                            }
+                        }
+                        r"App\Events\UserBannedEvent" => {
+                            let uid = ev.data.pointer("/user/id").and_then(|v| {
+                                v.as_u64()
+                                    .map(|n| n.to_string())
+                                    .or_else(|| v.as_str().map(str::to_string))
+                            });
+                            let permanent = ev
+                                .data
+                                .get("permanent")
+                                .and_then(|v| v.as_bool())
+                                .unwrap_or(true);
+                            let action = if permanent {
+                                crate::model::ModerationAction::Ban
+                            } else {
+                                crate::model::ModerationAction::Timeout
+                            };
+                            if let Some(target_user_id) = uid {
+                                let _ = tx_events.try_send(PlatformRuntimeEvent::Moderation(
+                                    crate::model::ModerationOutcome {
+                                        platform: Platform::Kick,
+                                        channel_id: slug_events.clone(),
+                                        action,
+                                        message_id: None,
+                                        target_user_id: Some(target_user_id),
+                                        duration_seconds: None,
+                                    },
+                                ));
+                            }
+                        }
+                        r"App\Events\UserUnbannedEvent" => {
+                            let uname = ev
+                                .data
+                                .pointer("/user/username")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("User");
+                            let by = ev
+                                .data
+                                .pointer("/unbanned_by/username")
+                                .and_then(|v| v.as_str());
+                            let text = match by {
+                                Some(m) => format!("{uname} was unbanned by {m}"),
+                                None => format!("{uname} was unbanned"),
+                            };
+                            let notice = crate::model::NormalizedChatMessage {
+                                id: format!("kick-unban-{}", crate::net::http::now_unix_ms()),
+                                local_twitch_echo_id: None,
+                                platform: Platform::Kick,
+                                channel_id: slug_events.clone(),
+                                author: crate::model::ChatAuthor {
+                                    id: "system".to_string(),
+                                    username: Some("system".to_string()),
+                                    display_name: "Kick".to_string(),
+                                    color: None,
+                                    avatar_url: None,
+                                    badges: Vec::new(),
+                                },
+                                text,
+                                emotes: Vec::new(),
+                                timestamp_ms: crate::net::http::now_unix_ms(),
+                                kind: crate::model::MessageKind::System,
+                                metadata: None,
+                                reply: None,
+                                delivery: None,
+                            };
+                            let _ =
+                                tx_events.try_send(PlatformRuntimeEvent::Notice(Box::new(notice)));
+                        }
+                        r"App\Events\ChatroomClearEvent" => {
+                            let notice = crate::model::NormalizedChatMessage {
+                                id: format!("kick-clear-{}", crate::net::http::now_unix_ms()),
+                                local_twitch_echo_id: None,
+                                platform: Platform::Kick,
+                                channel_id: slug_events.clone(),
+                                author: crate::model::ChatAuthor {
+                                    id: "system".to_string(),
+                                    username: Some("system".to_string()),
+                                    display_name: "Kick".to_string(),
+                                    color: None,
+                                    avatar_url: None,
+                                    badges: Vec::new(),
+                                },
+                                text: "Chat was cleared by a moderator".to_string(),
+                                emotes: Vec::new(),
+                                timestamp_ms: crate::net::http::now_unix_ms(),
+                                kind: crate::model::MessageKind::System,
+                                metadata: None,
+                                reply: None,
+                                delivery: None,
+                            };
+                            let _ =
+                                tx_events.try_send(PlatformRuntimeEvent::Notice(Box::new(notice)));
+                        }
                         _ => {}
                     },
                 )

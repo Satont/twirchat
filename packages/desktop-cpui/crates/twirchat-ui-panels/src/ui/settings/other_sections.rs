@@ -2811,7 +2811,7 @@ pub fn render_overlay_category(
                         &theme,
                         &mut settings_ui.overlay_port_buf,
                         96.0,
-                        "45820",
+                        "45823",
                     ) && let Ok(p) = settings_ui.overlay_port_buf.trim().parse::<u16>()
                         && p >= 1024
                     {
@@ -2859,6 +2859,44 @@ pub fn render_overlay_category(
                     let mut fs = f32::from(ov.font_size);
                     if slider_bar(ui, &theme, &mut fs, 11.0, 28.0, 160.0) {
                         ov.font_size = fs.round() as u16;
+                    }
+                },
+            );
+            hairline_h(ui, theme.border);
+
+            settings_row(
+                ui,
+                &theme,
+                tr(lang, "Font family", "Шрифт оверлея"),
+                Some(tr(
+                    lang,
+                    "CSS font-family (e.g. Inter, sans-serif)",
+                    "CSS font-family (например, Inter, sans-serif)",
+                )),
+                narrow,
+                |ui| {
+                    ui.row().w(200).children(|ui| {
+                        form_input(ui, &theme, &mut ov.font_family, "Inter, sans-serif");
+                    });
+                },
+            );
+            hairline_h(ui, theme.border);
+
+            let timeout_hint = if ov.message_timeout == 0 {
+                tr(lang, "0s (never auto-hide)", "0 сек (не скрывать)").to_string()
+            } else {
+                format!("{}s (0–300s)", ov.message_timeout)
+            };
+            settings_row(
+                ui,
+                &theme,
+                tr(lang, "Message timeout", "Автоскрытие сообщений"),
+                Some(&timeout_hint),
+                narrow,
+                |ui| {
+                    let mut secs = ov.message_timeout as f32;
+                    if slider_bar(ui, &theme, &mut secs, 0.0, 300.0, 160.0) {
+                        ov.message_timeout = secs.round() as u32;
                     }
                 },
             );
