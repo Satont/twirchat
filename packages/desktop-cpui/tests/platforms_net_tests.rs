@@ -2164,7 +2164,9 @@ async fn coordinator_lazy_activation_per_pane_sender_routing_and_status_poller()
             helix: coordinator.helix().clone(),
             kick_resolver: KickChannelResolver::new(format!("http://{addr}"), None).unwrap(),
             accounts,
-            twitch_client_id: Some("cid-1".to_string()),
+            twitch_client_id: std::sync::Arc::new(std::sync::RwLock::new(Some(
+                "cid-1".to_string(),
+            ))),
         },
         &[
             ChannelStatusQuery {
@@ -2193,4 +2195,68 @@ async fn coordinator_lazy_activation_per_pane_sender_routing_and_status_poller()
     );
 
     coordinator.shutdown().await;
+}
+
+#[tokio::test]
+async fn backend_client_fetch_twitch_user_uses_userid_and_unwraps_envelope() {
+    let app = Router::new().route(
+        "/api/twitch/user",
+        get(|Query(params): Query<HashMap<String, String>>| async move {
+            if let Some(uid) = params.get("userId") {
+                return (
+                    StatusCode::OK,
+                    Json(serde_json::json!({
+                        "user": {
+                            "id": uid,
+                            "login": "satont",
+                            "display_name": "Satont",
+                            "profile_image_url": "https://cdn.example/satont_avatar.png"
+                        }
+                    })),
+                );
+            }
+            if let Some(login) = params.get("login") {
+                return (
+                    StatusCode::OK,
+                    Json(serde_json::json!({
+                        "user": {
+                            "id": "777",
+                            "login": login,
+                            "displayName": "CamelUser",
+                            "profileImageUrl": "https://cdn.example/camel.png"
+                        }
+                    })),
+                );
+            }
+            (
+                StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({ "error": "userId or login is required" })),
+            )
+        }),
+    );
+
+    let addr = spawn_axum(app).await;
+    let client = BackendClient::with_urls(
+        format!("http://{addr}"),
+        format!("ws://{addr}/ws"),
+        "secret-1".to_string(),
+    )
+    .unwrap();
+
+    let by_id = client.fetch_twitch_user("12345", true).await.unwrap();
+    assert_eq!(by_id.id, "12345");
+    assert_eq!(by_id.login, "satont");
+    assert_eq!(by_id.display_name, "Satont");
+    assert_eq!(
+        by_id.profile_image_url.as_deref(),
+        Some("https://cdn.example/satont_avatar.png")
+    );
+
+    let by_login = client.fetch_twitch_user("cameluser", false).await.unwrap();
+    assert_eq!(by_login.id, "777");
+    assert_eq!(by_login.display_name, "CamelUser");
+    assert_eq!(
+        by_login.profile_image_url.as_deref(),
+        Some("https://cdn.example/camel.png")
+    );
 }

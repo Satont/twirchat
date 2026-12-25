@@ -13,7 +13,7 @@ use image_webp::WebPDecoder;
 use sha2::{Digest, Sha256};
 use tokio::sync::{Semaphore, mpsc};
 
-use crate::assets::rasterize_color_svg;
+use crate::assets::{kick_badge_svg, rasterize_color_svg};
 
 pub const MIN_FRAME_DELAY_MS: u64 = 20;
 pub const MAX_FRAME_DELAY_MS: u64 = 2_000;
@@ -29,6 +29,7 @@ const DEFAULT_WORKER_CONCURRENCY: usize = 6;
 pub const MAX_EMOTE_WIDTH: u32 = 336;
 pub const MAX_EMOTE_HEIGHT: u32 = 112;
 pub const MAX_BADGE_DIM: u32 = 48;
+pub const MAX_ANIMATED_DIM: u32 = 128;
 pub const MAX_PREVIEW_WIDTH: u32 = 488;
 pub const MAX_PREVIEW_HEIGHT: u32 = 328;
 
@@ -115,6 +116,8 @@ enum AnimatedDecoder {
     Webp {
         decoder: Box<WebPDecoder<Cursor<Arc<[u8]>>>>,
         raw_buf: Vec<u8>,
+        src_width: u32,
+        src_height: u32,
         has_alpha: bool,
         num_frames: u32,
         frame_index: u32,
@@ -187,7 +190,7 @@ impl StreamingAnimatedImage {
         if !decoder.is_animated() || num_frames <= 1 {
             return Ok(None);
         }
-        let (width, height) = decoder.dimensions();
+        let (src_width, src_height) = decoder.dimensions();
         let has_alpha = decoder.has_alpha();
         let buf_size = decoder
             .output_buffer_size()
@@ -196,7 +199,9 @@ impl StreamingAnimatedImage {
         let delay_ms = decoder
             .read_frame(&mut raw_buf)
             .map_err(|e| ImagePipelineError::Decode(e.to_string()))?;
-        let rgba = rgb_or_rgba_to_rgba(&raw_buf, width, height, has_alpha);
+        let rgba = rgb_or_rgba_to_rgba(&raw_buf, src_width, src_height, has_alpha);
+        let (width, height, rgba) =
+            downscale_rgba_if_needed(rgba, src_width, src_height, MAX_ANIMATED_DIM);
         let current = Bitmap::from_rgba(width, height, rgba)
             .ok_or_else(|| ImagePipelineError::Decode("invalid webp frame buffer".to_string()))?;
         let delay = clamp_delay_ms(u64::from(delay_ms));
@@ -213,6 +218,8 @@ impl StreamingAnimatedImage {
             decoder: AnimatedDecoder::Webp {
                 decoder: Box::new(decoder),
                 raw_buf,
+                src_width,
+                src_height,
                 has_alpha,
                 num_frames,
                 frame_index: 1,
@@ -233,9 +240,15 @@ impl StreamingAnimatedImage {
             Some(Err(e)) => return Err(ImagePipelineError::Decode(e.to_string())),
             None => return Err(ImagePipelineError::Decode("empty gif".to_string())),
         };
-        let (width, height) = first.buffer().dimensions();
+        let (src_width, src_height) = first.buffer().dimensions();
         let delay_ms = gif_frame_delay_ms(&first);
-        let current = Bitmap::from_rgba(width, height, first.into_buffer().into_raw())
+        let (width, height, rgba) = downscale_rgba_if_needed(
+            first.into_buffer().into_raw(),
+            src_width,
+            src_height,
+            MAX_ANIMATED_DIM,
+        );
+        let current = Bitmap::from_rgba(width, height, rgba)
             .ok_or_else(|| ImagePipelineError::Decode("invalid gif frame buffer".to_string()))?;
 
         if !gif_has_multiple_frames(&bytes) {
@@ -273,6 +286,8 @@ impl StreamingAnimatedImage {
             decoder: AnimatedDecoder::Webp {
                 decoder: init.decoder,
                 raw_buf: init.raw_buf,
+                src_width: init.src_width,
+                src_height: init.src_height,
                 has_alpha: init.has_alpha,
                 num_frames: init.num_frames,
                 frame_index: 1,
@@ -364,12 +379,16 @@ impl StreamingAnimatedImage {
     fn apply_wake_webp(&mut self, init: DecodedWebpInit, now: Instant) -> isize {
         let before = self.approx_bytes() as isize;
         self.bytes = Some(init.bytes);
+        self.width = init.width;
+        self.height = init.height;
         self.current = init.current;
         self.next_frame_at = now + init.first_delay;
         self.frame_decodes += 1;
         self.decoder = AnimatedDecoder::Webp {
             decoder: init.decoder,
             raw_buf: init.raw_buf,
+            src_width: init.src_width,
+            src_height: init.src_height,
             has_alpha: init.has_alpha,
             num_frames: init.num_frames,
             frame_index: 1,
@@ -380,6 +399,8 @@ impl StreamingAnimatedImage {
     fn apply_wake_gif(&mut self, init: DecodedGifInit, now: Instant) -> isize {
         let before = self.approx_bytes() as isize;
         self.bytes = Some(init.bytes);
+        self.width = init.width;
+        self.height = init.height;
         self.current = init.current;
         self.next_frame_at = now + init.first_delay;
         self.frame_decodes += 1;
@@ -403,19 +424,25 @@ impl StreamingAnimatedImage {
                 if let Ok(mut decoder) = WebPDecoder::new(Cursor::new(Arc::clone(&bytes)))
                     && let Some(buf_size) = decoder.output_buffer_size()
                 {
+                    let (src_width, src_height) = decoder.dimensions();
                     let has_alpha = decoder.has_alpha();
                     let num_frames = decoder.num_frames();
                     let mut raw_buf = vec![0u8; buf_size];
                     if let Ok(delay_ms) = decoder.read_frame(&mut raw_buf) {
-                        let rgba =
-                            rgb_or_rgba_to_rgba(&raw_buf, self.width, self.height, has_alpha);
-                        if let Some(bmp) = Bitmap::from_rgba(self.width, self.height, rgba) {
+                        let rgba = rgb_or_rgba_to_rgba(&raw_buf, src_width, src_height, has_alpha);
+                        let (w, h, rgba) =
+                            downscale_rgba_if_needed(rgba, src_width, src_height, MAX_ANIMATED_DIM);
+                        self.width = w;
+                        self.height = h;
+                        if let Some(bmp) = Bitmap::from_rgba(w, h, rgba) {
                             self.current = bmp;
                         }
                         self.next_frame_at = now + clamp_delay_ms(u64::from(delay_ms));
                         self.decoder = AnimatedDecoder::Webp {
                             decoder: Box::new(decoder),
                             raw_buf,
+                            src_width,
+                            src_height,
                             has_alpha,
                             num_frames,
                             frame_index: 1,
@@ -461,6 +488,8 @@ impl StreamingAnimatedImage {
             AnimatedDecoder::Webp {
                 decoder,
                 raw_buf,
+                src_width,
+                src_height,
                 has_alpha,
                 num_frames,
                 frame_index,
@@ -482,8 +511,16 @@ impl StreamingAnimatedImage {
                         *frame_index += 1;
                         self.frame_decodes += 1;
                         let rgba =
-                            rgb_or_rgba_to_rgba(raw_buf, self.width, self.height, *has_alpha);
-                        if let Some(bmp) = Bitmap::from_rgba(self.width, self.height, rgba) {
+                            rgb_or_rgba_to_rgba(raw_buf, *src_width, *src_height, *has_alpha);
+                        let (w, h, rgba) = downscale_rgba_if_needed(
+                            rgba,
+                            *src_width,
+                            *src_height,
+                            MAX_ANIMATED_DIM,
+                        );
+                        self.width = w;
+                        self.height = h;
+                        if let Some(bmp) = Bitmap::from_rgba(w, h, rgba) {
                             self.current = bmp;
                         }
                         self.next_frame_at = now + clamp_delay_ms(u64::from(delay_ms));
@@ -533,8 +570,16 @@ impl StreamingAnimatedImage {
                     *frame_index += 1;
                     self.frame_decodes += 1;
                     let delay_ms = gif_frame_delay_ms(&frame);
-                    let (w, h) = frame.buffer().dimensions();
-                    if let Some(bmp) = Bitmap::from_rgba(w, h, frame.into_buffer().into_raw()) {
+                    let (src_w, src_h) = frame.buffer().dimensions();
+                    let (w, h, rgba) = downscale_rgba_if_needed(
+                        frame.into_buffer().into_raw(),
+                        src_w,
+                        src_h,
+                        MAX_ANIMATED_DIM,
+                    );
+                    self.width = w;
+                    self.height = h;
+                    if let Some(bmp) = Bitmap::from_rgba(w, h, rgba) {
                         self.current = bmp;
                     }
                     self.next_frame_at = now + clamp_delay_ms(delay_ms);
@@ -580,6 +625,25 @@ fn rgb_or_rgba_to_rgba(buf: &[u8], width: u32, height: u32, has_alpha: bool) -> 
         }
         out
     }
+}
+
+fn downscale_rgba_if_needed(
+    rgba: Vec<u8>,
+    width: u32,
+    height: u32,
+    max_dim: u32,
+) -> (u32, u32, Vec<u8>) {
+    if width <= max_dim && height <= max_dim {
+        return (width, height, rgba);
+    }
+    let Some(img) = image::RgbaImage::from_raw(width, height, rgba) else {
+        return (width, height, Vec::new());
+    };
+    let scale = (max_dim as f32 / width as f32).min(max_dim as f32 / height as f32);
+    let new_w = ((width as f32 * scale).round() as u32).clamp(1, max_dim);
+    let new_h = ((height as f32 * scale).round() as u32).clamp(1, max_dim);
+    let resized = image::imageops::resize(&img, new_w, new_h, FilterType::Triangle);
+    (new_w, new_h, resized.into_raw())
 }
 
 fn is_webp(bytes: &[u8]) -> bool {
@@ -796,6 +860,8 @@ struct DecodedWebpInit {
     disk_cache_path: Option<PathBuf>,
     decoder: Box<WebPDecoder<Cursor<Arc<[u8]>>>>,
     raw_buf: Vec<u8>,
+    src_width: u32,
+    src_height: u32,
     has_alpha: bool,
     num_frames: u32,
     width: u32,
@@ -835,9 +901,15 @@ enum CompletedJob {
 }
 
 enum CachedEntry {
-    Static { bitmap: Bitmap, aspect_ratio: f32 },
+    Static {
+        bitmap: Bitmap,
+        aspect_ratio: f32,
+        last_drawn_frame: u64,
+    },
     Animated(Box<StreamingAnimatedImage>),
-    Failed,
+    Failed {
+        last_drawn_frame: u64,
+    },
 }
 
 impl CachedEntry {
@@ -845,17 +917,38 @@ impl CachedEntry {
         match self {
             Self::Static { bitmap, .. } => bitmap_bytes(bitmap),
             Self::Animated(anim) => anim.approx_bytes(),
-            Self::Failed => 64,
+            Self::Failed { .. } => 64,
         }
+    }
+
+    fn last_drawn_frame(&self) -> u64 {
+        match self {
+            Self::Static {
+                last_drawn_frame, ..
+            }
+            | Self::Failed { last_drawn_frame } => *last_drawn_frame,
+            Self::Animated(anim) => anim.last_drawn_frame(),
+        }
+    }
+}
+
+struct AvatarEntry {
+    bitmap: Option<Bitmap>,
+    last_drawn_frame: u64,
+}
+
+impl AvatarEntry {
+    fn approx_bytes(&self) -> usize {
+        self.bitmap.as_ref().map_or(64, bitmap_bytes)
     }
 }
 
 /// High-performance async image cache with:
 /// - Bounded HTTP + `spawn_blocking` off-thread decode worker pool (ZERO main-thread decoding!)
-/// - Downscaling of oversized static bitmaps to display bounds on worker threads
+/// - Downscaling of oversized static & animated bitmaps to display bounds on worker threads
 /// - SHA-256 keyed on-disk cache (`config.image_cache_dir`)
 /// - Strict byte-budgeted + count-bounded LRU for emotes/badges (32 MiB / 384 entries)
-///   AND pre-masked circular avatars (8 MiB / 384 entries)
+///   AND pre-masked circular avatars (8 MiB / 384 entries), plus off-screen working-set trimming
 /// - Streaming animated WebP & GIF playback with 4-frame visibility gating and 90-frame off-screen hibernation
 pub struct ImageCache {
     cache_dir: PathBuf,
@@ -870,12 +963,13 @@ pub struct ImageCache {
     max_entries: usize,
     max_memory_bytes: usize,
     current_memory_bytes: usize,
-    avatars: HashMap<(String, u32), Option<Bitmap>>,
+    avatars: HashMap<(String, u32), AvatarEntry>,
     avatar_lru: VecDeque<(String, u32)>,
     inflight_avatars: HashSet<(String, u32)>,
     max_avatar_entries: usize,
     max_avatar_bytes: usize,
     current_avatar_bytes: usize,
+    current_frame_no: u64,
     waker: CoalescedWaker,
 }
 
@@ -916,11 +1010,7 @@ impl ImageCache {
         worker_concurrency: usize,
     ) -> Self {
         let _ = std::fs::create_dir_all(&cache_dir);
-        let client = reqwest::Client::builder()
-            .timeout(Duration::from_secs(15))
-            .user_agent("TwirChat-CPUI/0.1")
-            .build()
-            .unwrap_or_else(|_| reqwest::Client::new());
+        let client = crate::net::http::shared_http_client();
         let (tx, rx) = mpsc::unbounded_channel();
         Self {
             cache_dir,
@@ -941,8 +1031,13 @@ impl ImageCache {
             max_avatar_entries: max_avatar_entries.max(8),
             max_avatar_bytes: max_avatar_bytes.max(64 * 1024),
             current_avatar_bytes: 0,
+            current_frame_no: 0,
             waker: CoalescedWaker::new(),
         }
+    }
+
+    pub fn set_frame_no(&mut self, frame_no: u64) {
+        self.current_frame_no = frame_no;
     }
 
     pub fn set_waker(&self, waker: Waker) {
@@ -966,6 +1061,7 @@ impl ImageCache {
     ) -> Result<(), ImagePipelineError> {
         let decoded = decode_image_bytes(bytes, now, 48)?;
         let key = url.into();
+        let frame_no = self.current_frame_no;
         let entry = match decoded {
             DecodedImage::Static {
                 bitmap,
@@ -973,8 +1069,12 @@ impl ImageCache {
             } => CachedEntry::Static {
                 bitmap,
                 aspect_ratio,
+                last_drawn_frame: frame_no,
             },
-            DecodedImage::Animated(anim) => CachedEntry::Animated(anim),
+            DecodedImage::Animated(mut anim) => {
+                anim.last_drawn_frame = frame_no;
+                CachedEntry::Animated(anim)
+            }
         };
         self.insert_entry(key, entry);
         Ok(())
@@ -1012,6 +1112,7 @@ impl ImageCache {
             match job {
                 CompletedJob::Image { url, result } => {
                     self.inflight_images.remove(&url);
+                    let frame_no = self.current_frame_no;
                     match result {
                         Ok(ImageJobOutput::Static {
                             bitmap,
@@ -1022,22 +1123,30 @@ impl ImageCache {
                                 CachedEntry::Static {
                                     bitmap,
                                     aspect_ratio,
+                                    last_drawn_frame: frame_no,
                                 },
                             );
                             count += 1;
                         }
                         Ok(ImageJobOutput::AnimatedWebp(init)) => {
-                            let anim = StreamingAnimatedImage::from_worker_webp(*init, now);
+                            let mut anim = StreamingAnimatedImage::from_worker_webp(*init, now);
+                            anim.last_drawn_frame = frame_no;
                             self.insert_entry(url, CachedEntry::Animated(Box::new(anim)));
                             count += 1;
                         }
                         Ok(ImageJobOutput::AnimatedGif(init)) => {
-                            let anim = StreamingAnimatedImage::from_worker_gif(*init, now);
+                            let mut anim = StreamingAnimatedImage::from_worker_gif(*init, now);
+                            anim.last_drawn_frame = frame_no;
                             self.insert_entry(url, CachedEntry::Animated(Box::new(anim)));
                             count += 1;
                         }
                         Err(_) => {
-                            self.insert_entry(url, CachedEntry::Failed);
+                            self.insert_entry(
+                                url,
+                                CachedEntry::Failed {
+                                    last_drawn_frame: frame_no,
+                                },
+                            );
                         }
                     }
                 }
@@ -1116,6 +1225,7 @@ impl ImageCache {
         current_frame_no: u64,
         runtime: Option<&tokio::runtime::Handle>,
     ) -> Option<(Bitmap, f32)> {
+        self.current_frame_no = self.current_frame_no.max(current_frame_no);
         let mut wake_disk_path: Option<PathBuf> = None;
         let mut wake_delta: isize = 0;
 
@@ -1124,7 +1234,11 @@ impl ImageCache {
                 CachedEntry::Static {
                     bitmap,
                     aspect_ratio,
-                } => Some((bitmap.clone(), *aspect_ratio)),
+                    last_drawn_frame,
+                } => {
+                    *last_drawn_frame = current_frame_no;
+                    Some((bitmap.clone(), *aspect_ratio))
+                }
                 CachedEntry::Animated(anim) => {
                     let aspect = anim.aspect_ratio();
                     let bmp = anim.current_bitmap(current_frame_no).clone();
@@ -1137,7 +1251,10 @@ impl ImageCache {
                     }
                     Some((bmp, aspect))
                 }
-                CachedEntry::Failed => None,
+                CachedEntry::Failed { last_drawn_frame } => {
+                    *last_drawn_frame = current_frame_no;
+                    None
+                }
             };
             if wake_delta > 0 {
                 self.current_memory_bytes = self
@@ -1149,6 +1266,31 @@ impl ImageCache {
                 self.schedule_animated_wake(url, path, handle);
             }
             return out;
+        }
+
+        // Synchronously decode embedded `kick-badge://*` role/gift SVGs so Kick role badges
+        // render on frame 1 with zero network round-trips.
+        if url.starts_with("kick-badge://") {
+            if let Some(svg) = kick_badge_svg(url)
+                && let Ok(bitmap) = rasterize_color_svg(svg, 36, 36)
+            {
+                self.insert_entry(
+                    url.to_string(),
+                    CachedEntry::Static {
+                        bitmap: bitmap.clone(),
+                        aspect_ratio: 1.0,
+                        last_drawn_frame: current_frame_no,
+                    },
+                );
+                return Some((bitmap, 1.0));
+            }
+            self.insert_entry(
+                url.to_string(),
+                CachedEntry::Failed {
+                    last_drawn_frame: current_frame_no,
+                },
+            );
+            return None;
         }
 
         if let Some(handle) = runtime {
@@ -1167,14 +1309,86 @@ impl ImageCache {
     ) -> Option<Bitmap> {
         let d = diameter_px.clamp(8, 512);
         let key = (url.to_string(), d);
-        if let Some(entry) = self.avatars.get(&key).cloned() {
+        let frame_no = self.current_frame_no;
+        if let Some(entry) = self.avatars.get_mut(&key) {
+            entry.last_drawn_frame = frame_no;
+            let bmp = entry.bitmap.clone();
             self.touch_avatar(&key);
-            return entry;
+            return bmp;
         }
         if let Some(handle) = runtime {
             self.schedule_avatar_fetch(key, handle);
         }
         None
+    }
+
+    /// Evicts stale off-screen image and avatar entries (oldest `last_drawn_frame` first) whose
+    /// `last_drawn_frame + stale_frames < current_frame_no` until byte usage drops within targets.
+    /// Disk-backed animated images re-hydrate on demand when scrolled back into view.
+    pub fn trim_offscreen(
+        &mut self,
+        stale_frames: u64,
+        target_image_bytes: usize,
+        target_avatar_bytes: usize,
+    ) -> usize {
+        let now_frame = self.current_frame_no;
+        let mut freed = 0usize;
+
+        if self.current_memory_bytes > target_image_bytes {
+            let mut candidates: Vec<(u64, String)> = self
+                .entries
+                .iter()
+                .filter_map(|(k, v)| {
+                    let last = v.last_drawn_frame();
+                    (last.saturating_add(stale_frames) < now_frame).then(|| (last, k.clone()))
+                })
+                .collect();
+            candidates.sort_unstable_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+
+            let mut evicted_keys = HashSet::new();
+            for (_, key) in candidates {
+                if self.current_memory_bytes <= target_image_bytes {
+                    break;
+                }
+                if let Some(evicted) = self.entries.remove(&key) {
+                    let bytes = evicted.approx_bytes();
+                    self.current_memory_bytes = self.current_memory_bytes.saturating_sub(bytes);
+                    freed = freed.saturating_add(bytes);
+                    evicted_keys.insert(key);
+                }
+            }
+            if !evicted_keys.is_empty() {
+                self.lru.retain(|k| !evicted_keys.contains(k));
+            }
+        }
+
+        if self.current_avatar_bytes > target_avatar_bytes {
+            let mut candidates: Vec<(u64, (String, u32))> = self
+                .avatars
+                .iter()
+                .filter(|(_, v)| v.last_drawn_frame.saturating_add(stale_frames) < now_frame)
+                .map(|(k, v)| (v.last_drawn_frame, k.clone()))
+                .collect();
+            candidates.sort_unstable_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+
+            let mut evicted_keys = HashSet::new();
+            for (_, key) in candidates {
+                if self.current_avatar_bytes <= target_avatar_bytes {
+                    break;
+                }
+                if let Some(evicted) = self.avatars.remove(&key) {
+                    let bytes = evicted.approx_bytes();
+                    self.current_avatar_bytes = self.current_avatar_bytes.saturating_sub(bytes);
+                    freed = freed.saturating_add(bytes);
+                    evicted_keys.insert(key);
+                }
+            }
+            if !evicted_keys.is_empty() {
+                self.avatar_lru.retain(|k| !evicted_keys.contains(k));
+            }
+        }
+
+        freed
     }
 
     /// Advances all visible animated WebP/GIF decoders whose `last_drawn_frame` is within
@@ -1257,6 +1471,14 @@ impl ImageCache {
 
     pub fn memory_bytes(&self) -> (usize, usize) {
         (self.current_memory_bytes, self.current_avatar_bytes)
+    }
+
+    pub fn image_memory_bytes(&self) -> usize {
+        self.current_memory_bytes
+    }
+
+    pub fn avatar_bytes(&self) -> usize {
+        self.current_avatar_bytes
     }
 
     fn schedule_image_fetch(
@@ -1420,9 +1642,13 @@ impl ImageCache {
     }
 
     fn insert_avatar(&mut self, key: (String, u32), value: Option<Bitmap>) {
-        let new_bytes = value.as_ref().map_or(64, bitmap_bytes);
-        if let Some(prev) = self.avatars.insert(key.clone(), value) {
-            let prev_bytes = prev.as_ref().map_or(64, bitmap_bytes);
+        let entry = AvatarEntry {
+            bitmap: value,
+            last_drawn_frame: self.current_frame_no,
+        };
+        let new_bytes = entry.approx_bytes();
+        if let Some(prev) = self.avatars.insert(key.clone(), entry) {
+            let prev_bytes = prev.approx_bytes();
             self.current_avatar_bytes = self
                 .current_avatar_bytes
                 .saturating_sub(prev_bytes)
@@ -1448,7 +1674,7 @@ impl ImageCache {
                 continue;
             }
             if let Some(evicted) = self.avatars.remove(&oldest) {
-                let evicted_bytes = evicted.as_ref().map_or(64, bitmap_bytes);
+                let evicted_bytes = evicted.approx_bytes();
                 self.current_avatar_bytes = self.current_avatar_bytes.saturating_sub(evicted_bytes);
             }
         }
@@ -1465,18 +1691,22 @@ fn decode_job_output(
         if let Ok(mut decoder) = WebPDecoder::new(Cursor::new(Arc::clone(&shared))) {
             let num_frames = decoder.num_frames();
             if decoder.is_animated() && num_frames > 1 {
-                let (width, height) = decoder.dimensions();
+                let (src_width, src_height) = decoder.dimensions();
                 let has_alpha = decoder.has_alpha();
                 if let Some(buf_size) = decoder.output_buffer_size() {
                     let mut raw_buf = vec![0u8; buf_size];
                     if let Ok(delay_ms) = decoder.read_frame(&mut raw_buf) {
-                        let rgba = rgb_or_rgba_to_rgba(&raw_buf, width, height, has_alpha);
+                        let rgba = rgb_or_rgba_to_rgba(&raw_buf, src_width, src_height, has_alpha);
+                        let (width, height, rgba) =
+                            downscale_rgba_if_needed(rgba, src_width, src_height, MAX_ANIMATED_DIM);
                         if let Some(current) = Bitmap::from_rgba(width, height, rgba) {
                             return Ok(ImageJobOutput::AnimatedWebp(Box::new(DecodedWebpInit {
                                 bytes: shared,
                                 disk_cache_path,
                                 decoder: Box::new(decoder),
                                 raw_buf,
+                                src_width,
+                                src_height,
                                 has_alpha,
                                 num_frames,
                                 width,
@@ -1514,11 +1744,15 @@ fn decode_job_output(
         {
             let mut frames = decoder.into_frames();
             if let Some(Ok(first)) = frames.next() {
-                let (width, height) = first.buffer().dimensions();
+                let (src_width, src_height) = first.buffer().dimensions();
                 let delay_ms = gif_frame_delay_ms(&first);
-                if let Some(current) =
-                    Bitmap::from_rgba(width, height, first.into_buffer().into_raw())
-                {
+                let (width, height, rgba) = downscale_rgba_if_needed(
+                    first.into_buffer().into_raw(),
+                    src_width,
+                    src_height,
+                    MAX_ANIMATED_DIM,
+                );
+                if let Some(current) = Bitmap::from_rgba(width, height, rgba) {
                     return Ok(ImageJobOutput::AnimatedGif(Box::new(DecodedGifInit {
                         bytes: shared,
                         disk_cache_path,

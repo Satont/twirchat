@@ -7,10 +7,11 @@ use cpui::{Align, Color, CursorIcon, Gradient, Key, Place, Scrollbar, Side, Ui};
 
 use crate::assets::UiIcon;
 use crate::cosmetics::SevenTvUserCosmetics;
+use crate::i18n::tr;
 use crate::integrations::channel_stream_url;
 use crate::model::{
-    ChatBadge, IgnoreAction, IgnoreRule, IgnoreTarget, ModerationAction, NormalizedChatMessage,
-    Platform, StreamerMode,
+    ChatBadge, IgnoreAction, IgnoreRule, IgnoreTarget, Language, ModerationAction,
+    NormalizedChatMessage, Platform, StreamerMode,
 };
 use crate::platforms::twitch::{HelixStream, HelixUserCardInfo};
 use crate::runtime::AppRuntime;
@@ -42,11 +43,15 @@ impl UserCardTab {
     ];
 
     pub fn label(self) -> &'static str {
+        self.label_for(Language::En)
+    }
+
+    pub fn label_for(self, lang: Language) -> &'static str {
         match self {
-            UserCardTab::Profile => "Profile",
-            UserCardTab::Actions => "Actions & Moderation",
-            UserCardTab::Notes => "Alias & Notes",
-            UserCardTab::History => "Message History",
+            UserCardTab::Profile => tr(lang, "Profile", "Профиль"),
+            UserCardTab::Actions => tr(lang, "Actions & Moderation", "Действия и модерация"),
+            UserCardTab::Notes => tr(lang, "Alias & Notes", "Псевдоним и заметки"),
+            UserCardTab::History => tr(lang, "Message History", "История сообщений"),
         }
     }
 
@@ -508,6 +513,7 @@ pub fn render_user_card_dialog(
         .start_metadata_load(runtime, key.clone(), false);
 
     let theme = runtime.resolved_theme;
+    let lang = ui_state.effective_language(&runtime.prefs.app_settings);
     let (win_w, win_h) = ui.window_size();
     let card_w = 800.0f32.min((win_w - 32.0).max(360.0));
     let max_h = (win_h * 0.88).max(320.0);
@@ -623,10 +629,13 @@ pub fn render_user_card_dialog(
                         .children(|ui| {
                             ui.row().gap(8).items_center().children(|ui| {
                                 platform_icon(ui, &mut runtime.icon_cache, &theme, platform, 15.0);
-                                ui.text(format!("User Card — #{channel_id}"))
-                                    .text_size(13)
-                                    .font_semibold()
-                                    .text_color(theme.text);
+                                ui.text(match lang {
+                                    Language::En => format!("User Card — #{channel_id}"),
+                                    Language::Ru => format!("Профиль пользователя — #{channel_id}"),
+                                })
+                                .text_size(13)
+                                .font_semibold()
+                                .text_color(theme.text);
                                 if pinned {
                                     ui.row()
                                         .px(6)
@@ -634,7 +643,7 @@ pub fn render_user_card_dialog(
                                         .rounded(999)
                                         .bg(theme.accent.tint15)
                                         .children(|ui| {
-                                            ui.text("PINNED")
+                                            ui.text(tr(lang, "PINNED", "ЗАКРЕПЛЕНО"))
                                                 .text_size(10)
                                                 .font_bold()
                                                 .text_color(theme.link);
@@ -653,9 +662,13 @@ pub fn render_user_card_dialog(
                                     pinned,
                                     false,
                                     Some(if pinned {
-                                        "Unpin user card"
+                                        tr(lang, "Unpin user card", "Открепить карточку")
                                     } else {
-                                        "Pin user card (prevent outside-click close)"
+                                        tr(
+                                            lang,
+                                            "Pin user card (prevent outside-click close)",
+                                            "Закрепить карточку (не закрывать при клике снаружи)",
+                                        )
                                     }),
                                 )
                                 .clicked()
@@ -672,7 +685,7 @@ pub fn render_user_card_dialog(
                                     6.0,
                                     false,
                                     false,
-                                    Some("Close (Esc)"),
+                                    Some(tr(lang, "Close (Esc)", "Закрыть (Esc)")),
                                 )
                                 .clicked()
                                 {
@@ -687,6 +700,7 @@ pub fn render_user_card_dialog(
                         ui,
                         runtime,
                         &theme,
+                        lang,
                         card_w - 32.0,
                         platform,
                         &effective_display,
@@ -705,6 +719,7 @@ pub fn render_user_card_dialog(
                             ui,
                             &mut runtime.icon_cache,
                             &theme,
+                            lang,
                             &mut ui_state.dialogs_ui.user_card.active_tab,
                         );
                     });
@@ -722,6 +737,7 @@ pub fn render_user_card_dialog(
                                             runtime,
                                             &mut ui_state.dialogs_ui.user_card,
                                             &theme,
+                                            lang,
                                             platform,
                                             &effective_uid,
                                             &effective_login,
@@ -737,6 +753,7 @@ pub fn render_user_card_dialog(
                                             runtime,
                                             &mut ui_state.dialogs_ui.user_card,
                                             &theme,
+                                            lang,
                                             platform,
                                             &effective_uid,
                                             &effective_login,
@@ -752,6 +769,7 @@ pub fn render_user_card_dialog(
                                             runtime,
                                             &mut ui_state.dialogs_ui.user_card,
                                             &theme,
+                                            lang,
                                             platform,
                                             &effective_uid,
                                             &effective_display,
@@ -763,6 +781,7 @@ pub fn render_user_card_dialog(
                                             runtime,
                                             &mut ui_state.dialogs_ui.user_card,
                                             &theme,
+                                            lang,
                                             platform,
                                             &effective_uid,
                                             &effective_login,
@@ -811,6 +830,13 @@ pub fn render_user_card_dialog(
         dismissed = true;
     }
     if dismissed {
+        ui_state.dialogs_ui.user_card.history_messages.clear();
+        ui_state
+            .dialogs_ui
+            .user_card
+            .history_messages
+            .shrink_to_fit();
+        ui_state.pending_cache_trim = true;
         ui_state.modal = ModalKind::None;
     }
 }
@@ -820,6 +846,7 @@ fn render_user_card_hero_header(
     ui: &mut Ui<'_>,
     runtime: &mut AppRuntime,
     theme: &ResolvedTheme,
+    lang: Language,
     banner_w: f32,
     platform: Platform,
     display_name: &str,
@@ -935,7 +962,7 @@ fn render_user_card_hero_header(
                                                 13.0,
                                                 Color::hex(0xFFFFFF),
                                             );
-                                            ui.text("Open channel")
+                                            ui.text(tr(lang, "Open channel", "Открыть канал"))
                                                 .text_size(12)
                                                 .font_semibold()
                                                 .text_color(Color::hex(0xFFFFFF));
@@ -1000,10 +1027,13 @@ fn render_user_card_hero_header(
                                         .border(1, theme.accent.tint45)
                                         .items_center()
                                         .children(|ui| {
-                                            ui.text(format!("Alias: {al}"))
-                                                .text_size(11)
-                                                .font_semibold()
-                                                .text_color(Color::hex(0xFFFFFF));
+                                            ui.text(match lang {
+                                                Language::En => format!("Alias: {al}"),
+                                                Language::Ru => format!("Псевдоним: {al}"),
+                                            })
+                                            .text_size(11)
+                                            .font_semibold()
+                                            .text_color(Color::hex(0xFFFFFF));
                                         });
                                 }
                             });
@@ -1017,6 +1047,7 @@ fn render_user_card_tabs(
     ui: &mut Ui<'_>,
     icon_cache: &mut crate::assets::IconCache,
     theme: &ResolvedTheme,
+    lang: Language,
     active_tab: &mut UserCardTab,
 ) {
     ui.row()
@@ -1058,7 +1089,7 @@ fn render_user_card_tabs(
                 }
                 let (_, resp) = tab_el.children_with_response(|ui| {
                     ui_icon(ui, icon_cache, tab.icon(), 14.0, fg);
-                    ui.text(tab.label())
+                    ui.text(tab.label_for(lang))
                         .text_size(12)
                         .font_semibold()
                         .text_color(fg)
@@ -1080,6 +1111,7 @@ fn render_profile_tab(
     runtime: &mut AppRuntime,
     card: &mut UserCardUiState,
     theme: &ResolvedTheme,
+    lang: Language,
     platform: Platform,
     user_id: &str,
     username: &str,
@@ -1115,12 +1147,14 @@ fn render_profile_tab(
                 .justify_between()
                 .items_center()
                 .children(|ui| {
-                    ui.text("PROFILE DETAILS")
+                    ui.text(tr(lang, "PROFILE DETAILS", "ДАННЫЕ ПРОФИЛЯ"))
                         .text_size(11)
                         .font_bold()
                         .text_color(theme.text2);
                     if card.loading_metadata {
-                        ui.text("Loading…").text_size(11).text_color(theme.link);
+                        ui.text(tr(lang, "Loading…", "Загрузка…"))
+                            .text_size(11)
+                            .text_color(theme.link);
                     }
                 });
 
@@ -1142,21 +1176,36 @@ fn render_profile_tab(
                 .children(|ui| {
                     // Live status
                     let live_value = if let Some(s) = &card.stream {
-                        format!(
-                            "LIVE · {} viewers · {} — {}",
-                            format_viewer_count(s.viewer_count),
-                            s.game_name,
-                            s.title
-                        )
+                        match lang {
+                            Language::En => format!(
+                                "LIVE · {} viewers · {} — {}",
+                                format_viewer_count(s.viewer_count),
+                                s.game_name,
+                                s.title
+                            ),
+                            Language::Ru => format!(
+                                "В ЭФИРЕ · {} на стриме · {} — {}",
+                                format_viewer_count(s.viewer_count),
+                                s.game_name,
+                                s.title
+                            ),
+                        }
                     } else {
-                        "Offline".to_string()
+                        tr(lang, "Offline", "Не в сети").to_string()
                     };
                     let live_color = if card.stream.is_some() {
                         theme.success_text
                     } else {
                         theme.text2
                     };
-                    profile_detail_row(ui, theme, "Live status", &live_value, live_color, None);
+                    profile_detail_row(
+                        ui,
+                        theme,
+                        tr(lang, "Live status", "Статус эфира"),
+                        &live_value,
+                        live_color,
+                        None,
+                    );
                     hairline_h(ui, theme.hairline);
 
                     // Followers
@@ -1164,11 +1213,18 @@ fn render_profile_tab(
                         .follower_count
                         .map(|n| format!("{n} ({})", format_viewer_count(n)))
                         .unwrap_or_else(|| "—".to_string());
-                    profile_detail_row(ui, theme, "Followers", &followers_str, theme.text, None);
+                    profile_detail_row(
+                        ui,
+                        theme,
+                        tr(lang, "Followers", "Фолловеры"),
+                        &followers_str,
+                        theme.text,
+                        None,
+                    );
                     hairline_h(ui, theme.hairline);
 
                     // Chat color hex + copy button
-                    let color_label = chat_color_hex.unwrap_or("Default");
+                    let color_label = chat_color_hex.unwrap_or(tr(lang, "Default", "По умолчанию"));
                     let color_swatch = chat_color_hex.and_then(parse_color);
                     let mut copy_hex = false;
                     ui.row()
@@ -1180,7 +1236,7 @@ fn render_profile_tab(
                         .gap(12)
                         .children(|ui| {
                             ui.row().w(128).children(|ui| {
-                                ui.text("Chat color")
+                                ui.text(tr(lang, "Chat color", "Цвет в чате"))
                                     .text_size(12)
                                     .text_color(theme.text2)
                                     .truncate();
@@ -1208,7 +1264,11 @@ fn render_profile_tab(
                                         5.0,
                                         false,
                                         false,
-                                        Some("Copy chat color hex"),
+                                        Some(tr(
+                                            lang,
+                                            "Copy chat color hex",
+                                            "Скопировать цвет чата",
+                                        )),
                                     )
                                     .clicked()
                                 {
@@ -1218,7 +1278,13 @@ fn render_profile_tab(
                         });
                     if copy_hex && let Some(hex) = chat_color_hex {
                         ui.copy_text(hex);
-                        runtime.push_toast(format!("Copied color {hex}"), false);
+                        runtime.push_toast(
+                            match lang {
+                                Language::En => format!("Copied color {hex}"),
+                                Language::Ru => format!("Скопирован цвет {hex}"),
+                            },
+                            false,
+                        );
                     }
                     hairline_h(ui, theme.hairline);
 
@@ -1229,17 +1295,31 @@ fn render_profile_tab(
                         .map(|h| h.user.broadcaster_type.as_str())
                         .filter(|s| !s.is_empty())
                         .map(capitalize_first)
-                        .unwrap_or_else(|| "Regular".to_string());
-                    profile_detail_row(ui, theme, "Broadcaster type", &btype, theme.text, None);
+                        .unwrap_or_else(|| tr(lang, "Regular", "Обычный").to_string());
+                    profile_detail_row(
+                        ui,
+                        theme,
+                        tr(lang, "Broadcaster type", "Тип канала"),
+                        &btype,
+                        theme.text,
+                        None,
+                    );
                     hairline_h(ui, theme.hairline);
 
                     // Channel roles
                     let roles_str = if card.channel_roles.is_empty() {
-                        "Viewer".to_string()
+                        tr(lang, "Viewer", "Зритель").to_string()
                     } else {
                         card.channel_roles.join(", ")
                     };
-                    profile_detail_row(ui, theme, "Channel roles", &roles_str, theme.text, None);
+                    profile_detail_row(
+                        ui,
+                        theme,
+                        tr(lang, "Channel roles", "Роли в канале"),
+                        &roles_str,
+                        theme.text,
+                        None,
+                    );
                 });
         });
 
@@ -1263,7 +1343,7 @@ fn render_profile_tab(
                         .justify_between()
                         .items_center()
                         .children(|ui| {
-                            ui.text("7TV COSMETICS")
+                            ui.text(tr(lang, "7TV COSMETICS", "КОСМЕТИКА 7TV"))
                                 .text_size(11)
                                 .font_bold()
                                 .text_color(theme.text2);
@@ -1271,7 +1351,7 @@ fn render_profile_tab(
                                 && action_button(
                                     ui,
                                     theme,
-                                    "Open 7TV profile",
+                                    tr(lang, "Open 7TV profile", "Открыть профиль 7TV"),
                                     ActionButtonVariant::Default,
                                     false,
                                 )
@@ -1284,7 +1364,7 @@ fn render_profile_tab(
 
                     if let Some(paint) = &stv.paint {
                         ui.row().gap(8).items_center().children(|ui| {
-                            ui.text("Active paint:")
+                            ui.text(tr(lang, "Active paint:", "Активная краска:"))
                                 .text_size(12)
                                 .text_color(theme.text2);
                             let scale = ui.scale_factor();
@@ -1365,29 +1445,42 @@ fn render_profile_tab(
         .map(|h| h.user.created_at.as_str())
         .filter(|s| !s.is_empty())
         .map(format_age_from_iso)
-        .unwrap_or_else(|| "Unavailable".to_string());
+        .unwrap_or_else(|| tr(lang, "Unavailable", "Недоступно").to_string());
     let follow_age = card
         .helix_info
         .as_ref()
         .and_then(|h| h.followed_at.as_deref())
         .map(format_age_from_iso)
-        .unwrap_or_else(|| "Not following".to_string());
+        .unwrap_or_else(|| tr(lang, "Not following", "Не отслеживает").to_string());
     let sub_duration = find_user_sub_months(runtime, platform, user_id, username)
-        .map(|m| format!("{m} months"))
+        .map(|m| match lang {
+            Language::En => format!("{m} months"),
+            Language::Ru => format!("{m} мес."),
+        })
         .or_else(|| {
             card.helix_info.as_ref().and_then(|h| {
                 h.subscription_tier.as_deref().map(|tier| {
-                    let gift = if h.is_gift_sub { " (Gift)" } else { "" };
-                    format!("Tier {}{gift}", format_sub_tier(tier))
+                    let gift = if h.is_gift_sub {
+                        tr(lang, " (Gift)", " (Подарок)")
+                    } else {
+                        ""
+                    };
+                    match lang {
+                        Language::En => format!("Tier {}{gift}", format_sub_tier(tier)),
+                        Language::Ru => format!("Уровень {}{gift}", format_sub_tier(tier)),
+                    }
                 })
             })
         })
-        .unwrap_or_else(|| "Not subscribed".to_string());
+        .unwrap_or_else(|| tr(lang, "Not subscribed", "Не подписан").to_string());
     let sub_age = card
         .helix_info
         .as_ref()
         .and_then(|h| h.subscription_tier.as_deref())
-        .map(|tier| format!("Active · Tier {}", format_sub_tier(tier)))
+        .map(|tier| match lang {
+            Language::En => format!("Active · Tier {}", format_sub_tier(tier)),
+            Language::Ru => format!("Активна · Уровень {}", format_sub_tier(tier)),
+        })
         .unwrap_or_else(|| "—".to_string());
 
     ui.column()
@@ -1403,14 +1496,18 @@ fn render_profile_tab(
                 .justify_between()
                 .items_center()
                 .children(|ui| {
-                    ui.text("ACCOUNT & CHANNEL METADATA")
-                        .text_size(11)
-                        .font_bold()
-                        .text_color(theme.text2);
+                    ui.text(tr(
+                        lang,
+                        "ACCOUNT & CHANNEL METADATA",
+                        "ДАННЫЕ АККАУНТА И КАНАЛА",
+                    ))
+                    .text_size(11)
+                    .font_bold()
+                    .text_color(theme.text2);
                     if action_button(
                         ui,
                         theme,
-                        "Refresh",
+                        tr(lang, "Refresh", "Обновить"),
                         ActionButtonVariant::Default,
                         card.loading_metadata,
                     )
@@ -1427,7 +1524,7 @@ fn render_profile_tab(
                     &mut runtime.icon_cache,
                     theme,
                     UiIcon::Calendar,
-                    "ACCOUNT AGE",
+                    tr(lang, "ACCOUNT AGE", "ВОЗРАСТ АККАУНТА"),
                     &account_age,
                 );
                 metadata_tile(
@@ -1435,7 +1532,7 @@ fn render_profile_tab(
                     &mut runtime.icon_cache,
                     theme,
                     UiIcon::Users,
-                    "FOLLOW AGE",
+                    tr(lang, "FOLLOW AGE", "ОТСЛЕЖИВАЕТ"),
                     &follow_age,
                 );
                 metadata_tile(
@@ -1443,7 +1540,7 @@ fn render_profile_tab(
                     &mut runtime.icon_cache,
                     theme,
                     UiIcon::Gift,
-                    "SUBSCRIPTION DURATION",
+                    tr(lang, "SUBSCRIPTION DURATION", "ДЛИТЕЛЬНОСТЬ ПОДПИСКИ"),
                     &sub_duration,
                 );
                 metadata_tile(
@@ -1451,7 +1548,7 @@ fn render_profile_tab(
                     &mut runtime.icon_cache,
                     theme,
                     UiIcon::Clock,
-                    "SUB AGE",
+                    tr(lang, "SUB AGE", "СТАТУС ПОДПИСКИ"),
                     &sub_age,
                 );
             });
@@ -1464,6 +1561,7 @@ fn render_actions_tab(
     runtime: &mut AppRuntime,
     card: &mut UserCardUiState,
     theme: &ResolvedTheme,
+    lang: Language,
     platform: Platform,
     user_id: &str,
     username: &str,
@@ -1498,7 +1596,7 @@ fn render_actions_tab(
             .bg(theme.surface)
             .border(1, theme.border)
             .children(|ui| {
-                ui.text("QUICK ACTIONS")
+                ui.text(tr(lang, "QUICK ACTIONS", "БЫСТРЫЕ ДЕЙСТВИЯ"))
                     .text_size(11)
                     .font_bold()
                     .text_color(theme.text2);
@@ -1506,7 +1604,7 @@ fn render_actions_tab(
                     if action_button(
                         ui,
                         theme,
-                        "Copy user ID",
+                        tr(lang, "Copy user ID", "Копировать ID"),
                         ActionButtonVariant::Default,
                         user_id.is_empty(),
                     )
@@ -1519,7 +1617,7 @@ fn render_actions_tab(
                     if action_button(
                         ui,
                         theme,
-                        "Copy username",
+                        tr(lang, "Copy username", "Копировать логин"),
                         ActionButtonVariant::Default,
                         false,
                     )
@@ -1532,9 +1630,9 @@ fn render_actions_tab(
                         ui,
                         theme,
                         if is_highlight_ignored {
-                            "Restore highlights"
+                            tr(lang, "Restore highlights", "Вернуть подсветки")
                         } else {
-                            "Ignore highlights"
+                            tr(lang, "Ignore highlights", "Игнор подсветок")
                         },
                         if is_highlight_ignored {
                             ActionButtonVariant::Accent
@@ -1558,7 +1656,7 @@ fn render_actions_tab(
             .bg(theme.surface)
             .border(1, theme.border)
             .children(|ui| {
-                ui.text("USER RELATIONSHIP")
+                ui.text(tr(lang, "USER RELATIONSHIP", "ВЗАИМОДЕЙСТВИЕ"))
                     .text_size(11)
                     .font_bold()
                     .text_color(theme.text2);
@@ -1566,7 +1664,11 @@ fn render_actions_tab(
                     if action_button(
                         ui,
                         theme,
-                        if card.is_blocked { "Unblock" } else { "Block" },
+                        if card.is_blocked {
+                            tr(lang, "Unblock", "Разблокировать")
+                        } else {
+                            tr(lang, "Block", "Заблокировать")
+                        },
                         if card.is_blocked {
                             ActionButtonVariant::Default
                         } else {
@@ -1586,7 +1688,11 @@ fn render_actions_tab(
                         if action_button(
                             ui,
                             theme,
-                            if followed { "Unfollow" } else { "Follow" },
+                            if followed {
+                                tr(lang, "Unfollow", "Отписаться")
+                            } else {
+                                tr(lang, "Follow", "Отслеживать")
+                            },
                             if followed {
                                 ActionButtonVariant::Default
                             } else {
@@ -1605,7 +1711,10 @@ fn render_actions_tab(
                         && action_button(
                             ui,
                             theme,
-                            &format!("Whisper to {display_name}"),
+                            &match lang {
+                                Language::En => format!("Whisper to {display_name}"),
+                                Language::Ru => format!("Шёпот для {display_name}"),
+                            },
                             ActionButtonVariant::Accent,
                             false,
                         )
@@ -1635,7 +1744,7 @@ fn render_actions_tab(
             .bg(theme.surface)
             .border(1, theme.border)
             .children(|ui| {
-                ui.text("MODERATION")
+                ui.text(tr(lang, "MODERATION", "МОДЕРАЦИЯ"))
                     .text_size(11)
                     .font_bold()
                     .text_color(theme.text2);
@@ -1643,9 +1752,13 @@ fn render_actions_tab(
                 // Warn block (Twitch only)
                 if platform == Platform::Twitch {
                     ui.column().w_fill().gap(6).children(|ui| {
-                        ui.text("Warning / Moderation Reason")
-                            .text_size(12)
-                            .text_color(theme.text2);
+                        ui.text(tr(
+                            lang,
+                            "Warning / Moderation Reason",
+                            "Причина предупреждения / модерации",
+                        ))
+                        .text_size(12)
+                        .text_color(theme.text2);
                         ui.row().w_fill().gap(6).items_center().children(|ui| {
                             ui.row()
                                 .w_fill()
@@ -1657,7 +1770,11 @@ fn render_actions_tab(
                                 .focus_within(|s| s.border(1, theme.link))
                                 .children(|ui| {
                                     ui.text_input(&mut card.warn_reason)
-                                        .placeholder("Reason for warn / timeout / ban...")
+                                        .placeholder(tr(
+                                            lang,
+                                            "Reason for warn / timeout / ban...",
+                                            "Причина предупреждения / мута / бана...",
+                                        ))
                                         .unframed()
                                         .w_fill();
                                 });
@@ -1665,7 +1782,7 @@ fn render_actions_tab(
                                 && action_button(
                                     ui,
                                     theme,
-                                    "Reasons ▾",
+                                    tr(lang, "Reasons ▾", "Причины ▾"),
                                     ActionButtonVariant::Default,
                                     false,
                                 )
@@ -1676,7 +1793,7 @@ fn render_actions_tab(
                             if action_button(
                                 ui,
                                 theme,
-                                "Warn",
+                                tr(lang, "Warn", "Предупредить"),
                                 ActionButtonVariant::Accent,
                                 user_id.is_empty() || card.warn_reason.trim().is_empty(),
                             )
@@ -1718,7 +1835,7 @@ fn render_actions_tab(
 
                 // 8 Timeout presets
                 ui.column().w_fill().gap(6).children(|ui| {
-                    ui.text("Timeout presets")
+                    ui.text(tr(lang, "Timeout presets", "Пресеты мута"))
                         .text_size(12)
                         .text_color(theme.text2);
                     ui.flow().w_fill().gap(6).children(|ui| {
@@ -1753,7 +1870,7 @@ fn render_actions_tab(
                         .focus_within(|s| s.border(1, theme.link))
                         .children(|ui| {
                             ui.text_input(&mut card.custom_timeout_secs)
-                                .placeholder("Seconds (e.g. 600)")
+                                .placeholder(tr(lang, "Seconds (e.g. 600)", "Секунды (напр. 600)"))
                                 .unframed()
                                 .w_fill();
                         });
@@ -1761,7 +1878,7 @@ fn render_actions_tab(
                     if action_button(
                         ui,
                         theme,
-                        "Timeout",
+                        tr(lang, "Timeout", "Мут"),
                         ActionButtonVariant::Default,
                         user_id.is_empty() || parsed_secs.is_none(),
                     )
@@ -1774,7 +1891,7 @@ fn render_actions_tab(
                     if action_button(
                         ui,
                         theme,
-                        "Ban",
+                        tr(lang, "Ban", "Бан"),
                         ActionButtonVariant::Danger,
                         user_id.is_empty(),
                     )
@@ -1786,7 +1903,7 @@ fn render_actions_tab(
                     if action_button(
                         ui,
                         theme,
-                        "Unban",
+                        tr(lang, "Unban", "Разбан"),
                         ActionButtonVariant::Default,
                         user_id.is_empty(),
                     )
@@ -1810,10 +1927,14 @@ fn render_actions_tab(
                         .rounded(6)
                         .px(6)
                         .children_with_response(|ui| {
-                            ui.text("Advanced Roles & Suspicious User Controls")
-                                .text_size(12)
-                                .font_semibold()
-                                .text_color(theme.text);
+                            ui.text(tr(
+                                lang,
+                                "Advanced Roles & Suspicious User Controls",
+                                "Роли и контроль подозрительных пользователей",
+                            ))
+                            .text_size(12)
+                            .font_semibold()
+                            .text_color(theme.text);
                             ui_icon(
                                 ui,
                                 &mut runtime.icon_cache,
@@ -2201,6 +2322,7 @@ fn render_alias_and_notes_tab(
     runtime: &mut AppRuntime,
     card: &mut UserCardUiState,
     theme: &ResolvedTheme,
+    lang: Language,
     platform: Platform,
     user_id: &str,
     display_name: &str,
@@ -2221,13 +2343,17 @@ fn render_alias_and_notes_tab(
         .bg(theme.surface)
         .border(1, theme.hairline)
         .children(|ui| {
-            ui.text("CUSTOM USER ALIAS")
+            ui.text(tr(lang, "CUSTOM USER ALIAS", "СВОЙ ПСЕВДОНИМ"))
                 .text_size(11)
                 .font_bold()
                 .text_color(theme.text2);
-            ui.text("Custom aliases replace this user's display name live across all chat panes.")
-                .text_size(12)
-                .text_color(theme.text2);
+            ui.text(tr(
+                lang,
+                "Custom aliases replace this user's display name live across all chat panes.",
+                "Псевдоним заменяет отображаемое имя пользователя во всех панелях чата.",
+            ))
+            .text_size(12)
+            .text_color(theme.text2);
 
             ui.row().w_fill().gap(8).items_center().children(|ui| {
                 ui.row()
@@ -2253,7 +2379,7 @@ fn render_alias_and_notes_tab(
                 if action_button(
                     ui,
                     theme,
-                    "Save",
+                    tr(lang, "Save", "Сохранить"),
                     ActionButtonVariant::Accent,
                     user_id.is_empty(),
                 )
@@ -2266,7 +2392,7 @@ fn render_alias_and_notes_tab(
                     && action_button(
                         ui,
                         theme,
-                        "Remove alias",
+                        tr(lang, "Remove alias", "Удалить псевдоним"),
                         ActionButtonVariant::Danger,
                         user_id.is_empty(),
                     )
@@ -2308,9 +2434,9 @@ fn render_alias_and_notes_tab(
                                 ui,
                                 theme,
                                 if card.notes_preview_mode {
-                                    "Edit"
+                                    tr(lang, "Edit", "Редактор")
                                 } else {
-                                    "Preview"
+                                    tr(lang, "Preview", "Предпросмотр")
                                 },
                                 ActionButtonVariant::Default,
                                 false,
@@ -2322,7 +2448,7 @@ fn render_alias_and_notes_tab(
                             if action_button(
                                 ui,
                                 theme,
-                                "Save",
+                                tr(lang, "Save", "Сохранить"),
                                 ActionButtonVariant::Accent,
                                 user_id.is_empty() || !notes_dirty,
                             )
@@ -2342,9 +2468,9 @@ fn render_alias_and_notes_tab(
                         };
                         ui.row().size(7, 7).rounded_full().bg(dot_color);
                         ui.text(if notes_dirty {
-                            "Unsaved changes"
+                            tr(lang, "Unsaved changes", "Есть несохранённые изменения")
                         } else {
-                            "Saved"
+                            tr(lang, "Saved", "Сохранено")
                         })
                         .text_size(11)
                         .text_color(theme.text2);
@@ -2355,11 +2481,11 @@ fn render_alias_and_notes_tab(
                 // Formatting toolbar buttons: Bold, Strike, List, Quote, Code
                 ui.flow().w_fill().gap(6).children(|ui| {
                     let fmt_buttons = [
-                        ("Bold", "**", "**"),
-                        ("Strike", "~~", "~~"),
-                        ("List", "\n- ", ""),
-                        ("Quote", "\n> ", ""),
-                        ("Code", "`", "`"),
+                        (tr(lang, "Bold", "Жирный"), "**", "**"),
+                        (tr(lang, "Strike", "Зачёрк."), "~~", "~~"),
+                        (tr(lang, "List", "Список"), "\n- ", ""),
+                        (tr(lang, "Quote", "Цитата"), "\n> ", ""),
+                        (tr(lang, "Code", "Код"), "`", "`"),
                     ];
                     for (label, prefix, suffix) in fmt_buttons {
                         if action_button(ui, theme, label, ActionButtonVariant::Default, false)
@@ -2379,7 +2505,11 @@ fn render_alias_and_notes_tab(
                     .focus_within(|s| s.border(1, theme.link))
                     .children(|ui| {
                         ui.textarea(&mut card.notes_draft)
-                            .placeholder("Write markdown notes about this user...")
+                            .placeholder(tr(
+                                lang,
+                                "Write markdown notes about this user...",
+                                "Напишите заметки в Markdown об этом пользователе...",
+                            ))
                             .multiline(6)
                             .max_rows(12)
                             .unframed()
@@ -2399,7 +2529,7 @@ fn render_alias_and_notes_tab(
                     .border(1, theme.hairline)
                     .children(|ui| {
                         if blocks.is_empty() {
-                            ui.text("No notes yet.")
+                            ui.text(tr(lang, "No notes yet.", "Заметок пока нет."))
                                 .text_size(12)
                                 .text_color(theme.text2);
                         } else {
@@ -2458,6 +2588,7 @@ fn render_history_tab(
     runtime: &mut AppRuntime,
     card: &mut UserCardUiState,
     theme: &ResolvedTheme,
+    lang: Language,
     platform: Platform,
     user_id: &str,
     username: &str,
@@ -2481,10 +2612,16 @@ fn render_history_tab(
                 .items_center()
                 .children(|ui| {
                     ui.column().gap(2).children(|ui| {
-                        ui.text(format!(
-                            "MESSAGE HISTORY ({} loaded)",
-                            card.history_messages.len()
-                        ))
+                        ui.text(match lang {
+                            Language::En => format!(
+                                "MESSAGE HISTORY ({} loaded)",
+                                card.history_messages.len()
+                            ),
+                            Language::Ru => format!(
+                                "ИСТОРИЯ СООБЩЕНИЙ (загружено: {})",
+                                card.history_messages.len()
+                            ),
+                        })
                         .text_size(11)
                         .font_bold()
                         .text_color(theme.text2);
@@ -2492,7 +2629,7 @@ fn render_history_tab(
                             "{} · #{}",
                             platform.display_name(),
                             if channel_id.is_empty() {
-                                "all channels"
+                                tr(lang, "all channels", "все каналы")
                             } else {
                                 channel_id
                             }
@@ -2506,7 +2643,7 @@ fn render_history_tab(
                             && action_button(
                                 ui,
                                 theme,
-                                "Load older",
+                                tr(lang, "Load older", "Загрузить ещё"),
                                 ActionButtonVariant::Default,
                                 false,
                             )
@@ -2514,8 +2651,14 @@ fn render_history_tab(
                         {
                             do_load_older = true;
                         }
-                        if action_button(ui, theme, "Refresh", ActionButtonVariant::Default, false)
-                            .clicked()
+                        if action_button(
+                            ui,
+                            theme,
+                            tr(lang, "Refresh", "Обновить"),
+                            ActionButtonVariant::Default,
+                            false,
+                        )
+                        .clicked()
                         {
                             do_refresh = true;
                         }
@@ -2532,9 +2675,13 @@ fn render_history_tab(
                 .children(|ui| {
                     if card.history_messages.is_empty() {
                         ui.column().fill().center().children(|ui| {
-                            ui.text("No persisted messages found for this user in this channel.")
-                                .text_size(12)
-                                .text_color(theme.text2);
+                            ui.text(tr(
+                                lang,
+                                "No persisted messages found for this user in this channel.",
+                                "Сохранённых сообщений этого пользователя в данном канале не найдено.",
+                            ))
+                            .text_size(12)
+                            .text_color(theme.text2);
                         });
                     } else {
                         let count = card.history_messages.len();

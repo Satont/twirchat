@@ -186,9 +186,17 @@ pub struct CategorySearchResult {
 pub struct BackendTwitchUser {
     pub id: String,
     pub login: String,
+    #[serde(default, alias = "display_name")]
     pub display_name: String,
-    #[serde(default)]
+    #[serde(default, alias = "profile_image_url")]
     pub profile_image_url: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+enum BackendTwitchUserResponse {
+    Wrapped { user: Option<BackendTwitchUser> },
+    Direct(BackendTwitchUser),
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -638,12 +646,19 @@ impl BackendClient {
         login_or_id: &str,
         by_id: bool,
     ) -> Result<BackendTwitchUser, NetError> {
-        let param = if by_id { "id" } else { "login" };
+        let param = if by_id { "userId" } else { "login" };
         let path = format!(
             "/api/twitch/user?{param}={}",
             urlencoding::encode(login_or_id)
         );
-        self.get_json(&path).await
+        let parsed: BackendTwitchUserResponse = self.get_json(&path).await?;
+        match parsed {
+            BackendTwitchUserResponse::Wrapped { user: Some(u) }
+            | BackendTwitchUserResponse::Direct(u) => Ok(u),
+            BackendTwitchUserResponse::Wrapped { user: None } => Err(NetError::NotFound(format!(
+                "Twitch user '{login_or_id}' not found"
+            ))),
+        }
     }
 
     pub async fn fetch_twitch_history(

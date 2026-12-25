@@ -1976,7 +1976,7 @@ async fn compact_badge_indexes_and_process_wide_single_flight_dedup() {
                 async move {
                     tokio::time::sleep(Duration::from_millis(15)).await;
                     c.fetch_add(1, Ordering::SeqCst);
-                    r#"{"data":[]}"#
+                    r#"{"data":[{"set_id":"moderator","versions":[{"id":"1","title":"Moderator","image_url_2x":"https://static-cdn.jtvnw.net/badges/v1/mod/2"}]}]}"#
                 }
             }),
         );
@@ -2136,4 +2136,314 @@ fn image_cache_byte_budget_hibernation_and_paint_cache_budget() {
     assert!(cw.is_queued());
     cw.clear_queued();
     assert!(!cw.is_queued());
+}
+
+#[tokio::test]
+async fn twitch_badge_catalogs_backend_schema_ms_ttl_and_empty_rejection() {
+    use axum::routing::get;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use twirchat_cpui::cosmetics::{
+        normalize_badge_fetched_at_secs, parse_twitch_badges_bytes,
+        serialize_twitch_badges_for_store,
+    };
+
+    // 1. Direct GPUIX / backend `{ badges, badgeMetadata }` parsing
+    let backend_json = json!({
+        "badges": {
+            "moderator/1": "https://static-cdn.jtvnw.net/badges/v1/mod/1",
+            "vip/1": "https://static-cdn.jtvnw.net/badges/v1/vip/1"
+        },
+        "badgeMetadata": {
+            "moderator/1": { "title": "Moderator", "description": "Channel Moderator" }
+        }
+    });
+    let parsed = parse_twitch_badges_payload(&backend_json);
+    assert_eq!(parsed.len(), 2);
+    assert_eq!(parsed["moderator/1"].badge_type, "moderator");
+    assert_eq!(parsed["moderator/1"].text, "Moderator");
+    assert_eq!(
+        parsed["moderator/1"].description.as_deref(),
+        Some("Channel Moderator")
+    );
+    assert_eq!(
+        parsed["moderator/1"].image_url.as_deref(),
+        Some("https://static-cdn.jtvnw.net/badges/v1/mod/1")
+    );
+    assert_eq!(parsed["vip/1"].text, "vip");
+
+    // Round-trip serialization preserves GPUIX `{ badges, badgeMetadata }` contract
+    let serialized = serialize_twitch_badges_for_store(&parsed);
+    let roundtrip = parse_twitch_badges_bytes(serialized.to_string().as_bytes()).expect("bytes");
+    assert_eq!(roundtrip.len(), 2);
+    assert_eq!(roundtrip["moderator/1"].text, "Moderator");
+
+    // 2. Millisecond vs second timestamp normalization
+    let now_secs = chrono::Utc::now().timestamp();
+    let now_ms = chrono::Utc::now().timestamp_millis();
+    assert_eq!(normalize_badge_fetched_at_secs(now_secs), now_secs);
+    assert!((normalize_badge_fetched_at_secs(now_ms) - now_secs).abs() <= 1);
+
+    // 3. Empty SQLite cached payload MUST be treated as cache miss & fall through to network fetch,
+    //    then persist in `{ badges, badgeMetadata }` format with Unix milliseconds!
+    let hits = Arc::new(AtomicUsize::new(0));
+    let hits_clone = Arc::clone(&hits);
+    let app = Router::new().route(
+        "/api/twitch/badges",
+        get(move || {
+            let hits_inner = Arc::clone(&hits_clone);
+            async move {
+                hits_inner.fetch_add(1, Ordering::SeqCst);
+                axum::Json(json!({
+                    "badges": { "broadcaster/1": "https://static-cdn.jtvnw.net/badges/v1/bc/1" },
+                    "badgeMetadata": { "broadcaster/1": { "title": "Broadcaster", "description": "Channel Owner" } }
+                }))
+            }
+        }),
+    );
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+
+    let db = Database::open_in_memory().expect("db");
+    let store = TwitchBadgeCatalogStore::new(db);
+    // Seed an empty map with a fresh ms timestamp -> must be treated as cache miss!
+    store
+        .write(GLOBAL_TWITCH_BADGE_SCOPE, &json!({ "badges": {} }), now_ms)
+        .expect("seed empty");
+
+    let client = EmoteProvidersClient::new(
+        "http://127.0.0.1:1",
+        "http://127.0.0.1:1",
+        "http://127.0.0.1:1",
+        format!("http://{addr}"),
+        None,
+        Some(store.clone()),
+    );
+    let fetched = client
+        .fetch_twitch_global_badges(None)
+        .await
+        .expect("fetch badges");
+    assert_eq!(hits.load(Ordering::SeqCst), 1);
+    assert_eq!(fetched["broadcaster/1"].text, "Broadcaster");
+
+    // Verify persisted SQLite row uses ms timestamp & `{ badges, badgeMetadata }` schema.
+    let stored = store
+        .read(GLOBAL_TWITCH_BADGE_SCOPE)
+        .expect("read")
+        .expect("row");
+    assert!(
+        stored.fetched_at > 10_000_000_000,
+        "fetched_at must be stored in Unix milliseconds"
+    );
+    assert!(stored.payload.get("badges").is_some());
+    assert!(stored.payload.get("badgeMetadata").is_some());
+
+    // A fresh client reading the same SQLite store MUST hit cache with 0 network calls!
+    let client2 = EmoteProvidersClient::new(
+        "http://127.0.0.1:1",
+        "http://127.0.0.1:1",
+        "http://127.0.0.1:1",
+        format!("http://{addr}"),
+        None,
+        Some(store),
+    );
+    let cached = client2
+        .fetch_twitch_global_badges(None)
+        .await
+        .expect("cached badges");
+    assert_eq!(hits.load(Ordering::SeqCst), 1);
+    assert_eq!(cached["broadcaster/1"].text, "Broadcaster");
+}
+
+#[tokio::test]
+async fn avatar_resolver_backend_envelope_and_ivr_fallback() {
+    use axum::extract::Query;
+    use axum::routing::get;
+    use twirchat_cpui::cosmetics::AvatarResolver;
+
+    let app = Router::new()
+        .route(
+            "/api/twitch/user",
+            get(|Query(params): Query<HashMap<String, String>>| async move {
+                if params.get("userId").map(String::as_str) == Some("42") {
+                    axum::Json(json!({
+                        "user": {
+                            "id": "42",
+                            "login": "satont",
+                            "display_name": "Satont",
+                            "profile_image_url": "https://cdn.example/satont.png"
+                        }
+                    }))
+                } else {
+                    axum::Json(json!({ "user": null }))
+                }
+            }),
+        )
+        .route(
+            "/v2/twitch/user",
+            get(|Query(params): Query<HashMap<String, String>>| async move {
+                if params.get("login").map(String::as_str) == Some("anon_streamer") {
+                    axum::Json(json!([{
+                        "id": "9999",
+                        "login": "anon_streamer",
+                        "displayName": "AnonStreamer",
+                        "logo": "https://cdn.example/ivr_logo.png"
+                    }]))
+                } else {
+                    axum::Json(json!([]))
+                }
+            }),
+        );
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+
+    let resolver = AvatarResolver::new(
+        format!("http://{addr}"),
+        "http://127.0.0.1:1",
+        "http://127.0.0.1:1",
+        None,
+    )
+    .with_ivr_url(format!("http://{addr}/v2/twitch/user"));
+
+    // Backend `?userId=42` with `{ user }` envelope & snake_case `profile_image_url`
+    let p1 = resolver
+        .resolve_twitch_user_profile("42", true, None)
+        .await
+        .expect("backend profile");
+    assert_eq!(p1.id, "42");
+    assert_eq!(p1.login, "satont");
+    assert_eq!(p1.display_name, "Satont");
+    assert_eq!(
+        p1.avatar_url.as_deref(),
+        Some("https://cdn.example/satont.png")
+    );
+
+    // Unauthenticated IVR fallback when backend returns `{ user: null }`
+    let p2 = resolver
+        .resolve_twitch_user_profile("anon_streamer", false, None)
+        .await
+        .expect("ivr profile");
+    assert_eq!(p2.id, "9999");
+    assert_eq!(p2.display_name, "AnonStreamer");
+    assert_eq!(
+        p2.avatar_url.as_deref(),
+        Some("https://cdn.example/ivr_logo.png")
+    );
+}
+
+#[test]
+fn kick_badge_sync_svg_rasterization_and_offscreen_trim() {
+    use tempfile::TempDir;
+
+    let tmp = TempDir::new().expect("tempdir");
+    let mut img_cache = ImageCache::with_budgets(
+        tmp.path().to_path_buf(),
+        256,
+        32 * 1024 * 1024,
+        256,
+        8 * 1024 * 1024,
+        2,
+    );
+
+    // 1. Synchronous embedded `kick-badge://moderator` rasterization without tokio handle!
+    let (mod_bmp, aspect) = img_cache
+        .get_or_request_badge("kick-badge://moderator", 1, None)
+        .expect("kick-badge://moderator must rasterize synchronously");
+    assert_eq!(mod_bmp.size(), (36, 36));
+    assert!((aspect - 1.0).abs() < 1e-4);
+
+    // 2. Oversized animated GIF (> 128px) downscales cleanly to <= 128px
+    let big_gif = encode_animated_gif(&[
+        (256, 128, [200, 50, 50, 255].repeat(256 * 128), 40),
+        (256, 128, [50, 200, 50, 255].repeat(256 * 128), 40),
+    ])
+    .expect("big gif");
+    img_cache
+        .insert_bytes("https://cdn.example/big_anim.gif", big_gif, Instant::now())
+        .expect("insert big gif");
+    let (scaled_bmp, _) = img_cache
+        .get_or_request("https://cdn.example/big_anim.gif", 2, None)
+        .expect("big gif cached");
+    assert!(scaled_bmp.size().0 <= 128 && scaled_bmp.size().1 <= 128);
+
+    // 3. `ImageCache::trim_offscreen` drops stale entries below target budget while keeping recent ones
+    img_cache.set_frame_no(10);
+    let now = Instant::now();
+    for i in 0..8u8 {
+        let img = image::RgbaImage::from_pixel(100, 100, image::Rgba([i * 25, 100, 150, 255]));
+        let mut png = Vec::new();
+        image::DynamicImage::ImageRgba8(img)
+            .write_to(&mut Cursor::new(&mut png), image::ImageFormat::Png)
+            .expect("png");
+        img_cache
+            .insert_bytes(format!("https://cdn.example/stale_{i}.png"), png, now)
+            .expect("insert stale");
+    }
+    let before_bytes = img_cache.image_memory_bytes();
+    assert!(before_bytes > 200 * 1024);
+
+    // Keep one entry fresh at frame 200; advance frame_no to 200 and trim with stale_frames=120.
+    let _ = img_cache.get_or_request("https://cdn.example/stale_7.png", 200, None);
+    let freed = img_cache.trim_offscreen(120, 64 * 1024, 32 * 1024);
+    assert!(freed > 0);
+    assert!(
+        img_cache.image_memory_bytes() <= 64 * 1024,
+        "trim_offscreen must reduce image memory below target budget"
+    );
+    assert!(
+        img_cache
+            .get_or_request("https://cdn.example/stale_7.png", 201, None)
+            .is_some(),
+        "recently drawn entry must survive off-screen trim"
+    );
+
+    // 4. `PaintCache::trim_offscreen` drops stale painted bitmaps below target budget
+    let mut paint_cache = PaintCache::new(64);
+    let paint = CosmeticPaint {
+        id: "p-trim".to_string(),
+        name: "TrimPaint".to_string(),
+        layers: vec![CosmeticPaintLayer::Color {
+            color: "#ff5500".to_string(),
+            opacity: 1.0,
+        }],
+        shadows: Vec::new(),
+    };
+    paint_cache.set_frame_no(1);
+    for i in 0..12 {
+        paint_cache
+            .get_or_render(
+                &format!("StaleUserNumber{i:02}"),
+                &paint,
+                "Inter",
+                16.0,
+                2.0,
+            )
+            .expect("render stale paint");
+    }
+    let paint_before = paint_cache.memory_bytes();
+    assert!(paint_before > 256 * 1024);
+    paint_cache.set_frame_no(200);
+    let _ = paint_cache
+        .get_or_render("StaleUserNumber11", &paint, "Inter", 16.0, 2.0)
+        .expect("touch recent");
+    let paint_freed = paint_cache.trim_offscreen(200, 120, 128 * 1024);
+    assert!(paint_freed > 0);
+    assert_eq!(
+        paint_cache.len(),
+        1,
+        "only the recently drawn painted username should remain"
+    );
+    assert!(
+        paint_cache.memory_bytes() <= 128 * 1024,
+        "PaintCache::trim_offscreen must reduce paint memory below target budget"
+    );
+    // Once even the remaining entry becomes stale, trim_offscreen drops to 0 bytes.
+    let final_freed = paint_cache.trim_offscreen(400, 120, 0);
+    assert!(final_freed > 0);
+    assert_eq!(paint_cache.memory_bytes(), 0);
 }

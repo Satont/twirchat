@@ -1,15 +1,20 @@
-use cpui::{Appearance, Options};
+use cpui::{Appearance, Options, TextScale};
 use tracing_subscriber::EnvFilter;
 
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
-use twirchat_cpui::assets::{app_window_icon, build_font_set};
+use twirchat_cpui::assets::app_window_icon;
+use twirchat_cpui::assets::fonts::build_registered_font_set;
 use twirchat_cpui::config::AppConfig;
+use twirchat_cpui::i18n::cpui_locale;
 use twirchat_cpui::runtime::AppRuntime;
+use twirchat_cpui::theme::clamp_app_font_size;
 use twirchat_cpui::ui::TwirChatApp;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    twirchat_cpui::alloc::init_allocator();
+
     tracing_subscriber::fmt()
         .with_env_filter(
             EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
@@ -19,9 +24,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let config = AppConfig::from_env();
     let runtime = AppRuntime::new(config.clone(), true)?;
 
-    let cpui_theme = runtime.current_cpui_theme();
+    let initial_app_font_size = clamp_app_font_size(runtime.prefs.app_settings.app_font_size);
+    let initial_scale = f32::from(initial_app_font_size) / 14.0;
+    let cpui_theme = runtime.resolved_theme.to_cpui_theme(14.0);
     let is_light = runtime.resolved_theme.is_light;
-    let (font_set, _chat_font_kind) = build_font_set(
+    let initial_locale = cpui_locale(runtime.prefs.app_settings.language);
+    let (font_set, registered_fonts) = build_registered_font_set(
         &runtime.prefs.app_settings.font_family,
         &runtime.prefs.app_settings.chat_font_family,
     );
@@ -44,6 +52,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         } else {
             Appearance::Dark
         })
+        .text_scale(TextScale::Fixed(initial_scale))
+        .locale(initial_locale)
         .theme(cpui_theme)
         .fonts(font_set);
 
@@ -51,7 +61,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         options = options.icon(icon);
     }
 
-    let app = TwirChatApp::new(runtime);
+    let app = TwirChatApp::new(runtime, registered_fonts);
     cpui::run(options, app)?;
     Ok(())
 }

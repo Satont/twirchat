@@ -1,6 +1,7 @@
 use cpui::{Key, Place, Scrollbar, Ui};
 
 use crate::assets::UiIcon;
+use crate::i18n::tr;
 use crate::integrations::channel_stream_url;
 use crate::model::ModerationAction;
 use crate::runtime::AppRuntime;
@@ -32,6 +33,7 @@ pub fn render_message_actions_menu(
         return;
     };
     let theme = runtime.resolved_theme;
+    let lang = ui_state.effective_language(&runtime.prefs.app_settings);
     let mut close = ui.key_pressed(Key::Escape);
     let mut chosen: Option<MsgMenuChoice> = None;
 
@@ -52,95 +54,105 @@ pub fn render_message_actions_menu(
                 .scrollbar(Scrollbar::Hover)
                 .children(|ui| {
                     let items: &[(Option<UiIcon>, &str, bool, MsgMenuChoice)] = &[
-                        (Some(UiIcon::Reply), "Reply", false, MsgMenuChoice::Reply),
+                        (
+                            Some(UiIcon::Reply),
+                            tr(lang, "Reply", "Ответить"),
+                            false,
+                            MsgMenuChoice::Reply,
+                        ),
                         (
                             Some(UiIcon::Copy),
-                            "Copy message",
+                            tr(lang, "Copy message", "Скопировать сообщение"),
                             false,
                             MsgMenuChoice::CopyMessage,
                         ),
                         (
                             Some(UiIcon::Copy),
-                            "Copy message ID",
+                            tr(lang, "Copy message ID", "Скопировать ID сообщения"),
                             false,
                             MsgMenuChoice::CopyId,
                         ),
                         (
                             Some(UiIcon::Copy),
-                            "Copy username",
+                            tr(lang, "Copy username", "Скопировать имя пользователя"),
                             false,
                             MsgMenuChoice::CopyUsername,
                         ),
                         (
                             Some(UiIcon::Users),
-                            "Open user card",
+                            tr(lang, "Open user card", "Открыть карточку пользователя"),
                             false,
                             MsgMenuChoice::OpenUserCard,
                         ),
                         (
                             Some(UiIcon::Globe),
-                            "Translate message",
+                            tr(lang, "Translate message", "Перевести сообщение"),
                             false,
                             MsgMenuChoice::Translate,
                         ),
                         (
                             Some(UiIcon::Chat),
-                            "Mention user",
+                            tr(lang, "Mention user", "Упомянуть пользователя"),
                             false,
                             MsgMenuChoice::MentionUser,
                         ),
                         (
                             Some(UiIcon::Plus),
-                            "Open channel tab",
+                            tr(lang, "Open channel tab", "Открыть вкладку канала"),
                             false,
                             MsgMenuChoice::GoToChannel,
                         ),
                         (
                             Some(UiIcon::ExternalLink),
-                            "Open stream in browser",
+                            tr(lang, "Open stream in browser", "Открыть стрим в браузере"),
                             false,
                             MsgMenuChoice::OpenStream,
                         ),
                         (
                             Some(UiIcon::Trash),
-                            "Delete message",
+                            tr(lang, "Delete message", "Удалить сообщение"),
                             true,
                             MsgMenuChoice::DeleteMessage,
                         ),
                         (
                             Some(UiIcon::Clock),
-                            "Timeout 1m",
+                            tr(lang, "Timeout 1m", "Тайм-аут 1 мин"),
                             false,
                             MsgMenuChoice::Timeout(60),
                         ),
                         (
                             Some(UiIcon::Clock),
-                            "Timeout 5m",
+                            tr(lang, "Timeout 5m", "Тайм-аут 5 мин"),
                             false,
                             MsgMenuChoice::Timeout(300),
                         ),
                         (
                             Some(UiIcon::Clock),
-                            "Timeout 10m",
+                            tr(lang, "Timeout 10m", "Тайм-аут 10 мин"),
                             false,
                             MsgMenuChoice::Timeout(600),
                         ),
                         (
                             Some(UiIcon::Clock),
-                            "Timeout 1h",
+                            tr(lang, "Timeout 1h", "Тайм-аут 1 ч"),
                             false,
                             MsgMenuChoice::Timeout(3600),
                         ),
-                        (Some(UiIcon::Ban), "Ban user", true, MsgMenuChoice::Ban),
+                        (
+                            Some(UiIcon::Ban),
+                            tr(lang, "Ban user", "Забанить пользователя"),
+                            true,
+                            MsgMenuChoice::Ban,
+                        ),
                         (
                             Some(UiIcon::Eye),
-                            "Ignore user",
+                            tr(lang, "Ignore user", "Игнорировать пользователя"),
                             true,
                             MsgMenuChoice::IgnoreUser,
                         ),
                         (
                             Some(UiIcon::Star),
-                            "Highlight user",
+                            tr(lang, "Highlight user", "Подсветить пользователя"),
                             false,
                             MsgMenuChoice::HighlightUser,
                         ),
@@ -318,6 +330,7 @@ pub fn render_tab_context_menu(ui: &mut Ui<'_>, runtime: &mut AppRuntime, ui_sta
         return;
     };
     let theme = runtime.resolved_theme;
+    let lang = ui_state.effective_language(&runtime.prefs.app_settings);
     let is_locked = runtime
         .prefs
         .chat_tabs
@@ -330,7 +343,7 @@ pub fn render_tab_context_menu(ui: &mut Ui<'_>, runtime: &mut AppRuntime, ui_sta
 
     let (_, resp) = ui
         .overlay(Place::At(ctx.anchor_x, ctx.anchor_y))
-        .w(190)
+        .w(210)
         .p(4)
         .bg(theme.popover)
         .border(1, theme.border)
@@ -342,7 +355,7 @@ pub fn render_tab_context_menu(ui: &mut Ui<'_>, runtime: &mut AppRuntime, ui_sta
                 &mut runtime.icon_cache,
                 &theme,
                 Some(UiIcon::Edit),
-                "Rename / Color",
+                tr(lang, "Rename / Color", "Переименовать / цвет…"),
                 false,
             )
             .clicked()
@@ -354,7 +367,7 @@ pub fn render_tab_context_menu(ui: &mut Ui<'_>, runtime: &mut AppRuntime, ui_sta
                 &mut runtime.icon_cache,
                 &theme,
                 Some(UiIcon::Copy),
-                "Duplicate tab",
+                tr(lang, "Duplicate tab", "Дублировать вкладку"),
                 false,
             )
             .clicked()
@@ -370,7 +383,11 @@ pub fn render_tab_context_menu(ui: &mut Ui<'_>, runtime: &mut AppRuntime, ui_sta
                 } else {
                     UiIcon::Lock
                 }),
-                if is_locked { "Unlock tab" } else { "Lock tab" },
+                if is_locked {
+                    tr(lang, "Unlock tab", "Разблокировать вкладку")
+                } else {
+                    tr(lang, "Lock tab", "Заблокировать вкладку")
+                },
                 false,
             )
             .clicked()
@@ -382,7 +399,7 @@ pub fn render_tab_context_menu(ui: &mut Ui<'_>, runtime: &mut AppRuntime, ui_sta
                 &mut runtime.icon_cache,
                 &theme,
                 Some(UiIcon::ChevronLeft),
-                "Move left",
+                tr(lang, "Move left", "Переместить влево"),
                 false,
             )
             .clicked()
@@ -394,7 +411,7 @@ pub fn render_tab_context_menu(ui: &mut Ui<'_>, runtime: &mut AppRuntime, ui_sta
                 &mut runtime.icon_cache,
                 &theme,
                 Some(UiIcon::ChevronRight),
-                "Move right",
+                tr(lang, "Move right", "Переместить вправо"),
                 false,
             )
             .clicked()
@@ -410,7 +427,7 @@ pub fn render_tab_context_menu(ui: &mut Ui<'_>, runtime: &mut AppRuntime, ui_sta
                 &mut runtime.icon_cache,
                 &theme,
                 Some(UiIcon::Close),
-                "Close tab",
+                tr(lang, "Close tab", "Закрыть вкладку"),
                 true,
             )
             .clicked()
@@ -524,12 +541,14 @@ pub fn render_active_modal(ui: &mut Ui<'_>, runtime: &mut AppRuntime, ui_state: 
             runtime,
             &mut ui_state.settings_ui,
             &mut ui_state.modal,
+            &ui_state.registered_fonts,
         ),
         ModalKind::FontPicker => crate::ui::settings_view::render_font_picker_modal(
             ui,
             runtime,
             &mut ui_state.settings_ui,
             &mut ui_state.modal,
+            &ui_state.registered_fonts,
         ),
     }
 }
@@ -540,6 +559,7 @@ fn render_twitch_device_code_modal(
     ui_state: &mut UiState,
 ) {
     let theme = runtime.resolved_theme;
+    let lang = ui_state.effective_language(&runtime.prefs.app_settings);
     let prompt = runtime.pending_device_code.clone();
     let mut copy_code = false;
     let mut open_url: Option<String> = None;
@@ -548,7 +568,7 @@ fn render_twitch_device_code_modal(
         ui,
         &theme,
         420.0,
-        "Twitch Device Sign-In",
+        tr(lang, "Twitch Device Sign-In", "Подключить Twitch"),
         &mut runtime.icon_cache,
         |ui, _| {
             ui.column()
@@ -558,9 +578,13 @@ fn render_twitch_device_code_modal(
                 .items_center()
                 .children(|ui| {
                     if let Some(p) = &prompt {
-                        ui.text("Enter this code on Twitch to finish signing in:")
-                            .text_size(13)
-                            .text_color(theme.text2);
+                        ui.text(tr(
+                            lang,
+                            "Enter this code on Twitch to finish signing in:",
+                            "Подтвердите код на Twitch и разрешите доступ TwirChat в браузере:",
+                        ))
+                        .text_size(13)
+                        .text_color(theme.text2);
                         ui.row()
                             .px(20)
                             .py(12)
@@ -579,7 +603,7 @@ fn render_twitch_device_code_modal(
                             if action_button(
                                 ui,
                                 &theme,
-                                "Copy Code",
+                                tr(lang, "Copy Code", "Скопировать код"),
                                 ActionButtonVariant::Default,
                                 false,
                             )
@@ -590,7 +614,7 @@ fn render_twitch_device_code_modal(
                             if action_button(
                                 ui,
                                 &theme,
-                                "Open Browser",
+                                tr(lang, "Open Browser", "Открыть Twitch"),
                                 ActionButtonVariant::Accent,
                                 false,
                             )
@@ -600,9 +624,13 @@ fn render_twitch_device_code_modal(
                             }
                         });
                     } else {
-                        ui.text("Waiting for Twitch authorization...")
-                            .text_size(13)
-                            .text_color(theme.text2);
+                        ui.text(tr(
+                            lang,
+                            "Waiting for Twitch authorization…",
+                            "Ожидание подтверждения на Twitch…",
+                        ))
+                        .text_size(13)
+                        .text_color(theme.text2);
                     }
                 });
         },
@@ -610,7 +638,10 @@ fn render_twitch_device_code_modal(
 
     if copy_code && let Some(p) = &prompt {
         ui.copy_text(&p.user_code);
-        runtime.push_toast("Copied Twitch device code".to_string(), false);
+        runtime.push_toast(
+            tr(lang, "Copied Twitch device code", "Код Twitch скопирован").to_string(),
+            false,
+        );
     }
     if let Some(url) = open_url {
         runtime.open_url_in_browser(url);
@@ -627,6 +658,7 @@ fn render_tab_rename_color_modal(
     tab_id: &str,
 ) {
     let theme = runtime.resolved_theme;
+    let lang = ui_state.effective_language(&runtime.prefs.app_settings);
     let mut save = false;
     let mut cancel = false;
 
@@ -634,19 +666,28 @@ fn render_tab_rename_color_modal(
         ui,
         &theme,
         400.0,
-        "Rename & Color Tab",
+        tr(lang, "Rename & Color Tab", "Внешний вид вкладки"),
         &mut runtime.icon_cache,
         |ui, _| {
             ui.column().w_fill().p(16).gap(12).children(|ui| {
-                ui.text("Custom tab label (leave blank for default)")
-                    .text_size(12)
-                    .text_color(theme.text2);
-                let r = form_input(ui, &theme, &mut ui_state.tab_rename_title, "Tab name...");
+                ui.text(tr(
+                    lang,
+                    "Custom tab label (leave blank for default)",
+                    "Название вкладки (оставьте пустым для стандартного)",
+                ))
+                .text_size(12)
+                .text_color(theme.text2);
+                let r = form_input(
+                    ui,
+                    &theme,
+                    &mut ui_state.tab_rename_title,
+                    tr(lang, "Tab name…", "Название вкладки…"),
+                );
                 if r.submitted() {
                     save = true;
                 }
 
-                ui.text("Tab indicator color")
+                ui.text(tr(lang, "Tab indicator color", "Цвет вкладки"))
                     .text_size(12)
                     .text_color(theme.text2);
                 color_picker_widget(
@@ -657,13 +698,25 @@ fn render_tab_rename_color_modal(
                 );
 
                 ui.row().w_fill().gap(8).justify_end().children(|ui| {
-                    if action_button(ui, &theme, "Cancel", ActionButtonVariant::Ghost, false)
-                        .clicked()
+                    if action_button(
+                        ui,
+                        &theme,
+                        tr(lang, "Cancel", "Отмена"),
+                        ActionButtonVariant::Ghost,
+                        false,
+                    )
+                    .clicked()
                     {
                         cancel = true;
                     }
-                    if action_button(ui, &theme, "Save", ActionButtonVariant::Accent, false)
-                        .clicked()
+                    if action_button(
+                        ui,
+                        &theme,
+                        tr(lang, "Save", "Сохранить"),
+                        ActionButtonVariant::Accent,
+                        false,
+                    )
+                    .clicked()
                     {
                         save = true;
                     }
@@ -691,6 +744,7 @@ fn render_confirm_close_tab_modal(
     tab_id: &str,
 ) {
     let theme = runtime.resolved_theme;
+    let lang = ui_state.effective_language(&runtime.prefs.app_settings);
     let mut confirm = false;
     let mut cancel = false;
 
@@ -698,21 +752,37 @@ fn render_confirm_close_tab_modal(
         ui,
         &theme,
         360.0,
-        "Close Tab",
+        tr(lang, "Close Tab", "Закрыть вкладку чата?"),
         &mut runtime.icon_cache,
         |ui, _| {
             ui.column().w_fill().p(16).gap(12).children(|ui| {
-                ui.text("Close this chat tab? You can reopen it anytime with Ctrl+Shift+T.")
-                    .text_size(13)
-                    .text_color(theme.text2);
+                ui.text(tr(
+                    lang,
+                    "Close this chat tab? You can reopen it anytime with Ctrl+Shift+T.",
+                    "Закрыть эту вкладку чата? Её можно открыть снова сочетанием Ctrl+Shift+T.",
+                ))
+                .text_size(13)
+                .text_color(theme.text2);
                 ui.row().w_fill().gap(8).justify_end().children(|ui| {
-                    if action_button(ui, &theme, "Cancel", ActionButtonVariant::Default, false)
-                        .clicked()
+                    if action_button(
+                        ui,
+                        &theme,
+                        tr(lang, "Cancel", "Отмена"),
+                        ActionButtonVariant::Default,
+                        false,
+                    )
+                    .clicked()
                     {
                         cancel = true;
                     }
-                    if action_button(ui, &theme, "Close Tab", ActionButtonVariant::Danger, false)
-                        .clicked()
+                    if action_button(
+                        ui,
+                        &theme,
+                        tr(lang, "Close Tab", "Закрыть вкладку"),
+                        ActionButtonVariant::Danger,
+                        false,
+                    )
+                    .clicked()
                     {
                         confirm = true;
                     }
@@ -722,6 +792,7 @@ fn render_confirm_close_tab_modal(
     );
 
     if confirm {
+        ui_state.pending_cache_trim = true;
         runtime.close_tab(tab_id);
         ui_state.modal = ModalKind::None;
     } else if dismissed || cancel {

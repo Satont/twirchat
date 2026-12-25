@@ -4,8 +4,10 @@ use cpui::{CursorIcon, Scrollbar, Style, Ui};
 
 use crate::assets::UiIcon;
 use crate::domain::{FilterContext, SearchDetails};
+use crate::i18n::{resume_live_pill, tr};
 use crate::model::{ChatTheme, PanelContent};
 use crate::runtime::{AppRuntime, EnrichedChatRow, HOME_TAB_ID, channel_buffer_key};
+use crate::theme::clamp_app_font_size;
 use crate::ui::drawers_modals::{
     ChatThreadTarget, render_chat_thread_drawer, render_whisper_thread_drawer,
 };
@@ -243,6 +245,16 @@ pub fn render_chat_view(
     let modern = runtime.prefs.app_settings.chat_theme == ChatTheme::Modern;
     let est_height = if modern { 52 } else { 28 };
     let show_platform_context = is_home || is_feed;
+    let (lang, chat_font_kind, ui_text_scale) = {
+        let eff = ui_state.effective_app_settings(&runtime.prefs.app_settings);
+        (
+            eff.language,
+            ui_state
+                .registered_fonts
+                .resolve_chat_font(&eff.chat_font_family, &eff.font_family),
+            f32::from(clamp_app_font_size(eff.app_font_size)) / 14.0,
+        )
+    };
     let pane_mod_mode = ui_state.pane_mut(panel_id).moderation_mode;
     let copied_row_key = ui_state.pane_mut(panel_id).copied_row_key;
     let missed = ui_state.pane_mut(panel_id).missed_while_paused;
@@ -271,6 +283,9 @@ pub fn render_chat_view(
                 pane_mod_mode,
                 copied_row_key,
                 revealed_message_id.as_deref(),
+                chat_font_kind,
+                ui_text_scale,
+                lang,
             ) {
                 pending_actions.push(action);
             }
@@ -319,11 +334,7 @@ pub fn render_chat_view(
 
         // Floating Paused / Resume live chat pill (`ref-paused-reply-picker.png`).
         if is_paused || !list_is_at_end {
-            let label = if missed > 0 {
-                format!("Resume live chat · {missed} new")
-            } else {
-                "Resume live chat".to_string()
-            };
+            let label = resume_live_pill(lang, missed);
             let (_, pill_resp) = ui
                 .row()
                 .absolute()
@@ -365,7 +376,8 @@ pub fn render_chat_view(
         render_whisper_thread_drawer(ui, runtime, ui_state, panel_id);
     });
 
-    // Update scroll/pause state.
+    // Update scroll/pause state and trigger cache trim when returning from paused to live tail.
+    let mut resumed_to_live = false;
     {
         let pane = ui_state.pane_mut(panel_id);
         pane.scroll_to_end_next = false;
@@ -381,6 +393,14 @@ pub fn render_chat_view(
                 pane.missed_while_paused = 0;
             }
         }
+        let now_paused = pane.is_paused();
+        if pane.was_paused && !now_paused {
+            resumed_to_live = true;
+        }
+        pane.was_paused = now_paused;
+    }
+    if resumed_to_live {
+        ui_state.pending_cache_trim = true;
     }
 
     // Dispatch any row actions triggered this frame.
@@ -483,6 +503,7 @@ pub fn render_chat_view(
 /// Exact match to `ref-default-startup.png` empty state on Home when 0 accounts are connected.
 fn render_home_empty_state(ui: &mut Ui<'_>, runtime: &mut AppRuntime, ui_state: &mut UiState) {
     let theme = runtime.resolved_theme;
+    let lang = ui_state.effective_language(&runtime.prefs.app_settings);
     let mut go_platforms = false;
 
     ui.column().fill().center().gap(10).children(|ui| {
@@ -493,15 +514,23 @@ fn render_home_empty_state(ui: &mut Ui<'_>, runtime: &mut AppRuntime, ui_state: 
             48.0,
             theme.text2.alpha(0.35),
         );
-        ui.text("No accounts connected")
-            .text_size(15)
-            .font_semibold()
-            .text_color(theme.text);
+        ui.text(tr(
+            lang,
+            "No accounts connected",
+            "Нет подключённых аккаунтов",
+        ))
+        .text_size(15)
+        .font_semibold()
+        .text_color(theme.text);
         ui.column().items_center().gap(2).children(|ui| {
-            ui.text("Connect your streaming accounts to start")
-                .text_size(13)
-                .text_color(theme.text2);
-            ui.text("reading chat.")
+            ui.text(tr(
+                lang,
+                "Connect your streaming accounts to start",
+                "Подключите аккаунты стриминговых платформ,",
+            ))
+            .text_size(13)
+            .text_color(theme.text2);
+            ui.text(tr(lang, "reading chat.", "чтобы начать читать чат."))
                 .text_size(13)
                 .text_color(theme.text2);
         });
@@ -517,7 +546,7 @@ fn render_home_empty_state(ui: &mut Ui<'_>, runtime: &mut AppRuntime, ui_state: 
             .center()
             .hover(|s| s.bg(theme.accent.tint25))
             .children_with_response(|ui| {
-                ui.text("Go to Platforms →")
+                ui.text(tr(lang, "Go to Platforms →", "Перейти к платформам →"))
                     .text_size(13)
                     .font_medium()
                     .text_color(theme.link);
@@ -542,6 +571,7 @@ fn render_empty_pane_state(
     panel_id: &str,
 ) {
     let theme = runtime.resolved_theme;
+    let lang = ui_state.effective_language(&runtime.prefs.app_settings);
     let mut open_picker = false;
 
     ui.column().fill().center().gap(10).children(|ui| {
@@ -552,7 +582,7 @@ fn render_empty_pane_state(
             36.0,
             theme.text2.alpha(0.35),
         );
-        ui.text("No channel selected")
+        ui.text(tr(lang, "No channel selected", "Канал не выбран"))
             .text_size(14)
             .font_semibold()
             .text_color(theme.text);
@@ -566,7 +596,7 @@ fn render_empty_pane_state(
             .center()
             .hover(|s| s.bg(theme.accent.tint25))
             .children_with_response(|ui| {
-                ui.text("Add channel")
+                ui.text(tr(lang, "Add channel", "Добавить канал"))
                     .text_size(12)
                     .font_medium()
                     .text_color(theme.link);

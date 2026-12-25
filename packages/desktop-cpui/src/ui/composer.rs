@@ -5,7 +5,8 @@ use crate::domain::{
     LocalCommandName, MentionCandidate, parse_composer_command, parse_token,
     rank_bare_tab_completions, reconcile_bare_tab_cycle, replace_token, step_bare_tab_completion,
 };
-use crate::model::{Account, PanelContent, Platform};
+use crate::i18n::tr;
+use crate::model::{Account, Language, PanelContent, Platform};
 use crate::runtime::{AppRuntime, HOME_TAB_ID};
 use crate::ui::autocomplete::{build_autocomplete_suggestions, render_autocomplete_popup};
 use crate::ui::drawers_modals::{
@@ -30,6 +31,7 @@ pub fn render_composer(
     content: &PanelContent,
 ) {
     let theme = runtime.resolved_theme;
+    let lang = ui_state.effective_language(&runtime.prefs.app_settings);
     let is_home = matches!(content, PanelContent::Main);
     let (watched_ch, buffer_key, pane_account_id) = resolve_panel_channel(runtime, content);
 
@@ -209,8 +211,12 @@ pub fn render_composer(
                         .children(|ui| {
                             ui_icon(ui, &mut runtime.icon_cache, UiIcon::Reply, 13.0, theme.link);
                             ui.text(format!(
-                                "Replying to {}: {}",
-                                reply.author_name, reply.text_preview
+                                "{}: {}",
+                                match lang {
+                                    Language::En => format!("Replying to {}", reply.author_name),
+                                    Language::Ru => format!("Ответ для {}", reply.author_name),
+                                },
+                                reply.text_preview
                             ))
                             .text_size(12)
                             .text_color(theme.text2)
@@ -296,14 +302,23 @@ pub fn render_composer(
                                 if acc_btn.hovered() {
                                     ui.set_cursor(CursorIcon::Pointer);
                                 }
-                                let tip = match &sender_account {
-                                    Some(acc) => format!(
+                                let tip = match (&sender_account, lang) {
+                                    (Some(acc), Language::En) => format!(
                                         "Sending as @{} ({})",
                                         acc.username,
                                         target_platform.display_name()
                                     ),
-                                    None => format!(
+                                    (Some(acc), Language::Ru) => format!(
+                                        "Отправка от @{} ({})",
+                                        acc.username,
+                                        target_platform.display_name()
+                                    ),
+                                    (None, Language::En) => format!(
                                         "Read-only on {} (click to choose account)",
+                                        target_platform.display_name()
+                                    ),
+                                    (None, Language::Ru) => format!(
+                                        "Только чтение ({}) — выберите аккаунт",
                                         target_platform.display_name()
                                     ),
                                 };
@@ -325,9 +340,13 @@ pub fn render_composer(
                         }
                         input_wrap.children(|ui| {
                             let placeholder = if can_send || runtime.accounts.is_empty() {
-                                "Typing message..."
+                                tr(lang, "Send a message…", "Написать сообщение…")
                             } else {
-                                "Sign in to send messages..."
+                                tr(
+                                    lang,
+                                    "Sign in to send messages…",
+                                    "Войдите, чтобы отправлять сообщения…",
+                                )
                             };
                             let r = ui
                                 .text_input(&mut pane.composer.text)
@@ -378,7 +397,7 @@ pub fn render_composer(
                         if emote_btn.hovered() {
                             ui.set_cursor(CursorIcon::Pointer);
                         }
-                        ui.tooltip(&emote_btn, "Emotes");
+                        ui.tooltip(&emote_btn, tr(lang, "Emotes", "Эмоуты"));
                         if emote_btn.clicked() {
                             toggle_emote_picker = true;
                         }
@@ -404,7 +423,10 @@ pub fn render_composer(
                         if send_enabled && send_btn.hovered() {
                             ui.set_cursor(CursorIcon::Pointer);
                         }
-                        ui.tooltip(&send_btn, "Send message (Enter)");
+                        ui.tooltip(
+                            &send_btn,
+                            tr(lang, "Send message (Enter)", "Отправить сообщение (Enter)"),
+                        );
                         if send_enabled && send_btn.clicked() {
                             trigger_submit = true;
                         }
@@ -698,6 +720,7 @@ fn render_sender_account_popover(
     current_pane_account_id: Option<&str>,
 ) {
     let theme = runtime.resolved_theme;
+    let lang = ui_state.effective_language(&runtime.prefs.app_settings);
     let mut close = ui.key_pressed(Key::Escape);
     let mut pick_account: Option<Option<String>> = None;
     let mut pick_home_platform: Option<Platform> = None;
@@ -726,9 +749,9 @@ fn render_sender_account_popover(
         .children_with_response(|ui| {
             ui.row().px(8).py(5).children(|ui| {
                 ui.text(if is_home {
-                    "Send Target"
+                    tr(lang, "Send Target", "Канал отправки")
                 } else {
-                    "Sender Account"
+                    tr(lang, "Sender Account", "Аккаунт отправки")
                 })
                 .text_size(11)
                 .font_semibold()
@@ -738,9 +761,9 @@ fn render_sender_account_popover(
             if !is_home {
                 let is_default = current_pane_account_id.is_none();
                 let label = if is_default {
-                    "✓ Platform default"
+                    tr(lang, "✓ Platform default", "✓ Аккаунт по умолчанию")
                 } else {
-                    "Platform default"
+                    tr(lang, "Platform default", "Аккаунт по умолчанию")
                 };
                 if menu_item_row(ui, &mut runtime.icon_cache, &theme, None, label, false).clicked()
                 {
@@ -779,9 +802,13 @@ fn render_sender_account_popover(
 
             if matching_accounts.is_empty() {
                 ui.row().px(10).py(6).children(|ui| {
-                    ui.text("No accounts signed in")
-                        .text_size(12)
-                        .text_color(theme.text2);
+                    ui.text(tr(
+                        lang,
+                        "No accounts signed in",
+                        "Нет подключённых аккаунтов",
+                    ))
+                    .text_size(12)
+                    .text_color(theme.text2);
                 });
             }
         });

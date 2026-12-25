@@ -1,10 +1,11 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Instant;
 
+use crate::assets::fonts::RegisteredFonts;
 use crate::cosmetics::EmotePickerSectionKind;
 use crate::domain::{BareTabCycleState, CompiledSearchQuery, ComposerState};
-use crate::model::{NormalizedChatMessage, Platform, SplitDirection};
+use crate::model::{AppSettings, Language, NormalizedChatMessage, Platform, SplitDirection};
 use crate::runtime::EnrichedChatRow;
 use crate::ui::drawers_modals::{
     ChatThreadTarget, ComposerImageUploadState, DialogsUiState, WhisperTarget,
@@ -129,6 +130,7 @@ pub struct PaneUiState {
     pub reply_target: Option<ReplyTarget>,
     pub manual_paused: bool,
     pub scroll_paused: bool,
+    pub was_paused: bool,
     pub missed_while_paused: usize,
     pub last_seen_total: usize,
     pub mentions_only: bool,
@@ -169,6 +171,7 @@ impl Default for PaneUiState {
             reply_target: None,
             manual_paused: false,
             scroll_paused: false,
+            was_paused: false,
             missed_while_paused: 0,
             last_seen_total: 0,
             mentions_only: false,
@@ -226,6 +229,10 @@ pub struct UiState {
     pub divider_drag: Option<DividerDragState>,
     pub tab_context_menu: Option<TabContextMenuState>,
     pub message_menu: Option<MessageMenuTarget>,
+    pub registered_fonts: RegisteredFonts,
+    pub tab_row_y: HashMap<String, f32>,
+    pub pending_cache_trim: bool,
+    pub active_rendered_panes: HashSet<String>,
 
     // Modal form state
     pub add_channel_platform: Platform,
@@ -259,6 +266,10 @@ impl Default for UiState {
             divider_drag: None,
             tab_context_menu: None,
             message_menu: None,
+            registered_fonts: RegisteredFonts::default(),
+            tab_row_y: HashMap::new(),
+            pending_cache_trim: false,
+            active_rendered_panes: HashSet::new(),
             add_channel_platform: Platform::Twitch,
             add_channel_input: String::new(),
             add_channel_error: None,
@@ -279,6 +290,20 @@ impl Default for UiState {
 }
 
 impl UiState {
+    pub fn effective_app_settings<'a>(&'a self, persisted: &'a AppSettings) -> &'a AppSettings {
+        if (self.main_view == ActiveMainView::Settings
+            || self.settings_ui.pending_leave_view.is_some())
+            && let Some(draft) = self.settings_ui.draft.as_ref()
+        {
+            return &draft.app_settings;
+        }
+        persisted
+    }
+
+    pub fn effective_language(&self, persisted: &AppSettings) -> Language {
+        self.effective_app_settings(persisted).language
+    }
+
     pub fn pane_mut(&mut self, pane_id: &str) -> &mut PaneUiState {
         self.panes.entry(pane_id.to_string()).or_default()
     }

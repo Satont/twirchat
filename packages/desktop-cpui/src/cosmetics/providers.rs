@@ -31,6 +31,7 @@ const DEFAULT_CHATSEN_BADGES_URL: &str =
     "https://raw.githubusercontent.com/chatsen/resources/master/assets/data.json";
 const DEFAULT_HOMIES_BADGES_URL: &str = "https://chatterinohomies.com/api/badges/list";
 const DEFAULT_TWIR_BADGES_URL: &str = "https://twir.app/api/v1/public/badges";
+const DEFAULT_IVR_TWITCH_USER_URL: &str = "https://api.ivr.fi/v2/twitch/user";
 
 const BTTV_ZERO_WIDTH_NAMES: &[&str] = &[
     "SoSnowy",
@@ -1445,15 +1446,96 @@ struct TwitchBadgeSetWire {
 }
 
 #[derive(Deserialize)]
+struct TwitchBadgeMetaWire {
+    #[serde(default)]
+    title: Option<String>,
+    #[serde(default)]
+    description: Option<String>,
+}
+
+#[derive(Deserialize)]
 #[serde(untagged)]
 enum TwitchBadgesPayloadWire {
-    Wrapped { data: Vec<TwitchBadgeSetWire> },
+    Backend {
+        badges: HashMap<String, String>,
+        #[serde(default, rename = "badgeMetadata")]
+        badge_metadata: HashMap<String, TwitchBadgeMetaWire>,
+    },
+    Wrapped {
+        data: Vec<TwitchBadgeSetWire>,
+    },
     Array(Vec<TwitchBadgeSetWire>),
     Flat(HashMap<String, ChatBadge>),
 }
 
+/// Normalizes a `twitch_badge_catalogs.fetched_at` timestamp (stored in Unix milliseconds by
+/// GPUIX/desktop-cpui or Unix seconds by legacy callers) into Unix seconds.
+pub fn normalize_badge_fetched_at_secs(fetched_at: i64) -> i64 {
+    if fetched_at > 10_000_000_000 {
+        fetched_at / 1000
+    } else {
+        fetched_at
+    }
+}
+
+/// Serializes a Twitch badge catalog in the GPUIX/backend `{ badges, badgeMetadata }` JSON shape
+/// so `~/.twirchat/db.sqlite` stays 100% bidirectionally compatible across desktop runtimes.
+pub fn serialize_twitch_badges_for_store(badges: &HashMap<String, ChatBadge>) -> Value {
+    let mut urls = serde_json::Map::with_capacity(badges.len());
+    let mut metadata = serde_json::Map::with_capacity(badges.len());
+    for (key, badge) in badges {
+        if let Some(url) = badge.image_url.as_deref().filter(|s| !s.is_empty()) {
+            urls.insert(key.clone(), Value::String(url.to_string()));
+            metadata.insert(
+                key.clone(),
+                serde_json::json!({
+                    "title": badge.text,
+                    "description": badge.description.as_deref().unwrap_or(""),
+                }),
+            );
+        }
+    }
+    serde_json::json!({
+        "badges": urls,
+        "badgeMetadata": metadata,
+    })
+}
+
 fn build_twitch_badges(wire: TwitchBadgesPayloadWire) -> HashMap<String, ChatBadge> {
     let sets = match wire {
+        TwitchBadgesPayloadWire::Backend {
+            badges,
+            badge_metadata,
+        } => {
+            let mut out = HashMap::with_capacity(badges.len());
+            for (key, url) in badges {
+                if key.is_empty() || url.is_empty() {
+                    continue;
+                }
+                let badge_type = key.split('/').next().unwrap_or(&key).to_string();
+                let meta = badge_metadata.get(&key);
+                let text = meta
+                    .and_then(|m| m.title.as_deref())
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+                    .unwrap_or_else(|| badge_type.clone());
+                let description = meta
+                    .and_then(|m| m.description.as_deref())
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string);
+                out.insert(
+                    key.clone(),
+                    ChatBadge {
+                        id: key,
+                        badge_type,
+                        text,
+                        description,
+                        image_url: Some(url),
+                    },
+                );
+            }
+            return out;
+        }
         TwitchBadgesPayloadWire::Wrapped { data } => data,
         TwitchBadgesPayloadWire::Array(sets) => sets,
         TwitchBadgesPayloadWire::Flat(map) => return map,
@@ -1682,11 +1764,7 @@ impl EmoteProvidersClient {
         client_secret: Option<String>,
         badge_store: Option<TwitchBadgeCatalogStore>,
     ) -> Self {
-        let http = reqwest::Client::builder()
-            .timeout(Duration::from_secs(12))
-            .user_agent("TwirChat-CPUI/0.1")
-            .build()
-            .unwrap_or_else(|_| reqwest::Client::new());
+        let http = crate::net::http::shared_http_client();
         Self {
             http,
             bttv_api_url: bttv_api_url.into().trim_end_matches('/').to_string(),
@@ -1854,36 +1932,68 @@ impl EmoteProvidersClient {
         if platform != Platform::Twitch || !badges_enabled || user_id.is_empty() {
             return Vec::new();
         }
-        let mut result = Vec::new();
+        let (bttv_res, ffz_res, ffzap_opt, dankchat_opt, chatsen_opt, homies_opt, twir_opt) = tokio::join!(
+            self.get_bttv_badges(),
+            self.get_ffz_badges(),
+            async {
+                if prefs.ffzap {
+                    Some(self.get_ffzap_catalog().await)
+                } else {
+                    None
+                }
+            },
+            async {
+                if prefs.dankchat {
+                    Some(self.get_dankchat_index().await)
+                } else {
+                    None
+                }
+            },
+            async {
+                if prefs.chatsen {
+                    Some(self.get_chatsen_index().await)
+                } else {
+                    None
+                }
+            },
+            async {
+                if prefs.homies {
+                    Some(self.get_homies_index().await)
+                } else {
+                    None
+                }
+            },
+            async {
+                if prefs.twir {
+                    Some(self.get_twir_index().await)
+                } else {
+                    None
+                }
+            },
+        );
 
-        if let Ok(bttv) = self.get_bttv_badges().await {
+        let mut result = Vec::new();
+        if let Ok(bttv) = bttv_res {
             bttv.extend_user_badges(user_id, &mut result);
         }
-
-        if let Ok(ffz) = self.get_ffz_badges().await {
+        if let Ok(ffz) = ffz_res {
             ffz.extend_user_badges(user_id, username, &mut result);
         }
-
-        if prefs.ffzap {
-            let catalog = self.get_ffzap_catalog().await;
-            if catalog.contains(user_id) {
-                result.push(build_ffzap_badge(user_id));
-            }
+        if let Some(catalog) = ffzap_opt
+            && catalog.contains(user_id)
+        {
+            result.push(build_ffzap_badge(user_id));
         }
-        if prefs.dankchat {
-            let index = self.get_dankchat_index().await;
+        if let Some(index) = dankchat_opt {
             index.extend_user_badges(user_id, &mut result);
         }
-        if prefs.chatsen {
-            let index = self.get_chatsen_index().await;
+        if let Some(index) = chatsen_opt {
             index.extend_user_badges(user_id, &mut result);
         }
-        if prefs.homies {
-            let index = self.get_homies_index().await;
+        if let Some(index) = homies_opt {
             index.extend_user_badges(user_id, &mut result);
         }
-        if prefs.twir {
-            let index = self.get_twir_index().await;
+        if let Some(index) = twir_opt {
             index.extend_user_badges(user_id, &mut result);
         }
 
@@ -1972,25 +2082,47 @@ impl EmoteProvidersClient {
                 let now_secs = Utc::now().timestamp();
                 if let Some(store) = &self.badge_store
                     && let Ok(Some(cached)) = store.read(GLOBAL_TWITCH_BADGE_SCOPE)
-                    && now_secs - cached.fetched_at < TWITCH_GLOBAL_BADGE_TTL_SECS
                 {
-                    return Ok(parse_twitch_badges_payload(&cached.payload));
+                    let fetched_secs = normalize_badge_fetched_at_secs(cached.fetched_at);
+                    if now_secs.saturating_sub(fetched_secs) < TWITCH_GLOBAL_BADGE_TTL_SECS {
+                        let parsed = parse_twitch_badges_payload(&cached.payload);
+                        if !parsed.is_empty() {
+                            return Ok(parsed);
+                        }
+                    }
                 }
 
                 let bytes = if let Some(auth) = auth {
                     let url = format!("{}/chat/badges/global", self.twitch_helix_url);
-                    self.get_helix_bytes(&url, auth).await?
+                    match self.get_helix_bytes(&url, auth).await {
+                        Ok(b) => b,
+                        Err(helix_err) => {
+                            let fallback_url = format!("{}/api/twitch/badges", self.backend_url);
+                            self.get_backend_bytes(&fallback_url)
+                                .await
+                                .map_err(|_| helix_err)?
+                        }
+                    }
                 } else {
                     let url = format!("{}/api/twitch/badges", self.backend_url);
                     self.get_backend_bytes(&url).await?
                 };
 
-                if let Some(store) = &self.badge_store
-                    && let Ok(payload_val) = serde_json::from_slice::<Value>(&bytes)
-                {
-                    let _ = store.write(GLOBAL_TWITCH_BADGE_SCOPE, &payload_val, now_secs);
+                let parsed = parse_twitch_badges_bytes(&bytes)?;
+                if parsed.is_empty() {
+                    return Err(ProviderError::InvalidJson(
+                        "empty twitch global badges payload".to_string(),
+                    ));
                 }
-                parse_twitch_badges_bytes(&bytes)
+                if let Some(store) = &self.badge_store {
+                    let payload_val = serialize_twitch_badges_for_store(&parsed);
+                    let _ = store.write(
+                        GLOBAL_TWITCH_BADGE_SCOPE,
+                        &payload_val,
+                        Utc::now().timestamp_millis(),
+                    );
+                }
+                Ok(parsed)
             })
             .await
     }
@@ -2010,9 +2142,14 @@ impl EmoteProvidersClient {
 
         if let Some(store) = &self.badge_store
             && let Ok(Some(cached)) = store.read(&scope)
-            && now_secs - cached.fetched_at < TWITCH_CHANNEL_BADGE_TTL_SECS
         {
-            return Ok(parse_twitch_badges_payload(&cached.payload));
+            let fetched_secs = normalize_badge_fetched_at_secs(cached.fetched_at);
+            if now_secs.saturating_sub(fetched_secs) < TWITCH_CHANNEL_BADGE_TTL_SECS {
+                let parsed = parse_twitch_badges_payload(&cached.payload);
+                if !parsed.is_empty() {
+                    return Ok(parsed);
+                }
+            }
         }
 
         let bytes = match (auth, broadcaster_id) {
@@ -2022,7 +2159,19 @@ impl EmoteProvidersClient {
                     self.twitch_helix_url,
                     urlencoding::encode(bid)
                 );
-                self.get_helix_bytes(&url, auth).await?
+                match self.get_helix_bytes(&url, auth).await {
+                    Ok(b) => b,
+                    Err(helix_err) => {
+                        let fallback_url = format!(
+                            "{}/api/twitch/badges?broadcasterLogin={}&scope=channel",
+                            self.backend_url,
+                            urlencoding::encode(&login)
+                        );
+                        self.get_backend_bytes(&fallback_url)
+                            .await
+                            .map_err(|_| helix_err)?
+                    }
+                }
             }
             _ => {
                 let url = format!(
@@ -2034,12 +2183,14 @@ impl EmoteProvidersClient {
             }
         };
 
-        if let Some(store) = &self.badge_store
-            && let Ok(payload_val) = serde_json::from_slice::<Value>(&bytes)
+        let parsed = parse_twitch_badges_bytes(&bytes)?;
+        if !parsed.is_empty()
+            && let Some(store) = &self.badge_store
         {
-            let _ = store.write(&scope, &payload_val, now_secs);
+            let payload_val = serialize_twitch_badges_for_store(&parsed);
+            let _ = store.write(&scope, &payload_val, Utc::now().timestamp_millis());
         }
-        parse_twitch_badges_bytes(&bytes)
+        Ok(parsed)
     }
 
     /// Fetches Twitch global emotes strictly once per process with single-flight deduplication.
@@ -2145,6 +2296,7 @@ impl EmoteProvidersClient {
         let resp = self
             .http
             .get(url)
+            .timeout(Duration::from_secs(12))
             .send()
             .await
             .map_err(|e| ProviderError::Http(e.to_string()))?;
@@ -2165,6 +2317,7 @@ impl EmoteProvidersClient {
         let resp = self
             .http
             .get(url)
+            .timeout(Duration::from_secs(12))
             .header("Authorization", format!("Bearer {}", auth.access_token))
             .header("Client-Id", &auth.client_id)
             .send()
@@ -2180,7 +2333,7 @@ impl EmoteProvidersClient {
     }
 
     async fn get_backend_bytes(&self, url: &str) -> Result<Vec<u8>, ProviderError> {
-        let mut req = self.http.get(url);
+        let mut req = self.http.get(url).timeout(Duration::from_secs(12));
         if let Some(secret) = &self.client_secret {
             req = req.header(DESKTOP_CLIENT_SECRET_HEADER, secret);
         }
@@ -2202,6 +2355,14 @@ impl EmoteProvidersClient {
 // Avatar Resolver (Twitch + Kick, 2,000-entry LRU, in-flight dedup)
 // ============================================================
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedTwitchUserProfile {
+    pub id: String,
+    pub login: String,
+    pub display_name: String,
+    pub avatar_url: Option<String>,
+}
+
 #[derive(Deserialize)]
 struct TwitchUsersAvatarResponse {
     #[serde(default)]
@@ -2211,15 +2372,50 @@ struct TwitchUsersAvatarResponse {
 #[derive(Deserialize)]
 struct TwitchUserAvatarItem {
     #[serde(default)]
+    id: Option<String>,
+    #[serde(default)]
+    login: Option<String>,
+    #[serde(default)]
+    display_name: Option<String>,
+    #[serde(default)]
     profile_image_url: Option<String>,
+}
+
+#[derive(Deserialize, Default)]
+struct BackendUserFields {
+    #[serde(default)]
+    id: Option<String>,
+    #[serde(default)]
+    login: Option<String>,
+    #[serde(default, rename = "displayName", alias = "display_name")]
+    display_name: Option<String>,
+    #[serde(
+        default,
+        rename = "avatarUrl",
+        alias = "profile_image_url",
+        alias = "profileImageUrl"
+    )]
+    avatar_url: Option<String>,
 }
 
 #[derive(Deserialize)]
 struct BackendUserAvatarResponse {
-    #[serde(default, rename = "avatarUrl")]
-    avatar_url: Option<String>,
     #[serde(default)]
-    profile_image_url: Option<String>,
+    user: Option<BackendUserFields>,
+    #[serde(flatten)]
+    flat: BackendUserFields,
+}
+
+#[derive(Deserialize)]
+struct IvrTwitchUser {
+    #[serde(default)]
+    id: Option<String>,
+    #[serde(default)]
+    login: Option<String>,
+    #[serde(default, rename = "displayName")]
+    display_name: Option<String>,
+    #[serde(default)]
+    logo: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -2281,6 +2477,11 @@ impl AvatarCacheState {
             .insert(key.clone(), AvatarCacheEntry { url, expires_at });
         self.order.push_back(key);
     }
+
+    fn clear_negative(&mut self) {
+        self.entries.retain(|_, v| v.url.is_some());
+        self.order.retain(|k| self.entries.contains_key(k));
+    }
 }
 
 #[derive(Clone)]
@@ -2289,6 +2490,7 @@ pub struct AvatarResolver {
     backend_url: String,
     twitch_helix_url: String,
     kick_api_url: String,
+    ivr_api_url: String,
     client_secret: Option<String>,
     state: Arc<Mutex<AvatarCacheState>>,
 }
@@ -2300,19 +2502,21 @@ impl AvatarResolver {
         kick_api_url: impl Into<String>,
         client_secret: Option<String>,
     ) -> Self {
-        let http = reqwest::Client::builder()
-            .timeout(Duration::from_secs(3))
-            .user_agent("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36")
-            .build()
-            .unwrap_or_else(|_| reqwest::Client::new());
+        let http = crate::net::http::shared_http_client();
         Self {
             http,
             backend_url: backend_url.into().trim_end_matches('/').to_string(),
             twitch_helix_url: twitch_helix_url.into().trim_end_matches('/').to_string(),
             kick_api_url: kick_api_url.into().trim_end_matches('/').to_string(),
+            ivr_api_url: DEFAULT_IVR_TWITCH_USER_URL.to_string(),
             client_secret,
             state: Arc::new(Mutex::new(AvatarCacheState::default())),
         }
+    }
+
+    pub fn with_ivr_url(mut self, ivr_url: impl Into<String>) -> Self {
+        self.ivr_api_url = ivr_url.into().trim_end_matches('/').to_string();
+        self
     }
 
     pub fn default_resolver() -> Self {
@@ -2322,6 +2526,10 @@ impl AvatarResolver {
             DEFAULT_KICK_API_URL,
             None,
         )
+    }
+
+    pub async fn clear_negative_cache(&self) {
+        self.state.lock().await.clear_negative();
     }
 
     /// Resolves a user's avatar URL with 2,000-entry LRU caching (24h positive / 10m negative)
@@ -2377,56 +2585,149 @@ impl AvatarResolver {
         resolved
     }
 
-    async fn fetch_twitch_avatar(
+    /// Resolves a full Twitch user profile (`id`, `login`, `display_name`, `avatar_url`) using
+    /// Helix (when authenticated) -> TwirChat Backend (`/api/twitch/user`) -> unauthenticated IVR.
+    pub async fn resolve_twitch_user_profile(
         &self,
-        user_id: &str,
-        auth: Option<&TwitchAuthContext>,
-    ) -> Option<String> {
-        if let Some(auth) = auth {
-            let is_numeric = user_id.bytes().all(|b| b.is_ascii_digit());
-            let query = if is_numeric {
-                format!("id={}", urlencoding::encode(user_id))
+        id_or_login: &str,
+        by_id: bool,
+        twitch_auth: Option<&(String, String)>,
+    ) -> Option<ResolvedTwitchUserProfile> {
+        let clean = id_or_login
+            .trim()
+            .trim_start_matches(['#', '@'])
+            .to_ascii_lowercase();
+        if clean.is_empty() {
+            return None;
+        }
+
+        // 1. Direct Helix `/users`
+        if let Some((access_token, client_id)) = twitch_auth {
+            let query = if by_id {
+                format!("id={}", urlencoding::encode(&clean))
             } else {
-                format!("login={}", urlencoding::encode(user_id))
+                format!("login={}", urlencoding::encode(&clean))
             };
             let url = format!("{}/users?{query}", self.twitch_helix_url);
             if let Ok(resp) = self
                 .http
                 .get(&url)
-                .header("Authorization", format!("Bearer {}", auth.access_token))
-                .header("Client-Id", &auth.client_id)
+                .timeout(Duration::from_secs(4))
+                .header("Authorization", format!("Bearer {access_token}"))
+                .header("Client-Id", client_id)
                 .send()
                 .await
                 && resp.status().is_success()
                 && let Ok(parsed) = resp.json::<TwitchUsersAvatarResponse>().await
+                && let Some(user) = parsed.data.into_iter().next()
+                && let Some(id) = user.id.filter(|s| !s.is_empty())
             {
-                return parsed
-                    .data
-                    .into_iter()
-                    .next()
-                    .and_then(|u| u.profile_image_url)
-                    .filter(|s| !s.is_empty());
+                let login = user
+                    .login
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| clean.clone());
+                let display_name = user
+                    .display_name
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| login.clone());
+                return Some(ResolvedTwitchUserProfile {
+                    id,
+                    login,
+                    display_name,
+                    avatar_url: user.profile_image_url.filter(|s| !s.is_empty()),
+                });
             }
         }
 
-        let url = format!(
-            "{}/api/twitch/user?userId={}",
+        // 2. TwirChat Backend `/api/twitch/user?userId=...` or `?login=...`
+        let backend_param = if by_id { "userId" } else { "login" };
+        let backend_url = format!(
+            "{}/api/twitch/user?{backend_param}={}",
             self.backend_url,
-            urlencoding::encode(user_id)
+            urlencoding::encode(&clean)
         );
-        let mut req = self.http.get(&url);
+        let mut req = self.http.get(&backend_url).timeout(Duration::from_secs(4));
         if let Some(secret) = &self.client_secret {
             req = req.header(DESKTOP_CLIENT_SECRET_HEADER, secret);
         }
-        let resp = req.send().await.ok()?;
-        if !resp.status().is_success() {
-            return None;
+        if let Ok(resp) = req.send().await
+            && resp.status().is_success()
+            && let Ok(parsed) = resp.json::<BackendUserAvatarResponse>().await
+        {
+            let fields = parsed.user.unwrap_or(parsed.flat);
+            let avatar_url = fields.avatar_url.filter(|s| !s.is_empty());
+            let id = fields
+                .id
+                .filter(|s| !s.is_empty())
+                .or_else(|| by_id.then(|| clean.clone()));
+            if let Some(id) = id
+                && (avatar_url.is_some() || fields.login.is_some() || fields.display_name.is_some())
+            {
+                let login = fields
+                    .login
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| if by_id { id.clone() } else { clean.clone() });
+                let display_name = fields
+                    .display_name
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| login.clone());
+                return Some(ResolvedTwitchUserProfile {
+                    id,
+                    login,
+                    display_name,
+                    avatar_url,
+                });
+            }
         }
-        let parsed: BackendUserAvatarResponse = resp.json().await.ok()?;
-        parsed
-            .avatar_url
-            .or(parsed.profile_image_url)
-            .filter(|s| !s.is_empty())
+
+        // 3. Unauthenticated public IVR fallback (`GET https://api.ivr.fi/v2/twitch/user`)
+        let ivr_param = if by_id { "id" } else { "login" };
+        let ivr_url = format!(
+            "{}?{ivr_param}={}",
+            self.ivr_api_url,
+            urlencoding::encode(&clean)
+        );
+        if let Ok(resp) = self
+            .http
+            .get(&ivr_url)
+            .timeout(Duration::from_secs(4))
+            .header("Accept", "application/json")
+            .send()
+            .await
+            && resp.status().is_success()
+            && let Ok(users) = resp.json::<Vec<IvrTwitchUser>>().await
+            && let Some(user) = users.into_iter().next()
+            && let Some(id) = user.id.filter(|s| !s.is_empty())
+        {
+            let login = user
+                .login
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| clean.clone());
+            let display_name = user
+                .display_name
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| login.clone());
+            return Some(ResolvedTwitchUserProfile {
+                id,
+                login,
+                display_name,
+                avatar_url: user.logo.filter(|s| !s.is_empty()),
+            });
+        }
+
+        None
+    }
+
+    async fn fetch_twitch_avatar(
+        &self,
+        user_id: &str,
+        auth: Option<&TwitchAuthContext>,
+    ) -> Option<String> {
+        let is_numeric = user_id.bytes().all(|b| b.is_ascii_digit());
+        let auth_pair = auth.map(|a| (a.access_token.clone(), a.client_id.clone()));
+        self.resolve_twitch_user_profile(user_id, is_numeric, auth_pair.as_ref())
+            .await
+            .and_then(|profile| profile.avatar_url)
     }
 
     async fn fetch_kick_avatar(&self, slug: &str) -> Option<String> {
@@ -2438,6 +2739,7 @@ impl AvatarResolver {
         let resp = self
             .http
             .get(&url)
+            .timeout(Duration::from_secs(4))
             .header("Accept", "application/json")
             .send()
             .await

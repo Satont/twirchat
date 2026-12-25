@@ -4,16 +4,18 @@ use uuid::Uuid;
 
 use crate::assets::UiIcon;
 use crate::domain::{CompiledFilter, CompiledRulesEngine, FilterContext};
+use crate::i18n::tr;
 use crate::integrations::{export_sharex_sxcu, import_sharex_sxcu};
 use crate::model::{
     ChatLogChannel, ChatLogRotation, ChatRules, HighlightRule, HighlightTarget, IgnoreAction,
-    IgnoreRule, IgnoreTarget, ImageUploaderProvider, Platform, SavedFilter, TimestampFormat,
-    UsernameDisplayMode,
+    IgnoreRule, IgnoreTarget, ImageUploaderProvider, Language, Platform, SavedFilter,
+    TimestampFormat, UsernameDisplayMode,
 };
 use crate::runtime::AppRuntime;
 use crate::theme::color::parse_color;
 use crate::ui::settings::{
-    RulesSubTab, SettingsUiState, settings_row, settings_section_card, settings_small_input,
+    RulesSubTab, SettingsUiState, settings_row, settings_section_card_with_desc,
+    settings_small_input,
 };
 use crate::ui::widgets::{
     ActionButtonVariant, action_button, color_picker_widget, form_input, format_timestamp,
@@ -73,14 +75,21 @@ pub fn render_chat_category(
 
     let _ = settings_ui.ensure_draft(&runtime.prefs);
     let draft = settings_ui.draft.as_mut().expect("draft ready");
+    let lang = draft.app_settings.language;
 
     // ── Section 1: Local R9K Similarity ─────────────────────────────────────
-    settings_section_card(
+    settings_section_card_with_desc(
         ui,
         &mut runtime.icon_cache,
         &theme,
         Some(UiIcon::Copy),
-        "Local R9K Similarity",
+        tr(lang, "Local R9K Similarity", "Похожие сообщения"),
+        Some(tr(
+            lang,
+            "Control duplicate and near-identical messages",
+            "Управляйте повторами и почти одинаковыми сообщениями",
+        )),
+        lang,
         dirty,
         narrow,
         |ui, _| {
@@ -88,8 +97,16 @@ pub fn render_chat_category(
             settings_row(
                 ui,
                 &theme,
-                "Enable similarity detection",
-                Some("Detect repetitive spam messages locally across recent chat lines"),
+                tr(
+                    lang,
+                    "Enable similarity detection",
+                    "Проверять входящие сообщения на схожесть",
+                ),
+                Some(tr(
+                    lang,
+                    "Detect repetitive spam messages locally across recent chat lines",
+                    "Локально находить повторяющиеся сообщения в чате",
+                )),
                 narrow,
                 |ui| {
                     switch_toggle(ui, &theme, &mut sim.enabled, false);
@@ -99,8 +116,16 @@ pub fn render_chat_category(
             settings_row(
                 ui,
                 &theme,
-                "Hide similar messages",
-                Some("Completely drop detected duplicate messages instead of dimming"),
+                tr(
+                    lang,
+                    "Hide similar messages",
+                    "Скрывать сообщения, отмеченные как похожие",
+                ),
+                Some(tr(
+                    lang,
+                    "Completely drop detected duplicate messages instead of dimming",
+                    "Полностью скрывать повторы вместо приглушения",
+                )),
                 narrow,
                 |ui| {
                     switch_toggle(ui, &theme, &mut sim.hide_similar, false);
@@ -110,8 +135,16 @@ pub fn render_chat_category(
             settings_row(
                 ui,
                 &theme,
-                "Same user only",
-                Some("Only compare messages sent by the same author"),
+                tr(
+                    lang,
+                    "Same user only",
+                    "Сравнивать только сообщения одного пользователя",
+                ),
+                Some(tr(
+                    lang,
+                    "Only compare messages sent by the same author",
+                    "Сравнивать повторы только в пределах одного автора",
+                )),
                 narrow,
                 |ui| {
                     switch_toggle(ui, &theme, &mut sim.same_user_only, false);
@@ -121,8 +154,12 @@ pub fn render_chat_category(
             settings_row(
                 ui,
                 &theme,
-                "Exclude own messages",
-                Some("Never mark your own sent messages as duplicates"),
+                tr(lang, "Exclude own messages", "Исключить мои сообщения"),
+                Some(tr(
+                    lang,
+                    "Never mark your own sent messages as duplicates",
+                    "Не помечать ваши собственные сообщения как повторы",
+                )),
                 narrow,
                 |ui| {
                     switch_toggle(ui, &theme, &mut sim.exclude_own, false);
@@ -132,8 +169,12 @@ pub fn render_chat_category(
             settings_row(
                 ui,
                 &theme,
-                "Dim similar messages",
-                Some("Render visible duplicate messages with reduced contrast"),
+                tr(lang, "Dim similar messages", "Приглушать похожие сообщения"),
+                Some(tr(
+                    lang,
+                    "Render visible duplicate messages with reduced contrast",
+                    "Отображать видимые повторы с пониженным контрастом",
+                )),
                 narrow,
                 |ui| {
                     switch_toggle(ui, &theme, &mut sim.gray_similar, false);
@@ -143,8 +184,16 @@ pub fn render_chat_category(
             settings_row(
                 ui,
                 &theme,
-                "Allow similar messages to trigger highlights",
-                Some("Still fire highlight/mention notifications on duplicate messages"),
+                tr(
+                    lang,
+                    "Allow similar messages to trigger highlights",
+                    "Разрешать похожим сообщениям запускать подсветку",
+                ),
+                Some(tr(
+                    lang,
+                    "Still fire highlight/mention notifications on duplicate messages",
+                    "Сохранять срабатывание правил подсветки для видимых повторов",
+                )),
                 narrow,
                 |ui| {
                     switch_toggle(ui, &theme, &mut sim.shown_similar_trigger_highlights, false);
@@ -154,8 +203,12 @@ pub fn render_chat_category(
             settings_row(
                 ui,
                 &theme,
-                "Similarity threshold (%)",
-                Some("Percentage similarity required (50–100)"),
+                tr(lang, "Similarity threshold (%)", "Порог схожести (%)"),
+                Some(tr(
+                    lang,
+                    "Percentage similarity required (50–100)",
+                    "Минимальный процент схожести (50–100)",
+                )),
                 narrow,
                 |ui| {
                     if settings_small_input(
@@ -174,8 +227,12 @@ pub fn render_chat_category(
             settings_row(
                 ui,
                 &theme,
-                "Preceding messages window",
-                Some("How many prior messages to compare against"),
+                tr(lang, "Preceding messages window", "Предыдущие сообщения"),
+                Some(tr(
+                    lang,
+                    "How many prior messages to compare against",
+                    "Сколько предыдущих сообщений учитывать при сравнении",
+                )),
                 narrow,
                 |ui| {
                     if settings_small_input(
@@ -194,8 +251,16 @@ pub fn render_chat_category(
             settings_row(
                 ui,
                 &theme,
-                "Maximum age (seconds)",
-                Some("Only compare messages within this many seconds"),
+                tr(
+                    lang,
+                    "Maximum age (seconds)",
+                    "Максимальный возраст (секунды)",
+                ),
+                Some(tr(
+                    lang,
+                    "Only compare messages within this many seconds",
+                    "Сравнивать только сообщения за указанный интервал",
+                )),
                 narrow,
                 |ui| {
                     if settings_small_input(ui, &theme, &mut settings_ui.sim_delay_buf, 90.0, "5")
@@ -209,12 +274,18 @@ pub fn render_chat_category(
     );
 
     // ── Section 2: Timestamps ───────────────────────────────────────────────
-    settings_section_card(
+    settings_section_card_with_desc(
         ui,
         &mut runtime.icon_cache,
         &theme,
         Some(UiIcon::Clock),
-        "Timestamps",
+        tr(lang, "Timestamps", "Время сообщений"),
+        Some(tr(
+            lang,
+            "Configure how message timestamps are displayed",
+            "Настройте отображение времени в чате",
+        )),
+        lang,
         false,
         narrow,
         |ui, _| {
@@ -222,8 +293,12 @@ pub fn render_chat_category(
             settings_row(
                 ui,
                 &theme,
-                "Show timestamps",
-                Some("Display local message arrival time before each message"),
+                tr(lang, "Show timestamps", "Показывать время"),
+                Some(tr(
+                    lang,
+                    "Display local message arrival time before each message",
+                    "Показывать время рядом с каждым сообщением",
+                )),
                 narrow,
                 |ui| {
                     switch_toggle(ui, &theme, &mut app.show_timestamp, false);
@@ -231,11 +306,15 @@ pub fn render_chat_category(
             );
             hairline_h(ui, theme.border);
             let live_preview = format_timestamp(now_ms, app.timestamp_format);
+            let ts_hint = match lang {
+                Language::En => format!("Live preview: {live_preview}"),
+                Language::Ru => format!("Пример: {live_preview}"),
+            };
             settings_row(
                 ui,
                 &theme,
-                "Timestamp format",
-                Some(&format!("Live preview: {live_preview}")),
+                tr(lang, "Timestamp format", "Формат времени"),
+                Some(&ts_hint),
                 narrow,
                 |ui| {
                     toggle_group(
@@ -256,12 +335,18 @@ pub fn render_chat_category(
     );
 
     // ── Section 3: Usernames ────────────────────────────────────────────────
-    settings_section_card(
+    settings_section_card_with_desc(
         ui,
         &mut runtime.icon_cache,
         &theme,
         Some(UiIcon::Users),
-        "Usernames",
+        tr(lang, "Usernames", "Ники в чате"),
+        Some(tr(
+            lang,
+            "Choose how localized display names appear in chat",
+            "Выберите, как отображать локализованные ники в чате",
+        )),
+        lang,
         false,
         narrow,
         |ui, _| {
@@ -269,8 +354,12 @@ pub fn render_chat_category(
             settings_row(
                 ui,
                 &theme,
-                "Username display mode",
-                Some("How localized CJK / international display names appear alongside logins"),
+                tr(lang, "Username display mode", "Локализованные ники"),
+                Some(tr(
+                    lang,
+                    "How localized CJK / international display names appear alongside logins",
+                    "Применяется, если у пользователя задан локализованный ник",
+                )),
                 narrow,
                 |ui| {
                     toggle_group(
@@ -280,10 +369,16 @@ pub fn render_chat_category(
                         &[
                             (
                                 UsernameDisplayMode::LocalizedAndUsername,
-                                "Localized (login)",
+                                tr(lang, "Localized (login)", "Локализованный (логин)"),
                             ),
-                            (UsernameDisplayMode::Localized, "Localized"),
-                            (UsernameDisplayMode::Username, "Username"),
+                            (
+                                UsernameDisplayMode::Localized,
+                                tr(lang, "Localized", "Только локализованный"),
+                            ),
+                            (
+                                UsernameDisplayMode::Username,
+                                tr(lang, "Username", "Только логин"),
+                            ),
                         ],
                     );
                 },
@@ -292,20 +387,30 @@ pub fn render_chat_category(
     );
 
     // ── Section 4: Replies ──────────────────────────────────────────────────
-    settings_section_card(
+    settings_section_card_with_desc(
         ui,
         &mut runtime.icon_cache,
         &theme,
         Some(UiIcon::Reply),
-        "Replies",
+        tr(lang, "Replies", "Ответы"),
+        Some(tr(
+            lang,
+            "Choose how to start replying to a message",
+            "Выберите, как начинать ответ на сообщение",
+        )),
+        lang,
         false,
         narrow,
         |ui, _| {
             settings_row(
                 ui,
                 &theme,
-                "Reply on double-click",
-                Some("Double-click any chat message to start replying to it"),
+                tr(lang, "Reply on double-click", "Ответ двойным кликом"),
+                Some(tr(
+                    lang,
+                    "Double-click any chat message to start replying to it",
+                    "Двойной клик по сообщению начинает ответ",
+                )),
                 narrow,
                 |ui| {
                     switch_toggle(
@@ -320,20 +425,30 @@ pub fn render_chat_category(
     );
 
     // ── Section 5: Twitch Join / Part ───────────────────────────────────────
-    settings_section_card(
+    settings_section_card_with_desc(
         ui,
         &mut runtime.icon_cache,
         &theme,
         Some(UiIcon::Users),
-        "Twitch Chat Events",
+        tr(lang, "Twitch Chat Events", "События чата Twitch"),
+        None,
+        lang,
         false,
         narrow,
         |ui, _| {
             settings_row(
                 ui,
                 &theme,
-                "Show Twitch join / part notices",
-                Some("Display system connection status notices when joining or leaving channels"),
+                tr(
+                    lang,
+                    "Show Twitch join / part notices",
+                    "Показывать вход и выход пользователей из чата",
+                ),
+                Some(tr(
+                    lang,
+                    "Display system connection status notices when joining or leaving channels",
+                    "Отображать системные уведомления о подключении и отключении",
+                )),
                 narrow,
                 |ui| {
                     switch_toggle(
@@ -348,12 +463,18 @@ pub fn render_chat_category(
     );
 
     // ── Section 6: Pause Preferences ────────────────────────────────────────
-    settings_section_card(
+    settings_section_card_with_desc(
         ui,
         &mut runtime.icon_cache,
         &theme,
         Some(UiIcon::Pause),
-        "Pause Preferences",
+        tr(lang, "Pause Preferences", "Пауза чата"),
+        Some(tr(
+            lang,
+            "Pause scrolling while reading or clicking links",
+            "Останавливайте чат, пока читаете или открываете ссылки",
+        )),
+        lang,
         false,
         narrow,
         |ui, _| {
@@ -368,8 +489,12 @@ pub fn render_chat_category(
             settings_row(
                 ui,
                 &theme,
-                "Pause on mouse hover",
-                Some("Freeze incoming chat scrolling while hovering over messages"),
+                tr(lang, "Pause on mouse hover", "Пауза при движении мыши"),
+                Some(tr(
+                    lang,
+                    "Freeze incoming chat scrolling while hovering over messages",
+                    "Останавливать прокрутку чата при наведении курсора",
+                )),
                 narrow,
                 |ui| {
                     ui.row().gap(8).items_center().children(|ui| {
@@ -377,7 +502,11 @@ pub fn render_chat_category(
                             ui,
                             &theme,
                             &mut hover_mode,
-                            &[(0, "Off"), (1, "While inside"), (2, "Timed (s)")],
+                            &[
+                                (0, tr(lang, "Off", "Отключено")),
+                                (1, tr(lang, "While inside", "При наведении")),
+                                (2, tr(lang, "Timed (s)", "По таймеру (с)")),
+                            ],
                         ) {
                             pause.hover_seconds = match hover_mode {
                                 1 => -1,
@@ -409,8 +538,16 @@ pub fn render_chat_category(
             settings_row(
                 ui,
                 &theme,
-                "Pause while holding modifier keys",
-                Some("Combine any modifiers to hold chat still while reading"),
+                tr(
+                    lang,
+                    "Pause while holding modifier keys",
+                    "Пауза при удержании этих клавиш",
+                ),
+                Some(tr(
+                    lang,
+                    "Combine any modifiers to hold chat still while reading",
+                    "Выберите модификаторы для временной остановки чата",
+                )),
                 narrow,
                 |ui| {
                     ui.flow().gap(10).children(|ui| {
@@ -432,8 +569,16 @@ pub fn render_chat_category(
             settings_row(
                 ui,
                 &theme,
-                "Require double-click on links",
-                Some("First click pauses scrolling; second click opens link in browser"),
+                tr(
+                    lang,
+                    "Require double-click on links",
+                    "Открывать ссылки двойным щелчком",
+                ),
+                Some(tr(
+                    lang,
+                    "First click pauses scrolling; second click opens link in browser",
+                    "Первый клик приостанавливает чат, второй открывает ссылку",
+                )),
                 narrow,
                 |ui| {
                     switch_toggle(ui, &theme, &mut pause.double_click_links, false);
@@ -443,45 +588,87 @@ pub fn render_chat_category(
     );
 
     // ── Section 7: Notifications ────────────────────────────────────────────
-    settings_section_card(
+    settings_section_card_with_desc(
         ui,
         &mut runtime.icon_cache,
         &theme,
         Some(UiIcon::Bell),
-        "Notifications",
+        tr(lang, "Notifications", "Уведомления"),
+        Some(tr(
+            lang,
+            "Sounds and desktop alerts for highlights and mentions",
+            "Звуки и уведомления для правил подсветки",
+        )),
+        lang,
         false,
         narrow,
         |ui, _| {
             let notif = &mut draft.notifications;
             for (label, hint, flag) in [
                 (
-                    "Enable notifications",
-                    "Master switch for sound and OS desktop notifications",
+                    tr(lang, "Enable notifications", "Включить уведомления"),
+                    tr(
+                        lang,
+                        "Master switch for sound and OS desktop notifications",
+                        "Общий переключатель звуковых и системных уведомлений",
+                    ),
                     &mut notif.enabled,
                 ),
                 (
-                    "Notify on mentions",
-                    "Trigger alerts when a message mentions your username or matches a mention rule",
+                    tr(
+                        lang,
+                        "Notify on mentions",
+                        "Уведомлять об упоминаниях и ответах",
+                    ),
+                    tr(
+                        lang,
+                        "Trigger alerts when a message mentions your username or matches a mention rule",
+                        "Срабатывает при упоминании вашего ника или ответах вам",
+                    ),
                     &mut notif.mentions_enabled,
                 ),
                 (
-                    "Sound alerts",
-                    "Play an audio ping when a notification fires",
+                    tr(lang, "Sound alerts", "Воспроизводить звуки уведомлений"),
+                    tr(
+                        lang,
+                        "Play an audio ping when a notification fires",
+                        "Проигрывать звуковой сигнал при уведомлении",
+                    ),
                     &mut notif.sound_enabled,
                 ),
                 (
-                    "Desktop notifications",
-                    "Dispatch native OS desktop alerts via notify-send",
+                    tr(
+                        lang,
+                        "Desktop notifications",
+                        "Показывать уведомления на рабочем столе",
+                    ),
+                    tr(
+                        lang,
+                        "Dispatch native OS desktop alerts via notify-send",
+                        "Отправлять системные уведомления ОС",
+                    ),
                     &mut notif.desktop_enabled,
                 ),
                 (
-                    "Background only",
-                    "Suppress notifications while the TwirChat window is focused",
+                    tr(lang, "Background only", "Только когда приложение не видно"),
+                    tr(
+                        lang,
+                        "Suppress notifications while the TwirChat window is focused",
+                        "Не показывать уведомления, пока окно TwirChat активно",
+                    ),
                     &mut notif.background_only,
                 ),
                 (
-                    "Exclude bot badges",
-                    "Ignore messages from accounts wearing Twitch bot badges",
+                    tr(
+                        lang,
+                        "Exclude bot badges",
+                        "Исключить аккаунты со значком бота",
+                    ),
+                    tr(
+                        lang,
+                        "Ignore messages from accounts wearing Twitch bot badges",
+                        "Игнорировать сообщения от аккаунтов со значком бота Twitch",
+                    ),
                     &mut notif.exclude_bot_badges,
                 ),
             ] {
@@ -496,8 +683,12 @@ pub fn render_chat_category(
             settings_row(
                 ui,
                 &theme,
-                "Custom sound file",
-                Some("Optional .ogg/.wav/.mp3 path (blank = OS default sound)"),
+                tr(lang, "Custom sound file", "Свой звуковой файл"),
+                Some(tr(
+                    lang,
+                    "Optional .ogg/.wav/.mp3 path (blank = OS default sound)",
+                    "Оставьте пустым, чтобы использовать системный звук",
+                )),
                 narrow,
                 |ui| {
                     ui.row().gap(8).items_center().children(|ui| {
@@ -511,7 +702,7 @@ pub fn render_chat_category(
                         if action_button(
                             ui,
                             &theme,
-                            "Test sound",
+                            tr(lang, "Test sound", "Проверить звук"),
                             ActionButtonVariant::Default,
                             false,
                         )
@@ -526,10 +717,14 @@ pub fn render_chat_category(
 
             // Excluded users
             ui.column().w_fill().py(6).gap(4).children(|ui| {
-                ui.text("Excluded users (one username per line)")
-                    .text_size(13)
-                    .font_medium()
-                    .text_color(theme.text);
+                ui.text(tr(
+                    lang,
+                    "Excluded users (one username per line)",
+                    "Исключённые пользователи (по одному на строку)",
+                ))
+                .text_size(13)
+                .font_medium()
+                .text_color(theme.text);
                 if ui
                     .textarea(&mut settings_ui.excluded_users_buf)
                     .placeholder("nightbot\nstreamelements\nmoobot")
@@ -550,10 +745,14 @@ pub fn render_chat_category(
 
             // Muted channels
             ui.column().w_fill().py(6).gap(4).children(|ui| {
-                ui.text("Muted channels (platform:channel or channel, one per line)")
-                    .text_size(13)
-                    .font_medium()
-                    .text_color(theme.text);
+                ui.text(tr(
+                    lang,
+                    "Muted channels (platform:channel or channel, one per line)",
+                    "Каналы без уведомлений (по одному на строку)",
+                ))
+                .text_size(13)
+                .font_medium()
+                .text_color(theme.text);
                 if ui
                     .textarea(&mut settings_ui.muted_channels_buf)
                     .placeholder("twitch:xqc\nkick:trainwreckstv")
@@ -575,12 +774,22 @@ pub fn render_chat_category(
     );
 
     // ── Section 8: Highlights / Ignores / Saved Filters ─────────────────────
-    settings_section_card(
+    settings_section_card_with_desc(
         ui,
         &mut runtime.icon_cache,
         &theme,
         Some(UiIcon::List),
-        "Highlights, Ignores & Saved Filters",
+        tr(
+            lang,
+            "Highlights, Ignores & Saved Filters",
+            "Подсветка, игнор и фильтры",
+        ),
+        Some(tr(
+            lang,
+            "Highlight messages, hide unwanted ones, and save per-pane filters",
+            "Управляйте тем, что видно в каждом чате, и какие сообщения требуют внимания",
+        )),
+        lang,
         false,
         narrow,
         |ui, _| {
@@ -592,18 +801,21 @@ pub fn render_chat_category(
                 &mut settings_ui.expanded_rule_id,
                 &sample_messages,
                 &live_accounts,
+                lang,
                 narrow,
             );
         },
     );
 
     // ── Section 9: History & File Logging ───────────────────────────────────
-    settings_section_card(
+    settings_section_card_with_desc(
         ui,
         &mut runtime.icon_cache,
         &theme,
         Some(UiIcon::Calendar),
-        "History & File Logging",
+        tr(lang, "History & File Logging", "История и логи"),
+        None,
+        lang,
         false,
         narrow,
         |ui, _| {
@@ -611,8 +823,16 @@ pub fn render_chat_category(
             settings_row(
                 ui,
                 &theme,
-                "Fetch recent Twitch history on join",
-                Some("Preload recent messages via Twitch/IVR history when opening a channel"),
+                tr(
+                    lang,
+                    "Fetch recent Twitch history on join",
+                    "Загружать историю Twitch при входе",
+                ),
+                Some(tr(
+                    lang,
+                    "Preload recent messages via Twitch/IVR history when opening a channel",
+                    "Загружать последние сообщения через сервисы истории при открытии канала",
+                )),
                 narrow,
                 |ui| {
                     switch_toggle(ui, &theme, &mut log.twitch_history_enabled, false);
@@ -622,8 +842,16 @@ pub fn render_chat_category(
             settings_row(
                 ui,
                 &theme,
-                "Maximum stored messages",
-                Some("SQLite chat history retention cap (default 100,000)"),
+                tr(
+                    lang,
+                    "Maximum stored messages",
+                    "Хранить не более сообщений истории",
+                ),
+                Some(tr(
+                    lang,
+                    "SQLite chat history retention cap (default 100,000)",
+                    "Лимит локальной истории в SQLite (по умолчанию 100 000)",
+                )),
                 narrow,
                 |ui| {
                     if settings_small_input(
@@ -642,8 +870,12 @@ pub fn render_chat_category(
             settings_row(
                 ui,
                 &theme,
-                "Maximum age (days)",
-                Some("0 = keep forever"),
+                tr(lang, "Maximum age (days)", "Хранить историю (дней)"),
+                Some(tr(
+                    lang,
+                    "0 = keep forever",
+                    "0 — без ограничения по возрасту",
+                )),
                 narrow,
                 |ui| {
                     if settings_small_input(ui, &theme, &mut settings_ui.log_max_age_buf, 90.0, "0")
@@ -657,8 +889,16 @@ pub fn render_chat_category(
             settings_row(
                 ui,
                 &theme,
-                "Enable plain-text file logging",
-                Some("Write incoming chat messages to rotating log files on disk"),
+                tr(
+                    lang,
+                    "Enable plain-text file logging",
+                    "Записывать логи чата в файлы",
+                ),
+                Some(tr(
+                    lang,
+                    "Write incoming chat messages to rotating log files on disk",
+                    "Сохранять входящие сообщения в текстовые файлы на диске",
+                )),
                 narrow,
                 |ui| {
                     switch_toggle(ui, &theme, &mut log.enabled, false);
@@ -668,8 +908,12 @@ pub fn render_chat_category(
             settings_row(
                 ui,
                 &theme,
-                "Log directory",
-                Some("Folder where per-channel text logs are saved"),
+                tr(lang, "Log directory", "Папка для логов"),
+                Some(tr(
+                    lang,
+                    "Folder where per-channel text logs are saved",
+                    "Абсолютный путь к папке для текстовых логов",
+                )),
                 narrow,
                 |ui| {
                     ui.row().w(260).children(|ui| {
@@ -681,7 +925,11 @@ pub fn render_chat_category(
             settings_row(
                 ui,
                 &theme,
-                "Include timestamps in log files",
+                tr(
+                    lang,
+                    "Include timestamps in log files",
+                    "Добавлять отметки времени",
+                ),
                 None,
                 narrow,
                 |ui| {
@@ -689,23 +937,41 @@ pub fn render_chat_category(
                 },
             );
             hairline_h(ui, theme.border);
-            settings_row(ui, &theme, "Log rotation", None, narrow, |ui| {
-                toggle_group(
-                    ui,
-                    &theme,
-                    &mut log.rotation,
-                    &[
-                        (ChatLogRotation::Daily, "Daily"),
-                        (ChatLogRotation::Session, "Per session"),
-                    ],
-                );
-            });
+            settings_row(
+                ui,
+                &theme,
+                tr(lang, "Log rotation", "Начинать новый лог"),
+                None,
+                narrow,
+                |ui| {
+                    toggle_group(
+                        ui,
+                        &theme,
+                        &mut log.rotation,
+                        &[
+                            (ChatLogRotation::Daily, tr(lang, "Daily", "Каждый день")),
+                            (
+                                ChatLogRotation::Session,
+                                tr(lang, "Per session", "Каждый сеанс"),
+                            ),
+                        ],
+                    );
+                },
+            );
             hairline_h(ui, theme.border);
             settings_row(
                 ui,
                 &theme,
-                "Max log file size (MiB)",
-                Some("Rotate log file once size exceeds this limit (default 32 MiB)"),
+                tr(
+                    lang,
+                    "Max log file size (MiB)",
+                    "Максимальный размер файла (МиБ)",
+                ),
+                Some(tr(
+                    lang,
+                    "Rotate log file once size exceeds this limit (default 32 MiB)",
+                    "Большие логи ротируются автоматически (по умолчанию 32 МиБ)",
+                )),
                 narrow,
                 |ui| {
                     if settings_small_input(
@@ -724,10 +990,14 @@ pub fn render_chat_category(
 
             // Channel filter overrides
             ui.column().w_fill().py(6).gap(6).children(|ui| {
-                ui.text("Channel logging overrides (empty = log all channels)")
-                    .text_size(12)
-                    .font_semibold()
-                    .text_color(theme.text2);
+                ui.text(tr(
+                    lang,
+                    "Channel logging overrides (empty = log all channels)",
+                    "Записывать только эти каналы (пусто — все каналы)",
+                ))
+                .text_size(12)
+                .font_semibold()
+                .text_color(theme.text2);
                 let mut remove_idx: Option<usize> = None;
                 for (i, ch) in log.channels.iter().enumerate() {
                     ui.row()
@@ -749,7 +1019,7 @@ pub fn render_chat_category(
                             if action_button(
                                 ui,
                                 &theme,
-                                "Remove",
+                                tr(lang, "Remove", "Удалить"),
                                 ActionButtonVariant::Danger,
                                 false,
                             )
@@ -780,12 +1050,18 @@ pub fn render_chat_category(
                             ui,
                             &theme,
                             &mut settings_ui.new_log_channel,
-                            "channel login",
+                            tr(lang, "channel login", "имя или ID канала"),
                         );
                     });
                     let disabled = settings_ui.new_log_channel.trim().is_empty();
-                    if action_button(ui, &theme, "Add", ActionButtonVariant::Default, disabled)
-                        .clicked()
+                    if action_button(
+                        ui,
+                        &theme,
+                        tr(lang, "Add", "Добавить"),
+                        ActionButtonVariant::Default,
+                        disabled,
+                    )
+                    .clicked()
                         && !disabled
                     {
                         let slug = settings_ui
@@ -808,13 +1084,16 @@ pub fn render_chat_category(
                 .justify_between()
                 .items_center()
                 .children(|ui| {
-                    ui.text(format!("Pending queued messages: {pending_log_count}"))
-                        .text_size(12)
-                        .text_color(theme.text2);
+                    ui.text(match lang {
+                        Language::En => format!("Pending queued messages: {pending_log_count}"),
+                        Language::Ru => format!("Ожидает сохранения: {pending_log_count}"),
+                    })
+                    .text_size(12)
+                    .text_color(theme.text2);
                     if action_button(
                         ui,
                         &theme,
-                        "Flush pending logs",
+                        tr(lang, "Flush pending logs", "Сбросить ожидающие логи"),
                         ActionButtonVariant::Default,
                         false,
                     )
@@ -827,12 +1106,14 @@ pub fn render_chat_category(
     );
 
     // ── Section 10: Image Uploader ──────────────────────────────────────────
-    settings_section_card(
+    settings_section_card_with_desc(
         ui,
         &mut runtime.icon_cache,
         &theme,
         Some(UiIcon::ExternalLink),
-        "Image Uploader",
+        tr(lang, "Image Uploader", "Загрузка изображений"),
+        None,
+        lang,
         false,
         narrow,
         |ui, _| {
@@ -840,8 +1121,12 @@ pub fn render_chat_category(
             settings_row(
                 ui,
                 &theme,
-                "Uploader provider",
-                Some("Use built-in Twir OAuth uploader or any custom ShareX HTTP endpoint"),
+                tr(lang, "Uploader provider", "Сервис загрузки"),
+                Some(tr(
+                    lang,
+                    "Use built-in Twir OAuth uploader or any custom ShareX HTTP endpoint",
+                    "Встроенный загрузчик Twir или свой ShareX HTTP-сервер",
+                )),
                 narrow,
                 |ui| {
                     toggle_group(
@@ -850,7 +1135,10 @@ pub fn render_chat_category(
                         &mut up.provider,
                         &[
                             (ImageUploaderProvider::Twir, "Twir"),
-                            (ImageUploaderProvider::Custom, "Custom HTTP"),
+                            (
+                                ImageUploaderProvider::Custom,
+                                tr(lang, "Custom HTTP", "Свой HTTP"),
+                            ),
                         ],
                     );
                 },
@@ -861,11 +1149,19 @@ pub fn render_chat_category(
                 settings_row(
                     ui,
                     &theme,
-                    "Twir OAuth session",
+                    tr(lang, "Twir OAuth session", "Сессия Twir"),
                     Some(if twir_connected {
-                        "Connected to Twir uploader"
+                        tr(
+                            lang,
+                            "Connected to Twir uploader",
+                            "Twir подключён для загрузки изображений",
+                        )
                     } else {
-                        "Sign in with Twir to upload clipboard screenshots directly"
+                        tr(
+                            lang,
+                            "Sign in with Twir to upload clipboard screenshots directly",
+                            "Войдите, чтобы загружать изображения через Twir",
+                        )
                     }),
                     narrow,
                     |ui| {
@@ -874,7 +1170,7 @@ pub fn render_chat_category(
                                 if action_button(
                                     ui,
                                     &theme,
-                                    "Reconnect",
+                                    tr(lang, "Reconnect", "Подключить заново"),
                                     ActionButtonVariant::Default,
                                     false,
                                 )
@@ -885,7 +1181,7 @@ pub fn render_chat_category(
                                 if action_button(
                                     ui,
                                     &theme,
-                                    "Disconnect",
+                                    tr(lang, "Disconnect", "Отключить"),
                                     ActionButtonVariant::Danger,
                                     false,
                                 )
@@ -896,7 +1192,7 @@ pub fn render_chat_category(
                             } else if action_button(
                                 ui,
                                 &theme,
-                                "Connect Twir",
+                                tr(lang, "Connect Twir", "Войти через Twir"),
                                 ActionButtonVariant::Accent,
                                 false,
                             )
@@ -913,8 +1209,16 @@ pub fn render_chat_category(
             settings_row(
                 ui,
                 &theme,
-                "Upload images from clipboard (Ctrl+V)",
-                Some("Automatically intercept pasted images in the chat composer"),
+                tr(
+                    lang,
+                    "Upload images from clipboard (Ctrl+V)",
+                    "Загружать изображения из буфера обмена",
+                ),
+                Some(tr(
+                    lang,
+                    "Automatically intercept pasted images in the chat composer",
+                    "Перехватывать вставку изображений (Ctrl+V) в поле ввода",
+                )),
                 narrow,
                 |ui| {
                     switch_toggle(ui, &theme, &mut up.enabled, false);
@@ -924,8 +1228,12 @@ pub fn render_chat_category(
             settings_row(
                 ui,
                 &theme,
-                "Ask before uploading",
-                Some("Show preview and confirmation before sending image data"),
+                tr(lang, "Ask before uploading", "Спрашивать перед загрузкой"),
+                Some(tr(
+                    lang,
+                    "Show preview and confirmation before sending image data",
+                    "Показывать предпросмотр и подтверждение перед загрузкой",
+                )),
                 narrow,
                 |ui| {
                     switch_toggle(ui, &theme, &mut up.confirm, false);
@@ -935,7 +1243,9 @@ pub fn render_chat_category(
             if up.provider == ImageUploaderProvider::Custom {
                 hairline_h(ui, theme.border);
                 ui.column().w_fill().py(6).gap(8).children(|ui| {
-                    ui.text("Request URL").text_size(12).text_color(theme.text2);
+                    ui.text(tr(lang, "Request URL", "URL запроса"))
+                        .text_size(12)
+                        .text_color(theme.text2);
                     form_input(
                         ui,
                         &theme,
@@ -943,7 +1253,7 @@ pub fn render_chat_category(
                         "https://api.example.com/upload",
                     );
 
-                    ui.text("Multipart form field")
+                    ui.text(tr(lang, "Multipart form field", "Поле формы"))
                         .text_size(12)
                         .text_color(theme.text2);
                     form_input(ui, &theme, &mut up.form_field, "file");
@@ -953,16 +1263,20 @@ pub fn render_chat_category(
                         .justify_between()
                         .items_center()
                         .children(|ui| {
-                            ui.text("HTTP Headers (Key: Value per line)")
-                                .text_size(12)
-                                .text_color(theme.text2);
+                            ui.text(tr(
+                                lang,
+                                "HTTP Headers (Key: Value per line)",
+                                "Дополнительные заголовки (Имя: значение)",
+                            ))
+                            .text_size(12)
+                            .text_color(theme.text2);
                             if action_button(
                                 ui,
                                 &theme,
                                 if settings_ui.show_uploader_headers {
-                                    "Hide headers"
+                                    tr(lang, "Hide headers", "Скрыть заголовки")
                                 } else {
-                                    "Show headers"
+                                    tr(lang, "Show headers", "Показать заголовки")
                                 },
                                 ActionButtonVariant::Ghost,
                                 false,
@@ -981,21 +1295,33 @@ pub fn render_chat_category(
                             .w_fill();
                     }
 
-                    ui.text("Image link template (e.g. {data.url})")
-                        .text_size(12)
-                        .text_color(theme.text2);
+                    ui.text(tr(
+                        lang,
+                        "Image link template (e.g. {data.url})",
+                        "Ссылка на изображение (например, {data.url})",
+                    ))
+                    .text_size(12)
+                    .text_color(theme.text2);
                     form_input(ui, &theme, &mut up.image_link, "{data.url}");
 
-                    ui.text("Deletion link template (optional)")
-                        .text_size(12)
-                        .text_color(theme.text2);
+                    ui.text(tr(
+                        lang,
+                        "Deletion link template (optional)",
+                        "Ссылка для удаления (необязательно)",
+                    ))
+                    .text_size(12)
+                    .text_color(theme.text2);
                     form_input(ui, &theme, &mut up.deletion_link, "{data.deleteUrl}");
 
                     ui.row().gap(8).pt(4).children(|ui| {
                         if action_button(
                             ui,
                             &theme,
-                            "Import ShareX (.sxcu) from clipboard",
+                            tr(
+                                lang,
+                                "Import ShareX (.sxcu) from clipboard",
+                                "Импортировать .sxcu из буфера",
+                            ),
                             ActionButtonVariant::Default,
                             false,
                         )
@@ -1006,7 +1332,11 @@ pub fn render_chat_category(
                         if action_button(
                             ui,
                             &theme,
-                            "Export .sxcu to clipboard",
+                            tr(
+                                lang,
+                                "Export .sxcu to clipboard",
+                                "Экспортировать .sxcu в буфер",
+                            ),
                             ActionButtonVariant::Default,
                             false,
                         )
@@ -1021,12 +1351,18 @@ pub fn render_chat_category(
     );
 
     // ── Section 11: Self-Ping ───────────────────────────────────────────────
-    settings_section_card(
+    settings_section_card_with_desc(
         ui,
         &mut runtime.icon_cache,
         &theme,
         Some(UiIcon::Pin),
-        "Self-Ping Highlight",
+        tr(lang, "Self-Ping Highlight", "Подсветка упоминаний"),
+        Some(tr(
+            lang,
+            "Highlight messages containing your username",
+            "Подсвечивать сообщения с вашим никнеймом",
+        )),
+        lang,
         false,
         narrow,
         |ui, _| {
@@ -1034,8 +1370,16 @@ pub fn render_chat_category(
             settings_row(
                 ui,
                 &theme,
-                "Highlight messages mentioning you",
-                Some("Tint chat rows containing your @username with a custom highlight color"),
+                tr(
+                    lang,
+                    "Highlight messages mentioning you",
+                    "Включить подсветку",
+                ),
+                Some(tr(
+                    lang,
+                    "Tint chat rows containing your @username with a custom highlight color",
+                    "Подсвечивать сообщения с упоминанием вас выбранным цветом",
+                )),
                 narrow,
                 |ui| {
                     switch_toggle(ui, &theme, &mut sp.enabled, false);
@@ -1043,7 +1387,7 @@ pub fn render_chat_category(
             );
             hairline_h(ui, theme.border);
             ui.column().w_fill().py(6).gap(8).children(|ui| {
-                ui.text("Self-ping highlight color")
+                ui.text(tr(lang, "Self-ping highlight color", "Цвет подсветки"))
                     .text_size(12)
                     .text_color(theme.text2);
                 ui.row().w(260).children(|ui| {
@@ -1066,11 +1410,13 @@ pub fn render_chat_category(
                     .items_center()
                     .children(|ui| {
                         ui.text("21:42").text_size(11).text_color(theme.text2);
-                        ui.text("streamer:")
+                        ui.text(tr(lang, "streamer:", "ИмяСтримера:"))
                             .text_size(13)
                             .font_semibold()
                             .text_color(theme.accent.primary);
-                        ui.text("Hey").text_size(13).text_color(theme.text);
+                        ui.text(tr(lang, "Hey", "Привет"))
+                            .text_size(13)
+                            .text_color(theme.text);
                         ui.row()
                             .px(5)
                             .py(1)
@@ -1082,7 +1428,7 @@ pub fn render_chat_category(
                                     .font_semibold()
                                     .text_color(theme.link);
                             });
-                        ui.text("welcome to the stream!")
+                        ui.text(tr(lang, "welcome to the stream!", "что думаешь?"))
                             .text_size(13)
                             .text_color(theme.text);
                     });
@@ -1146,11 +1492,24 @@ fn render_rules_editor(
     expanded_id: &mut Option<String>,
     sample_messages: &[crate::model::NormalizedChatMessage],
     accounts: &[crate::model::Account],
+    lang: Language,
     narrow: bool,
 ) {
-    let hl_label = format!("Highlights ({})", rules.highlights.len());
-    let ig_label = format!("Ignores ({})", rules.ignores.len());
-    let fl_label = format!("Filters ({})", rules.filters.len());
+    let hl_label = format!(
+        "{} ({})",
+        tr(lang, "Highlights", "Подсветка"),
+        rules.highlights.len()
+    );
+    let ig_label = format!(
+        "{} ({})",
+        tr(lang, "Ignores", "Игнорируемые"),
+        rules.ignores.len()
+    );
+    let fl_label = format!(
+        "{} ({})",
+        tr(lang, "Filters", "Фильтры"),
+        rules.filters.len()
+    );
 
     ui.row()
         .w_fill()
@@ -1174,7 +1533,7 @@ fn render_rules_editor(
                     if action_button(
                         ui,
                         theme,
-                        "+ Add highlight",
+                        tr(lang, "+ Add highlight", "+ Добавить подсветку"),
                         ActionButtonVariant::Accent,
                         false,
                     )
@@ -1183,7 +1542,7 @@ fn render_rules_editor(
                         let id = format!("hl-{}", Uuid::new_v4());
                         rules.highlights.push(HighlightRule {
                             id: id.clone(),
-                            name: Some("New highlight".to_string()),
+                            name: Some(tr(lang, "New highlight", "Новая подсветка").to_string()),
                             pattern: String::new(),
                             enabled: true,
                             regex: false,
@@ -1202,7 +1561,7 @@ fn render_rules_editor(
                     if action_button(
                         ui,
                         theme,
-                        "+ Add ignore",
+                        tr(lang, "+ Add ignore", "+ Добавить в игнор"),
                         ActionButtonVariant::Accent,
                         false,
                     )
@@ -1211,7 +1570,7 @@ fn render_rules_editor(
                         let id = format!("ig-{}", Uuid::new_v4());
                         rules.ignores.push(IgnoreRule {
                             id: id.clone(),
-                            name: Some("New ignore".to_string()),
+                            name: Some(tr(lang, "New ignore", "Новый игнор").to_string()),
                             pattern: String::new(),
                             enabled: true,
                             regex: false,
@@ -1231,7 +1590,7 @@ fn render_rules_editor(
                     if action_button(
                         ui,
                         theme,
-                        "+ Add filter",
+                        tr(lang, "+ Add filter", "+ Добавить фильтр"),
                         ActionButtonVariant::Accent,
                         false,
                     )
@@ -1240,7 +1599,7 @@ fn render_rules_editor(
                         let id = format!("flt-{}", Uuid::new_v4());
                         rules.filters.push(SavedFilter {
                             id: id.clone(),
-                            name: "New filter".to_string(),
+                            name: tr(lang, "New filter", "Новый фильтр").to_string(),
                             expression: "flags.highlighted".to_string(),
                         });
                         *expanded_id = Some(id);
@@ -1251,16 +1610,38 @@ fn render_rules_editor(
 
     match *active_tab {
         RulesSubTab::Highlights => {
-            settings_row(ui, theme, "Highlight own messages", None, narrow, |ui| {
-                switch_toggle(ui, theme, &mut rules.highlight_own_messages, true);
-            });
-            settings_row(ui, theme, "Highlight replies to you", None, narrow, |ui| {
-                switch_toggle(ui, theme, &mut rules.highlight_replies, true);
-            });
             settings_row(
                 ui,
                 theme,
-                "Platform / provider highlights (first message, redeemed)",
+                tr(lang, "Highlight own messages", "Подсвечивать мои сообщения"),
+                None,
+                narrow,
+                |ui| {
+                    switch_toggle(ui, theme, &mut rules.highlight_own_messages, true);
+                },
+            );
+            settings_row(
+                ui,
+                theme,
+                tr(
+                    lang,
+                    "Highlight replies to you",
+                    "Подсвечивать ответы на мои сообщения",
+                ),
+                None,
+                narrow,
+                |ui| {
+                    switch_toggle(ui, theme, &mut rules.highlight_replies, true);
+                },
+            );
+            settings_row(
+                ui,
+                theme,
+                tr(
+                    lang,
+                    "Platform / provider highlights (first message, redeemed)",
+                    "Показывать подсветку платформы (первое сообщение, награды)",
+                ),
                 None,
                 narrow,
                 |ui| {

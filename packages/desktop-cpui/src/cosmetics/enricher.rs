@@ -1,5 +1,5 @@
-use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, RwLock};
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::{Arc, RwLock, Weak};
 
 use serde::{Deserialize, Serialize};
 
@@ -40,6 +40,12 @@ pub struct EmotePickerSection {
 }
 
 type CompiledEmoteMap = Arc<HashMap<Box<str>, Arc<EmoteCatalogEntry>>>;
+type InternKey = (EmoteProvider, Box<str>, Box<str>);
+
+const MAX_USER_COSMETICS: usize = 1_024;
+const MAX_USER_PROVIDER_BADGES: usize = 1_024;
+const MAX_PERSONAL_EMOTE_USERS: usize = 256;
+const INTERN_POOL_PRUNE_THRESHOLD: usize = 4_096;
 
 #[derive(Debug, Clone, Default)]
 struct ChannelCatalogState {
@@ -50,7 +56,7 @@ struct ChannelCatalogState {
     ffz_room_badges: FfzRoomBadges,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Default)]
 struct RegistryInner {
     preferences: EmotePreferences,
     global_revision: u64,
@@ -58,50 +64,119 @@ struct RegistryInner {
     global_seventv: Vec<Arc<EmoteCatalogEntry>>,
     global_bttv: Vec<Arc<EmoteCatalogEntry>>,
     global_ffz: Vec<Arc<EmoteCatalogEntry>>,
+    /// Global lookup map compiled once per global/preference change (NEVER copied per channel).
+    compiled_globals: CompiledEmoteMap,
+    /// Weak interning pool so identical emotes shared across channels reuse one `Arc`.
+    emote_intern_pool: HashMap<InternKey, Weak<EmoteCatalogEntry>>,
     channels: HashMap<(Platform, String), ChannelCatalogState>,
-    /// Pre-compiled lookup tables keyed by `(platform, norm_channel_id)` -> `(global_revision, map)`.
+    /// Pre-compiled channel-only lookup tables keyed by `(platform, norm_channel_id)`.
     compiled_channels: HashMap<(Platform, String), (u64, CompiledEmoteMap)>,
-    /// Author-scoped personal 7TV emote sets keyed by `(platform, user_id)`.
+    /// Author-scoped personal 7TV emote sets keyed by `(platform, user_id)` (max 256).
     personal_emotes: HashMap<(Platform, String), Vec<Arc<EmoteCatalogEntry>>>,
-    /// Pre-compiled personal lookup maps keyed by `(platform, user_id)`.
+    /// Pre-compiled personal lookup maps keyed by `(platform, user_id)` (max 256).
     compiled_personal: HashMap<(Platform, String), CompiledEmoteMap>,
-    /// Cached 7TV user cosmetics (active badge, paint, inventory badges).
+    personal_emotes_order: VecDeque<(Platform, String)>,
+    /// Cached 7TV user cosmetics (active badge, paint, inventory badges; max 1,024).
     user_cosmetics: HashMap<(Platform, String), SevenTvUserCosmetics>,
-    /// Cached non-7TV provider & community badges keyed by `(platform, user_id)`.
+    user_cosmetics_order: VecDeque<(Platform, String)>,
+    /// Cached non-7TV provider & community badges keyed by `(platform, user_id)` (max 1,024).
     user_provider_badges: HashMap<(Platform, String), Vec<ChatBadge>>,
+    user_provider_badges_order: VecDeque<(Platform, String)>,
 }
 
 impl RegistryInner {
     fn bump_global(&mut self) {
         self.global_revision = self.global_revision.wrapping_add(1);
+        self.compiled_globals = self.compile_global_map();
         self.compiled_channels.clear();
     }
 
-    fn compile_channel_map(&self, chan_key: &(Platform, String)) -> CompiledEmoteMap {
+    fn prune_intern_pool_if_needed(&mut self, force: bool) {
+        if force || self.emote_intern_pool.len() > INTERN_POOL_PRUNE_THRESHOLD {
+            self.emote_intern_pool
+                .retain(|_, weak| weak.strong_count() > 0);
+        }
+    }
+
+    fn intern_arc(
+        &mut self,
+        provider: EmoteProvider,
+        entry: Arc<EmoteCatalogEntry>,
+    ) -> Arc<EmoteCatalogEntry> {
+        let key: InternKey = (
+            provider,
+            entry.id.as_str().into(),
+            entry.name.as_str().into(),
+        );
+        if let Some(existing) = self.emote_intern_pool.get(&key).and_then(Weak::upgrade)
+            && existing.image_url == entry.image_url
+            && existing.animated == entry.animated
+            && existing.zero_width == entry.zero_width
+            && existing.source == entry.source
+            && existing.locked == entry.locked
+            && existing.tier == entry.tier
+        {
+            return existing;
+        }
+        let arc = if entry.provider == Some(provider) {
+            entry
+        } else {
+            let mut cloned = (*entry).clone();
+            cloned.provider = Some(provider);
+            Arc::new(cloned)
+        };
+        self.emote_intern_pool.insert(key, Arc::downgrade(&arc));
+        self.prune_intern_pool_if_needed(false);
+        arc
+    }
+
+    fn compile_global_map(&self) -> CompiledEmoteMap {
         let prefs = &self.preferences;
-        let chan = self.channels.get(chan_key);
         let mut map: HashMap<Box<str>, Arc<EmoteCatalogEntry>> = HashMap::new();
 
         for &provider in &prefs.precedence {
             if !prefs.enabled.get(&provider).copied().unwrap_or(true) {
                 continue;
             }
-            // Within a single provider: channel emotes beat global emotes.
-            let channel_slice: &[Arc<EmoteCatalogEntry>] = match (provider, chan) {
-                (EmoteProvider::Twitch, Some(c)) => &c.twitch_channel,
-                (EmoteProvider::SevenTv, Some(c)) => &c.seventv_channel,
-                (EmoteProvider::Bttv, Some(c)) => &c.bttv_channel,
-                (EmoteProvider::Ffz, Some(c)) => &c.ffz_channel,
-                _ => &[],
-            };
             let global_slice: &[Arc<EmoteCatalogEntry>] = match provider {
                 EmoteProvider::Twitch => &self.global_twitch,
                 EmoteProvider::SevenTv => &self.global_seventv,
                 EmoteProvider::Bttv => &self.global_bttv,
                 EmoteProvider::Ffz => &self.global_ffz,
             };
+            for entry in global_slice {
+                if entry.source == Some(EmoteSource::Personal) && !prefs.personal {
+                    continue;
+                }
+                if map.contains_key(entry.name.as_str()) {
+                    continue;
+                }
+                map.insert(entry.name.as_str().into(), Arc::clone(entry));
+            }
+        }
 
-            // Pass 1: non-global entries in channel_slice, then global entries in channel_slice
+        Arc::new(map)
+    }
+
+    /// Compiles ONLY channel-specific emotes for `chan_key` (never duplicates global emotes).
+    fn compile_channel_map(&self, chan_key: &(Platform, String)) -> CompiledEmoteMap {
+        let prefs = &self.preferences;
+        let Some(chan) = self.channels.get(chan_key) else {
+            return Arc::new(HashMap::new());
+        };
+        let mut map: HashMap<Box<str>, Arc<EmoteCatalogEntry>> = HashMap::new();
+
+        for &provider in &prefs.precedence {
+            if !prefs.enabled.get(&provider).copied().unwrap_or(true) {
+                continue;
+            }
+            let channel_slice: &[Arc<EmoteCatalogEntry>] = match provider {
+                EmoteProvider::Twitch => &chan.twitch_channel,
+                EmoteProvider::SevenTv => &chan.seventv_channel,
+                EmoteProvider::Bttv => &chan.bttv_channel,
+                EmoteProvider::Ffz => &chan.ffz_channel,
+            };
+
             for entry in channel_slice
                 .iter()
                 .filter(|e| e.source != Some(EmoteSource::Global))
@@ -110,7 +185,6 @@ impl RegistryInner {
                         .iter()
                         .filter(|e| e.source == Some(EmoteSource::Global)),
                 )
-                .chain(global_slice.iter())
             {
                 if entry.source == Some(EmoteSource::Personal) && !prefs.personal {
                     continue;
@@ -174,13 +248,18 @@ impl CosmeticsRegistry {
         emotes: Vec<Arc<EmoteCatalogEntry>>,
     ) {
         if let Ok(mut g) = self.inner.write() {
+            let interned: Vec<Arc<EmoteCatalogEntry>> = emotes
+                .into_iter()
+                .map(|e| g.intern_arc(provider, e))
+                .collect();
             match provider {
-                EmoteProvider::Twitch => g.global_twitch = emotes,
-                EmoteProvider::SevenTv => g.global_seventv = emotes,
-                EmoteProvider::Bttv => g.global_bttv = emotes,
-                EmoteProvider::Ffz => g.global_ffz = emotes,
+                EmoteProvider::Twitch => g.global_twitch = interned,
+                EmoteProvider::SevenTv => g.global_seventv = interned,
+                EmoteProvider::Bttv => g.global_bttv = interned,
+                EmoteProvider::Ffz => g.global_ffz = interned,
             }
             g.bump_global();
+            g.prune_intern_pool_if_needed(true);
         }
     }
 
@@ -210,14 +289,28 @@ impl CosmeticsRegistry {
     ) {
         let key = (platform, platform.normalize_channel_id(channel_id));
         if let Ok(mut g) = self.inner.write() {
+            let interned: Vec<Arc<EmoteCatalogEntry>> = emotes
+                .into_iter()
+                .map(|e| g.intern_arc(provider, e))
+                .collect();
             let entry = g.channels.entry(key.clone()).or_default();
             match provider {
-                EmoteProvider::Twitch => entry.twitch_channel = emotes,
-                EmoteProvider::SevenTv => entry.seventv_channel = emotes,
-                EmoteProvider::Bttv => entry.bttv_channel = emotes,
-                EmoteProvider::Ffz => entry.ffz_channel = emotes,
+                EmoteProvider::Twitch => entry.twitch_channel = interned,
+                EmoteProvider::SevenTv => entry.seventv_channel = interned,
+                EmoteProvider::Bttv => entry.bttv_channel = interned,
+                EmoteProvider::Ffz => entry.ffz_channel = interned,
             }
             g.compiled_channels.remove(&key);
+        }
+    }
+
+    /// Drops all channel-scoped emotes, compiled lookup maps, and FFZ room badges when a channel closes.
+    pub fn remove_channel(&self, platform: Platform, channel_id: &str) {
+        let key = (platform, platform.normalize_channel_id(channel_id));
+        if let Ok(mut g) = self.inner.write() {
+            g.channels.remove(&key);
+            g.compiled_channels.remove(&key);
+            g.prune_intern_pool_if_needed(true);
         }
     }
 
@@ -249,13 +342,14 @@ impl CosmeticsRegistry {
             if emotes.is_empty() {
                 g.personal_emotes.remove(&key);
                 g.compiled_personal.remove(&key);
+                g.personal_emotes_order.retain(|k| k != &key);
             } else {
                 let normalized: Vec<Arc<EmoteCatalogEntry>> = emotes
                     .into_iter()
                     .map(|mut e| {
                         e.provider = Some(EmoteProvider::SevenTv);
                         e.source = Some(EmoteSource::Personal);
-                        Arc::new(e)
+                        g.intern_arc(EmoteProvider::SevenTv, Arc::new(e))
                     })
                     .collect();
                 let mut map: HashMap<Box<str>, Arc<EmoteCatalogEntry>> =
@@ -263,6 +357,21 @@ impl CosmeticsRegistry {
                 for e in &normalized {
                     map.entry(e.name.as_str().into())
                         .or_insert_with(|| Arc::clone(e));
+                }
+                if !g.personal_emotes.contains_key(&key) {
+                    while g.personal_emotes.len() >= MAX_PERSONAL_EMOTE_USERS {
+                        let Some(oldest) = g.personal_emotes_order.pop_front() else {
+                            break;
+                        };
+                        g.personal_emotes.remove(&oldest);
+                        g.compiled_personal.remove(&oldest);
+                    }
+                    g.personal_emotes_order.push_back(key.clone());
+                } else {
+                    if let Some(pos) = g.personal_emotes_order.iter().position(|k| k == &key) {
+                        g.personal_emotes_order.remove(pos);
+                    }
+                    g.personal_emotes_order.push_back(key.clone());
                 }
                 g.personal_emotes.insert(key.clone(), normalized);
                 g.compiled_personal.insert(key, Arc::new(map));
@@ -279,9 +388,23 @@ impl CosmeticsRegistry {
         if user_id.is_empty() {
             return;
         }
+        let key = (platform, user_id.to_string());
         if let Ok(mut g) = self.inner.write() {
-            g.user_cosmetics
-                .insert((platform, user_id.to_string()), cosmetics);
+            if !g.user_cosmetics.contains_key(&key) {
+                while g.user_cosmetics.len() >= MAX_USER_COSMETICS {
+                    let Some(oldest) = g.user_cosmetics_order.pop_front() else {
+                        break;
+                    };
+                    g.user_cosmetics.remove(&oldest);
+                }
+                g.user_cosmetics_order.push_back(key.clone());
+            } else {
+                if let Some(pos) = g.user_cosmetics_order.iter().position(|k| k == &key) {
+                    g.user_cosmetics_order.remove(pos);
+                }
+                g.user_cosmetics_order.push_back(key.clone());
+            }
+            g.user_cosmetics.insert(key, cosmetics);
         }
     }
 
@@ -294,9 +417,23 @@ impl CosmeticsRegistry {
         if user_id.is_empty() {
             return;
         }
+        let key = (platform, user_id.to_string());
         if let Ok(mut g) = self.inner.write() {
-            g.user_provider_badges
-                .insert((platform, user_id.to_string()), badges);
+            if !g.user_provider_badges.contains_key(&key) {
+                while g.user_provider_badges.len() >= MAX_USER_PROVIDER_BADGES {
+                    let Some(oldest) = g.user_provider_badges_order.pop_front() else {
+                        break;
+                    };
+                    g.user_provider_badges.remove(&oldest);
+                }
+                g.user_provider_badges_order.push_back(key.clone());
+            } else {
+                if let Some(pos) = g.user_provider_badges_order.iter().position(|k| k == &key) {
+                    g.user_provider_badges_order.remove(pos);
+                }
+                g.user_provider_badges_order.push_back(key.clone());
+            }
+            g.user_provider_badges.insert(key, badges);
         }
     }
 
@@ -381,6 +518,7 @@ impl CosmeticsRegistry {
         let Ok(guard) = self.inner.read() else {
             return message.clone();
         };
+        let global_map = Arc::clone(&guard.compiled_globals);
         let prefs = &guard.preferences;
         let personal_map = if prefs.personal
             && !message.author.id.is_empty()
@@ -408,7 +546,20 @@ impl CosmeticsRegistry {
         let stv_rank = precedence_rank(EmoteProvider::SevenTv);
 
         let lookup_word = |word: &str| -> Option<&Arc<EmoteCatalogEntry>> {
-            let base = channel_map.get(word);
+            let chan_hit = channel_map.get(word);
+            let glob_hit = global_map.get(word);
+            let base = match (chan_hit, glob_hit) {
+                (Some(c), Some(g)) => {
+                    let c_rank =
+                        precedence_rank(infer_emote_provider(c.provider, c.source, &c.image_url));
+                    let g_rank =
+                        precedence_rank(infer_emote_provider(g.provider, g.source, &g.image_url));
+                    if c_rank <= g_rank { Some(c) } else { Some(g) }
+                }
+                (Some(c), None) => Some(c),
+                (None, Some(g)) => Some(g),
+                (None, None) => None,
+            };
             if let Some(ref pmap) = personal_map
                 && let Some(personal_entry) = pmap.get(word)
             {
@@ -488,7 +639,7 @@ impl CosmeticsRegistry {
         }
 
         // 2. Single-pass scan of whitespace-delimited tokens for third-party / personal emotes.
-        if !channel_map.is_empty() || personal_map.is_some() {
+        if !channel_map.is_empty() || !global_map.is_empty() || personal_map.is_some() {
             let mut added_by_key: HashMap<(EmoteProvider, &str, &str), usize> = HashMap::new();
             let mut additions: Vec<EmoteOccurrence> = Vec::new();
 

@@ -8,8 +8,10 @@ use std::collections::{HashMap, HashSet};
 use cpui::{Color, CursorIcon, Key, KeyCode, Scrollbar, Shortcut, Ui};
 
 use crate::assets::UiIcon;
+use crate::assets::fonts::RegisteredFonts;
+use crate::i18n::{tr, unsaved_leave_prompt, unsaved_sections_status};
 use crate::integrations::DonationProvider;
-use crate::model::{ActionCategory, ActionKind, Platform, ThemeSelection};
+use crate::model::{ActionCategory, ActionKind, Language, Platform, ThemeSelection};
 use crate::runtime::AppRuntime;
 use crate::store::{
     AllPreferences, ChatterinoImportCategory, ChatterinoImportMode, DetectedChatterinoSource,
@@ -19,7 +21,7 @@ use crate::theme::ResolvedTheme;
 use crate::theme::color::{normalize_palette_background, normalize_palette_color};
 use crate::ui::state::{ActiveMainView, ModalKind};
 use crate::ui::widgets::{
-    ActionButtonVariant, action_button, form_input, hairline_h, hairline_v, icon_button,
+    ActionButtonVariant, action_button, form_input, hairline_h, icon_button,
     modal_backdrop_and_card, ui_icon,
 };
 
@@ -98,6 +100,61 @@ impl SettingsCategory {
             SettingsCategory::Overlay => "Local OBS browser source chat",
             SettingsCategory::Shortcuts => "Legacy & custom action hotkeys",
             SettingsCategory::TwitchSession => "Channel Points & web OAuth token",
+        }
+    }
+
+    pub const fn label_for(self, lang: Language) -> &'static str {
+        match lang {
+            Language::En => self.label(),
+            Language::Ru => match self {
+                SettingsCategory::General => "Общие",
+                SettingsCategory::Import => "Импорт",
+                SettingsCategory::Chat => "Чат",
+                SettingsCategory::Emotes => "Эмоуты",
+                SettingsCategory::Privacy => "Приватность",
+                SettingsCategory::Translation => "Перевод",
+                SettingsCategory::Moderation => "Модерация",
+                SettingsCategory::Commands => "Команды",
+                SettingsCategory::Twir => "Twir",
+                SettingsCategory::Plugins => "Плагины",
+                SettingsCategory::Integrations => "Интеграции",
+                SettingsCategory::Donations => "Донаты",
+                SettingsCategory::Overlay => "Оверлей OBS",
+                SettingsCategory::Shortcuts => "Сочетания клавиш",
+                SettingsCategory::TwitchSession => "Сессия Twitch",
+            },
+        }
+    }
+
+    pub const fn description_for(self, lang: Language) -> &'static str {
+        match lang {
+            Language::En => self.description(),
+            Language::Ru => match self {
+                SettingsCategory::General => "Внешний вид и обновления",
+                SettingsCategory::Import => "Chatterino, Leafyrino и форки",
+                SettingsCategory::Chat => "Уведомления, правила и история",
+                SettingsCategory::Emotes => "Провайдеры и косметика",
+                SettingsCategory::Privacy => "Режим стримера и скрытие данных",
+                SettingsCategory::Translation => "Языки и провайдеры",
+                SettingsCategory::Moderation => "Тайм-ауты и причины",
+                SettingsCategory::Commands => "Свои команды и действия",
+                SettingsCategory::Twir => "Подсказки команд и текущий трек",
+                SettingsCategory::Plugins => "Локальные и удалённые расширения",
+                SettingsCategory::Integrations => "Сторонние сервисы и подключения",
+                SettingsCategory::Donations => "Оповещения о донатах в чате",
+                SettingsCategory::Overlay => "Внешний вид источника браузера",
+                SettingsCategory::Shortcuts => "Горячие клавиши",
+                SettingsCategory::TwitchSession => "Дополнительная веб-сессия",
+            },
+        }
+    }
+
+    pub const fn section_count(self) -> usize {
+        match self {
+            SettingsCategory::General => 2,
+            SettingsCategory::Chat => 11,
+            SettingsCategory::Commands => 3,
+            _ => 1,
         }
     }
 
@@ -544,9 +601,11 @@ pub fn filter_settings_categories(query: &str) -> Vec<SettingsCategory> {
         .copied()
         .filter(|cat| {
             let hay = format!(
-                "{} {} {}",
+                "{} {} {} {} {}",
                 cat.label().to_lowercase(),
                 cat.description().to_lowercase(),
+                cat.label_for(Language::Ru).to_lowercase(),
+                cat.description_for(Language::Ru).to_lowercase(),
                 cat.search_keywords()
             );
             hay.contains(&trimmed) || words.iter().all(|w| hay.contains(w))
@@ -617,7 +676,7 @@ pub fn format_captured_shortcut(shortcut: &Shortcut) -> Option<String> {
 
 /// Switches `main_view`, opening `SettingsLeaveDialog` instead if leaving Settings with unsaved draft changes.
 pub fn request_main_view_switch(
-    runtime: &AppRuntime,
+    runtime: &mut AppRuntime,
     main_view: &mut ActiveMainView,
     settings_ui: &mut SettingsUiState,
     target: ActiveMainView,
@@ -625,9 +684,14 @@ pub fn request_main_view_switch(
     if *main_view == target {
         return;
     }
-    if *main_view == ActiveMainView::Settings && settings_ui.has_unsaved_changes(&runtime.prefs) {
-        settings_ui.pending_leave_view = Some(target);
-        return;
+    if *main_view == ActiveMainView::Settings {
+        if settings_ui.has_unsaved_changes(&runtime.prefs) {
+            settings_ui.pending_leave_view = Some(target);
+            return;
+        }
+        // Clean leave clears draft so live preview reverts and re-entry always seeds fresh.
+        settings_ui.draft = None;
+        runtime.theme_dirty = true;
     }
     *main_view = target;
 }
@@ -641,11 +705,16 @@ pub fn commit_settings_draft(
         return Err(err);
     }
     if let Some(draft) = settings_ui.draft.clone() {
+        let lang = draft.app_settings.language;
         runtime.prefs = draft;
         runtime.save_all_preferences()?;
         settings_ui.draft = Some(runtime.prefs.clone());
         settings_ui.sync_buffers_needed = true;
-        runtime.push_toast("Settings saved".to_string(), false);
+        runtime.theme_dirty = true;
+        runtime.push_toast(
+            tr(lang, "Settings saved", "Настройки сохранены").to_string(),
+            false,
+        );
     }
     Ok(())
 }
@@ -661,6 +730,12 @@ pub fn render_settings_leave_dialog(
         return;
     };
     let theme = runtime.resolved_theme;
+    let lang = settings_ui
+        .draft
+        .as_ref()
+        .map_or(runtime.prefs.app_settings.language, |d| {
+            d.app_settings.language
+        });
     let dirty_count = settings_ui.dirty_categories(&runtime.prefs).len();
     let val_err = settings_ui.validation_error();
     let mut stay = false;
@@ -671,31 +746,34 @@ pub fn render_settings_leave_dialog(
         ui,
         &theme,
         460.0,
-        "Unsaved Settings Changes",
+        tr(lang, "Unsaved Settings Changes", "Несохранённые изменения"),
         &mut runtime.icon_cache,
         |ui, _| {
             ui.column().w_fill().p(16).gap(12).children(|ui| {
-                ui.text(format!(
-                    "You have unsaved changes in {dirty_count} {}. Do you want to save before leaving Settings?",
-                    if dirty_count == 1 { "section" } else { "sections" }
-                ))
-                .text_size(13)
-                .text_color(theme.text);
+                ui.text(unsaved_leave_prompt(lang, dirty_count))
+                    .text_size(13)
+                    .text_color(theme.text);
 
                 if let Some(err) = &val_err {
                     ui.text(err).text_size(12).text_color(theme.danger_text);
                 }
 
                 ui.row().w_fill().mt(4).gap(8).justify_end().children(|ui| {
-                    if action_button(ui, &theme, "Stay", ActionButtonVariant::Ghost, false)
-                        .clicked()
+                    if action_button(
+                        ui,
+                        &theme,
+                        tr(lang, "Stay", "Остаться"),
+                        ActionButtonVariant::Ghost,
+                        false,
+                    )
+                    .clicked()
                     {
                         stay = true;
                     }
                     if action_button(
                         ui,
                         &theme,
-                        "Discard & leave",
+                        tr(lang, "Discard & leave", "Не сохранять и выйти"),
                         ActionButtonVariant::Danger,
                         false,
                     )
@@ -706,7 +784,7 @@ pub fn render_settings_leave_dialog(
                     if action_button(
                         ui,
                         &theme,
-                        "Save & leave",
+                        tr(lang, "Save & leave", "Сохранить и выйти"),
                         ActionButtonVariant::Accent,
                         val_err.is_some(),
                     )
@@ -723,14 +801,18 @@ pub fn render_settings_leave_dialog(
     if save_and_leave {
         match commit_settings_draft(runtime, settings_ui) {
             Ok(()) => {
+                settings_ui.draft = None;
                 settings_ui.pending_leave_view = None;
+                runtime.theme_dirty = true;
                 *main_view = target;
             }
             Err(err) => runtime.push_toast(err, true),
         }
     } else if discard {
         settings_ui.discard_draft(&runtime.prefs);
+        settings_ui.draft = None;
         settings_ui.pending_leave_view = None;
+        runtime.theme_dirty = true;
         *main_view = target;
     } else if stay || dismissed {
         settings_ui.pending_leave_view = None;
@@ -743,9 +825,13 @@ pub fn render_settings_view(
     runtime: &mut AppRuntime,
     settings_ui: &mut SettingsUiState,
     active_modal: &mut ModalKind,
+    registered_fonts: &RegisteredFonts,
 ) {
     // Ensure draft is initialized from live runtime preferences.
-    let _ = settings_ui.ensure_draft(&runtime.prefs);
+    let lang = settings_ui
+        .ensure_draft(&runtime.prefs)
+        .app_settings
+        .language;
 
     let theme = runtime.resolved_theme;
     let (win_w, _) = ui.window_size();
@@ -755,6 +841,7 @@ pub fn render_settings_view(
     let dirty_count = dirty_cats.len();
     let validation_err = settings_ui.validation_error();
     let matching_cats = filter_settings_categories(&settings_ui.search_query);
+    let has_search = !settings_ui.search_query.trim().is_empty();
     if !matching_cats.is_empty() && !matching_cats.contains(&settings_ui.active_category) {
         settings_ui.active_category = matching_cats[0];
     }
@@ -762,7 +849,7 @@ pub fn render_settings_view(
     let mut do_save = false;
     let mut do_discard = false;
 
-    ui.column().fill().bg(theme.bg).children(|ui| {
+    ui.column().fill().bg(theme.bg).overflow_hidden().children(|ui| {
         // 1. Sticky Header
         ui.column()
             .w_fill()
@@ -778,14 +865,18 @@ pub fn render_settings_view(
                     .items_center()
                     .gap(12)
                     .children(|ui| {
-                        ui.column().gap(2).children(|ui| {
-                            ui.text("Settings")
+                        ui.column().gap(3).children(|ui| {
+                            ui.text(tr(lang, "Settings", "Настройки"))
                                 .text_size(20)
                                 .font_bold()
                                 .text_color(theme.text);
-                            ui.text("Configure appearance, chat rules, emotes, moderation, overlay & hotkeys")
-                                .text_size(12)
-                                .text_color(theme.text2);
+                            ui.text(tr(
+                                lang,
+                                "Search for a setting or pick a category. Save everything with one button.",
+                                "Найдите нужный параметр или выберите категорию. Всё сохраняется одной кнопкой.",
+                            ))
+                            .text_size(12)
+                            .text_color(theme.text2);
                         });
 
                         ui.row().gap(8).items_center().children(|ui| {
@@ -793,7 +884,7 @@ pub fn render_settings_view(
                                 && action_button(
                                     ui,
                                     &theme,
-                                    "Discard",
+                                    tr(lang, "Discard", "Отменить"),
                                     ActionButtonVariant::Default,
                                     false,
                                 )
@@ -805,7 +896,7 @@ pub fn render_settings_view(
                             if action_button(
                                 ui,
                                 &theme,
-                                "Save changes",
+                                tr(lang, "Save changes", "Сохранить изменения"),
                                 ActionButtonVariant::Accent,
                                 save_disabled,
                             )
@@ -822,14 +913,14 @@ pub fn render_settings_view(
                     (err.clone(), theme.danger_text)
                 } else if dirty_count > 0 {
                     (
-                        format!(
-                            "{dirty_count} unsaved {}",
-                            if dirty_count == 1 { "section" } else { "sections" }
-                        ),
+                        unsaved_sections_status(lang, dirty_count),
                         theme.accent.primary,
                     )
                 } else {
-                    ("All changes saved".to_string(), theme.text2)
+                    (
+                        tr(lang, "All changes saved", "Все изменения сохранены").to_string(),
+                        theme.text2,
+                    )
                 };
                 ui.text(status_text).text_size(11).text_color(status_color);
 
@@ -847,7 +938,12 @@ pub fn render_settings_view(
                     .children(|ui| {
                         ui_icon(ui, &mut runtime.icon_cache, UiIcon::Search, 15.0, theme.text2);
                         ui.text_input(&mut settings_ui.search_query)
-                            .placeholder("Search settings (English / Русский)...")
+                            .placeholder(tr(
+                                lang,
+                                "Search settings…",
+                                "Поиск настроек…",
+                            ))
+                            .small()
                             .unframed()
                             .w_fill();
                         if !settings_ui.search_query.is_empty() {
@@ -861,7 +957,7 @@ pub fn render_settings_view(
                                 11.0,
                                 false,
                                 false,
-                                Some("Clear search"),
+                                Some(tr(lang, "Clear search", "Очистить поиск")),
                             );
                             if clear_r.clicked() {
                                 settings_ui.search_query.clear();
@@ -884,9 +980,19 @@ pub fn render_settings_view(
                         for &cat in &matching_cats {
                             let active = settings_ui.active_category == cat;
                             let dirty = dirty_cats.contains(&cat);
-                            render_category_nav_item(ui, &theme, cat, active, dirty, true, |c| {
-                                settings_ui.active_category = c;
-                            });
+                            render_category_nav_item(
+                                ui,
+                                &theme,
+                                cat,
+                                lang,
+                                active,
+                                dirty,
+                                has_search,
+                                true,
+                                |c| {
+                                    settings_ui.active_category = c;
+                                },
+                            );
                         }
                     });
                 hairline_h(ui, theme.border);
@@ -895,8 +1001,10 @@ pub fn render_settings_view(
                     runtime,
                     settings_ui,
                     active_modal,
+                    registered_fonts,
                     &matching_cats,
                     &dirty_cats,
+                    lang,
                     true,
                 );
             });
@@ -908,7 +1016,7 @@ pub fn render_settings_view(
                     .h_fill()
                     .scrollbar(Scrollbar::Auto)
                     .children(|ui| {
-                        ui.column().w_fill().p(12).gap(4).children(|ui| {
+                        ui.column().w_fill().p(16).gap(4).children(|ui| {
                             for &cat in &matching_cats {
                                 let active = settings_ui.active_category == cat;
                                 let dirty = dirty_cats.contains(&cat);
@@ -916,8 +1024,10 @@ pub fn render_settings_view(
                                     ui,
                                     &theme,
                                     cat,
+                                    lang,
                                     active,
                                     dirty,
+                                    has_search,
                                     false,
                                     |c| {
                                         settings_ui.active_category = c;
@@ -927,7 +1037,7 @@ pub fn render_settings_view(
                         });
                     });
 
-                hairline_v(ui, 10000.0, theme.border);
+                ui.column().w(1).h_fill().bg(theme.border);
 
                 // Right scrollable content
                 render_settings_content_pane(
@@ -935,8 +1045,10 @@ pub fn render_settings_view(
                     runtime,
                     settings_ui,
                     active_modal,
+                    registered_fonts,
                     &matching_cats,
                     &dirty_cats,
+                    lang,
                     false,
                 );
             });
@@ -945,19 +1057,31 @@ pub fn render_settings_view(
 
     if do_discard {
         settings_ui.discard_draft(&runtime.prefs);
-        runtime.push_toast("Discarded unsaved settings changes".to_string(), false);
+        runtime.theme_dirty = true;
+        runtime.push_toast(
+            tr(
+                runtime.prefs.app_settings.language,
+                "Discarded unsaved settings changes",
+                "Несохранённые изменения отменены",
+            )
+            .to_string(),
+            false,
+        );
     }
     if do_save && let Err(err) = commit_settings_draft(runtime, settings_ui) {
         runtime.push_toast(err, true);
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_category_nav_item(
     ui: &mut Ui<'_>,
     theme: &ResolvedTheme,
     cat: SettingsCategory,
+    lang: Language,
     active: bool,
     dirty: bool,
+    show_count: bool,
     narrow: bool,
     on_select: impl FnOnce(SettingsCategory),
 ) {
@@ -973,9 +1097,8 @@ fn render_category_nav_item(
     };
     let mut item = ui
         .column()
-        .px(if narrow { 8 } else { 10 })
-        .py(if narrow { 6 } else { 8 })
-        .gap(2)
+        .p(if narrow { 8 } else { 10 })
+        .gap(3)
         .rounded(7)
         .bg(bg)
         .border(1, border)
@@ -989,9 +1112,14 @@ fn render_category_nav_item(
     if !narrow {
         item = item.w_fill();
     }
+    let label_text = if show_count {
+        format!("{} ({})", cat.label_for(lang), cat.section_count())
+    } else {
+        cat.label_for(lang).to_string()
+    };
     let (_, resp) = item.children_with_response(|ui| {
         ui.row().gap(6).items_center().children(|ui| {
-            ui.text(cat.label())
+            ui.text(&label_text)
                 .text_size(12)
                 .font_weight(if active {
                     cpui::FontWeight::BOLD
@@ -1008,10 +1136,9 @@ fn render_category_nav_item(
             }
         });
         if !narrow {
-            ui.text(cat.description())
+            ui.text(cat.description_for(lang))
                 .text_size(10)
-                .text_color(theme.text2)
-                .truncate();
+                .text_color(theme.text2);
         }
     });
     if resp.hovered() {
@@ -1022,13 +1149,16 @@ fn render_category_nav_item(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_settings_content_pane(
     ui: &mut Ui<'_>,
     runtime: &mut AppRuntime,
     settings_ui: &mut SettingsUiState,
     active_modal: &mut ModalKind,
+    registered_fonts: &RegisteredFonts,
     matching_cats: &[SettingsCategory],
     dirty_cats: &[SettingsCategory],
+    lang: Language,
     narrow: bool,
 ) {
     let theme = runtime.resolved_theme;
@@ -1062,16 +1192,22 @@ fn render_settings_content_pane(
                                         24.0,
                                         theme.text2,
                                     );
-                                    ui.text("No matching settings")
+                                    ui.text(tr(lang, "No matching settings", "Ничего не найдено"))
                                         .text_size(15)
                                         .font_semibold()
                                         .text_color(theme.text);
-                                    ui.text(format!(
-                                    "Nothing matched \"{}\". Try another keyword or clear search.",
-                                    settings_ui.search_query
-                                ))
-                                .text_size(12)
-                                .text_color(theme.text2);
+                                    ui.text(match lang {
+                                        Language::En => format!(
+                                            "Nothing matched \"{}\". Try another keyword or clear search.",
+                                            settings_ui.search_query
+                                        ),
+                                        Language::Ru => format!(
+                                            "По запросу «{}» ничего не найдено. Попробуйте другой запрос или очистите поиск.",
+                                            settings_ui.search_query
+                                        ),
+                                    })
+                                    .text_size(12)
+                                    .text_color(theme.text2);
                                 });
                             return;
                         }
@@ -1084,6 +1220,7 @@ fn render_settings_content_pane(
                                 runtime,
                                 settings_ui,
                                 active_modal,
+                                registered_fonts,
                                 is_dirty,
                                 narrow,
                             ),
@@ -1153,7 +1290,12 @@ fn render_settings_content_pane(
                                 narrow,
                             ),
                             SettingsCategory::Integrations => {
-                                other_sections::render_integrations_category(ui, runtime, narrow)
+                                other_sections::render_integrations_category(
+                                    ui,
+                                    runtime,
+                                    lang,
+                                    narrow,
+                                )
                             }
                             SettingsCategory::Donations => {
                                 other_sections::render_donations_category(
@@ -1180,7 +1322,12 @@ fn render_settings_content_pane(
                                 )
                             }
                             SettingsCategory::TwitchSession => {
-                                other_sections::render_twitch_session_category(ui, runtime, narrow)
+                                other_sections::render_twitch_session_category(
+                                    ui,
+                                    runtime,
+                                    lang,
+                                    narrow,
+                                )
                             }
                         }
                     });
@@ -1203,33 +1350,73 @@ pub fn settings_section_card(
     narrow: bool,
     body: impl FnOnce(&mut Ui<'_>, &mut crate::assets::IconCache),
 ) {
+    settings_section_card_with_desc(
+        ui,
+        icon_cache,
+        theme,
+        icon,
+        title,
+        None,
+        Language::En,
+        dirty,
+        narrow,
+        body,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn settings_section_card_with_desc(
+    ui: &mut Ui<'_>,
+    icon_cache: &mut crate::assets::IconCache,
+    theme: &ResolvedTheme,
+    icon: Option<UiIcon>,
+    title: &str,
+    desc: Option<&str>,
+    lang: Language,
+    dirty: bool,
+    narrow: bool,
+    body: impl FnOnce(&mut Ui<'_>, &mut crate::assets::IconCache),
+) {
     ui.column()
         .w_fill()
-        .p(if narrow { 14.0 } else { 20.0 })
+        .py(20)
+        .px(if narrow { 14.0 } else { 20.0 })
         .gap(10)
         .rounded(14)
         .bg(theme.surface)
         .border(1, theme.border)
         .children(|ui| {
-            ui.row().w_fill().gap(8).items_center().children(|ui| {
-                if let Some(ic) = icon {
-                    ui_icon(ui, icon_cache, ic, 16.0, theme.text2);
-                }
-                ui.text(title.to_uppercase())
-                    .text_size(16)
-                    .font_black()
-                    .text_color(theme.text2);
-                if dirty {
-                    ui.row().gap(5).ml(6).items_center().children(|ui| {
-                        ui.row().size(6, 6).rounded_full().bg(theme.accent.primary);
-                        ui.text("UNSAVED")
-                            .text_size(10)
-                            .font_bold()
-                            .text_color(theme.accent.primary);
+            ui.row()
+                .w_fill()
+                .justify_between()
+                .items_center()
+                .gap(12)
+                .pb(if desc.is_some() { 0 } else { 4 })
+                .children(|ui| {
+                    ui.row().gap(8).items_center().children(|ui| {
+                        ui.text(title.to_uppercase())
+                            .text_size(16)
+                            .font_black()
+                            .text_color(theme.text2);
+                        if let Some(ic) = icon {
+                            ui.row().pt(2).children(|ui| {
+                                ui_icon(ui, icon_cache, ic, 16.0, theme.text);
+                            });
+                        }
                     });
-                }
-            });
-            hairline_h(ui, theme.border);
+                    if dirty {
+                        ui.row().gap(5).items_center().children(|ui| {
+                            ui.row().size(6, 6).rounded_full().bg(theme.accent.primary);
+                            ui.text(tr(lang, "UNSAVED", "НЕ СОХРАНЕНО"))
+                                .text_size(10)
+                                .font_bold()
+                                .text_color(theme.accent.primary);
+                        });
+                    }
+                });
+            if let Some(description) = desc {
+                ui.text(description).text_size(12).text_color(theme.text2);
+            }
             body(ui, icon_cache);
         });
 }

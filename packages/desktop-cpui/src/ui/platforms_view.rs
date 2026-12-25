@@ -4,7 +4,8 @@ use std::time::{Duration, Instant};
 use cpui::{Color, CursorIcon, Key, Place, Scrollbar, Side, Ui};
 
 use crate::assets::UiIcon;
-use crate::model::{Account, Platform, PlatformConnectionState, PlatformStatus};
+use crate::i18n::tr;
+use crate::model::{Account, Language, Platform, PlatformConnectionState, PlatformStatus};
 use crate::runtime::{AppRuntime, StreamEditorInfo};
 use crate::ui::widgets::{
     ActionButtonVariant, action_button, avatar_circle, clicked_outside_rects, form_input,
@@ -64,17 +65,36 @@ pub fn platform_status_summary(
     saved_count: usize,
     conn_state: Option<&PlatformConnectionState>,
 ) -> (Color, String) {
+    platform_status_summary_for(
+        platform,
+        active_account,
+        saved_count,
+        conn_state,
+        Language::En,
+    )
+}
+
+pub fn platform_status_summary_for(
+    platform: Platform,
+    active_account: Option<&Account>,
+    saved_count: usize,
+    conn_state: Option<&PlatformConnectionState>,
+    lang: Language,
+) -> (Color, String) {
     let green = Color::hex(0x22C55E);
     let amber = Color::hex(0xF59E0B);
     let red = Color::hex(0xEF4444);
     let gray = Color::hex(0x4B5563);
 
     match conn_state.map(|s| s.status) {
-        Some(PlatformStatus::Connecting) => (amber, "Connecting...".to_string()),
+        Some(PlatformStatus::Connecting) => (
+            amber,
+            tr(lang, "Connecting...", "Подключение...").to_string(),
+        ),
         Some(PlatformStatus::Error) => {
             let msg = conn_state.and_then(|s| s.error.as_deref()).unwrap_or("");
             let short = if msg.is_empty() {
-                "Connection error".to_string()
+                tr(lang, "Connection error", "Ошибка подключения").to_string()
             } else {
                 msg.chars().take(48).collect()
             };
@@ -83,26 +103,47 @@ pub fn platform_status_summary(
         Some(PlatformStatus::Connected) => {
             if active_account.is_some() {
                 if saved_count > 1 {
-                    (green, format!("Connected ({saved_count} accounts)"))
+                    (
+                        green,
+                        match lang {
+                            Language::En => format!("Connected ({saved_count} accounts)"),
+                            Language::Ru => format!("Подключено (аккаунтов: {saved_count})"),
+                        },
+                    )
                 } else {
-                    (green, "Connected".to_string())
+                    (green, tr(lang, "Connected", "Подключено").to_string())
                 }
             } else {
-                (green, "Connected (anonymous)".to_string())
+                (
+                    green,
+                    tr(lang, "Connected (anonymous)", "Подключено (анонимно)").to_string(),
+                )
             }
         }
         _ => {
             if active_account.is_some() {
                 if saved_count > 1 {
-                    (green, format!("Connected ({saved_count} accounts)"))
+                    (
+                        green,
+                        match lang {
+                            Language::En => format!("Connected ({saved_count} accounts)"),
+                            Language::Ru => format!("Подключено (аккаунтов: {saved_count})"),
+                        },
+                    )
                 } else {
-                    (green, "Connected".to_string())
+                    (green, tr(lang, "Connected", "Подключено").to_string())
                 }
             } else if saved_count > 0 {
-                (gray, format!("{saved_count} saved (anonymous)"))
+                (
+                    gray,
+                    match lang {
+                        Language::En => format!("{saved_count} saved (anonymous)"),
+                        Language::Ru => format!("Сохранено: {saved_count} (анонимно)"),
+                    },
+                )
             } else {
                 let _ = platform;
-                (gray, "Not connected".to_string())
+                (gray, tr(lang, "Not connected", "Не подключено").to_string())
             }
         }
     }
@@ -115,6 +156,7 @@ pub fn render_platforms_view(
     platforms_ui: &mut PlatformsUiState,
 ) {
     let theme = runtime.resolved_theme;
+    let lang = runtime.prefs.app_settings.language;
     let (win_w, _) = ui.window_size();
     let narrow = win_w < 760.0;
 
@@ -154,15 +196,17 @@ pub fn render_platforms_view(
                     ui.column().pl(8).gap(4).children(|ui| {
                         ui.row().gap(10).items_center().children(|ui| {
                             ui_icon(ui, &mut runtime.icon_cache, UiIcon::Globe, 30.0, theme.text);
-                            ui.text("Platforms")
+                            ui.text(tr(lang, "Platforms", "Платформы"))
                                 .text_size(30)
                                 .font_bold()
                                 .text_color(theme.text);
                         });
                         ui.rich_text::<()>(|t| {
-                            t.text(
+                            t.text(tr(
+                                lang,
                                 "Connect accounts, manage multiple logins, and edit stream metadata",
-                            )
+                                "Подключайте аккаунты, управляйте профилями и редактируйте данные стрима",
+                            ))
                             .underline();
                         })
                         .text_size(18)
@@ -270,13 +314,15 @@ fn render_platform_card(
     actions: &mut PendingPlatformActions,
 ) {
     let theme = runtime.resolved_theme;
+    let lang = runtime.prefs.app_settings.language;
     let brand = theme.platform_colors.for_platform(platform);
     let emblem_fg = if platform == Platform::Kick {
         Color::hex(0x000000)
     } else {
         Color::hex(0xFFFFFF)
     };
-    let (dot_color, status_label) = platform_status_summary(platform, active, saved.len(), conn);
+    let (dot_color, status_label) =
+        platform_status_summary_for(platform, active, saved.len(), conn, lang);
     let has_accounts = active.is_some() || !saved.is_empty();
     let expanded = has_accounts && platforms_ui.is_expanded(platform);
 
@@ -344,9 +390,9 @@ fn render_platform_card(
                             false,
                             false,
                             Some(if expanded {
-                                "Add another account"
+                                tr(lang, "Add another account", "Добавить ещё аккаунт")
                             } else {
-                                "Show active account"
+                                tr(lang, "Show active account", "Показать активный аккаунт")
                             }),
                         );
                         if resp.clicked() {
@@ -410,7 +456,7 @@ fn render_platform_card(
                                 })
                                 .center()
                                 .children_with_response(|ui| {
-                                    ui.text("Disconnect")
+                                    ui.text(tr(lang, "Disconnect", "Отключить"))
                                         .text_size(12)
                                         .font_semibold()
                                         .text_color(theme.text2);
@@ -425,14 +471,25 @@ fn render_platform_card(
                     } else {
                         // Anonymous mode with saved accounts available
                         ui.column().w_fill().gap(10).children(|ui| {
-                            ui.text("Browsing anonymously (read-only)")
-                                .text_size(12)
-                                .text_color(theme.text2);
+                            ui.text(tr(
+                                lang,
+                                "Browsing anonymously (read-only)",
+                                "Анонимный режим (только чтение)",
+                            ))
+                            .text_size(12)
+                            .text_color(theme.text2);
                             if let Some(first) = saved.first()
                                 && action_button(
                                     ui,
                                     &theme,
-                                    &format!("Use first added (@{})", first.username),
+                                    &match lang {
+                                        Language::En => {
+                                            format!("Use first added (@{})", first.username)
+                                        }
+                                        Language::Ru => {
+                                            format!("Использовать @{}", first.username)
+                                        }
+                                    },
                                     ActionButtonVariant::Accent,
                                     false,
                                 )
@@ -472,15 +529,27 @@ fn render_platform_card(
                 ui.column().fill().p(16).gap(14).center().children(|ui| {
                     ui_icon(ui, &mut runtime.icon_cache, UiIcon::Link, 28.0, theme.text2);
                     ui.text(if saved.is_empty() {
-                        format!(
-                            "Sign in with {} to send messages and moderate.",
-                            platform.display_name()
-                        )
+                        match lang {
+                            Language::En => format!(
+                                "Sign in with {} to send messages and moderate.",
+                                platform.display_name()
+                            ),
+                            Language::Ru => format!(
+                                "Войдите в {}, чтобы отправлять сообщения и модерировать.",
+                                platform.display_name()
+                            ),
+                        }
                     } else {
-                        format!(
-                            "Add another {} account to switch quickly.",
-                            platform.display_name()
-                        )
+                        match lang {
+                            Language::En => format!(
+                                "Add another {} account to switch quickly.",
+                                platform.display_name()
+                            ),
+                            Language::Ru => format!(
+                                "Добавьте ещё один аккаунт {} для быстрого переключения.",
+                                platform.display_name()
+                            ),
+                        }
                     })
                     .text_size(12)
                     .text_color(theme.text2);
@@ -508,7 +577,7 @@ fn render_platform_card(
                                         14.0,
                                         theme.text,
                                     );
-                                    ui.text("Add account")
+                                    ui.text(tr(lang, "Add account", "Добавить аккаунт"))
                                         .text_size(13)
                                         .font_semibold()
                                         .text_color(theme.text);
@@ -565,6 +634,7 @@ fn render_stream_editor(
     actions: &mut PendingPlatformActions,
 ) {
     let theme = runtime.resolved_theme;
+    let lang = runtime.prefs.app_settings.language;
     let editor = platforms_ui.stream_editors.entry(platform).or_default();
     let just_saved = info
         .last_saved_at
@@ -585,10 +655,15 @@ fn render_stream_editor(
                             Color::hex(0xEF4444).alpha(0.15),
                             Color::hex(0xEF4444).alpha(0.35),
                             Color::hex(0xEF4444),
-                            "LIVE",
+                            tr(lang, "LIVE", "В ЭФИРЕ"),
                         )
                     } else {
-                        (theme.surface2, theme.border, theme.text2, "OFFLINE")
+                        (
+                            theme.surface2,
+                            theme.border,
+                            theme.text2,
+                            tr(lang, "OFFLINE", "НЕ В СЕТИ"),
+                        )
                     };
                     ui.row()
                         .px(7)
@@ -604,11 +679,18 @@ fn render_stream_editor(
                         });
 
                     if info.is_live {
-                        ui.text(format!("{} viewers", format_viewer_count(info.viewers)))
-                            .text_size(12)
-                            .text_color(theme.text2);
+                        ui.text(match lang {
+                            Language::En => {
+                                format!("{} viewers", format_viewer_count(info.viewers))
+                            }
+                            Language::Ru => {
+                                format!("{} на стриме", format_viewer_count(info.viewers))
+                            }
+                        })
+                        .text_size(12)
+                        .text_color(theme.text2);
                     } else if just_saved {
-                        ui.text("Saved")
+                        ui.text(tr(lang, "Saved", "Сохранено"))
                             .text_size(11)
                             .font_semibold()
                             .text_color(theme.success_text);
@@ -626,7 +708,7 @@ fn render_stream_editor(
                         5.0,
                         false,
                         info.loading,
-                        Some("Refresh stream status"),
+                        Some(tr(lang, "Refresh stream status", "Обновить статус стрима")),
                     );
                     if refresh_resp.clicked() && !info.loading {
                         actions.refresh_stream = Some(platform);
@@ -650,7 +732,7 @@ fn render_stream_editor(
                                 12.0,
                                 theme.accent.primary,
                             );
-                            ui.text("Edit")
+                            ui.text(tr(lang, "Edit", "Изменить"))
                                 .text_size(11)
                                 .font_semibold()
                                 .text_color(theme.accent.primary);
@@ -671,9 +753,9 @@ fn render_stream_editor(
 
                 let title_display = if info.title.trim().is_empty() {
                     if info.loading {
-                        "Loading stream info..."
+                        tr(lang, "Loading stream info...", "Загрузка данных стрима...")
                     } else {
-                        "No stream title set"
+                        tr(lang, "No stream title set", "Название стрима не задано")
                     }
                 } else {
                     info.title.as_str()
@@ -708,7 +790,7 @@ fn render_stream_editor(
                                 12.0,
                                 theme.text2,
                             );
-                            ui.text("EDIT STREAM")
+                            ui.text(tr(lang, "EDIT STREAM", "РЕДАКТИРОВАНИЕ СТРИМА"))
                                 .text_size(11)
                                 .font_bold()
                                 .text_color(theme.text2);
@@ -774,7 +856,7 @@ fn render_stream_editor(
 
                 // Title input (max 140 chars)
                 ui.row().w_fill().justify_between().children(|ui| {
-                    ui.text("TITLE")
+                    ui.text(tr(lang, "TITLE", "НАЗВАНИЕ"))
                         .text_size(10)
                         .font_bold()
                         .text_color(theme.text2);
@@ -785,7 +867,12 @@ fn render_stream_editor(
                     .text_size(10)
                     .text_color(theme.text2);
                 });
-                let title_resp = form_input(ui, &theme, &mut editor.title, "Stream title...");
+                let title_resp = form_input(
+                    ui,
+                    &theme,
+                    &mut editor.title,
+                    tr(lang, "Stream title...", "Название стрима..."),
+                );
                 if editor.title.chars().count() > MAX_STREAM_TITLE_CHARS {
                     editor.title = editor.title.chars().take(MAX_STREAM_TITLE_CHARS).collect();
                 }
@@ -809,7 +896,7 @@ fn render_stream_editor(
                         11.0,
                         theme.text2,
                     );
-                    ui.text("CATEGORY")
+                    ui.text(tr(lang, "CATEGORY", "КАТЕГОРИЯ"))
                         .text_size(10)
                         .font_bold()
                         .text_color(theme.text2);
@@ -818,7 +905,11 @@ fn render_stream_editor(
                     ui,
                     &theme,
                     &mut editor.category_query,
-                    "Search category / game...",
+                    tr(
+                        lang,
+                        "Search category / game...",
+                        "Поиск категории / игры...",
+                    ),
                 );
                 if cat_resp.changed() {
                     editor.dropdown_open = true;
@@ -889,6 +980,7 @@ fn render_saved_accounts_section(
     actions: &mut PendingPlatformActions,
 ) {
     let theme = runtime.resolved_theme;
+    let lang = runtime.prefs.app_settings.language;
     let rt_handle = runtime.tokio_rt.handle().clone();
 
     ui.column().w_fill().gap(12).children(|ui| {
@@ -896,14 +988,18 @@ fn render_saved_accounts_section(
         ui.column().pl(8).gap(4).children(|ui| {
             ui.row().gap(8).items_center().children(|ui| {
                 ui_icon(ui, &mut runtime.icon_cache, UiIcon::Users, 18.0, theme.text);
-                ui.text("Saved Accounts")
+                ui.text(tr(lang, "Saved Accounts", "Сохранённые аккаунты"))
                     .text_size(20)
                     .font_bold()
                     .text_color(theme.text);
             });
-            ui.text("Click any saved account to make it the active login for its platform")
-                .text_size(12)
-                .text_color(theme.text2);
+            ui.text(tr(
+                lang,
+                "Click any saved account to make it the active login for its platform",
+                "Нажмите на любой сохранённый аккаунт, чтобы сделать его активным",
+            ))
+            .text_size(12)
+            .text_color(theme.text2);
         });
 
         // 4-platform rows panel
@@ -958,7 +1054,14 @@ fn render_saved_accounts_section(
                                         .text_color(theme.text);
                                     let sub = match active_accounts.get(&platform) {
                                         Some(acc) => format!("@{}", acc.username),
-                                        None => format!("{} saved", plat_accounts.len()),
+                                        None => match lang {
+                                            Language::En => {
+                                                format!("{} saved", plat_accounts.len())
+                                            }
+                                            Language::Ru => {
+                                                format!("Сохранено: {}", plat_accounts.len())
+                                            }
+                                        },
                                     };
                                     ui.text(sub)
                                         .text_size(11)
@@ -971,9 +1074,13 @@ fn render_saved_accounts_section(
                             ui.column().fill().gap(4).children(|ui| {
                                 if plat_accounts.is_empty() {
                                     ui.row().py(10).children(|ui| {
-                                        ui.text("No saved accounts")
-                                            .text_size(12)
-                                            .text_color(theme.text2);
+                                        ui.text(tr(
+                                            lang,
+                                            "No saved accounts",
+                                            "Нет сохранённых аккаунтов",
+                                        ))
+                                        .text_size(12)
+                                        .text_color(theme.text2);
                                     });
                                 } else {
                                     for acc in plat_accounts {
@@ -1023,12 +1130,14 @@ fn render_saved_accounts_section(
                                                                 Color::hex(0x22C55E).alpha(0.28),
                                                             )
                                                             .children(|ui| {
-                                                                ui.text("ACTIVE")
-                                                                    .text_size(10)
-                                                                    .font_bold()
-                                                                    .text_color(Color::hex(
-                                                                        0x22C55E,
-                                                                    ));
+                                                                ui.text(tr(
+                                                                    lang,
+                                                                    "ACTIVE",
+                                                                    "АКТИВЕН",
+                                                                ))
+                                                                .text_size(10)
+                                                                .font_bold()
+                                                                .text_color(Color::hex(0x22C55E));
                                                             });
                                                     } else if is_anonymous_mode {
                                                         ui.row()
@@ -1038,10 +1147,14 @@ fn render_saved_accounts_section(
                                                             .bg(theme.fill)
                                                             .border(1, theme.border)
                                                             .children(|ui| {
-                                                                ui.text("ANONYMOUS")
-                                                                    .text_size(10)
-                                                                    .font_bold()
-                                                                    .text_color(theme.text2);
+                                                                ui.text(tr(
+                                                                    lang,
+                                                                    "ANONYMOUS",
+                                                                    "АНОНИМНО",
+                                                                ))
+                                                                .text_size(10)
+                                                                .font_bold()
+                                                                .text_color(theme.text2);
                                                             });
                                                     }
 
@@ -1055,7 +1168,11 @@ fn render_saved_accounts_section(
                                                         6.0,
                                                         false,
                                                         false,
-                                                        Some("Account options"),
+                                                        Some(tr(
+                                                            lang,
+                                                            "Account options",
+                                                            "Параметры аккаунта",
+                                                        )),
                                                     );
                                                     if menu_btn.clicked() {
                                                         let rect = menu_btn.rect();
@@ -1095,6 +1212,7 @@ fn render_add_account_dropdown(
         return;
     };
     let theme = runtime.resolved_theme;
+    let lang = runtime.prefs.app_settings.language;
     let mut close = ui.key_pressed(Key::Escape);
 
     let (_, resp) = ui
@@ -1115,13 +1233,17 @@ fn render_add_account_dropdown(
                 .rounded(5)
                 .hover(|s| s.bg(theme.fill_hover))
                 .children_with_response(|ui| {
-                    ui.text("Open in browser")
+                    ui.text(tr(lang, "Open in browser", "Открыть в браузере"))
                         .text_size(12)
                         .font_semibold()
                         .text_color(theme.text);
-                    ui.text("Start sign-in flow in your default browser")
-                        .text_size(11)
-                        .text_color(theme.text2);
+                    ui.text(tr(
+                        lang,
+                        "Start sign-in flow in your default browser",
+                        "Начать вход в браузере по умолчанию",
+                    ))
+                    .text_size(11)
+                    .text_color(theme.text2);
                 });
             if open_r.hovered() {
                 ui.set_cursor(CursorIcon::Pointer);
@@ -1140,13 +1262,17 @@ fn render_add_account_dropdown(
                 .rounded(5)
                 .hover(|s| s.bg(theme.fill_hover))
                 .children_with_response(|ui| {
-                    ui.text("Copy auth link")
+                    ui.text(tr(lang, "Copy auth link", "Скопировать ссылку входа"))
                         .text_size(12)
                         .font_semibold()
                         .text_color(theme.text);
-                    ui.text("Copy sign-in URL to clipboard for another browser")
-                        .text_size(11)
-                        .text_color(theme.text2);
+                    ui.text(tr(
+                        lang,
+                        "Copy sign-in URL to clipboard for another browser",
+                        "Скопировать ссылку авторизации для другого браузера",
+                    ))
+                    .text_size(11)
+                    .text_color(theme.text2);
                 });
             if copy_r.hovered() {
                 ui.set_cursor(CursorIcon::Pointer);
@@ -1175,6 +1301,7 @@ fn render_saved_account_menu(
         return;
     };
     let theme = runtime.resolved_theme;
+    let lang = runtime.prefs.app_settings.language;
     let is_active = runtime
         .active_accounts
         .get(&platform)
@@ -1196,7 +1323,7 @@ fn render_saved_account_menu(
                     &mut runtime.icon_cache,
                     &theme,
                     Some(UiIcon::Eye),
-                    "Use anonymously",
+                    tr(lang, "Use anonymously", "Войти анонимно"),
                     false,
                 )
                 .clicked()
@@ -1209,7 +1336,7 @@ fn render_saved_account_menu(
                 &mut runtime.icon_cache,
                 &theme,
                 Some(UiIcon::Trash),
-                "Forget account",
+                tr(lang, "Forget account", "Забыть аккаунт"),
                 true,
             )
             .clicked()
@@ -1266,6 +1393,9 @@ pub fn render_account_selector_modal(
     platforms_ui: &mut PlatformsUiState,
 ) -> bool {
     let theme = runtime.resolved_theme;
+    let lang = runtime.prefs.app_settings.language;
+    let (_, win_h) = ui.window_size();
+    let list_max_h = ((win_h * 0.85).max(200.0) - 68.0).clamp(140.0, 500.0);
     let accounts = runtime.accounts.clone();
     let active_accounts = runtime.active_accounts.clone();
     let mut actions = PendingPlatformActions::default();
@@ -1275,12 +1405,12 @@ pub fn render_account_selector_modal(
         ui,
         &theme,
         660.0,
-        "Account Selector",
+        tr(lang, "Account Selector", "Выбор аккаунта"),
         &mut modal_icons,
         |ui, _| {
             ui.scroll()
                 .w_fill()
-                .max_h(500)
+                .max_h(list_max_h)
                 .scrollbar(Scrollbar::Auto)
                 .children(|ui| {
                     ui.column().w_fill().p(16).children(|ui| {

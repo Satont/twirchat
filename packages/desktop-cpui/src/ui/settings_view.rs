@@ -200,4 +200,92 @@ mod tests {
         );
         assert!(reloaded.has_translation_api_key(crate::model::TranslationProvider::Deepl));
     }
+
+    #[test]
+    fn live_theme_and_language_preview_reverts_cleanly_without_saving() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut cfg = crate::config::AppConfig::from_env();
+        cfg.db_path = dir.path().join("preview_revert_test.db");
+        cfg.image_cache_dir = dir.path().join("cache");
+
+        let mut rt = crate::runtime::AppRuntime::new(cfg, false).unwrap();
+        let persisted_theme = rt.prefs.app_settings.theme;
+        let persisted_lang = rt.prefs.app_settings.language;
+
+        let mut ui_state = crate::ui::state::UiState {
+            main_view: crate::ui::state::ActiveMainView::Settings,
+            ..Default::default()
+        };
+
+        // Mutate Settings draft only — persisted AppSettings must stay untouched.
+        {
+            let draft = ui_state.settings_ui.ensure_draft(&rt.prefs);
+            draft.app_settings.theme = ThemeSelection::Preset(ThemePreset::Dracula);
+            draft.app_settings.language = Language::Ru;
+            draft.app_settings.app_font_size = 16;
+        }
+        assert_eq!(rt.prefs.app_settings.theme, persisted_theme);
+        assert_eq!(rt.prefs.app_settings.language, persisted_lang);
+
+        // While in Settings, effective_app_settings reflects the live draft.
+        let eff = ui_state.effective_app_settings(&rt.prefs.app_settings);
+        assert_eq!(eff.theme, ThemeSelection::Preset(ThemePreset::Dracula));
+        assert_eq!(eff.language, Language::Ru);
+        assert_eq!(eff.app_font_size, 16);
+
+        // Requesting to leave opens SettingsLeaveDialog while keeping preview active.
+        request_main_view_switch(
+            &mut rt,
+            &mut ui_state.main_view,
+            &mut ui_state.settings_ui,
+            crate::ui::state::ActiveMainView::Chat,
+        );
+        assert_eq!(
+            ui_state.main_view,
+            crate::ui::state::ActiveMainView::Settings
+        );
+        assert_eq!(
+            ui_state.settings_ui.pending_leave_view,
+            Some(crate::ui::state::ActiveMainView::Chat)
+        );
+        assert_eq!(
+            ui_state
+                .effective_app_settings(&rt.prefs.app_settings)
+                .theme,
+            ThemeSelection::Preset(ThemePreset::Dracula)
+        );
+
+        // Clicking Discard restores draft to persisted settings immediately.
+        ui_state.settings_ui.discard_draft(&rt.prefs);
+        assert_eq!(
+            ui_state
+                .effective_app_settings(&rt.prefs.app_settings)
+                .theme,
+            persisted_theme
+        );
+        assert_eq!(
+            ui_state
+                .effective_app_settings(&rt.prefs.app_settings)
+                .language,
+            persisted_lang
+        );
+
+        // Clean leave clears draft and reverts to persisted settings.
+        ui_state.settings_ui.pending_leave_view = None;
+        request_main_view_switch(
+            &mut rt,
+            &mut ui_state.main_view,
+            &mut ui_state.settings_ui,
+            crate::ui::state::ActiveMainView::Chat,
+        );
+        assert_eq!(ui_state.main_view, crate::ui::state::ActiveMainView::Chat);
+        assert!(ui_state.settings_ui.draft.is_none());
+        assert!(rt.theme_dirty);
+        assert_eq!(
+            ui_state
+                .effective_app_settings(&rt.prefs.app_settings)
+                .theme,
+            persisted_theme
+        );
+    }
 }

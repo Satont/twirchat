@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::sync::{Arc, RwLock as StdRwLock};
 use std::time::Duration;
 
 use futures_util::stream::{self, StreamExt};
@@ -21,7 +21,7 @@ pub struct StatusPollerDeps {
     pub helix: TwitchHelixClient,
     pub kick_resolver: KickChannelResolver,
     pub accounts: AccountStore,
-    pub twitch_client_id: Option<String>,
+    pub twitch_client_id: Arc<StdRwLock<Option<String>>>,
 }
 
 pub struct StatusPoller {
@@ -136,7 +136,12 @@ pub async fn poll_statuses_once(
         if twitch_logins.is_empty() {
             return Vec::new();
         }
-        let Some(client_id) = deps.twitch_client_id.clone() else {
+        let Some(client_id) = deps
+            .twitch_client_id
+            .read()
+            .ok()
+            .and_then(|guard| guard.clone())
+        else {
             return Vec::new();
         };
         let Ok(Some(account)) = deps.accounts.find_by_platform(Platform::Twitch) else {

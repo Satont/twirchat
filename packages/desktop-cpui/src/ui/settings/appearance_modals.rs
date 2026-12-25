@@ -1,12 +1,15 @@
-use cpui::{Color, CursorIcon, Scrollbar, Ui};
+use cpui::{Color, CursorIcon, FontKind, Scrollbar, Ui};
 
 use crate::assets::UiIcon;
+use crate::assets::fonts::RegisteredFonts;
+use crate::i18n::{fonts_count_label, tr};
 use crate::model::{
-    CHAT_FONT_INHERIT, ChatHeaderAction, ChatTheme, FeedSourceIndicator, MentionAvatarStyle,
-    Platform, UsernameDisplayMode,
+    CHAT_FONT_INHERIT, ChatHeaderAction, ChatTheme, FeedSourceIndicator, Language,
+    MentionAvatarStyle, Platform, UsernameDisplayMode,
 };
 use crate::runtime::AppRuntime;
-use crate::ui::settings::general_import::font_display_label;
+use crate::theme::clamp_app_font_size;
+use crate::ui::settings::general_import::font_display_label_for;
 use crate::ui::settings::{FontFilter, FontPickerTarget, SettingsUiState};
 use crate::ui::state::ModalKind;
 use crate::ui::widgets::{
@@ -17,16 +20,16 @@ use crate::ui::widgets::{
 const CHAT_FONT_SIZE_MIN: f32 = 10.0;
 const CHAT_FONT_SIZE_MAX: f32 = 24.0;
 
-fn header_action_label(action: ChatHeaderAction) -> &'static str {
+fn header_action_label(action: ChatHeaderAction, lang: Language) -> &'static str {
     match action {
-        ChatHeaderAction::History => "History",
-        ChatHeaderAction::Activities => "Activities",
-        ChatHeaderAction::Whispers => "Whispers",
-        ChatHeaderAction::Filters => "Filters",
-        ChatHeaderAction::Moderation => "Moderation",
-        ChatHeaderAction::Search => "Search",
-        ChatHeaderAction::Chatters => "Chatters",
-        ChatHeaderAction::Settings => "Appearance",
+        ChatHeaderAction::History => tr(lang, "History", "История"),
+        ChatHeaderAction::Activities => tr(lang, "Activities", "Активности"),
+        ChatHeaderAction::Whispers => tr(lang, "Whispers", "Шёпоты"),
+        ChatHeaderAction::Filters => tr(lang, "Filters", "Фильтры"),
+        ChatHeaderAction::Moderation => tr(lang, "Moderation", "Модерация"),
+        ChatHeaderAction::Search => tr(lang, "Search", "Поиск"),
+        ChatHeaderAction::Chatters => tr(lang, "Chatters", "Зрители"),
+        ChatHeaderAction::Settings => tr(lang, "Appearance", "Оформление"),
     }
 }
 
@@ -36,10 +39,20 @@ pub fn render_chat_appearance_modal(
     runtime: &mut AppRuntime,
     settings_ui: &mut SettingsUiState,
     active_modal: &mut ModalKind,
+    registered_fonts: &RegisteredFonts,
 ) {
     let theme = runtime.resolved_theme;
-    let (win_w, _) = ui.window_size();
+    let lang = runtime.prefs.app_settings.language;
+    let (win_w, win_h) = ui.window_size();
     let narrow = win_w < 820.0;
+    let scroll_max_h = ((win_h * 0.85).max(200.0) - 52.0).clamp(160.0, 640.0);
+    let ui_text_scale = f32::from(clamp_app_font_size(
+        runtime.prefs.app_settings.app_font_size,
+    )) / 14.0;
+    let chat_font_kind = registered_fonts.resolve_chat_font(
+        &runtime.prefs.app_settings.chat_font_family,
+        &runtime.prefs.app_settings.font_family,
+    );
 
     let mut dirty = false;
     let mut open_font_picker = false;
@@ -48,19 +61,28 @@ pub fn render_chat_appearance_modal(
         ui,
         &theme,
         780.0,
-        "Chat Appearance",
+        tr(lang, "Chat Appearance", "Оформление чата"),
         &mut runtime.icon_cache,
         |ui, icon_cache| {
             let app = &mut runtime.prefs.app_settings;
 
             ui.scroll()
                 .w_fill()
-                .max_h(640)
+                .max_h(scroll_max_h)
                 .scrollbar(Scrollbar::Auto)
                 .children(|ui| {
                     ui.column().w_fill().p(20).gap(16).children(|ui| {
                         // Top interactive live chat preview card
-                        render_live_chat_preview(ui, icon_cache, &theme, app, narrow);
+                        render_live_chat_preview(
+                            ui,
+                            icon_cache,
+                            &theme,
+                            app,
+                            chat_font_kind,
+                            ui_text_scale,
+                            lang,
+                            narrow,
+                        );
 
                         // 2-column body below preview (stacks on narrow)
                         let render_left = |ui: &mut Ui<'_>, app: &mut crate::model::AppSettings, dirty: &mut bool| {
@@ -79,7 +101,7 @@ pub fn render_chat_appearance_modal(
                                             .justify_between()
                                             .items_center()
                                             .children(|ui| {
-                                                ui.text("Chat font size")
+                                                ui.text(tr(lang, "Chat font size", "Размер шрифта"))
                                                     .text_size(13)
                                                     .font_semibold()
                                                     .text_color(theme.text);
@@ -100,9 +122,13 @@ pub fn render_chat_appearance_modal(
                                             app.font_size = fs.round() as u16;
                                             *dirty = true;
                                         }
-                                        ui.text("Tip: Ctrl + Mouse Wheel over chat also resizes text.")
-                                            .text_size(11)
-                                            .text_color(theme.text2);
+                                        ui.text(tr(
+                                            lang,
+                                            "Tip: Ctrl + Mouse Wheel over chat also resizes text.",
+                                            "Подсказка: Ctrl + прокрутка над чатом меняет размер.",
+                                        ))
+                                        .text_size(11)
+                                        .text_color(theme.text2);
                                     });
 
                                 // 10 Display Switches
@@ -114,23 +140,79 @@ pub fn render_chat_appearance_modal(
                                     .bg(theme.surface)
                                     .border(1, theme.border)
                                     .children(|ui| {
-                                        ui.text("Display options")
+                                        ui.text(tr(lang, "Display options", "Отображение"))
                                             .text_size(13)
                                             .font_semibold()
                                             .text_color(theme.text);
                                         for (label, hint, flag) in [
-                                            ("Platform color stripe", None, &mut app.show_platform_color_stripe),
-                                            ("Platform icon", None, &mut app.show_platform_icon),
-                                            ("User avatars", None, &mut app.show_avatars),
-                                            ("Mentioned user avatar", None, &mut app.show_mention_avatar),
-                                            ("User badges", None, &mut app.show_badges),
-                                            ("Timestamps", None, &mut app.show_timestamp),
-                                            ("Channel label (multi-channel)", None, &mut app.show_channel_label),
-                                            ("Message divider borders", None, &mut app.show_message_borders),
-                                            ("Emote session cache", None, &mut app.emote_session_cache),
                                             (
-                                                "Chat image previews",
-                                                Some("Loads external image URLs posted in chat"),
+                                                tr(lang, "Platform color stripe", "Цветная полоса"),
+                                                None,
+                                                &mut app.show_platform_color_stripe,
+                                            ),
+                                            (
+                                                tr(lang, "Platform icon", "Иконка платформы"),
+                                                None,
+                                                &mut app.show_platform_icon,
+                                            ),
+                                            (
+                                                tr(lang, "User avatars", "Аватары"),
+                                                None,
+                                                &mut app.show_avatars,
+                                            ),
+                                            (
+                                                tr(
+                                                    lang,
+                                                    "Mentioned user avatar",
+                                                    "Аватар упомянутого пользователя",
+                                                ),
+                                                None,
+                                                &mut app.show_mention_avatar,
+                                            ),
+                                            (
+                                                tr(lang, "User badges", "Значки"),
+                                                None,
+                                                &mut app.show_badges,
+                                            ),
+                                            (
+                                                tr(lang, "Timestamps", "Время"),
+                                                None,
+                                                &mut app.show_timestamp,
+                                            ),
+                                            (
+                                                tr(
+                                                    lang,
+                                                    "Channel label (multi-channel)",
+                                                    "Название канала",
+                                                ),
+                                                None,
+                                                &mut app.show_channel_label,
+                                            ),
+                                            (
+                                                tr(
+                                                    lang,
+                                                    "Message divider borders",
+                                                    "Границы сообщений",
+                                                ),
+                                                None,
+                                                &mut app.show_message_borders,
+                                            ),
+                                            (
+                                                tr(
+                                                    lang,
+                                                    "Emote session cache",
+                                                    "Кэш эмоутов сеанса",
+                                                ),
+                                                None,
+                                                &mut app.emote_session_cache,
+                                            ),
+                                            (
+                                                tr(lang, "Chat image previews", "Превью ссылок"),
+                                                Some(tr(
+                                                    lang,
+                                                    "Loads external image URLs posted in chat",
+                                                    "Загружает внешние ссылки на изображения из чата",
+                                                )),
                                                 &mut app.show_chat_image_previews,
                                             ),
                                         ] {
@@ -176,18 +258,31 @@ pub fn render_chat_appearance_modal(
                                     .bg(theme.surface)
                                     .border(1, theme.border)
                                     .children(|ui| {
-                                        ui.text("Feed source indicator")
-                                            .text_size(13)
-                                            .font_semibold()
-                                            .text_color(theme.text);
+                                        ui.text(tr(
+                                            lang,
+                                            "Feed source indicator",
+                                            "Индикатор источника в ленте",
+                                        ))
+                                        .text_size(13)
+                                        .font_semibold()
+                                        .text_color(theme.text);
                                         if toggle_group(
                                             ui,
                                             &theme,
                                             &mut app.feed_source_indicator,
                                             &[
-                                                (FeedSourceIndicator::Channel, "Channel"),
-                                                (FeedSourceIndicator::Platform, "Platform"),
-                                                (FeedSourceIndicator::Hidden, "Hidden"),
+                                                (
+                                                    FeedSourceIndicator::Channel,
+                                                    tr(lang, "Channel", "Канал"),
+                                                ),
+                                                (
+                                                    FeedSourceIndicator::Platform,
+                                                    tr(lang, "Platform", "Платформа"),
+                                                ),
+                                                (
+                                                    FeedSourceIndicator::Hidden,
+                                                    tr(lang, "Hidden", "Скрыт"),
+                                                ),
                                             ],
                                         ) {
                                             *dirty = true;
@@ -203,19 +298,35 @@ pub fn render_chat_appearance_modal(
                                     .bg(theme.surface)
                                     .border(1, theme.border)
                                     .children(|ui| {
-                                        ui.text("Mentioned user avatar style")
-                                            .text_size(13)
-                                            .font_semibold()
-                                            .text_color(theme.text);
+                                        ui.text(tr(
+                                            lang,
+                                            "Mentioned user avatar style",
+                                            "Аватар в упоминаниях",
+                                        ))
+                                        .text_size(13)
+                                        .font_semibold()
+                                        .text_color(theme.text);
                                         if toggle_group(
                                             ui,
                                             &theme,
                                             &mut app.mention_avatar_style,
                                             &[
-                                                (MentionAvatarStyle::Pill, "Pill"),
-                                                (MentionAvatarStyle::Inline, "Inline"),
-                                                (MentionAvatarStyle::Chip, "Chip"),
-                                                (MentionAvatarStyle::Off, "Off"),
+                                                (
+                                                    MentionAvatarStyle::Pill,
+                                                    tr(lang, "Pill", "Плашка"),
+                                                ),
+                                                (
+                                                    MentionAvatarStyle::Inline,
+                                                    tr(lang, "Inline", "В строке"),
+                                                ),
+                                                (
+                                                    MentionAvatarStyle::Chip,
+                                                    tr(lang, "Chip", "Рядом"),
+                                                ),
+                                                (
+                                                    MentionAvatarStyle::Off,
+                                                    tr(lang, "Off", "Выкл"),
+                                                ),
                                             ],
                                         ) {
                                             app.show_mention_avatar = app.mention_avatar_style
@@ -234,7 +345,7 @@ pub fn render_chat_appearance_modal(
                             ui.column().fill().gap(12).children(|ui| {
                                 // Chat font picker trigger
                                 let (font_lbl, font_kind) =
-                                    font_display_label(&app.chat_font_family, true);
+                                    font_display_label_for(&app.chat_font_family, true, lang);
                                 ui.column()
                                     .w_fill()
                                     .p(12)
@@ -248,7 +359,7 @@ pub fn render_chat_appearance_modal(
                                             .justify_between()
                                             .items_center()
                                             .children(|ui| {
-                                                ui.text("Chat font")
+                                                ui.text(tr(lang, "Chat font", "Шрифт чата"))
                                                     .text_size(13)
                                                     .font_semibold()
                                                     .text_color(theme.text);
@@ -258,7 +369,11 @@ pub fn render_chat_appearance_modal(
                                                     && action_button(
                                                         ui,
                                                         &theme,
-                                                        "Reset to app font",
+                                                        tr(
+                                                            lang,
+                                                            "Reset to app font",
+                                                            "Как в приложении",
+                                                        ),
                                                         ActionButtonVariant::Ghost,
                                                         false,
                                                     )
@@ -323,13 +438,21 @@ pub fn render_chat_appearance_modal(
                                     .bg(theme.surface)
                                     .border(1, theme.border)
                                     .children(|ui| {
-                                        ui.text("Pinned pane header buttons")
-                                            .text_size(13)
-                                            .font_semibold()
-                                            .text_color(theme.text);
-                                        ui.text("Pinned buttons appear directly in the pane header toolbar; others stay in the menu.")
-                                            .text_size(11)
-                                            .text_color(theme.text2);
+                                        ui.text(tr(
+                                            lang,
+                                            "Pinned pane header buttons",
+                                            "Кнопки панели",
+                                        ))
+                                        .text_size(13)
+                                        .font_semibold()
+                                        .text_color(theme.text);
+                                        ui.text(tr(
+                                            lang,
+                                            "Pinned buttons appear directly in the pane header toolbar; others stay in the menu.",
+                                            "Скрытые кнопки остаются в меню ⋯.",
+                                        ))
+                                        .text_size(11)
+                                        .text_color(theme.text2);
                                         ui.flow().w_fill().gap(6).children(|ui| {
                                             for action in ChatHeaderAction::ALL {
                                                 let pinned =
@@ -355,7 +478,7 @@ pub fn render_chat_appearance_modal(
                                                     )
                                                     .items_center()
                                                     .children_with_response(|ui| {
-                                                        ui.text(header_action_label(action))
+                                                        ui.text(header_action_label(action, lang))
                                                             .text_size(11)
                                                             .font_medium()
                                                             .text_color(if pinned {
@@ -392,10 +515,14 @@ pub fn render_chat_appearance_modal(
                                     .bg(theme.surface)
                                     .border(1, theme.border)
                                     .children(|ui| {
-                                        ui.text("Username display")
-                                            .text_size(13)
-                                            .font_semibold()
-                                            .text_color(theme.text);
+                                        ui.text(tr(
+                                            lang,
+                                            "Username display",
+                                            "Локализованные ники",
+                                        ))
+                                        .text_size(13)
+                                        .font_semibold()
+                                        .text_color(theme.text);
                                         for (mode, example) in [
                                             (
                                                 UsernameDisplayMode::LocalizedAndUsername,
@@ -460,7 +587,7 @@ pub fn render_chat_appearance_modal(
                                     .bg(theme.surface)
                                     .border(1, theme.border)
                                     .children(|ui| {
-                                        ui.text("Chat layout")
+                                        ui.text(tr(lang, "Chat layout", "Макет"))
                                             .text_size(13)
                                             .font_semibold()
                                             .text_color(theme.text);
@@ -468,13 +595,21 @@ pub fn render_chat_appearance_modal(
                                             for (mode, title, desc) in [
                                                 (
                                                     ChatTheme::Modern,
-                                                    "Modern",
-                                                    "Roomy padding, airy avatars & clear visual hierarchy",
+                                                    tr(lang, "Modern", "Современный"),
+                                                    tr(
+                                                        lang,
+                                                        "Roomy padding, airy avatars & clear visual hierarchy",
+                                                        "Воздушные отступы, крупные аватары и чистая иерархия",
+                                                    ),
                                                 ),
                                                 (
                                                     ChatTheme::Compact,
-                                                    "Compact",
-                                                    "High-density Chatterino-style rows for fast chat",
+                                                    tr(lang, "Compact", "Компактный"),
+                                                    tr(
+                                                        lang,
+                                                        "High-density Chatterino-style rows for fast chat",
+                                                        "Плотные строки в стиле Chatterino для быстрого чата",
+                                                    ),
                                                 ),
                                             ] {
                                                 let active = app.chat_theme == mode;
@@ -588,14 +723,21 @@ pub fn render_chat_appearance_modal(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_live_chat_preview(
     ui: &mut Ui<'_>,
     icon_cache: &mut crate::assets::IconCache,
     theme: &crate::theme::ResolvedTheme,
     app: &crate::model::AppSettings,
+    chat_font: FontKind,
+    ui_text_scale: f32,
+    lang: Language,
     narrow: bool,
 ) {
-    let fs = f32::from(app.font_size);
+    let scale = ui_text_scale.max(0.5);
+    let raw_fs = f32::from(app.font_size);
+    let fs = raw_fs / scale;
+    let sub_fs = (raw_fs - 2.0).max(9.0) / scale;
     let compact = app.chat_theme == ChatTheme::Compact;
     let pad_y = if compact { 3.0 } else { 7.0 };
 
@@ -604,6 +746,7 @@ fn render_live_chat_preview(
         .rounded(10)
         .bg(theme.bg)
         .border(1, theme.border)
+        .overflow_hidden()
         .children(|ui| {
             ui.row()
                 .w_fill()
@@ -615,14 +758,18 @@ fn render_live_chat_preview(
                 .children(|ui| {
                     ui.row().gap(6).items_center().children(|ui| {
                         ui.row().size(7, 7).rounded_full().bg(Color::hex(0x22C55E));
-                        ui.text("Live preview")
+                        ui.text(tr(lang, "Live preview", "Предпросмотр"))
                             .text_size(11)
                             .font_semibold()
                             .text_color(theme.text2);
                     });
                     ui.text(format!(
                         "{} · {}px",
-                        if compact { "Compact" } else { "Modern" },
+                        if compact {
+                            tr(lang, "Compact", "Компактный")
+                        } else {
+                            tr(lang, "Modern", "Современный")
+                        },
                         app.font_size
                     ))
                     .text_size(11)
@@ -637,7 +784,11 @@ fn render_live_chat_preview(
                     "pixelpanda",
                     "pixelpanda",
                     Color::hex(0x9146FF),
-                    "This live chat preview updates immediately!",
+                    tr(
+                        lang,
+                        "This live chat preview updates immediately!",
+                        "Предпросмотр обновляется сразу при изменении настроек!",
+                    ),
                     false,
                 ),
                 (
@@ -646,7 +797,11 @@ fn render_live_chat_preview(
                     "日本語",
                     "jp_viewer",
                     Color::hex(0x53FC18),
-                    "@pixelpanda clean native CPUI rendering!",
+                    tr(
+                        lang,
+                        "@pixelpanda clean native CPUI rendering!",
+                        "@pixelpanda новый макет выглядит чисто!",
+                    ),
                     true,
                 ),
                 (
@@ -655,7 +810,11 @@ fn render_live_chat_preview(
                     "StreamMod",
                     "streammod",
                     Color::hex(0xFF5555),
-                    "Check out Modern vs Compact spacing below.",
+                    tr(
+                        lang,
+                        "Check out Modern vs Compact spacing below.",
+                        "Сравните современный и компактный макеты ниже.",
+                    ),
                     false,
                 ),
             ];
@@ -664,6 +823,8 @@ fn render_live_chat_preview(
                 .w_fill()
                 .py(4)
                 .max_h(if narrow { 170 } else { 210 })
+                .overflow_hidden()
+                .font(chat_font)
                 .children(|ui| {
                     for (idx, (plat, ts, disp, login, col, body, is_mention)) in
                         sample_rows.iter().enumerate()
@@ -691,9 +852,7 @@ fn render_live_chat_preview(
                                 .items_center()
                                 .children(|ui| {
                                     if app.show_timestamp {
-                                        ui.text(*ts)
-                                            .text_size((fs - 2.0).max(9.0))
-                                            .text_color(theme.text2);
+                                        ui.text(*ts).text_size(sub_fs).text_color(theme.text2);
                                     }
                                     if app.show_platform_icon {
                                         platform_icon(ui, icon_cache, theme, *plat, 13.0);
@@ -706,7 +865,7 @@ fn render_live_chat_preview(
                                             FeedSourceIndicator::Platform => plat.display_name(),
                                             FeedSourceIndicator::Hidden => "",
                                         })
-                                        .text_size((fs - 2.0).max(9.0))
+                                        .text_size(sub_fs)
                                         .text_color(theme.text2);
                                     }
                                     if app.show_avatars {
@@ -717,7 +876,7 @@ fn render_live_chat_preview(
                                             .center()
                                             .children(|ui| {
                                                 ui.text(&disp[..1])
-                                                    .text_size(8)
+                                                    .text_size(8.0 / scale)
                                                     .font_bold()
                                                     .text_color(Color::hex(0xFFFFFF));
                                             });
@@ -730,7 +889,7 @@ fn render_live_chat_preview(
                                             .bg(Color::hex(0x22C55E))
                                             .children(|ui| {
                                                 ui.text("MOD")
-                                                    .text_size(8)
+                                                    .text_size(8.0 / scale)
                                                     .font_bold()
                                                     .text_color(Color::hex(0x000000));
                                             });
@@ -841,19 +1000,33 @@ pub fn render_font_picker_modal(
     runtime: &mut AppRuntime,
     settings_ui: &mut SettingsUiState,
     active_modal: &mut ModalKind,
+    registered_fonts: &RegisteredFonts,
 ) {
     if !runtime.system_fonts_loaded {
         runtime.refresh_system_fonts();
     }
     let theme = runtime.resolved_theme;
+    let (_, win_h) = ui.window_size();
+    let list_h = ((win_h * 0.85).max(200.0) - 210.0).clamp(120.0, 280.0);
     let target = settings_ui.font_picker_target;
     let is_chat = target != FontPickerTarget::AppFont;
-    let current_val = match target {
-        FontPickerTarget::AppFont => settings_ui
+    let lang = if target == FontPickerTarget::ChatAppearanceChatFont {
+        runtime.prefs.app_settings.language
+    } else {
+        settings_ui
             .draft
             .as_ref()
-            .map(|d| d.app_settings.font_family.clone())
-            .unwrap_or_else(|| runtime.prefs.app_settings.font_family.clone()),
+            .map_or(runtime.prefs.app_settings.language, |d| {
+                d.app_settings.language
+            })
+    };
+    let app_font_for_inherit = settings_ui
+        .draft
+        .as_ref()
+        .map(|d| d.app_settings.font_family.clone())
+        .unwrap_or_else(|| runtime.prefs.app_settings.font_family.clone());
+    let current_val = match target {
+        FontPickerTarget::AppFont => app_font_for_inherit.clone(),
         FontPickerTarget::ChatFont => settings_ui
             .draft
             .as_ref()
@@ -876,9 +1049,9 @@ pub fn render_font_picker_modal(
     let mut refresh_fonts = false;
 
     let title = if is_chat {
-        "Choose Chat Font"
+        tr(lang, "Choose Chat Font", "Выбор шрифта чата")
     } else {
-        "Choose Application Font"
+        tr(lang, "Choose Application Font", "Выбор шрифта приложения")
     };
 
     let dismissed = modal_backdrop_and_card(
@@ -896,7 +1069,11 @@ pub fn render_font_picker_modal(
                             ui,
                             &theme,
                             &mut settings_ui.font_picker_search,
-                            "Search bundled & installed system fonts...",
+                            tr(
+                                lang,
+                                "Search bundled & installed system fonts…",
+                                "Поиск встроенных и системных шрифтов…",
+                            ),
                         );
                     });
                     if icon_button(
@@ -909,7 +1086,11 @@ pub fn render_font_picker_modal(
                         6.0,
                         false,
                         false,
-                        Some("Rescan system fonts"),
+                        Some(tr(
+                            lang,
+                            "Rescan system fonts",
+                            "Обновить список системных шрифтов",
+                        )),
                     )
                     .clicked()
                     {
@@ -918,7 +1099,7 @@ pub fn render_font_picker_modal(
                 });
 
                 // Filter pills: All / Bundled / System (N)
-                let sys_lbl = format!("System ({sys_count})");
+                let sys_lbl = format!("{} ({sys_count})", tr(lang, "System", "Системные"));
                 ui.row()
                     .w_fill()
                     .justify_between()
@@ -929,12 +1110,12 @@ pub fn render_font_picker_modal(
                             &theme,
                             &mut settings_ui.font_picker_filter,
                             &[
-                                (FontFilter::All, "All"),
-                                (FontFilter::Bundled, "Bundled"),
+                                (FontFilter::All, tr(lang, "All", "Все")),
+                                (FontFilter::Bundled, tr(lang, "Bundled", "Встроенные")),
                                 (FontFilter::System, sys_lbl.as_str()),
                             ],
                         );
-                        ui.text(format!("{} fonts", entries.len()))
+                        ui.text(fonts_count_label(lang, entries.len()))
                             .text_size(11)
                             .text_color(theme.text2);
                     });
@@ -944,7 +1125,12 @@ pub fn render_font_picker_modal(
                     .font_picker_highlighted
                     .as_deref()
                     .unwrap_or(&current_val);
-                let (spec_lbl, _) = font_display_label(preview_name, is_chat);
+                let (spec_lbl, _) = font_display_label_for(preview_name, is_chat, lang);
+                let specimen_font = if is_chat {
+                    registered_fonts.resolve_chat_font(preview_name, &app_font_for_inherit)
+                } else {
+                    registered_fonts.resolve_app_font(preview_name)
+                };
                 ui.column()
                     .w_fill()
                     .p(10)
@@ -953,40 +1139,61 @@ pub fn render_font_picker_modal(
                     .bg(theme.bg)
                     .border(1, theme.border)
                     .children(|ui| {
-                        ui.text(format!("Specimen · {spec_lbl}"))
-                            .text_size(10)
-                            .font_bold()
-                            .text_color(theme.accent.primary);
-                        if is_chat {
-                            ui.flow().w_fill().gap(5).items_center().children(|ui| {
-                                ui.text("21:42").text_size(11).text_color(theme.text2);
-                                ui.text("[MOD]")
-                                    .text_size(10)
-                                    .font_bold()
-                                    .text_color(Color::hex(0x22C55E));
-                                ui.text("pixelpanda:")
-                                    .text_size(13)
-                                    .font_semibold()
-                                    .text_color(theme.accent.primary);
-                                ui.text("The quick brown fox jumps over 0123456789!")
+                        ui.text(format!(
+                            "{} · {spec_lbl}",
+                            tr(lang, "Specimen", "Предпросмотр")
+                        ))
+                        .text_size(10)
+                        .font_bold()
+                        .text_color(theme.accent.primary);
+                        ui.column()
+                            .w_fill()
+                            .gap(4)
+                            .font(specimen_font)
+                            .children(|ui| {
+                                if is_chat {
+                                    ui.flow().w_fill().gap(5).items_center().children(|ui| {
+                                        ui.text("21:42").text_size(11).text_color(theme.text2);
+                                        ui.text("[MOD]")
+                                            .text_size(10)
+                                            .font_bold()
+                                            .text_color(Color::hex(0x22C55E));
+                                        ui.text("pixelpanda:")
+                                            .text_size(13)
+                                            .font_semibold()
+                                            .text_color(theme.accent.primary);
+                                        ui.text(tr(
+                                        lang,
+                                        "The quick brown fox jumps over 0123456789!",
+                                        "Этот шрифт отлично читается в чате! АаБбВв 0123456789!",
+                                    ))
                                     .text_size(13)
                                     .text_color(theme.text);
+                                    });
+                                } else {
+                                    ui.text(tr(
+                                        lang,
+                                        "TwirChat Desktop — Interface Typography",
+                                        "Настройки канала · Основные",
+                                    ))
+                                    .text_size(14)
+                                    .font_semibold()
+                                    .text_color(theme.text);
+                                    ui.text(tr(
+                                        lang,
+                                        "The quick brown fox jumps over the lazy dog 0123456789.",
+                                        "Быстрый переход, вкладки и меню — АаБбВв 0123456789.",
+                                    ))
+                                    .text_size(12)
+                                    .text_color(theme.text2);
+                                }
                             });
-                        } else {
-                            ui.text("TwirChat Desktop — Interface Typography")
-                                .text_size(14)
-                                .font_semibold()
-                                .text_color(theme.text);
-                            ui.text("The quick brown fox jumps over the lazy dog 0123456789.")
-                                .text_size(12)
-                                .text_color(theme.text2);
-                        }
                     });
 
                 // Virtualized / scrollable font list
                 ui.column()
                     .w_fill()
-                    .h(280)
+                    .h(list_h)
                     .overflow_hidden()
                     .children(|ui| {
                         ui.list(entries.len())
@@ -996,6 +1203,8 @@ pub fn render_font_picker_modal(
                             .show(|ui, idx| {
                                 let entry = &entries[idx];
                                 let selected = entry.value.eq_ignore_ascii_case(&current_val);
+                                let (disp_lbl, disp_kind) =
+                                    font_display_label_for(&entry.value, is_chat, lang);
                                 let (_, row_r) = ui
                                     .row()
                                     .w_fill()
@@ -1012,7 +1221,7 @@ pub fn render_font_picker_modal(
                                     .items_center()
                                     .children_with_response(|ui| {
                                         ui.row().gap(8).items_center().fill().children(|ui| {
-                                            ui.text(&entry.label)
+                                            ui.text(&disp_lbl)
                                                 .text_size(13)
                                                 .font_medium()
                                                 .text_color(theme.text)
@@ -1023,7 +1232,7 @@ pub fn render_font_picker_modal(
                                                 .rounded(4)
                                                 .bg(theme.fill)
                                                 .children(|ui| {
-                                                    ui.text(entry.kind)
+                                                    ui.text(disp_kind)
                                                         .text_size(10)
                                                         .text_color(theme.text2);
                                                 });

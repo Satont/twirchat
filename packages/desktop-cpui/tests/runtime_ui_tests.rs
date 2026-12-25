@@ -501,3 +501,273 @@ fn runtime_skips_closed_watched_channels_at_startup_and_shares_arc_rows() {
     assert!(rt.buffer_revision(&closed_key) > rev_before);
     let _ = open_wc_id;
 }
+
+#[test]
+fn runtime_seeds_live_avatars_from_sqlite_and_backfills_late_twitch_badges() {
+    use std::collections::HashMap;
+    use twirchat_cpui::model::ChatBadge;
+    use twirchat_cpui::store::{ChannelStore, GLOBAL_TWITCH_BADGE_SCOPE, TwitchBadgeCatalogStore};
+
+    let tmp = TempDir::new().expect("tempdir");
+    let cfg = isolated_config(tmp.path());
+
+    // Pre-seed SQLite with GPUIX-format global Twitch badge catalog + a persisted message with avatar_url.
+    {
+        let db = Database::open(&cfg.db_path).expect("open db");
+        let channel_store = ChannelStore::new(db.clone());
+        channel_store
+            .save(Platform::Twitch, "satont")
+            .expect("save home channel");
+
+        let badge_store = TwitchBadgeCatalogStore::new(db.clone());
+        badge_store
+            .write(
+                GLOBAL_TWITCH_BADGE_SCOPE,
+                &serde_json::json!({
+                    "badges": { "moderator/1": "https://static-cdn.jtvnw.net/badges/v1/mod/1" },
+                    "badgeMetadata": { "moderator/1": { "title": "Moderator", "description": "Channel Mod" } }
+                }),
+                chrono::Utc::now().timestamp_millis(),
+            )
+            .expect("write global badges");
+
+        let msg_store = MessageStore::new(db);
+        let mut persisted = sample_message(
+            "m-hist-1",
+            Platform::Twitch,
+            "satont",
+            "501",
+            "AliceMod",
+            "earlier message",
+            1_700_000_001_000,
+        );
+        persisted.author.avatar_url = Some("https://cdn.example/alice.png".to_string());
+        persisted.author.badges = vec![ChatBadge {
+            id: "moderator/1".to_string(),
+            badge_type: "moderator".to_string(),
+            text: "moderator".to_string(),
+            description: None,
+            image_url: None,
+        }];
+        msg_store.save(&persisted).expect("save persisted msg");
+    }
+
+    let mut rt = AppRuntime::new(cfg, false).expect("init runtime");
+    let chan_key = channel_buffer_key(Platform::Twitch, "satont");
+
+    // 1. Frame-1 synchronous badge hydration from SQLite resolved moderator/1 on the persisted message!
+    let hist_row = &rt.channel_messages.get(&chan_key).expect("chan")[0];
+    assert_eq!(
+        hist_row.message.author.badges[0].image_url.as_deref(),
+        Some("https://static-cdn.jtvnw.net/badges/v1/mod/1")
+    );
+    assert_eq!(hist_row.message.author.badges[0].text, "Moderator");
+
+    // 2. Live IRC message from AliceMod with `avatar_url: None` immediately inherits the SQLite-seeded avatar!
+    let mut live_msg = sample_message(
+        "m-live-2",
+        Platform::Twitch,
+        "satont",
+        "501",
+        "AliceMod",
+        "live message with sub badge",
+        1_700_000_002_000,
+    );
+    live_msg.author.avatar_url = None;
+    live_msg.author.badges = vec![ChatBadge {
+        id: "subscriber/12".to_string(),
+        badge_type: "subscriber".to_string(),
+        text: "subscriber".to_string(),
+        description: None,
+        image_url: None,
+    }];
+    rt.ingest_message(live_msg, true);
+
+    {
+        let rows = rt.channel_messages.get(&chan_key).expect("chan rows");
+        assert_eq!(rows.len(), 2);
+        assert_eq!(
+            rows[1].message.author.avatar_url.as_deref(),
+            Some("https://cdn.example/alice.png")
+        );
+        assert!(rows[1].message.author.badges[0].image_url.is_none());
+    }
+
+    // `@mention` lookup returns seeded appearance in O(1)
+    let mention = rt
+        .lookup_or_request_mention_appearance(Platform::Twitch, "@alicemod", false)
+        .expect("mention appearance");
+    assert_eq!(
+        mention.avatar_url.as_deref(),
+        Some("https://cdn.example/alice.png")
+    );
+    assert_eq!(mention.user_id.as_deref(), Some("501"));
+
+    // 3. Late-arriving channel Twitch badges backfill unresolved `image_url: None` badges & bump revision!
+    let rev_before = rt.buffer_revision(&chan_key);
+    let mut ch_badges = HashMap::new();
+    ch_badges.insert(
+        "subscriber/12".to_string(),
+        ChatBadge {
+            id: "subscriber/12".to_string(),
+            badge_type: "subscriber".to_string(),
+            text: "1-Year Subscriber".to_string(),
+            description: Some("12 Months".to_string()),
+            image_url: Some("https://static-cdn.jtvnw.net/badges/v1/sub12/2".to_string()),
+        },
+    );
+    rt.coordinator
+        .badges()
+        .set_channel_badges("satont", ch_badges);
+    let updated = rt.backfill_twitch_badges(Some("satont"));
+    assert!(updated >= 1);
+    assert!(rt.buffer_revision(&chan_key) > rev_before);
+
+    let backfilled = &rt.channel_messages.get(&chan_key).expect("chan rows")[1];
+    assert_eq!(
+        backfilled.message.author.badges[0].image_url.as_deref(),
+        Some("https://static-cdn.jtvnw.net/badges/v1/sub12/2")
+    );
+    assert_eq!(
+        backfilled.message.author.badges[0].text,
+        "1-Year Subscriber"
+    );
+    assert_eq!(
+        backfilled.message.author.badges[0].description.as_deref(),
+        Some("12 Months")
+    );
+
+    // 4. `effective_app_settings` honors `preview_app_settings`
+    let mut preview = rt.prefs.app_settings.clone();
+    preview.font_size = 22;
+    rt.preview_app_settings = Some(preview);
+    assert_eq!(rt.effective_app_settings().font_size, 22);
+    rt.preview_app_settings = None;
+    assert_eq!(
+        rt.effective_app_settings().font_size,
+        rt.prefs.app_settings.font_size
+    );
+}
+
+#[test]
+fn w3_seams_sync_preview_trim_offscreen_and_mention_paint_lookup() {
+    use twirchat_cpui::assets::fonts::RegisteredFonts;
+    use twirchat_cpui::cosmetics::{
+        CosmeticPaint, CosmeticPaintLayer, PaintStop, SevenTvUserCosmetics,
+    };
+    use twirchat_cpui::model::{Language, ThemePreset, ThemeSelection};
+    use twirchat_cpui::ui::TwirChatApp;
+    use twirchat_cpui::ui::state::ActiveMainView;
+
+    let dir = TempDir::new().expect("tempdir");
+    let cfg = isolated_config(dir.path());
+    let rt = AppRuntime::new(cfg, false).expect("init runtime");
+    let mut app = TwirChatApp::new(rt, RegisteredFonts::default());
+
+    // 1. `sync_preview_app_settings` tracks Settings draft and clears when leaving Settings.
+    assert!(app.runtime.preview_app_settings.is_none());
+    app.ui_state.main_view = ActiveMainView::Settings;
+    {
+        let draft = app.ui_state.settings_ui.ensure_draft(&app.runtime.prefs);
+        draft.app_settings.language = Language::Ru;
+        draft.app_settings.theme = ThemeSelection::Preset(ThemePreset::Dracula);
+    }
+    app.sync_preview_app_settings();
+    assert_eq!(app.runtime.effective_app_settings().language, Language::Ru);
+    assert_eq!(
+        app.runtime.effective_app_settings().theme,
+        ThemeSelection::Preset(ThemePreset::Dracula)
+    );
+
+    // Returning to Chat without `pending_leave_view` clears preview_app_settings.
+    app.ui_state.main_view = ActiveMainView::Chat;
+    app.ui_state.settings_ui.pending_leave_view = None;
+    app.sync_preview_app_settings();
+    assert!(app.runtime.preview_app_settings.is_none());
+    assert_eq!(
+        app.runtime.effective_app_settings().language,
+        app.runtime.prefs.app_settings.language
+    );
+
+    // 2. `@mention` appearance resolves `user_id` -> 7TV paint -> `paint_cache` entry.
+    let mut msg = sample_message(
+        "m-paint-1",
+        Platform::Twitch,
+        "satont",
+        "777",
+        "PainterUser",
+        "hello world",
+        1_700_000_010_000,
+    );
+    msg.author.avatar_url = Some("https://cdn.example/painter.png".to_string());
+    app.runtime.ingest_message(msg, true);
+
+    let paint = CosmeticPaint {
+        id: "paint-777".to_string(),
+        name: "Sunset".to_string(),
+        layers: vec![CosmeticPaintLayer::Linear {
+            angle: 90.0,
+            repeating: false,
+            stops: vec![
+                PaintStop {
+                    at: 0.0,
+                    color: "#ff6b6b".to_string(),
+                },
+                PaintStop {
+                    at: 1.0,
+                    color: "#ffd93d".to_string(),
+                },
+            ],
+            opacity: 1.0,
+        }],
+        shadows: Vec::new(),
+    };
+    app.runtime.cosmetics.set_user_cosmetics(
+        Platform::Twitch,
+        "777",
+        SevenTvUserCosmetics {
+            paint: Some(paint),
+            ..Default::default()
+        },
+    );
+
+    let appearance = app
+        .runtime
+        .lookup_or_request_mention_appearance(Platform::Twitch, "@painteruser", false)
+        .expect("mention appearance");
+    let uid = appearance.user_id.as_deref().expect("user_id");
+    assert_eq!(uid, "777");
+    let resolved_paint = app
+        .runtime
+        .cosmetics
+        .get_user_paint(Platform::Twitch, uid)
+        .expect("7TV paint for mention");
+    assert_eq!(resolved_paint.id, "paint-777");
+
+    // 3. `pending_cache_trim` -> `prune_inactive_pane_caches` invokes `trim_offscreen_caches`.
+    app.runtime.frame_no = 1;
+    app.runtime.paint_cache.set_frame_no(1);
+    for idx in 0..32 {
+        let label = format!("@PainterUser_{idx:02}_LongUsernameForBudgetTest");
+        app.runtime
+            .paint_cache
+            .get_or_render(&label, &resolved_paint, "Inter", 36.0, 2.0)
+            .expect("rasterize painted mention");
+    }
+    let paint_bytes_before = app.runtime.paint_cache.memory_bytes();
+    assert!(
+        paint_bytes_before > 2 * 1024 * 1024,
+        "expected paint cache above 2 MiB before trim, got {paint_bytes_before}"
+    );
+
+    // Advance past the 120-frame stale window and trigger `pending_cache_trim`.
+    app.runtime.frame_no = 250;
+    app.ui_state.pending_cache_trim = true;
+    app.prune_inactive_pane_caches();
+    assert!(!app.ui_state.pending_cache_trim);
+    assert!(
+        app.runtime.paint_cache.memory_bytes() <= 2 * 1024 * 1024,
+        "stale off-screen paint cache should trim to <= 2 MiB, got {}",
+        app.runtime.paint_cache.memory_bytes()
+    );
+}

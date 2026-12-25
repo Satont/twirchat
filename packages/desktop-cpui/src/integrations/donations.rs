@@ -381,12 +381,7 @@ async fn run_donation_connector(
     status_tx: &mpsc::UnboundedSender<DonationStatus>,
     shutdown_rx: oneshot::Receiver<()>,
 ) -> Result<(), DonationError> {
-    let http = reqwest::Client::builder()
-        .timeout(REQUEST_TIMEOUT)
-        .redirect(reqwest::redirect::Policy::none())
-        .user_agent("TwirChat-CPUI/0.1")
-        .build()
-        .unwrap_or_else(|_| reqwest::Client::new());
+    let http = crate::net::http::shared_no_redirect_http_client();
 
     match provider {
         DonationProvider::DonatePay => {
@@ -569,7 +564,7 @@ async fn fetch_json(
     body: Option<Value>,
     provider: DonationProvider,
 ) -> Result<Value, DonationError> {
-    let mut req = http.request(method, url);
+    let mut req = http.request(method, url).timeout(REQUEST_TIMEOUT);
     if let Some(a) = auth {
         req = req.header(reqwest::header::AUTHORIZATION, a);
     }

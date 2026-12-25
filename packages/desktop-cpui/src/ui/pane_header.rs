@@ -1,14 +1,14 @@
-use cpui::{Align, Color, CursorIcon, Key, Place, Side, Ui};
+use cpui::{Align, Color, CursorIcon, Key, Place, Scrollbar, Side, Ui};
 
 use crate::assets::UiIcon;
+use crate::i18n::{combined_feed_title, live_viewers_badge, search_matches_count, tr};
 use crate::model::{
     ChatHeaderAction, PanelContent, Platform, SplitDirection, StreamerMode, WatchedChannel,
 };
 use crate::runtime::{AppRuntime, HOME_TAB_ID, channel_buffer_key};
 use crate::ui::state::{ActiveMainView, ModalKind, UiState};
 use crate::ui::widgets::{
-    avatar_circle, clicked_outside_rects, format_viewer_count, hairline_h, header_icon_button,
-    menu_item_row, ui_icon,
+    avatar_circle, clicked_outside_rects, hairline_h, header_icon_button, menu_item_row, ui_icon,
 };
 
 /// Resolves the primary watched channel and buffer key for a panel.
@@ -53,6 +53,7 @@ pub fn render_pane_header_and_subbars(
     total_panels: usize,
 ) {
     let theme = runtime.resolved_theme;
+    let lang = ui_state.effective_language(&runtime.prefs.app_settings);
     let (watched_ch, buffer_key, pane_account_id) = resolve_panel_channel(runtime, content);
     let hide_viewers = runtime.prefs.streamer_mode.mode == StreamerMode::On
         && runtime.prefs.streamer_mode.hide_viewer_count_and_duration;
@@ -150,7 +151,7 @@ pub fn render_pane_header_and_subbars(
                                     ui.text("·")
                                         .text_size(11)
                                         .text_color(theme.text2.alpha(0.6));
-                                    ui.text(format_viewer_count(viewers))
+                                    ui.text(live_viewers_badge(lang, viewers))
                                         .text_size(11)
                                         .font_semibold()
                                         .text_color(theme.semantic.success);
@@ -179,7 +180,9 @@ pub fn render_pane_header_and_subbars(
                                         .w_fill();
                                 }
                             } else {
-                                ui.text("Offline").text_size(11).text_color(theme.text2);
+                                ui.text(tr(lang, "Offline", "Не в сети"))
+                                    .text_size(11)
+                                    .text_color(theme.text2);
                                 ui.text("·")
                                     .text_size(11)
                                     .text_color(theme.text2.alpha(0.6));
@@ -197,7 +200,9 @@ pub fn render_pane_header_and_subbars(
                                     .rounded(10)
                                     .border(1, theme.border)
                                     .children(|ui| {
-                                        ui.text("Read-only").text_size(11).text_color(theme.text2);
+                                        ui.text(tr(lang, "Read-only", "Только чтение"))
+                                            .text_size(11)
+                                            .text_color(theme.text2);
                                     });
                             }
 
@@ -229,12 +234,14 @@ pub fn render_pane_header_and_subbars(
                                     });
                             }
                         } else if let PanelContent::Feed { sources } = content {
-                            ui.text(format!("Combined feed ({} channels)", sources.len()))
+                            ui.text(combined_feed_title(lang, sources.len()))
                                 .text_size(11)
                                 .font_medium()
                                 .text_color(theme.text2);
                         } else if matches!(content, PanelContent::Empty) {
-                            ui.text("Empty pane").text_size(11).text_color(theme.text2);
+                            ui.text(tr(lang, "Empty pane", "Пустая панель"))
+                                .text_size(11)
+                                .text_color(theme.text2);
                         }
                     });
 
@@ -249,7 +256,7 @@ pub fn render_pane_header_and_subbars(
                                     &theme,
                                     UiIcon::Clock,
                                     false,
-                                    "Chat history",
+                                    tr(lang, "Chat history", "История чата"),
                                 )
                                 .clicked()
                                 {
@@ -270,7 +277,7 @@ pub fn render_pane_header_and_subbars(
                                         &theme,
                                         UiIcon::Sparkle,
                                         false,
-                                        "Twitch activities",
+                                        tr(lang, "Twitch activities", "Активности канала"),
                                     )
                                     .clicked()
                                 {
@@ -286,7 +293,7 @@ pub fn render_pane_header_and_subbars(
                                     &theme,
                                     UiIcon::Chat,
                                     false,
-                                    "Whispers",
+                                    tr(lang, "Whispers", "Шёпоты"),
                                 )
                                 .clicked()
                                 {
@@ -300,7 +307,7 @@ pub fn render_pane_header_and_subbars(
                                     &theme,
                                     UiIcon::Sliders,
                                     filters_open,
-                                    "Pane filters",
+                                    tr(lang, "Pane filters", "Фильтры панели"),
                                 )
                                 .clicked()
                                 {
@@ -314,7 +321,7 @@ pub fn render_pane_header_and_subbars(
                                     &theme,
                                     UiIcon::Ban,
                                     mod_mode,
-                                    "Moderation mode",
+                                    tr(lang, "Moderation mode", "Режим модерации"),
                                 )
                                 .clicked()
                                 {
@@ -328,7 +335,7 @@ pub fn render_pane_header_and_subbars(
                                     &theme,
                                     UiIcon::Search,
                                     search_open,
-                                    "Search in pane (Ctrl+F)",
+                                    tr(lang, "Search in pane (Ctrl+F)", "Поиск в панели (Ctrl+F)"),
                                 )
                                 .clicked()
                                 {
@@ -343,7 +350,7 @@ pub fn render_pane_header_and_subbars(
                                         &theme,
                                         UiIcon::Users,
                                         false,
-                                        "Chatters list",
+                                        tr(lang, "Chatters list", "Зрители в чате"),
                                     )
                                     .clicked()
                                 {
@@ -360,7 +367,7 @@ pub fn render_pane_header_and_subbars(
                                     &theme,
                                     UiIcon::Settings,
                                     false,
-                                    "Settings",
+                                    tr(lang, "Settings", "Настройки"),
                                 )
                                 .clicked()
                                 {
@@ -382,9 +389,9 @@ pub fn render_pane_header_and_subbars(
                         },
                         is_paused,
                         if is_paused {
-                            "Resume live chat"
+                            tr(lang, "Resume live chat", "Вернуться к эфиру")
                         } else {
-                            "Pause live chat"
+                            tr(lang, "Pause live chat", "Приостановить чат")
                         },
                     )
                     .clicked()
@@ -398,7 +405,7 @@ pub fn render_pane_header_and_subbars(
                         &theme,
                         UiIcon::Bell,
                         mentions_only,
-                        "Mentions only",
+                        tr(lang, "Mentions only", "Только упоминания"),
                     )
                     .clicked()
                     {
@@ -411,7 +418,7 @@ pub fn render_pane_header_and_subbars(
                         &theme,
                         UiIcon::MoreVertical,
                         more_open,
-                        "Pane actions",
+                        tr(lang, "Pane actions", "Действия панели"),
                     );
                     if more_resp.clicked() {
                         toggle_more = true;
@@ -485,23 +492,29 @@ pub fn render_pane_header_and_subbars(
     if let Some(rs) = &room_state {
         let mut pills: Vec<String> = Vec::new();
         if rs.slow_seconds > 0 {
-            pills.push(format!("Slow {}s", rs.slow_seconds));
+            pills.push(match lang {
+                crate::model::Language::En => format!("Slow {}s", rs.slow_seconds),
+                crate::model::Language::Ru => format!("Медленный {} с", rs.slow_seconds),
+            });
         }
         if let Some(mins) = rs.followers_only_minutes {
             if mins == 0 {
-                pills.push("Followers-only".to_string());
+                pills.push(tr(lang, "Followers-only", "Только фолловеры").to_string());
             } else {
-                pills.push(format!("Followers {mins}m"));
+                pills.push(match lang {
+                    crate::model::Language::En => format!("Followers {mins}m"),
+                    crate::model::Language::Ru => format!("Фолловеры ({mins} мин)"),
+                });
             }
         }
         if rs.subscribers_only {
-            pills.push("Sub-only".to_string());
+            pills.push(tr(lang, "Sub-only", "Только подписчики").to_string());
         }
         if rs.emote_only {
-            pills.push("Emote-only".to_string());
+            pills.push(tr(lang, "Emote-only", "Только эмоуты").to_string());
         }
         if rs.unique_chat {
-            pills.push("R9K".to_string());
+            pills.push(tr(lang, "R9K", "Уникальные сообщения").to_string());
         }
         if !pills.is_empty() {
             ui.column().w_fill().bg(theme.surface).children(|ui| {
@@ -549,7 +562,7 @@ pub fn render_pane_header_and_subbars(
                         &theme,
                         UiIcon::Close,
                         false,
-                        "Dismiss",
+                        tr(lang, "Dismiss", "Скрыть"),
                     )
                     .clicked()
                     {
@@ -608,9 +621,11 @@ pub fn render_pane_header_and_subbars(
                     .children(|ui| {
                         let resp = ui
                             .text_input(&mut query)
-                            .placeholder(
-                                "Search messages (from:, has:link, is:first-msg, regex:)...",
-                            )
+                            .placeholder(tr(
+                                lang,
+                                "Search messages (from:, has:link, is:first-msg, regex:)…",
+                                "Поиск · from:user has:link !is:reply…",
+                            ))
                             .unframed()
                             .w_fill()
                             .response();
@@ -618,7 +633,7 @@ pub fn render_pane_header_and_subbars(
                             close_search = true;
                         }
                     });
-                ui.text(format!("{match_count} matches"))
+                ui.text(search_matches_count(lang, match_count))
                     .text_size(11)
                     .text_color(theme.text2);
                 if header_icon_button(
@@ -627,7 +642,7 @@ pub fn render_pane_header_and_subbars(
                     &theme,
                     UiIcon::Close,
                     false,
-                    "Close search",
+                    tr(lang, "Close search", "Закрыть поиск"),
                 )
                 .clicked()
                 {
@@ -671,9 +686,13 @@ pub fn render_pane_header_and_subbars(
                             13.0,
                             theme.accent.primary,
                         );
-                        ui.text("Showing mentions & highlights only")
-                            .text_size(12)
-                            .text_color(theme.text);
+                        ui.text(tr(
+                            lang,
+                            "Showing mentions & highlights only",
+                            "Показаны только упоминания и подсветки",
+                        ))
+                        .text_size(12)
+                        .text_color(theme.text);
                     });
                     let (_, show_all) = ui
                         .row()
@@ -683,7 +702,9 @@ pub fn render_pane_header_and_subbars(
                         .bg(theme.fill)
                         .hover(|s| s.bg(theme.fill_hover))
                         .children_with_response(|ui| {
-                            ui.text("Show all").text_size(11).text_color(theme.link);
+                            ui.text(tr(lang, "Show all", "Показать все"))
+                                .text_size(11)
+                                .text_color(theme.link);
                         });
                     if show_all.hovered() {
                         ui.set_cursor(CursorIcon::Pointer);
@@ -719,11 +740,17 @@ pub fn render_pane_header_and_subbars(
                 .gap(6)
                 .items_center()
                 .children(|ui| {
-                    ui.text("Filters:").text_size(11).text_color(theme.text2);
+                    ui.text(tr(lang, "Filters:", "Фильтры:"))
+                        .text_size(11)
+                        .text_color(theme.text2);
                     if saved_filters.is_empty() {
-                        ui.text("No saved filters (add in Settings -> Filters)")
-                            .text_size(11)
-                            .text_color(theme.text2);
+                        ui.text(tr(
+                            lang,
+                            "No saved filters (add in Settings -> Filters)",
+                            "Нет сохранённых фильтров (добавьте в Настройки → Чат)",
+                        ))
+                        .text_size(11)
+                        .text_color(theme.text2);
                     } else {
                         for filter in &saved_filters {
                             let active = active_ids.contains(&filter.id);
@@ -797,6 +824,10 @@ fn render_pane_more_menu(
     total_panels: usize,
 ) {
     let theme = runtime.resolved_theme;
+    let lang = ui_state.effective_language(&runtime.prefs.app_settings);
+    let (_, win_h) = ui.window_size();
+    let overlay_max_h = (win_h - 32.0).clamp(120.0, 440.0);
+    let scroll_max_h = (win_h - 42.0).clamp(110.0, 430.0);
     let mut close_menu = ui.key_pressed(Key::Escape);
     let mut action: Option<PaneMenuAction> = None;
 
@@ -810,220 +841,228 @@ fn render_pane_more_menu(
         .overlay_for(anchor, place)
         .min_w(210)
         .max_w(280)
+        .max_h(overlay_max_h)
         .p(4)
         .bg(theme.surface)
         .border(1, theme.border)
         .rounded(8)
         .shadow_md()
+        .overflow_hidden()
         .children_with_response(|ui| {
-            if menu_item_row(
-                ui,
-                &mut runtime.icon_cache,
-                &theme,
-                Some(UiIcon::Search),
-                "Search in pane",
-                false,
-            )
-            .clicked()
-            {
-                action = Some(PaneMenuAction::Search);
-            }
-            if menu_item_row(
-                ui,
-                &mut runtime.icon_cache,
-                &theme,
-                Some(UiIcon::Sliders),
-                "Pane filters",
-                false,
-            )
-            .clicked()
-            {
-                action = Some(PaneMenuAction::Filters);
-            }
-            if menu_item_row(
-                ui,
-                &mut runtime.icon_cache,
-                &theme,
-                Some(UiIcon::Clock),
-                "Chat history",
-                false,
-            )
-            .clicked()
-            {
-                action = Some(PaneMenuAction::History);
-            }
-            if watched_ch.is_some_and(|w| w.platform == Platform::Twitch)
-                && menu_item_row(
-                    ui,
-                    &mut runtime.icon_cache,
-                    &theme,
-                    Some(UiIcon::Sparkle),
-                    "Twitch activities",
-                    false,
-                )
-                .clicked()
-            {
-                action = Some(PaneMenuAction::Activities);
-            }
-            if menu_item_row(
-                ui,
-                &mut runtime.icon_cache,
-                &theme,
-                Some(UiIcon::Reply),
-                "Whispers",
-                false,
-            )
-            .clicked()
-            {
-                action = Some(PaneMenuAction::Whispers);
-            }
-            if menu_item_row(
-                ui,
-                &mut runtime.icon_cache,
-                &theme,
-                Some(UiIcon::Users),
-                "Chatters",
-                false,
-            )
-            .clicked()
-            {
-                action = Some(PaneMenuAction::Chatters);
-            }
-            if menu_item_row(
-                ui,
-                &mut runtime.icon_cache,
-                &theme,
-                Some(UiIcon::Ban),
-                "Toggle moderation mode",
-                false,
-            )
-            .clicked()
-            {
-                action = Some(PaneMenuAction::Moderation);
-            }
-
-            ui.row()
-                .my(3)
+            ui.scroll()
                 .w_fill()
-                .children(|ui| hairline_h(ui, theme.border));
+                .max_h(scroll_max_h)
+                .scrollbar(Scrollbar::Hover)
+                .children(|ui| {
+                    if menu_item_row(
+                        ui,
+                        &mut runtime.icon_cache,
+                        &theme,
+                        Some(UiIcon::Search),
+                        tr(lang, "Search in pane", "Поиск сообщений"),
+                        false,
+                    )
+                    .clicked()
+                    {
+                        action = Some(PaneMenuAction::Search);
+                    }
+                    if menu_item_row(
+                        ui,
+                        &mut runtime.icon_cache,
+                        &theme,
+                        Some(UiIcon::Sliders),
+                        tr(lang, "Pane filters", "Фильтры сообщений"),
+                        false,
+                    )
+                    .clicked()
+                    {
+                        action = Some(PaneMenuAction::Filters);
+                    }
+                    if menu_item_row(
+                        ui,
+                        &mut runtime.icon_cache,
+                        &theme,
+                        Some(UiIcon::Clock),
+                        tr(lang, "Chat history", "История чата"),
+                        false,
+                    )
+                    .clicked()
+                    {
+                        action = Some(PaneMenuAction::History);
+                    }
+                    if watched_ch.is_some_and(|w| w.platform == Platform::Twitch)
+                        && menu_item_row(
+                            ui,
+                            &mut runtime.icon_cache,
+                            &theme,
+                            Some(UiIcon::Sparkle),
+                            tr(lang, "Twitch activities", "Активности канала"),
+                            false,
+                        )
+                        .clicked()
+                    {
+                        action = Some(PaneMenuAction::Activities);
+                    }
+                    if menu_item_row(
+                        ui,
+                        &mut runtime.icon_cache,
+                        &theme,
+                        Some(UiIcon::Reply),
+                        tr(lang, "Whispers", "Шёпоты"),
+                        false,
+                    )
+                    .clicked()
+                    {
+                        action = Some(PaneMenuAction::Whispers);
+                    }
+                    if menu_item_row(
+                        ui,
+                        &mut runtime.icon_cache,
+                        &theme,
+                        Some(UiIcon::Users),
+                        tr(lang, "Chatters", "Зрители"),
+                        false,
+                    )
+                    .clicked()
+                    {
+                        action = Some(PaneMenuAction::Chatters);
+                    }
+                    if menu_item_row(
+                        ui,
+                        &mut runtime.icon_cache,
+                        &theme,
+                        Some(UiIcon::Ban),
+                        tr(lang, "Toggle moderation mode", "Кнопки модерации"),
+                        false,
+                    )
+                    .clicked()
+                    {
+                        action = Some(PaneMenuAction::Moderation);
+                    }
 
-            if menu_item_row(
-                ui,
-                &mut runtime.icon_cache,
-                &theme,
-                Some(UiIcon::Plus),
-                "Split right",
-                false,
-            )
-            .clicked()
-            {
-                action = Some(PaneMenuAction::SplitRight);
-            }
-            if menu_item_row(
-                ui,
-                &mut runtime.icon_cache,
-                &theme,
-                Some(UiIcon::Plus),
-                "Split down",
-                false,
-            )
-            .clicked()
-            {
-                action = Some(PaneMenuAction::SplitDown);
-            }
-            if menu_item_row(
-                ui,
-                &mut runtime.icon_cache,
-                &theme,
-                Some(UiIcon::Edit),
-                "Change channel",
-                false,
-            )
-            .clicked()
-            {
-                action = Some(PaneMenuAction::ChangeChannel);
-            }
-            if menu_item_row(
-                ui,
-                &mut runtime.icon_cache,
-                &theme,
-                Some(UiIcon::List),
-                "Combine channels",
-                false,
-            )
-            .clicked()
-            {
-                action = Some(PaneMenuAction::CombineChannels);
-            }
+                    ui.row()
+                        .my(3)
+                        .w_fill()
+                        .children(|ui| hairline_h(ui, theme.border));
 
-            ui.row()
-                .my(3)
-                .w_fill()
-                .children(|ui| hairline_h(ui, theme.border));
+                    if menu_item_row(
+                        ui,
+                        &mut runtime.icon_cache,
+                        &theme,
+                        Some(UiIcon::Plus),
+                        tr(lang, "Split right", "Разделить вправо"),
+                        false,
+                    )
+                    .clicked()
+                    {
+                        action = Some(PaneMenuAction::SplitRight);
+                    }
+                    if menu_item_row(
+                        ui,
+                        &mut runtime.icon_cache,
+                        &theme,
+                        Some(UiIcon::Plus),
+                        tr(lang, "Split down", "Разделить вниз"),
+                        false,
+                    )
+                    .clicked()
+                    {
+                        action = Some(PaneMenuAction::SplitDown);
+                    }
+                    if menu_item_row(
+                        ui,
+                        &mut runtime.icon_cache,
+                        &theme,
+                        Some(UiIcon::Edit),
+                        tr(lang, "Change channel", "Сменить канал"),
+                        false,
+                    )
+                    .clicked()
+                    {
+                        action = Some(PaneMenuAction::ChangeChannel);
+                    }
+                    if menu_item_row(
+                        ui,
+                        &mut runtime.icon_cache,
+                        &theme,
+                        Some(UiIcon::List),
+                        tr(lang, "Combine channels", "Объединить каналы"),
+                        false,
+                    )
+                    .clicked()
+                    {
+                        action = Some(PaneMenuAction::CombineChannels);
+                    }
 
-            if watched_ch.is_some()
-                && menu_item_row(
-                    ui,
-                    &mut runtime.icon_cache,
-                    &theme,
-                    Some(UiIcon::Refresh),
-                    "Reload emotes",
-                    false,
-                )
-                .clicked()
-            {
-                action = Some(PaneMenuAction::ReloadEmotes);
-            }
-            if watched_ch.is_some()
-                && menu_item_row(
-                    ui,
-                    &mut runtime.icon_cache,
-                    &theme,
-                    Some(UiIcon::ExternalLink),
-                    "Open stream in browser",
-                    false,
-                )
-                .clicked()
-            {
-                action = Some(PaneMenuAction::OpenInBrowser);
-            }
-            if menu_item_row(
-                ui,
-                &mut runtime.icon_cache,
-                &theme,
-                Some(UiIcon::Code),
-                "Diagnostics",
-                false,
-            )
-            .clicked()
-            {
-                action = Some(PaneMenuAction::Diagnostics);
-            }
-            if menu_item_row(
-                ui,
-                &mut runtime.icon_cache,
-                &theme,
-                Some(UiIcon::Trash),
-                "Clear messages",
-                false,
-            )
-            .clicked()
-            {
-                action = Some(PaneMenuAction::ClearMessages);
-            }
-            if total_panels > 1
-                && menu_item_row(
-                    ui,
-                    &mut runtime.icon_cache,
-                    &theme,
-                    Some(UiIcon::Close),
-                    "Close panel",
-                    true,
-                )
-                .clicked()
-            {
-                action = Some(PaneMenuAction::ClosePanel);
-            }
+                    ui.row()
+                        .my(3)
+                        .w_fill()
+                        .children(|ui| hairline_h(ui, theme.border));
+
+                    if watched_ch.is_some()
+                        && menu_item_row(
+                            ui,
+                            &mut runtime.icon_cache,
+                            &theme,
+                            Some(UiIcon::Refresh),
+                            tr(lang, "Reload emotes", "Обновить эмоуты"),
+                            false,
+                        )
+                        .clicked()
+                    {
+                        action = Some(PaneMenuAction::ReloadEmotes);
+                    }
+                    if watched_ch.is_some()
+                        && menu_item_row(
+                            ui,
+                            &mut runtime.icon_cache,
+                            &theme,
+                            Some(UiIcon::ExternalLink),
+                            tr(lang, "Open stream in browser", "Открыть стрим в браузере"),
+                            false,
+                        )
+                        .clicked()
+                    {
+                        action = Some(PaneMenuAction::OpenInBrowser);
+                    }
+                    if menu_item_row(
+                        ui,
+                        &mut runtime.icon_cache,
+                        &theme,
+                        Some(UiIcon::Code),
+                        tr(lang, "Diagnostics", "Диагностика"),
+                        false,
+                    )
+                    .clicked()
+                    {
+                        action = Some(PaneMenuAction::Diagnostics);
+                    }
+                    if menu_item_row(
+                        ui,
+                        &mut runtime.icon_cache,
+                        &theme,
+                        Some(UiIcon::Trash),
+                        tr(lang, "Clear messages", "Очистить чат"),
+                        false,
+                    )
+                    .clicked()
+                    {
+                        action = Some(PaneMenuAction::ClearMessages);
+                    }
+                    if total_panels > 1
+                        && menu_item_row(
+                            ui,
+                            &mut runtime.icon_cache,
+                            &theme,
+                            Some(UiIcon::Close),
+                            tr(lang, "Close panel", "Закрыть панель"),
+                            true,
+                        )
+                        .clicked()
+                    {
+                        action = Some(PaneMenuAction::ClosePanel);
+                    }
+                });
         });
 
     if clicked_outside_rects(ui, &[menu_resp.rect(), anchor.rect()]) {

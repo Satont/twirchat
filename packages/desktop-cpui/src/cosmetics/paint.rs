@@ -1,8 +1,8 @@
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::f32::consts::PI;
 use std::sync::OnceLock;
 
-use ab_glyph::{Font, FontArc, PxScale, ScaleFont, point};
+use ab_glyph::{Font, FontRef, PxScale, ScaleFont, point};
 use cpui::Bitmap;
 use serde::{Deserialize, Serialize};
 
@@ -16,20 +16,21 @@ pub const MAX_PAINT_SHADOWS: usize = 8;
 pub const MAX_PAINT_SHADOW_BLUR: f32 = 30.0;
 const DEFAULT_PAINT_CACHE_CAPACITY: usize = 256;
 const DEFAULT_PAINT_CACHE_MAX_BYTES: usize = 6 * 1024 * 1024;
+const MAX_LAYER_IMAGES_BYTES: usize = 2 * 1024 * 1024;
 
-static INTER_FONT_ARC: OnceLock<Result<FontArc, String>> = OnceLock::new();
-static MANROPE_FONT_ARC: OnceLock<Result<FontArc, String>> = OnceLock::new();
+static INTER_FONT_REF: OnceLock<Result<FontRef<'static>, String>> = OnceLock::new();
+static MANROPE_FONT_REF: OnceLock<Result<FontRef<'static>, String>> = OnceLock::new();
 
-fn load_inter_font() -> Result<FontArc, PaintError> {
-    INTER_FONT_ARC
-        .get_or_init(|| FontArc::try_from_slice(INTER_VARIABLE_TTF).map_err(|e| e.to_string()))
+fn load_inter_font() -> Result<FontRef<'static>, PaintError> {
+    INTER_FONT_REF
+        .get_or_init(|| FontRef::try_from_slice(INTER_VARIABLE_TTF).map_err(|e| e.to_string()))
         .clone()
         .map_err(PaintError::FontParse)
 }
 
-fn load_manrope_font() -> Result<FontArc, PaintError> {
-    MANROPE_FONT_ARC
-        .get_or_init(|| FontArc::try_from_slice(MANROPE_VARIABLE_TTF).map_err(|e| e.to_string()))
+fn load_manrope_font() -> Result<FontRef<'static>, PaintError> {
+    MANROPE_FONT_REF
+        .get_or_init(|| FontRef::try_from_slice(MANROPE_VARIABLE_TTF).map_err(|e| e.to_string()))
         .clone()
         .map_err(PaintError::FontParse)
 }
@@ -129,15 +130,23 @@ pub enum PaintError {
     BitmapBuild,
 }
 
+struct PaintCacheEntry {
+    painted: PaintedTextBitmap,
+    last_drawn_frame: u64,
+}
+
 pub struct PaintCache {
     capacity: usize,
     max_bytes: usize,
     current_bytes: usize,
-    entries: HashMap<PaintCacheKey, PaintedTextBitmap>,
+    current_frame_no: u64,
+    entries: HashMap<PaintCacheKey, PaintCacheEntry>,
     lru: VecDeque<PaintCacheKey>,
     layer_images: HashMap<String, Bitmap>,
-    inter_font: Option<FontArc>,
-    manrope_font: Option<FontArc>,
+    layer_images_order: VecDeque<String>,
+    layer_images_bytes: usize,
+    inter_font: Option<FontRef<'static>>,
+    manrope_font: Option<FontRef<'static>>,
 }
 
 impl Default for PaintCache {
@@ -156,12 +165,23 @@ impl PaintCache {
             capacity: capacity.max(16),
             max_bytes: max_bytes.max(64 * 1024),
             current_bytes: 0,
+            current_frame_no: 0,
             entries: HashMap::new(),
             lru: VecDeque::new(),
             layer_images: HashMap::new(),
+            layer_images_order: VecDeque::new(),
+            layer_images_bytes: 0,
             inter_font: load_inter_font().ok(),
             manrope_font: load_manrope_font().ok(),
         }
+    }
+
+    pub fn set_frame_no(&mut self, frame_no: u64) {
+        self.current_frame_no = frame_no;
+    }
+
+    pub fn advance_frame(&mut self) {
+        self.current_frame_no = self.current_frame_no.saturating_add(1);
     }
 
     pub fn len(&self) -> usize {
@@ -176,6 +196,10 @@ impl PaintCache {
         self.current_bytes
     }
 
+    pub fn layer_images_bytes(&self) -> usize {
+        self.layer_images_bytes
+    }
+
     pub fn clear(&mut self) {
         self.entries.clear();
         self.lru.clear();
@@ -183,17 +207,42 @@ impl PaintCache {
     }
 
     /// Registers a pre-decoded bitmap for `CosmeticPaintLayer::Image` URLs so rasterization
-    /// can composite image layers without blocking on network I/O.
+    /// can composite image layers without blocking on network I/O, bounded to 2 MiB.
     pub fn register_layer_image(&mut self, image_url: impl Into<String>, bitmap: Bitmap) {
-        if self.layer_images.len() >= 128
-            && let Some(first_key) = self.layer_images.keys().next().cloned()
-        {
-            self.layer_images.remove(&first_key);
+        let key = image_url.into();
+        let entry_bytes = bitmap_bytes(&bitmap);
+        if let Some(prev) = self.layer_images.insert(key.clone(), bitmap) {
+            self.layer_images_bytes = self
+                .layer_images_bytes
+                .saturating_sub(bitmap_bytes(&prev))
+                .saturating_add(entry_bytes);
+            if let Some(pos) = self.layer_images_order.iter().position(|k| k == &key) {
+                self.layer_images_order.remove(pos);
+            }
+            self.layer_images_order.push_back(key.clone());
+        } else {
+            self.layer_images_bytes = self.layer_images_bytes.saturating_add(entry_bytes);
+            self.layer_images_order.push_back(key.clone());
         }
-        self.layer_images.insert(image_url.into(), bitmap);
+        while self.layer_images.len() > 1
+            && (self.layer_images.len() > 128 || self.layer_images_bytes > MAX_LAYER_IMAGES_BYTES)
+        {
+            let Some(oldest) = self.layer_images_order.pop_front() else {
+                break;
+            };
+            if oldest == key {
+                self.layer_images_order.push_back(oldest);
+                break;
+            }
+            if let Some(evicted) = self.layer_images.remove(&oldest) {
+                self.layer_images_bytes = self
+                    .layer_images_bytes
+                    .saturating_sub(bitmap_bytes(&evicted));
+            }
+        }
     }
 
-    fn font_for_family(&self, font_family: &str) -> Result<FontArc, PaintError> {
+    fn font_for_family(&self, font_family: &str) -> Result<FontRef<'static>, PaintError> {
         if font_family.to_ascii_lowercase().contains("manrope") {
             match &self.manrope_font {
                 Some(f) => Ok(f.clone()),
@@ -229,9 +278,12 @@ impl PaintCache {
             scale_hundredths: (scale_factor * 100.0).round() as u32,
         };
 
-        if let Some(hit) = self.entries.get(&key).cloned() {
+        let frame_no = self.current_frame_no;
+        if let Some(hit) = self.entries.get_mut(&key) {
+            hit.last_drawn_frame = frame_no;
+            let painted = hit.painted.clone();
             self.touch(&key);
-            return Ok(hit);
+            return Ok(painted);
         }
 
         let font = self.font_for_family(font_family)?;
@@ -247,6 +299,46 @@ impl PaintCache {
         Ok(rendered)
     }
 
+    /// Evicts stale off-screen painted username bitmaps (oldest `last_drawn_frame` first) whose
+    /// `last_drawn_frame + stale_frames < current_frame_no` until `memory_bytes <= target_bytes`.
+    pub fn trim_offscreen(
+        &mut self,
+        current_frame_no: u64,
+        stale_frames: u64,
+        target_bytes: usize,
+    ) -> usize {
+        self.current_frame_no = self.current_frame_no.max(current_frame_no);
+        let now_frame = self.current_frame_no;
+        if self.current_bytes <= target_bytes {
+            return 0;
+        }
+        let mut candidates: Vec<(u64, PaintCacheKey)> = self
+            .entries
+            .iter()
+            .filter(|(_, v)| v.last_drawn_frame.saturating_add(stale_frames) < now_frame)
+            .map(|(k, v)| (v.last_drawn_frame, k.clone()))
+            .collect();
+        candidates.sort_unstable_by_key(|(last, _)| *last);
+
+        let mut freed = 0usize;
+        let mut evicted_keys = HashSet::new();
+        for (_, key) in candidates {
+            if self.current_bytes <= target_bytes {
+                break;
+            }
+            if let Some(evicted) = self.entries.remove(&key) {
+                let bytes = bitmap_bytes(&evicted.painted.bitmap);
+                self.current_bytes = self.current_bytes.saturating_sub(bytes);
+                freed = freed.saturating_add(bytes);
+                evicted_keys.insert(key);
+            }
+        }
+        if !evicted_keys.is_empty() {
+            self.lru.retain(|k| !evicted_keys.contains(k));
+        }
+        freed
+    }
+
     fn touch(&mut self, key: &PaintCacheKey) {
         if let Some(pos) = self.lru.iter().position(|k| k == key) {
             self.lru.remove(pos);
@@ -256,10 +348,14 @@ impl PaintCache {
 
     fn insert(&mut self, key: PaintCacheKey, value: PaintedTextBitmap) {
         let entry_bytes = bitmap_bytes(&value.bitmap);
-        if let Some(prev) = self.entries.insert(key.clone(), value) {
+        let entry = PaintCacheEntry {
+            painted: value,
+            last_drawn_frame: self.current_frame_no,
+        };
+        if let Some(prev) = self.entries.insert(key.clone(), entry) {
             self.current_bytes = self
                 .current_bytes
-                .saturating_sub(bitmap_bytes(&prev.bitmap))
+                .saturating_sub(bitmap_bytes(&prev.painted.bitmap))
                 .saturating_add(entry_bytes);
             self.touch(&key);
         } else {
@@ -275,13 +371,13 @@ impl PaintCache {
             if let Some(evicted) = self.entries.remove(&oldest) {
                 self.current_bytes = self
                     .current_bytes
-                    .saturating_sub(bitmap_bytes(&evicted.bitmap));
+                    .saturating_sub(bitmap_bytes(&evicted.painted.bitmap));
             }
         }
     }
 }
 
-fn select_embedded_font(font_family: &str) -> Result<FontArc, PaintError> {
+fn select_embedded_font(font_family: &str) -> Result<FontRef<'static>, PaintError> {
     if font_family.to_ascii_lowercase().contains("manrope") {
         load_manrope_font()
     } else {
@@ -474,7 +570,7 @@ pub fn rasterize_painted_text(
 fn rasterize_painted_text_with_font(
     text: &str,
     paint: &CosmeticPaint,
-    font: &FontArc,
+    font: &FontRef<'static>,
     font_size: f32,
     scale_factor: f32,
     layer_images: &HashMap<String, Bitmap>,

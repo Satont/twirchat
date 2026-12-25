@@ -801,12 +801,7 @@ pub struct SevenTvClient {
 
 impl SevenTvClient {
     pub fn new(api_base: impl Into<String>) -> Self {
-        let http = reqwest::Client::builder()
-            .timeout(Duration::from_secs(12))
-            .user_agent("TwirChat-CPUI/0.1")
-            .build()
-            .unwrap_or_else(|_| reqwest::Client::new());
-        Self::with_client(api_base, http)
+        Self::with_client(api_base, crate::net::http::shared_http_client())
     }
 
     pub fn with_client(api_base: impl Into<String>, http: reqwest::Client) -> Self {

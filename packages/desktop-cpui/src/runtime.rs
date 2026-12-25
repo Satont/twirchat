@@ -1,5 +1,5 @@
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::sync::Arc;
+use std::sync::{Arc, RwLock as StdRwLock};
 use std::time::{Duration, Instant};
 
 use chrono::Utc;
@@ -11,9 +11,9 @@ use uuid::Uuid;
 use crate::assets::{IconCache, build_font_set};
 use crate::config::AppConfig;
 use crate::cosmetics::{
-    AvatarResolver, CoalescedWaker, CosmeticsRegistry, EmoteProvidersClient, FfzRoomBadges,
-    ImageCache, PaintCache, SevenTvClient, SevenTvEventHandle, SevenTvEventOutput,
-    SevenTvUserCosmetics, TwitchAuthContext, spawn_seventv_event_client,
+    AvatarResolver, CoalescedWaker, CosmeticsLookupStatus, CosmeticsRegistry, EmoteProvidersClient,
+    FfzRoomBadges, ImageCache, PaintCache, SevenTvClient, SevenTvEventHandle, SevenTvEventOutput,
+    SevenTvUserCosmetics, TwitchAuthContext, parse_twitch_badges_bytes, spawn_seventv_event_client,
 };
 use crate::domain::{
     CompiledRulesEngine, FilterContext, MessageSimilarityClassifier, MessageSimilarityFlags,
@@ -29,11 +29,11 @@ use crate::integrations::{
     spawn_donation_connector, start_overlay_server,
 };
 use crate::model::{
-    Account, ChatBadge, ClosedTabEntry, EmoteCatalogEntry, EmoteProvider, IgnoreAction, IgnoreRule,
-    IgnoreTarget, LayoutNode, MessageKind, ModerationAction, ModerationOutcome,
-    NormalizedChatMessage, PanelContent, Platform, PlatformConnectionState, RoomState,
-    SplitDirection, StreamStatus, TranslationProvider, WatchedChannel, WatchedChannelsLayout,
-    chat_message_identity,
+    Account, AppSettings, ChatBadge, ClosedTabEntry, EmoteCatalogEntry, EmoteProvider, EmoteSource,
+    IgnoreAction, IgnoreRule, IgnoreTarget, LayoutNode, MessageKind, ModerationAction,
+    ModerationOutcome, NormalizedChatMessage, PanelContent, Platform, PlatformConnectionState,
+    RoomState, SplitDirection, StreamStatus, TranslationProvider, WatchedChannel,
+    WatchedChannelsLayout, chat_message_identity,
 };
 use crate::net::auth::{
     AuthSignInEvent, DeviceCodePrompt, KickAuth, TwitchAuth, TwitchWebSession, VkPlayAuth,
@@ -49,8 +49,8 @@ use crate::platforms::status_poller::DEFAULT_STATUS_POLL_INTERVAL;
 use crate::platforms::twitch::TwitchHelixCredentials;
 use crate::store::{
     AccountStore, AllPreferences, ChannelStore, ChatFileLogger, ChatHistoryQuery, Database,
-    HistoryRetention, MessageBatchWriter, MessageStore, SettingsStore, TwitchBadgeCatalogStore,
-    UserAliasStore, UserNotesStore, WatchedChannelStore,
+    GLOBAL_TWITCH_BADGE_SCOPE, HistoryRetention, MessageBatchWriter, MessageStore, SettingsStore,
+    TwitchBadgeCatalogStore, UserAliasStore, UserNotesStore, WatchedChannelStore,
 };
 use crate::theme::{ResolvedTheme, clamp_app_font_size, resolve_theme_from_settings};
 
@@ -60,6 +60,12 @@ pub const KEY_INSTALLED_PLUGINS: &str = "installed_plugins_v1";
 pub const KEY_DONATION_SHARING: &str = "donation_sharing_v1";
 const SECRET_TWIR_UPLOAD_TOKENS: &str = "twir_upload_tokens";
 const FLUSH_INTERVAL: Duration = Duration::from_secs(2);
+const MEMORY_TRIM_INTERVAL: Duration = Duration::from_secs(10);
+const NEGATIVE_RETRY_COOLDOWN: Duration = Duration::from_secs(60);
+const MAX_RESOLVED_AVATARS: usize = 2_000;
+const MAX_AUTHOR_APPEARANCES: usize = 2_000;
+const MAX_AUTHOR_CHANNELS: usize = 2_000;
+const MAX_MENTION_LOOKUPS: usize = 1_000;
 const MAX_SIGNALS_PER_TICK: usize = 512;
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -160,6 +166,25 @@ pub enum RuntimeSignal {
         platform: Platform,
         user_id: String,
         badges: Vec<ChatBadge>,
+    },
+    UserPersonalEmotesLoaded {
+        platform: Platform,
+        user_id: String,
+        emotes: Vec<EmoteCatalogEntry>,
+    },
+    TwitchClientIdDiscovered(String),
+    TwitchGlobalBadgesLoaded,
+    TwitchChannelBadgesLoaded {
+        channel_id: String,
+        with_helix: bool,
+    },
+    MentionUserResolved {
+        platform: Platform,
+        query_login: String,
+        user_id: Option<String>,
+        username: Option<String>,
+        display_name: Option<String>,
+        avatar_url: Option<String>,
     },
     GlobalEmotesLoaded {
         provider: EmoteProvider,
@@ -300,9 +325,11 @@ pub struct AppRuntime {
     pub batch_writer: MessageBatchWriter,
     pub file_logger: ChatFileLogger,
     last_flush_at: Instant,
+    last_memory_trim_at: Instant,
 
     // Live UI state & preferences
     pub prefs: AllPreferences,
+    pub preview_app_settings: Option<AppSettings>,
     pub resolved_theme: ResolvedTheme,
     pub chat_font_kind: Option<cpui::FontKind>,
     pub accounts: Vec<Account>,
@@ -323,6 +350,7 @@ pub struct AppRuntime {
     pub rules_revision: u64,
     channel_identities: HashMap<String, HashSet<String>>,
     author_channels: HashMap<(Platform, String), HashSet<String>>,
+    author_channels_order: VecDeque<(Platform, String)>,
     pub room_states: HashMap<(Platform, String), RoomState>,
     pub stream_statuses: HashMap<(Platform, String), StreamStatus>,
     pub connection_states: HashMap<String, PlatformConnectionState>,
@@ -333,6 +361,9 @@ pub struct AppRuntime {
     pub bot_commands: HashMap<String, Vec<PrefixedBotCommand>>,
     pub recent_authors: HashMap<String, Vec<AuthorEntry>>,
     pub resolved_avatars: HashMap<(Platform, String), String>,
+    resolved_avatars_order: VecDeque<(Platform, String)>,
+    pub author_appearances: HashMap<(Platform, String), AuthorAppearance>,
+    author_appearances_order: VecDeque<(Platform, String)>,
 
     // Cosmetics, rendering caches & domain engines
     pub cosmetics: CosmeticsRegistry,
@@ -348,6 +379,7 @@ pub struct AppRuntime {
 
     // Network & integrations
     pub coordinator: Arc<PlatformCoordinator>,
+    twitch_client_id: Arc<StdRwLock<Option<String>>>,
     pub backend: Option<BackendClient>,
     pub twitch_auth: Option<TwitchAuth>,
     pub youtube_auth: Option<YouTubeAuth>,
@@ -389,9 +421,11 @@ pub struct AppRuntime {
     ui_tx: mpsc::UnboundedSender<RuntimeSignal>,
     ui_rx: mpsc::UnboundedReceiver<RuntimeSignal>,
     waker: Arc<CoalescedWaker>,
-    requested_author_cosmetics: HashMap<Platform, HashSet<Box<str>>>,
-    requested_author_avatars: HashMap<Platform, HashSet<Box<str>>>,
+    requested_author_cosmetics: HashMap<Platform, HashMap<Box<str>, Option<Instant>>>,
+    requested_author_avatars: HashMap<Platform, HashMap<Box<str>, Option<Instant>>>,
+    requested_mention_lookups: HashMap<(Platform, String), Option<Instant>>,
     loaded_emote_channels: HashSet<(Platform, String)>,
+    twitch_helix_loaded_channels: HashSet<String>,
     channel_cosmetics_sem: Arc<Semaphore>,
 
     // Ephemeral UI bridge state
@@ -415,6 +449,15 @@ pub struct AuthorEntry {
     pub avatar_url: Option<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AuthorAppearance {
+    pub user_id: Option<String>,
+    pub username: Option<String>,
+    pub display_name: String,
+    pub color: Option<String>,
+    pub avatar_url: Option<String>,
+}
+
 pub fn channel_buffer_key(platform: Platform, channel_slug: &str) -> String {
     format!(
         "{}:{}",
@@ -431,6 +474,8 @@ impl AppRuntime {
         config: AppConfig,
         enable_network_services: bool,
     ) -> Result<Self, Box<dyn std::error::Error>> {
+        crate::alloc::init_allocator();
+
         let tokio_rt = Arc::new(
             tokio::runtime::Builder::new_multi_thread()
                 .worker_threads(4)
@@ -549,12 +594,17 @@ impl AppRuntime {
                     .with_preload_history(prefs.chat_logging.twitch_history_enabled),
             )
         };
+        let twitch_client_id = coordinator.twitch_client_id_lock();
 
         let twitch_auth = TwitchAuth::new(&config, db.clone()).ok();
-        let youtube_auth = YouTubeAuth::new(&config, db.clone()).ok();
-        let kick_auth = backend
-            .as_ref()
-            .and_then(|b| KickAuth::new(&config, db.clone(), b.clone()).ok());
+        let youtube_auth = coordinator
+            .youtube_auth()
+            .or_else(|| YouTubeAuth::new(&config, db.clone()).ok());
+        let kick_auth = coordinator.kick_auth().or_else(|| {
+            backend
+                .as_ref()
+                .and_then(|b| KickAuth::new(&config, db.clone(), b.clone()).ok())
+        });
         let vkplay_auth = VkPlayAuth::new(&config, db.clone()).ok();
 
         let (ui_tx, ui_rx) = mpsc::unbounded_channel();
@@ -626,7 +676,9 @@ impl AppRuntime {
             batch_writer,
             file_logger,
             last_flush_at: Instant::now(),
+            last_memory_trim_at: Instant::now(),
             prefs,
+            preview_app_settings: None,
             resolved_theme,
             chat_font_kind,
             accounts,
@@ -645,6 +697,7 @@ impl AppRuntime {
             rules_revision: 1,
             channel_identities: HashMap::new(),
             author_channels: HashMap::new(),
+            author_channels_order: VecDeque::new(),
             room_states: HashMap::new(),
             stream_statuses: HashMap::new(),
             connection_states: HashMap::new(),
@@ -655,6 +708,9 @@ impl AppRuntime {
             bot_commands: HashMap::new(),
             recent_authors: HashMap::new(),
             resolved_avatars: HashMap::new(),
+            resolved_avatars_order: VecDeque::new(),
+            author_appearances: HashMap::new(),
+            author_appearances_order: VecDeque::new(),
             cosmetics,
             seventv_client,
             seventv_events: None,
@@ -666,6 +722,7 @@ impl AppRuntime {
             rules_engine,
             similarity,
             coordinator,
+            twitch_client_id,
             backend,
             twitch_auth,
             youtube_auth,
@@ -707,7 +764,9 @@ impl AppRuntime {
             waker,
             requested_author_cosmetics: HashMap::new(),
             requested_author_avatars: HashMap::new(),
+            requested_mention_lookups: HashMap::new(),
             loaded_emote_channels: HashSet::new(),
+            twitch_helix_loaded_channels: HashSet::new(),
             channel_cosmetics_sem: Arc::new(Semaphore::new(4)),
             next_row_key: 1,
             pending_callbacks: VecDeque::new(),
@@ -724,6 +783,13 @@ impl AppRuntime {
             runtime.prefs.chat_tabs.open_ids = open_tab_ids;
         }
 
+        // Seed resolved avatars & author appearances from stored accounts.
+        runtime.seed_avatars_from_accounts();
+
+        // Synchronously hydrate cached Twitch global & open channel badges from SQLite BEFORE
+        // loading persisted messages or starting live adapters so frame 1 badges have artwork.
+        runtime.hydrate_twitch_badges_from_store();
+
         // Load persisted SQLite messages into channel buffers immediately so chat has content on frame 1.
         runtime.load_persisted_messages_on_startup();
 
@@ -732,6 +798,134 @@ impl AppRuntime {
         }
 
         Ok(runtime)
+    }
+
+    pub fn effective_app_settings(&self) -> &AppSettings {
+        self.preview_app_settings
+            .as_ref()
+            .unwrap_or(&self.prefs.app_settings)
+    }
+
+    pub fn current_twitch_client_id(&self) -> Option<String> {
+        self.twitch_client_id
+            .read()
+            .ok()
+            .and_then(|guard| guard.clone())
+    }
+
+    fn seed_avatars_from_accounts(&mut self) {
+        let accounts = self.accounts.clone();
+        for acc in accounts {
+            if let Some(url) = acc.avatar_url.as_deref().filter(|s| !s.trim().is_empty())
+                && !acc.platform_user_id.is_empty()
+            {
+                self.remember_resolved_avatar(acc.platform, &acc.platform_user_id, url);
+            }
+            self.record_author_appearance(
+                acc.platform,
+                (!acc.platform_user_id.is_empty()).then_some(acc.platform_user_id.as_str()),
+                (!acc.username.is_empty()).then_some(acc.username.as_str()),
+                &acc.display_name,
+                None,
+                acc.avatar_url.as_deref(),
+            );
+        }
+    }
+
+    fn hydrate_twitch_badges_from_store(&self) {
+        if let Ok(Some((raw, _))) = self.badge_store.read_raw(GLOBAL_TWITCH_BADGE_SCOPE)
+            && let Ok(map) = parse_twitch_badges_bytes(raw.as_bytes())
+            && !map.is_empty()
+        {
+            self.coordinator.badges().set_global_badges(map);
+        }
+
+        let mut seen = HashSet::new();
+        for wid in self.open_watched_channel_ids() {
+            if let Some(wc) = self.watched_channel_by_id(&wid)
+                && wc.platform == Platform::Twitch
+            {
+                let norm = Platform::Twitch.normalize_channel_id(&wc.channel_slug);
+                if !norm.is_empty() && seen.insert(norm.clone()) {
+                    let scope = format!("channel:{norm}");
+                    if let Ok(Some((raw, _))) = self.badge_store.read_raw(&scope)
+                        && let Ok(map) = parse_twitch_badges_bytes(raw.as_bytes())
+                        && !map.is_empty()
+                    {
+                        self.coordinator.badges().set_channel_badges(&norm, map);
+                    }
+                }
+            }
+        }
+        if let Some(slugs) = self.saved_home_channels.get(&Platform::Twitch) {
+            for slug in slugs {
+                let norm = Platform::Twitch.normalize_channel_id(slug);
+                if !norm.is_empty() && seen.insert(norm.clone()) {
+                    let scope = format!("channel:{norm}");
+                    if let Ok(Some((raw, _))) = self.badge_store.read_raw(&scope)
+                        && let Ok(map) = parse_twitch_badges_bytes(raw.as_bytes())
+                        && !map.is_empty()
+                    {
+                        self.coordinator.badges().set_channel_badges(&norm, map);
+                    }
+                }
+            }
+        }
+        if let Some(acc) = self.active_accounts.get(&Platform::Twitch) {
+            let norm = Platform::Twitch.normalize_channel_id(&acc.username);
+            if !norm.is_empty() && seen.insert(norm.clone()) {
+                let scope = format!("channel:{norm}");
+                if let Ok(Some((raw, _))) = self.badge_store.read_raw(&scope)
+                    && let Ok(map) = parse_twitch_badges_bytes(raw.as_bytes())
+                    && !map.is_empty()
+                {
+                    self.coordinator.badges().set_channel_badges(&norm, map);
+                }
+            }
+        }
+    }
+
+    fn maybe_discover_twitch_client_id(&self) {
+        if !self.network_enabled || self.current_twitch_client_id().is_some() {
+            return;
+        }
+        let Some(auth) = self.twitch_auth.clone() else {
+            return;
+        };
+        let mut candidate_token: Option<String> = None;
+        if let Some(acc) = self.active_accounts.get(&Platform::Twitch)
+            && let Ok(Some(tok)) = self.account_store.get_tokens(&acc.id)
+            && !tok.access_token.trim().is_empty()
+        {
+            candidate_token = Some(tok.access_token);
+        }
+        if candidate_token.is_none() {
+            for acc in &self.accounts {
+                if acc.platform == Platform::Twitch
+                    && let Ok(Some(tok)) = self.account_store.get_tokens(&acc.id)
+                    && !tok.access_token.trim().is_empty()
+                {
+                    candidate_token = Some(tok.access_token);
+                    break;
+                }
+            }
+        }
+        let Some(access_token) = candidate_token else {
+            return;
+        };
+        let tx = self.ui_tx.clone();
+        let waker = Arc::clone(&self.waker);
+        self.tokio_rt.spawn(async move {
+            if let Ok(validation) = auth.validate_token(&access_token).await
+                && !validation.client_id.trim().is_empty()
+            {
+                Self::emit_signal_from_task(
+                    &tx,
+                    &waker,
+                    RuntimeSignal::TwitchClientIdDiscovered(validation.client_id),
+                );
+            }
+        });
     }
 
     pub fn set_waker(&self, waker: Waker) {
@@ -882,9 +1076,13 @@ impl AppRuntime {
                 }
             }
         }
+
+        let _ = self.db.shrink_memory();
     }
 
     fn start_background_services(&mut self) {
+        self.maybe_discover_twitch_client_id();
+
         let handle = self.tokio_rt.handle().clone();
         let tx = self.ui_tx.clone();
         let waker = Arc::clone(&self.waker);
@@ -1053,8 +1251,15 @@ impl AppRuntime {
                     },
                 );
             }
-            if let Ok(global_badges) = twitch_badges_res {
+            if let Ok(global_badges) = twitch_badges_res
+                && !global_badges.is_empty()
+            {
                 badges.set_global_badges((*global_badges).clone());
+                Self::emit_signal_from_task(
+                    &tx_em,
+                    &waker_em,
+                    RuntimeSignal::TwitchGlobalBadgesLoaded,
+                );
             }
             if let Some(auth) = twitch_auth_global.as_ref()
                 && let Ok(global_twitch_emotes) = providers.fetch_twitch_global_emotes(auth).await
@@ -1136,6 +1341,8 @@ impl AppRuntime {
     /// Drains pending background events and image completions without blocking the UI thread.
     pub fn poll(&mut self) -> bool {
         self.waker.clear_queued();
+        self.image_cache.set_frame_no(self.frame_no);
+        self.paint_cache.set_frame_no(self.frame_no);
         let mut had_updates = self.image_cache.poll_completed() > 0;
 
         for _ in 0..MAX_SIGNALS_PER_TICK {
@@ -1162,7 +1369,32 @@ impl AppRuntime {
             self.last_flush_at = Instant::now();
         }
 
+        // Periodic off-screen working-set trim & OS page release.
+        if self.last_memory_trim_at.elapsed() >= MEMORY_TRIM_INTERVAL {
+            self.last_memory_trim_at = Instant::now();
+            let (img_bytes, avatar_bytes) = self.image_cache.memory_bytes();
+            if img_bytes > 14 * 1024 * 1024
+                || avatar_bytes > 4 * 1024 * 1024
+                || self.paint_cache.memory_bytes() > 2 * 1024 * 1024
+            {
+                self.trim_offscreen_caches();
+            }
+        }
+
         had_updates
+    }
+
+    /// Trims stale off-screen image/avatar/paint caches, shrinks SQLite page cache, and prompts
+    /// mimalloc to release unused segments back to the OS.
+    pub fn trim_offscreen_caches(&mut self) {
+        self.image_cache.set_frame_no(self.frame_no);
+        self.paint_cache.set_frame_no(self.frame_no);
+        self.image_cache
+            .trim_offscreen(120, 12 * 1024 * 1024, 3 * 1024 * 1024);
+        self.paint_cache
+            .trim_offscreen(self.frame_no, 120, 2 * 1024 * 1024);
+        let _ = self.db.shrink_memory();
+        crate::alloc::release_unused_memory_to_os();
     }
 
     pub fn flush_persistence(&mut self) {
@@ -1182,8 +1414,12 @@ impl AppRuntime {
                 url,
             } => {
                 if !url.is_empty() {
-                    self.resolved_avatars
-                        .insert((platform, user_id.clone()), url.clone());
+                    self.remember_resolved_avatar(platform, &user_id, &url);
+                    self.requested_author_avatars
+                        .entry(platform)
+                        .or_default()
+                        .insert(user_id.as_str().into(), None);
+
                     // Fast author backfill: only touch buffers where this author has appeared!
                     if let Some(buf_keys) = self
                         .author_channels
@@ -1209,6 +1445,26 @@ impl AppRuntime {
                             }
                         }
                     }
+
+                    // Update matching entries in `recent_authors` and `author_appearances`.
+                    for list in self.recent_authors.values_mut() {
+                        for entry in list.iter_mut() {
+                            if entry.platform == platform && entry.user_id == user_id {
+                                entry.avatar_url = Some(url.clone());
+                            }
+                        }
+                    }
+                    for ((p, _), appearance) in self.author_appearances.iter_mut() {
+                        if *p == platform && appearance.user_id.as_deref() == Some(user_id.as_str())
+                        {
+                            appearance.avatar_url = Some(url.clone());
+                        }
+                    }
+                } else {
+                    self.requested_author_avatars
+                        .entry(platform)
+                        .or_default()
+                        .insert(user_id.as_str().into(), Some(Instant::now()));
                 }
             }
             RuntimeSignal::UserCosmeticsLoaded {
@@ -1216,6 +1472,15 @@ impl AppRuntime {
                 user_id,
                 cosmetics,
             } => {
+                let retry_state = if cosmetics.lookup_status == CosmeticsLookupStatus::Unavailable {
+                    Some(Instant::now())
+                } else {
+                    None
+                };
+                self.requested_author_cosmetics
+                    .entry(platform)
+                    .or_default()
+                    .insert(user_id.as_str().into(), retry_state);
                 let active_badges = cosmetics.badges.clone();
                 self.cosmetics
                     .set_user_cosmetics(platform, &user_id, cosmetics);
@@ -1307,6 +1572,170 @@ impl AppRuntime {
                             self.bump_buffer_revision(&buf_key);
                         }
                     }
+                }
+            }
+            RuntimeSignal::UserPersonalEmotesLoaded {
+                platform,
+                user_id,
+                emotes,
+            } => {
+                self.cosmetics
+                    .set_personal_emotes(platform, &user_id, emotes);
+            }
+            RuntimeSignal::TwitchClientIdDiscovered(client_id) => {
+                self.coordinator.set_twitch_client_id(client_id);
+
+                // Clear failed entries so avatars, cosmetics & mentions retry immediately with Helix.
+                for map in self.requested_author_avatars.values_mut() {
+                    map.retain(|_, failed_at| failed_at.is_none());
+                }
+                for map in self.requested_author_cosmetics.values_mut() {
+                    map.retain(|_, failed_at| failed_at.is_none());
+                }
+                self.requested_mention_lookups
+                    .retain(|_, failed_at| failed_at.is_none());
+
+                if self.network_enabled {
+                    let providers = self.emote_providers.clone();
+                    let badges = self.coordinator.badges().clone();
+                    let avatar_resolver = self.avatar_resolver.clone();
+                    let coord = Arc::clone(&self.coordinator);
+                    let targets = self.collect_status_targets();
+                    let twitch_auth = self.twitch_auth_context();
+                    let tx = self.ui_tx.clone();
+                    let waker = Arc::clone(&self.waker);
+
+                    self.tokio_rt.spawn(async move {
+                        avatar_resolver.clear_negative_cache().await;
+                        if let Ok(global_badges) = providers
+                            .fetch_twitch_global_badges(twitch_auth.as_ref())
+                            .await
+                            && !global_badges.is_empty()
+                        {
+                            badges.set_global_badges((*global_badges).clone());
+                            Self::emit_signal_from_task(
+                                &tx,
+                                &waker,
+                                RuntimeSignal::TwitchGlobalBadgesLoaded,
+                            );
+                        }
+                        if let Some(auth) = twitch_auth.as_ref()
+                            && let Ok(global_twitch_emotes) =
+                                providers.fetch_twitch_global_emotes(auth).await
+                            && !global_twitch_emotes.is_empty()
+                        {
+                            Self::emit_signal_from_task(
+                                &tx,
+                                &waker,
+                                RuntimeSignal::GlobalEmotesLoaded {
+                                    provider: EmoteProvider::Twitch,
+                                    emotes: global_twitch_emotes
+                                        .iter()
+                                        .cloned()
+                                        .map(Arc::new)
+                                        .collect(),
+                                },
+                            );
+                        }
+                        if !targets.is_empty() {
+                            coord.poll_statuses_now(&targets).await;
+                        }
+                    });
+
+                    // Reload open Twitch channels that had not yet loaded Helix channel badges/emotes.
+                    let mut to_reload = Vec::new();
+                    let mut seen = HashSet::new();
+                    for wid in self.open_watched_channel_ids() {
+                        if let Some(wc) = self.watched_channel_by_id(&wid)
+                            && wc.platform == Platform::Twitch
+                        {
+                            let norm = Platform::Twitch.normalize_channel_id(&wc.channel_slug);
+                            if !norm.is_empty()
+                                && !self.twitch_helix_loaded_channels.contains(&norm)
+                                && seen.insert(norm.clone())
+                            {
+                                to_reload.push(norm);
+                            }
+                        }
+                    }
+                    if let Some(slugs) = self.saved_home_channels.get(&Platform::Twitch) {
+                        for slug in slugs {
+                            let norm = Platform::Twitch.normalize_channel_id(slug);
+                            if !norm.is_empty()
+                                && !self.twitch_helix_loaded_channels.contains(&norm)
+                                && seen.insert(norm.clone())
+                            {
+                                to_reload.push(norm);
+                            }
+                        }
+                    }
+                    if let Some(acc) = self.active_accounts.get(&Platform::Twitch) {
+                        let norm = Platform::Twitch.normalize_channel_id(&acc.username);
+                        if !norm.is_empty()
+                            && !self.twitch_helix_loaded_channels.contains(&norm)
+                            && seen.insert(norm.clone())
+                        {
+                            to_reload.push(norm);
+                        }
+                    }
+                    for slug in to_reload {
+                        self.reload_channel_emotes(Platform::Twitch, &slug);
+                    }
+                }
+            }
+            RuntimeSignal::TwitchGlobalBadgesLoaded => {
+                self.backfill_twitch_badges(None);
+            }
+            RuntimeSignal::TwitchChannelBadgesLoaded {
+                channel_id,
+                with_helix,
+            } => {
+                if with_helix {
+                    self.twitch_helix_loaded_channels
+                        .insert(Platform::Twitch.normalize_channel_id(&channel_id));
+                }
+                self.backfill_twitch_badges(Some(&channel_id));
+            }
+            RuntimeSignal::MentionUserResolved {
+                platform,
+                query_login,
+                user_id,
+                username,
+                display_name,
+                avatar_url,
+            } => {
+                let norm_query = query_login
+                    .trim()
+                    .trim_start_matches('@')
+                    .to_ascii_lowercase();
+                let resolved_any = user_id.is_some()
+                    || avatar_url.as_deref().is_some_and(|s| !s.trim().is_empty());
+                if resolved_any {
+                    self.requested_mention_lookups
+                        .insert((platform, norm_query.clone()), None);
+                    if let (Some(uid), Some(url)) = (
+                        user_id.as_deref().filter(|s| !s.is_empty()),
+                        avatar_url.as_deref().filter(|s| !s.trim().is_empty()),
+                    ) {
+                        self.remember_resolved_avatar(platform, uid, url);
+                    }
+                    let effective_username = username.as_deref().unwrap_or(&norm_query);
+                    let effective_display = display_name.as_deref().unwrap_or(effective_username);
+                    self.record_author_appearance(
+                        platform,
+                        user_id.as_deref(),
+                        Some(effective_username),
+                        effective_display,
+                        None,
+                        avatar_url.as_deref(),
+                    );
+                    let buf_keys: Vec<String> = self.channel_messages.keys().cloned().collect();
+                    for buf_key in buf_keys {
+                        self.bump_buffer_revision(&buf_key);
+                    }
+                } else {
+                    self.requested_mention_lookups
+                        .insert((platform, norm_query), Some(Instant::now()));
                 }
             }
             RuntimeSignal::GlobalEmotesLoaded { provider, emotes } => {
@@ -1802,14 +2231,79 @@ impl AppRuntime {
     pub fn ingest_message(&mut self, mut raw: NormalizedChatMessage, is_live: bool) {
         raw.channel_id = raw.platform.normalize_channel_id(&raw.channel_id);
 
-        // Apply cached avatar URL if incoming message didn't provide one.
-        if raw.author.avatar_url.is_none()
-            && !raw.author.id.is_empty()
-            && let Some(url) = self
-                .resolved_avatars
-                .get(&(raw.platform, raw.author.id.clone()))
-        {
+        // Seed or hydrate author avatar URLs across SQLite history and live IRC traffic.
+        let incoming_avatar = raw
+            .author
+            .avatar_url
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        if let Some(url) = incoming_avatar {
             raw.author.avatar_url = Some(url.clone());
+            if !raw.author.id.is_empty() {
+                self.remember_resolved_avatar(raw.platform, &raw.author.id, &url);
+            }
+        } else {
+            raw.author.avatar_url = None;
+            let cached_avatar = (!raw.author.id.is_empty())
+                .then(|| {
+                    self.resolved_avatars
+                        .get(&(raw.platform, raw.author.id.clone()))
+                        .cloned()
+                })
+                .flatten()
+                .or_else(|| {
+                    raw.author
+                        .username
+                        .as_deref()
+                        .filter(|s| !s.is_empty())
+                        .and_then(|u| {
+                            self.author_appearances
+                                .get(&(raw.platform, u.to_ascii_lowercase()))
+                                .and_then(|a| a.avatar_url.clone())
+                        })
+                })
+                .or_else(|| {
+                    (!raw.author.display_name.is_empty())
+                        .then(|| {
+                            self.author_appearances
+                                .get(&(raw.platform, raw.author.display_name.to_ascii_lowercase()))
+                                .and_then(|a| a.avatar_url.clone())
+                        })
+                        .flatten()
+                });
+            if let Some(url) = cached_avatar {
+                raw.author.avatar_url = Some(url);
+            }
+        }
+
+        if raw.kind != MessageKind::System && !raw.author.display_name.is_empty() {
+            self.record_author_appearance(
+                raw.platform,
+                (!raw.author.id.is_empty()).then_some(raw.author.id.as_str()),
+                raw.author.username.as_deref(),
+                &raw.author.display_name,
+                raw.author.color.as_deref(),
+                raw.author.avatar_url.as_deref(),
+            );
+        }
+
+        // Hydrate any unresolved Twitch badges (e.g. from persisted SQLite messages) from the
+        // coordinator's hydrated TwitchBadgeCatalog before enrichment.
+        if raw.platform == Platform::Twitch {
+            let badges_catalog = self.coordinator.badges();
+            for badge in &mut raw.author.badges {
+                if badge.image_url.is_none() {
+                    let resolved =
+                        badges_catalog.resolve(&raw.channel_id, &badge.id, &badge.badge_type);
+                    if resolved.image_url.is_some() {
+                        badge.image_url = resolved.image_url;
+                        badge.text = resolved.text;
+                        badge.description = resolved.description;
+                    }
+                }
+            }
         }
 
         // 1. Cosmetics enrichment (provider emotes, personal emotes, badges, FFZ overrides).
@@ -2028,6 +2522,268 @@ impl AppRuntime {
         }
     }
 
+    /// Backfills `image_url`, `text`, and `description` from `self.coordinator.badges()` onto
+    /// already-ingested Twitch rows whose badges lacked artwork at ingestion time.
+    pub fn backfill_twitch_badges(&mut self, channel_filter: Option<&str>) -> usize {
+        let badges_catalog = self.coordinator.badges().clone();
+        let target_keys: Vec<String> = match channel_filter {
+            Some(ch) => {
+                let norm = Platform::Twitch.normalize_channel_id(ch);
+                vec![
+                    channel_buffer_key(Platform::Twitch, &norm),
+                    HOME_TAB_ID.to_string(),
+                ]
+            }
+            None => self.channel_messages.keys().cloned().collect(),
+        };
+        let norm_filter = channel_filter.map(|ch| Platform::Twitch.normalize_channel_id(ch));
+
+        let mut updated_rows = 0usize;
+        let mut touched_buffers = Vec::new();
+        for buf_key in target_keys {
+            let mut buffer_changed = false;
+            if let Some(deque) = self.channel_messages.get_mut(&buf_key) {
+                for row in deque.iter_mut() {
+                    if row.message.platform != Platform::Twitch {
+                        continue;
+                    }
+                    if let Some(ref f) = norm_filter
+                        && row.message.channel_id != *f
+                    {
+                        continue;
+                    }
+                    let needs_backfill = row.message.author.badges.iter().any(|badge| {
+                        badge.image_url.is_none()
+                            && badges_catalog
+                                .resolve(&row.message.channel_id, &badge.id, &badge.badge_type)
+                                .image_url
+                                .is_some()
+                    });
+                    if needs_backfill {
+                        let ch_id = row.message.channel_id.clone();
+                        let row_mut = Arc::make_mut(row);
+                        for badge in &mut row_mut.message.author.badges {
+                            if badge.image_url.is_none() {
+                                let resolved =
+                                    badges_catalog.resolve(&ch_id, &badge.id, &badge.badge_type);
+                                if resolved.image_url.is_some() {
+                                    badge.image_url = resolved.image_url;
+                                    badge.text = resolved.text;
+                                    badge.description = resolved.description;
+                                }
+                            }
+                        }
+                        buffer_changed = true;
+                        updated_rows += 1;
+                    }
+                }
+            }
+            if buffer_changed {
+                touched_buffers.push(buf_key);
+            }
+        }
+        for key in touched_buffers {
+            self.bump_buffer_revision(&key);
+        }
+        updated_rows
+    }
+
+    fn remember_resolved_avatar(&mut self, platform: Platform, user_id: &str, url: &str) {
+        if user_id.is_empty() || url.trim().is_empty() {
+            return;
+        }
+        let key = (platform, user_id.to_string());
+        if let Some(existing) = self.resolved_avatars.get_mut(&key) {
+            *existing = url.to_string();
+            return;
+        }
+        while self.resolved_avatars.len() >= MAX_RESOLVED_AVATARS {
+            let Some(oldest) = self.resolved_avatars_order.pop_front() else {
+                break;
+            };
+            self.resolved_avatars.remove(&oldest);
+        }
+        self.resolved_avatars_order.push_back(key.clone());
+        self.resolved_avatars.insert(key, url.to_string());
+    }
+
+    fn record_author_appearance(
+        &mut self,
+        platform: Platform,
+        user_id: Option<&str>,
+        username: Option<&str>,
+        display_name: &str,
+        color: Option<&str>,
+        avatar_url: Option<&str>,
+    ) {
+        let clean_uid = user_id.filter(|s| !s.is_empty()).map(str::to_string);
+        let clean_username = username.filter(|s| !s.is_empty()).map(str::to_string);
+        let clean_color = color.filter(|s| !s.is_empty()).map(str::to_string);
+        let clean_avatar = avatar_url
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+
+        let mut keys = Vec::with_capacity(2);
+        if let Some(ref uname) = clean_username {
+            keys.push((platform, uname.to_ascii_lowercase()));
+        }
+        if !display_name.is_empty() {
+            let disp_key = (platform, display_name.to_ascii_lowercase());
+            if !keys.contains(&disp_key) {
+                keys.push(disp_key);
+            }
+        }
+
+        for key in keys {
+            if let Some(existing) = self.author_appearances.get_mut(&key) {
+                if clean_uid.is_some() {
+                    existing.user_id = clean_uid.clone();
+                }
+                if clean_username.is_some() {
+                    existing.username = clean_username.clone();
+                }
+                if !display_name.is_empty() {
+                    existing.display_name = display_name.to_string();
+                }
+                if clean_color.is_some() {
+                    existing.color = clean_color.clone();
+                }
+                if clean_avatar.is_some() {
+                    existing.avatar_url = clean_avatar.clone();
+                }
+                continue;
+            }
+            while self.author_appearances.len() >= MAX_AUTHOR_APPEARANCES {
+                let Some(oldest) = self.author_appearances_order.pop_front() else {
+                    break;
+                };
+                self.author_appearances.remove(&oldest);
+            }
+            self.author_appearances_order.push_back(key.clone());
+            self.author_appearances.insert(
+                key,
+                AuthorAppearance {
+                    user_id: clean_uid.clone(),
+                    username: clean_username.clone(),
+                    display_name: display_name.to_string(),
+                    color: clean_color.clone(),
+                    avatar_url: clean_avatar.clone(),
+                },
+            );
+        }
+    }
+
+    /// O(1) lookup of an `@mention` user's cached appearance (`color`, `avatar_url`, `display_name`).
+    /// When `allow_network` is `true` and avatar/appearance is missing, schedules a bounded,
+    /// deduplicated async lookup (60s negative retry, max 1,000 tracked) via Helix -> Backend -> IVR
+    /// (Twitch) or Kick v2 channel API.
+    pub fn lookup_or_request_mention_appearance(
+        &mut self,
+        platform: Platform,
+        username: &str,
+        allow_network: bool,
+    ) -> Option<AuthorAppearance> {
+        let norm = username.trim().trim_start_matches('@').to_ascii_lowercase();
+        if norm.is_empty() {
+            return None;
+        }
+        let mut found = self
+            .author_appearances
+            .get(&(platform, norm.clone()))
+            .cloned();
+        if let Some(ref mut appearance) = found
+            && appearance.avatar_url.is_none()
+            && let Some(ref uid) = appearance.user_id
+            && let Some(url) = self.resolved_avatars.get(&(platform, uid.clone()))
+        {
+            appearance.avatar_url = Some(url.clone());
+        }
+
+        let needs_network =
+            found.is_none() || found.as_ref().is_some_and(|a| a.avatar_url.is_none());
+        if allow_network
+            && needs_network
+            && self.network_enabled
+            && matches!(platform, Platform::Twitch | Platform::Kick)
+        {
+            let key = (platform, norm.clone());
+            let should_request = match self.requested_mention_lookups.get(&key) {
+                None => true,
+                Some(None) => false,
+                Some(Some(failed_at)) => failed_at.elapsed() >= NEGATIVE_RETRY_COOLDOWN,
+            };
+            if should_request {
+                if self.requested_mention_lookups.len() >= MAX_MENTION_LOOKUPS {
+                    self.requested_mention_lookups.clear();
+                }
+                self.requested_mention_lookups.insert(key, None);
+
+                let resolver = self.avatar_resolver.clone();
+                let twitch_auth = self
+                    .twitch_auth_context()
+                    .map(|a| (a.access_token, a.client_id));
+                let query_login = norm;
+                let tx = self.ui_tx.clone();
+                let waker = Arc::clone(&self.waker);
+                self.tokio_rt.spawn(async move {
+                    match platform {
+                        Platform::Twitch => {
+                            let profile = resolver
+                                .resolve_twitch_user_profile(
+                                    &query_login,
+                                    false,
+                                    twitch_auth.as_ref(),
+                                )
+                                .await;
+                            let (user_id, username, display_name, avatar_url) = match profile {
+                                Some(p) => (
+                                    Some(p.id),
+                                    Some(p.login),
+                                    Some(p.display_name),
+                                    p.avatar_url,
+                                ),
+                                None => (None, None, None, None),
+                            };
+                            Self::emit_signal_from_task(
+                                &tx,
+                                &waker,
+                                RuntimeSignal::MentionUserResolved {
+                                    platform,
+                                    query_login,
+                                    user_id,
+                                    username,
+                                    display_name,
+                                    avatar_url,
+                                },
+                            );
+                        }
+                        Platform::Kick => {
+                            let avatar_url =
+                                resolver.resolve(Platform::Kick, &query_login, None).await;
+                            let username = avatar_url.as_ref().map(|_| query_login.clone());
+                            Self::emit_signal_from_task(
+                                &tx,
+                                &waker,
+                                RuntimeSignal::MentionUserResolved {
+                                    platform,
+                                    query_login,
+                                    user_id: None,
+                                    username: username.clone(),
+                                    display_name: username,
+                                    avatar_url,
+                                },
+                            );
+                        }
+                        _ => {}
+                    }
+                });
+            }
+        }
+
+        found
+    }
+
     fn push_row_to_buffer(
         &mut self,
         buffer_key: &str,
@@ -2050,6 +2806,7 @@ impl AppRuntime {
             .channel_messages
             .entry(buffer_key.to_string())
             .or_insert_with(|| VecDeque::with_capacity(capacity));
+        let mut evicted_authors: Vec<(Platform, String)> = Vec::new();
         while deque.len() >= capacity {
             if let Some(evicted) = deque.pop_front() {
                 let evicted_key = chat_message_identity(
@@ -2058,15 +2815,49 @@ impl AppRuntime {
                     &evicted.message.id,
                 );
                 identities.remove(&evicted_key);
+                if !evicted.message.author.id.is_empty() {
+                    evicted_authors
+                        .push((evicted.message.platform, evicted.message.author.id.clone()));
+                }
             }
         }
-        if !row.message.author.id.is_empty() {
+        let new_author = (!row.message.author.id.is_empty())
+            .then(|| (row.message.platform, row.message.author.id.clone()));
+        deque.push_back(row);
+
+        // Remove `buffer_key` from evicted authors if they no longer appear in `deque`.
+        for (ev_platform, ev_uid) in evicted_authors {
+            let still_present = deque
+                .iter()
+                .any(|r| r.message.platform == ev_platform && r.message.author.id == ev_uid);
+            if !still_present {
+                let key = (ev_platform, ev_uid);
+                let mut became_empty = false;
+                if let Some(set) = self.author_channels.get_mut(&key) {
+                    set.remove(buffer_key);
+                    became_empty = set.is_empty();
+                }
+                if became_empty {
+                    self.author_channels.remove(&key);
+                }
+            }
+        }
+
+        if let Some(author_key) = new_author {
+            if !self.author_channels.contains_key(&author_key) {
+                while self.author_channels.len() >= MAX_AUTHOR_CHANNELS {
+                    let Some(oldest) = self.author_channels_order.pop_front() else {
+                        break;
+                    };
+                    self.author_channels.remove(&oldest);
+                }
+                self.author_channels_order.push_back(author_key.clone());
+            }
             self.author_channels
-                .entry((row.message.platform, row.message.author.id.clone()))
+                .entry(author_key)
                 .or_default()
                 .insert(buffer_key.to_string());
         }
-        deque.push_back(row);
         self.bump_buffer_revision(buffer_key);
         true
     }
@@ -2102,9 +2893,10 @@ impl AppRuntime {
         }
     }
 
-    /// Lazily resolves avatar URL, 7TV user cosmetics (paints/badge), and community badges ONLY
-    /// for authors whose rows are currently rendered in a visible pane, deduplicated per
-    /// `(platform, author_id)` with zero heap allocation on repeat frames.
+    /// Lazily resolves avatar URL, 7TV user cosmetics (paints/badge/personal emotes), and
+    /// community badges ONLY for authors whose rows are currently rendered in a visible pane,
+    /// deduplicated per `(platform, author_id)` with 60s retry after failures and zero heap
+    /// allocation on repeat frames.
     pub fn request_visible_row_author_metadata(&mut self, message: &NormalizedChatMessage) {
         if !self.network_enabled
             || message.author.id.is_empty()
@@ -2116,18 +2908,23 @@ impl AppRuntime {
         let platform = message.platform;
         let author_id = message.author.id.as_str();
 
-        // 1. Avatar URL resolution (if missing on message and not already requested)
-        if message.author.avatar_url.is_none()
-            && !self
+        // 1. Avatar URL resolution (if missing on message and not in-flight/succeeded/within 60s cooldown)
+        let should_request_avatar = message.author.avatar_url.is_none()
+            && match self
                 .requested_author_avatars
                 .get(&platform)
-                .is_some_and(|set| set.contains(author_id))
-        {
-            let set = self.requested_author_avatars.entry(platform).or_default();
-            if set.len() > 10_000 {
-                set.clear();
+                .and_then(|map| map.get(author_id))
+            {
+                None => true,
+                Some(None) => false,
+                Some(Some(failed_at)) => failed_at.elapsed() >= NEGATIVE_RETRY_COOLDOWN,
+            };
+        if should_request_avatar {
+            let map = self.requested_author_avatars.entry(platform).or_default();
+            if map.len() > 10_000 {
+                map.clear();
             }
-            set.insert(author_id.into());
+            map.insert(author_id.into(), None);
 
             let resolver = self.avatar_resolver.clone();
             let user_id = author_id.to_string();
@@ -2150,17 +2947,22 @@ impl AppRuntime {
             });
         }
 
-        // 2. 7TV user cosmetics (paint + active badge) & Twitch provider/community badges
-        if !self
+        // 2. 7TV user cosmetics (paint + active badge + personal emotes) & Twitch provider/community badges
+        let should_request_cosmetics = match self
             .requested_author_cosmetics
             .get(&platform)
-            .is_some_and(|set| set.contains(author_id))
+            .and_then(|map| map.get(author_id))
         {
-            let set = self.requested_author_cosmetics.entry(platform).or_default();
-            if set.len() > 10_000 {
-                set.clear();
+            None => true,
+            Some(None) => false,
+            Some(Some(failed_at)) => failed_at.elapsed() >= NEGATIVE_RETRY_COOLDOWN,
+        };
+        if should_request_cosmetics {
+            let map = self.requested_author_cosmetics.entry(platform).or_default();
+            if map.len() > 10_000 {
+                map.clear();
             }
-            set.insert(author_id.into());
+            map.insert(author_id.into(), None);
 
             if self
                 .cosmetics
@@ -2173,10 +2975,27 @@ impl AppRuntime {
                 let user_id = author_id.to_string();
                 let username = message.author.username.clone();
                 let badges_enabled = self.prefs.emote_preferences.badges;
+                let personal_enabled = self.prefs.emote_preferences.personal;
                 let tx = self.ui_tx.clone();
                 let waker = Arc::clone(&self.waker);
                 self.tokio_rt.spawn(async move {
-                    let cosmetics = stv.fetch_user_cosmetics(platform, &user_id, false).await;
+                    let (cosmetics, provider_badges) =
+                        tokio::join!(stv.fetch_user_cosmetics(platform, &user_id, false), async {
+                            if platform == Platform::Twitch && badges_enabled {
+                                providers
+                                    .get_provider_and_community_badges(
+                                        platform,
+                                        &user_id,
+                                        username.as_deref(),
+                                        &community_prefs,
+                                        badges_enabled,
+                                    )
+                                    .await
+                            } else {
+                                Vec::new()
+                            }
+                        });
+                    let personal_set_id = cosmetics.personal_emote_set_id.clone();
                     Self::emit_signal_from_task(
                         &tx,
                         &waker,
@@ -2186,27 +3005,33 @@ impl AppRuntime {
                             cosmetics,
                         },
                     );
-                    if platform == Platform::Twitch && badges_enabled {
-                        let badges = providers
-                            .get_provider_and_community_badges(
+                    if !provider_badges.is_empty() {
+                        Self::emit_signal_from_task(
+                            &tx,
+                            &waker,
+                            RuntimeSignal::UserProviderBadgesLoaded {
                                 platform,
-                                &user_id,
-                                username.as_deref(),
-                                &community_prefs,
-                                badges_enabled,
-                            )
-                            .await;
-                        if !badges.is_empty() {
-                            Self::emit_signal_from_task(
-                                &tx,
-                                &waker,
-                                RuntimeSignal::UserProviderBadgesLoaded {
-                                    platform,
-                                    user_id,
-                                    badges,
-                                },
-                            );
-                        }
+                                user_id: user_id.clone(),
+                                badges: provider_badges,
+                            },
+                        );
+                    }
+                    if personal_enabled
+                        && let Some(set_id) = personal_set_id.as_deref().filter(|s| !s.is_empty())
+                        && let Ok((_, emotes)) = stv
+                            .fetch_emote_set_by_id(set_id, EmoteSource::Personal)
+                            .await
+                        && !emotes.is_empty()
+                    {
+                        Self::emit_signal_from_task(
+                            &tx,
+                            &waker,
+                            RuntimeSignal::UserPersonalEmotesLoaded {
+                                platform,
+                                user_id,
+                                emotes,
+                            },
+                        );
                     }
                 });
             }
@@ -2290,7 +3115,9 @@ impl AppRuntime {
             .into_iter()
             .map(|a| (a.platform, a))
             .collect();
+        self.seed_avatars_from_accounts();
         self.rebuild_rules_engine();
+        self.maybe_discover_twitch_client_id();
     }
 
     pub fn rebuild_rules_engine(&mut self) {
@@ -2303,7 +3130,7 @@ impl AppRuntime {
     }
 
     pub fn twitch_auth_context(&self) -> Option<TwitchAuthContext> {
-        let client_id = self.config.oauth_clients.twitch_client_id.clone()?;
+        let client_id = self.current_twitch_client_id()?;
         let acc = self.active_accounts.get(&Platform::Twitch)?;
         let tok = self.account_store.get_tokens(&acc.id).ok().flatten()?;
         Some(TwitchAuthContext {
@@ -2313,7 +3140,7 @@ impl AppRuntime {
     }
 
     pub fn twitch_helix_credentials(&self) -> Option<TwitchHelixCredentials> {
-        let client_id = self.config.oauth_clients.twitch_client_id.clone()?;
+        let client_id = self.current_twitch_client_id()?;
         let acc = self.active_accounts.get(&Platform::Twitch)?;
         let tok = self.account_store.get_tokens(&acc.id).ok().flatten()?;
         Some(TwitchHelixCredentials {
@@ -2671,6 +3498,14 @@ impl AppRuntime {
             );
             return;
         }
+
+        let mut closed_watched_ids = Vec::new();
+        if let Some(layout) = self.tab_layouts.get(tab_id) {
+            closed_watched_ids.extend(layout.active_watched_channel_ids());
+        } else if self.watched_channels.iter().any(|w| w.id == tab_id) {
+            closed_watched_ids.push(tab_id.to_string());
+        }
+
         if let Some(pos) = self
             .prefs
             .chat_tabs
@@ -2711,6 +3546,44 @@ impl AppRuntime {
         } else {
             self.sync_active_watched_connections();
         }
+
+        // Release in-RAM buffers, emote catalogs, 7TV tracking, and similarity history for
+        // closed channels that are no longer referenced by any remaining open tab or Home.
+        let still_open: HashSet<String> = self.open_watched_channel_ids().into_iter().collect();
+        for wid in closed_watched_ids {
+            if still_open.contains(&wid) {
+                continue;
+            }
+            let Some(wc) = self.watched_channel_by_id(&wid).cloned() else {
+                continue;
+            };
+            if self.is_home_channel(wc.platform, &wc.channel_slug) {
+                continue;
+            }
+            let norm = wc.platform.normalize_channel_id(&wc.channel_slug);
+            let buf_key = channel_buffer_key(wc.platform, &norm);
+            self.channel_messages.remove(&buf_key);
+            self.channel_identities.remove(&buf_key);
+            self.recent_authors.remove(&buf_key);
+            self.channel_revisions.remove(&buf_key);
+            self.loaded_emote_channels
+                .remove(&(wc.platform, norm.clone()));
+            if wc.platform == Platform::Twitch {
+                self.twitch_helix_loaded_channels.remove(&norm);
+            }
+            self.cosmetics.remove_channel(wc.platform, &norm);
+            if let Some(stv) = &self.seventv_events {
+                stv.untrack_channel(wc.platform, &norm);
+            }
+            self.similarity.reset(Some(&buf_key));
+            self.author_channels.retain(|_, channels| {
+                channels.remove(&buf_key);
+                !channels.is_empty()
+            });
+            self.author_channels_order
+                .retain(|k| self.author_channels.contains_key(k));
+        }
+        self.trim_offscreen_caches();
     }
 
     pub fn reopen_closed_tab(&mut self) {
@@ -2914,9 +3787,9 @@ impl AppRuntime {
         let norm = platform.normalize_channel_id(channel_slug);
         let stv = self.seventv_client.clone();
         let providers = self.emote_providers.clone();
+        let avatar_resolver = self.avatar_resolver.clone();
         let coord = Arc::clone(&self.coordinator);
         let twitch_auth = self.twitch_auth_context();
-        let backend = self.backend.clone();
         let tx = self.ui_tx.clone();
         let waker = Arc::clone(&self.waker);
         let bot_client = self.bot_client.clone();
@@ -2932,24 +3805,29 @@ impl AppRuntime {
                 Err(_) => return,
             };
 
-            // Resolve Twitch numeric broadcaster ID when possible for 7TV / BTTV / FFZ / Helix badges.
+            // Resolve Twitch numeric broadcaster ID via Helix -> Backend -> unauthenticated IVR
+            // so 7TV, BTTV, FFZ, and Twitch channel badges load even anonymously!
             let mut broadcaster_id: Option<String> = None;
             if platform == Platform::Twitch {
-                if let Some(auth) = &twitch_auth {
-                    let creds = TwitchHelixCredentials {
-                        access_token: auth.access_token.clone(),
-                        client_id: auth.client_id.clone(),
-                        user_id: String::new(),
-                    };
-                    if let Ok(uid) = coord.helix().resolve_user_id(&creds, &norm).await {
-                        broadcaster_id = Some(uid);
-                    }
-                }
-                if broadcaster_id.is_none()
-                    && let Some(b) = &backend
-                    && let Ok(u) = b.fetch_twitch_user(&norm, false).await
+                let auth_pair = twitch_auth
+                    .as_ref()
+                    .map(|a| (a.access_token.clone(), a.client_id.clone()));
+                if let Some(profile) = avatar_resolver
+                    .resolve_twitch_user_profile(&norm, false, auth_pair.as_ref())
+                    .await
                 {
-                    broadcaster_id = Some(u.id);
+                    broadcaster_id = Some(profile.id.clone());
+                    if let Some(url) = profile.avatar_url.filter(|s| !s.is_empty()) {
+                        Self::emit_signal_from_task(
+                            &tx,
+                            &waker,
+                            RuntimeSignal::AvatarResolved {
+                                platform: Platform::Twitch,
+                                user_id: profile.id,
+                                url,
+                            },
+                        );
+                    }
                 }
             } else if platform == Platform::Kick
                 && let Ok(bid) = coord.resolve_kick_broadcaster_id(&norm, None).await
@@ -2982,6 +3860,59 @@ impl AppRuntime {
 
             // BTTV & FFZ & Twitch channel badges / emotes (Twitch only; NEVER fetch global catalogs here!)
             if platform == Platform::Twitch {
+                // FFZ room emotes & badges work by login OR numeric ID (never gate on broadcaster_id).
+                let ffz_target = broadcaster_id.as_deref().unwrap_or(&norm);
+                if let Ok((emotes, room_badges)) = providers.fetch_ffz_room(ffz_target).await {
+                    Self::emit_signal_from_task(
+                        &tx,
+                        &waker,
+                        RuntimeSignal::ChannelEmotesLoaded {
+                            platform,
+                            channel_id: norm.clone(),
+                            provider: EmoteProvider::Ffz,
+                            emotes: emotes.into_iter().map(Arc::new).collect(),
+                            seven_tv_user_id: None,
+                            emote_set_id: None,
+                            emote_set_name: None,
+                        },
+                    );
+                    if room_badges.moderator.is_some()
+                        || room_badges.vip.is_some()
+                        || !room_badges.users.is_empty()
+                    {
+                        Self::emit_signal_from_task(
+                            &tx,
+                            &waker,
+                            RuntimeSignal::FfzRoomBadgesLoaded {
+                                platform,
+                                channel_id: norm.clone(),
+                                room_badges,
+                            },
+                        );
+                    }
+                }
+
+                // Twitch channel badges work via Helix (with auth+bid) OR backend by login (never gate on broadcaster_id).
+                if let Ok(ch_badges) = providers
+                    .fetch_twitch_channel_badges(
+                        &norm,
+                        broadcaster_id.as_deref(),
+                        twitch_auth.as_ref(),
+                    )
+                    .await
+                    && !ch_badges.is_empty()
+                {
+                    coord.badges().set_channel_badges(&norm, ch_badges);
+                    Self::emit_signal_from_task(
+                        &tx,
+                        &waker,
+                        RuntimeSignal::TwitchChannelBadgesLoaded {
+                            channel_id: norm.clone(),
+                            with_helix: twitch_auth.is_some() && broadcaster_id.is_some(),
+                        },
+                    );
+                }
+
                 if let Some(bid) = broadcaster_id.as_deref() {
                     if let Ok(emotes) = providers.fetch_bttv_channel(bid).await {
                         Self::emit_signal_from_task(
@@ -2997,41 +3928,6 @@ impl AppRuntime {
                                 emote_set_name: None,
                             },
                         );
-                    }
-                    if let Ok((emotes, room_badges)) = providers.fetch_ffz_room(bid).await {
-                        Self::emit_signal_from_task(
-                            &tx,
-                            &waker,
-                            RuntimeSignal::ChannelEmotesLoaded {
-                                platform,
-                                channel_id: norm.clone(),
-                                provider: EmoteProvider::Ffz,
-                                emotes: emotes.into_iter().map(Arc::new).collect(),
-                                seven_tv_user_id: None,
-                                emote_set_id: None,
-                                emote_set_name: None,
-                            },
-                        );
-                        if room_badges.moderator.is_some()
-                            || room_badges.vip.is_some()
-                            || !room_badges.users.is_empty()
-                        {
-                            Self::emit_signal_from_task(
-                                &tx,
-                                &waker,
-                                RuntimeSignal::FfzRoomBadgesLoaded {
-                                    platform,
-                                    channel_id: norm.clone(),
-                                    room_badges,
-                                },
-                            );
-                        }
-                    }
-                    if let Ok(ch_badges) = providers
-                        .fetch_twitch_channel_badges(&norm, Some(bid), twitch_auth.as_ref())
-                        .await
-                    {
-                        coord.badges().set_channel_badges(&norm, ch_badges);
                     }
                     if let Some(auth) = &twitch_auth
                         && let Ok((channel_sub_emotes, _user_emotes)) = providers
@@ -3228,7 +4124,7 @@ impl AppRuntime {
     }
 
     pub fn resolve_automod_message(&mut self, message_id: String, allow: bool) {
-        let Some(client_id) = self.config.oauth_clients.twitch_client_id.clone() else {
+        let Some(client_id) = self.current_twitch_client_id() else {
             self.push_toast("Twitch client ID is not configured".to_string(), true);
             return;
         };
@@ -3859,7 +4755,7 @@ impl AppRuntime {
                 let uid = account.platform_user_id.clone();
                 let slug = account.username.clone();
                 self.tokio_rt.spawn(async move {
-                    let http = reqwest::Client::new();
+                    let http = crate::net::http::shared_http_client();
                     let url = format!("{api_url}/channels?slug={}", urlencoding::encode(&slug));
                     match http
                         .get(&url)
@@ -4004,7 +4900,7 @@ impl AppRuntime {
                     .trim_end_matches('/')
                     .to_string();
                 self.tokio_rt.spawn(async move {
-                    let http = reqwest::Client::new();
+                    let http = crate::net::http::shared_http_client();
                     let url = format!("{api_url}/categories?q={}", urlencoding::encode(&trimmed));
                     if let Ok(resp) = http
                         .get(&url)
@@ -4121,7 +5017,7 @@ impl AppRuntime {
                     .trim_end_matches('/')
                     .to_string();
                 self.tokio_rt.spawn(async move {
-                    let http = reqwest::Client::new();
+                    let http = crate::net::http::shared_http_client();
                     let mut body = serde_json::json!({ "stream_title": title });
                     if let Ok(cat_num) = category_id.trim().parse::<u64>() {
                         body["category_id"] = serde_json::json!(cat_num);
@@ -4740,13 +5636,11 @@ impl AppRuntime {
         let waker = Arc::clone(&self.waker);
         let current = env!("CARGO_PKG_VERSION").to_string();
         self.tokio_rt.spawn(async move {
-            let http = reqwest::Client::builder()
-                .timeout(Duration::from_secs(8))
-                .user_agent("TwirChat-CPUI")
-                .build()
-                .unwrap_or_else(|_| reqwest::Client::new());
+            let http = crate::net::http::shared_http_client();
             let msg = match http
                 .get("https://api.github.com/repos/Satont/twirchat/releases/latest")
+                .timeout(Duration::from_secs(8))
+                .header(reqwest::header::USER_AGENT, "TwirChat-CPUI")
                 .send()
                 .await
             {

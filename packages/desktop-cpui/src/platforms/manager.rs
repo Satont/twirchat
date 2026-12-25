@@ -1,5 +1,5 @@
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::sync::Arc;
+use std::sync::{Arc, RwLock as StdRwLock};
 use std::time::Duration;
 
 use tokio::sync::{Mutex, RwLock, Semaphore, broadcast, mpsc, watch};
@@ -136,6 +136,7 @@ pub enum SendChatOutcome {
 /// 200-msg buffers, history preload, per-pane -> per-watched -> default sender routing).
 pub struct PlatformCoordinator {
     config: AppConfig,
+    twitch_client_id: Arc<StdRwLock<Option<String>>>,
     accounts: AccountStore,
     watched_store: WatchedChannelStore,
     badges: TwitchBadgeCatalog,
@@ -145,6 +146,7 @@ pub struct PlatformCoordinator {
     twitch_helix: TwitchHelixClient,
     twitch_commands: TwitchCommandDispatcher,
     kick_resolver: KickChannelResolver,
+    kick_auth: Option<KickAuth>,
     kick_api: KickApiClient,
     youtube_auth: Option<YouTubeAuth>,
     status_poller: Arc<Mutex<StatusPoller>>,
@@ -182,16 +184,19 @@ impl PlatformCoordinator {
         let kick_api = KickApiClient::new(
             config.endpoints.kick_public_api_url.clone(),
             accounts.clone(),
-            kick_auth,
+            kick_auth.clone(),
         )?;
         let youtube_auth = YouTubeAuth::new(&config, db).ok();
+        let twitch_client_id = Arc::new(StdRwLock::new(
+            config.oauth_clients.twitch_client_id.clone(),
+        ));
 
         let status_poller = StatusPoller::new(StatusPollerDeps {
             backend: backend.clone(),
             helix: twitch_helix.clone(),
             kick_resolver: kick_resolver.clone(),
             accounts: accounts.clone(),
-            twitch_client_id: config.oauth_clients.twitch_client_id.clone(),
+            twitch_client_id: Arc::clone(&twitch_client_id),
         });
 
         let (internal_tx, internal_rx) = mpsc::channel(1024);
@@ -209,6 +214,7 @@ impl PlatformCoordinator {
 
         Ok(Self {
             config,
+            twitch_client_id,
             accounts,
             watched_store,
             badges,
@@ -218,6 +224,7 @@ impl PlatformCoordinator {
             twitch_helix,
             twitch_commands,
             kick_resolver,
+            kick_auth,
             kick_api,
             youtube_auth,
             status_poller: Arc::new(Mutex::new(status_poller)),
@@ -273,6 +280,35 @@ impl PlatformCoordinator {
 
     pub fn history_client(&self) -> &TwitchHistoryClient {
         &self.twitch_history
+    }
+
+    pub fn kick_auth(&self) -> Option<KickAuth> {
+        self.kick_auth.clone()
+    }
+
+    pub fn youtube_auth(&self) -> Option<YouTubeAuth> {
+        self.youtube_auth.clone()
+    }
+
+    pub fn twitch_client_id_lock(&self) -> Arc<StdRwLock<Option<String>>> {
+        Arc::clone(&self.twitch_client_id)
+    }
+
+    pub fn current_twitch_client_id(&self) -> Option<String> {
+        self.twitch_client_id
+            .read()
+            .ok()
+            .and_then(|guard| guard.clone())
+    }
+
+    pub fn set_twitch_client_id(&self, client_id: String) {
+        let trimmed = client_id.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        if let Ok(mut guard) = self.twitch_client_id.write() {
+            *guard = Some(trimmed.to_string());
+        }
     }
 
     pub async fn start_status_poller(&self, interval: Duration) {
@@ -525,7 +561,7 @@ impl PlatformCoordinator {
                 let norm_channel = Platform::Twitch.normalize_channel_id(channel_slug);
                 // Dispatch slash commands through Helix when starting with `/`.
                 if text.trim_start().starts_with('/') {
-                    if let Some(client_id) = self.config.oauth_clients.twitch_client_id.clone()
+                    if let Some(client_id) = self.current_twitch_client_id()
                         && let Some(tokens) = self.accounts.get_tokens(&sender.id)?
                     {
                         let creds = TwitchHelixCredentials {
@@ -669,10 +705,7 @@ impl PlatformCoordinator {
         match platform {
             Platform::Twitch => {
                 let client_id = self
-                    .config
-                    .oauth_clients
-                    .twitch_client_id
-                    .clone()
+                    .current_twitch_client_id()
                     .ok_or_else(|| NetError::OAuth("missing Twitch client_id".to_string()))?;
                 let tokens = self
                     .accounts

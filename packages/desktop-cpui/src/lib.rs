@@ -1,7 +1,9 @@
+pub mod alloc;
 pub mod assets;
 pub mod config;
 pub mod cosmetics;
 pub mod domain;
+pub mod i18n;
 pub mod integrations;
 pub mod model;
 pub mod net;

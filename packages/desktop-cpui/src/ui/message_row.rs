@@ -1,13 +1,14 @@
 use std::time::{Duration, Instant};
 
-use cpui::{Align, Color, CursorIcon, Side, Ui};
+use cpui::{Align, Color, CursorIcon, FontKind, Side, Ui};
 
 use crate::assets::UiIcon;
 use crate::domain::RenderToken;
+use crate::i18n::tr;
 use crate::model::{
-    ChatTheme, EmoteCatalogEntry, FeedSourceIndicator, MessageKind, ModerationAction,
-    ModerationButtonConfig, NormalizedChatMessage, NoticeKind, Platform, SevenTvSystemAction,
-    StreamerMode,
+    CHAT_FONT_INHERIT, ChatTheme, EmoteCatalogEntry, FeedSourceIndicator, Language,
+    MentionAvatarStyle, MessageKind, ModerationAction, ModerationButtonConfig,
+    NormalizedChatMessage, NoticeKind, Platform, SevenTvSystemAction, StreamerMode,
 };
 use crate::runtime::{AppRuntime, EnrichedChatRow};
 use crate::theme::ResolvedTheme;
@@ -59,27 +60,37 @@ pub fn render_message_row(
     pane_mod_mode: bool,
     copied_row_key: Option<(u64, Instant)>,
     revealed_message_id: Option<&str>,
+    chat_font: FontKind,
+    ui_text_scale: f32,
+    lang: Language,
 ) -> Option<RowAction> {
     let theme = runtime.resolved_theme;
     let settings = &runtime.prefs.app_settings;
-    let font_size = f32::from(settings.font_size.clamp(10, 28));
+    let scale = ui_text_scale.max(0.5);
+    let raw_font_size = f32::from(settings.font_size.clamp(10, 28));
+    let font_size = raw_font_size / scale;
     let show_borders = settings.show_message_borders;
 
     // 1. Ignored placeholder row
     if row.classification.hidden && row.classification.placeholder {
-        ui.column().w_fill().children(|ui| {
+        ui.column().w_fill().font(chat_font).children(|ui| {
             ui.row()
                 .w_fill()
                 .py(5)
                 .px(14)
                 .bg(theme.fill)
                 .children(|ui| {
-                    ui.text(format!(
-                        "Message from {} ignored",
-                        row.message.author.display_name
-                    ))
-                    .text_size((font_size * 0.85).round())
-                    .text_color(theme.text2);
+                    let msg = match lang {
+                        Language::En => {
+                            format!("Message from {} ignored", row.message.author.display_name)
+                        }
+                        Language::Ru => {
+                            format!("Сообщение от {} скрыто", row.message.author.display_name)
+                        }
+                    };
+                    ui.text(msg)
+                        .text_size((raw_font_size * 0.85).round() / scale)
+                        .text_color(theme.text2);
                 });
             if show_borders {
                 hairline_h(ui, theme.divider);
@@ -90,7 +101,16 @@ pub fn render_message_row(
 
     // 2. AutoMod held message row (Approve / Deny buttons)
     if let Some(held) = &row.automod_held {
-        return render_automod_row(ui, runtime, held, font_size, show_borders);
+        return render_automod_row(
+            ui,
+            runtime,
+            held,
+            raw_font_size,
+            scale,
+            chat_font,
+            lang,
+            show_borders,
+        );
     }
 
     // 3. 7TV system notice row (`Added` / `Removed` / `Changed`)
@@ -100,7 +120,17 @@ pub fn render_message_row(
         .as_ref()
         .and_then(|m| m.seven_tv_action)
     {
-        render_seventv_notice_row(ui, runtime, row, action, font_size, show_borders);
+        render_seventv_notice_row(
+            ui,
+            runtime,
+            row,
+            action,
+            raw_font_size,
+            scale,
+            chat_font,
+            lang,
+            show_borders,
+        );
         return None;
     }
 
@@ -117,7 +147,10 @@ pub fn render_message_row(
             row,
             notice.kind,
             notice.detail.as_deref(),
-            font_size,
+            raw_font_size,
+            scale,
+            chat_font,
+            lang,
             show_borders,
         );
         return None;
@@ -140,13 +173,17 @@ pub fn render_message_row(
             pane_mod_mode,
             copied_row_key,
             revealed_message_id,
+            chat_font,
+            scale,
+            lang,
         );
     }
 
     // 6. Standard Modern or Compact row (wrapped in a single full-width column so `ui.list`
     //    never places the row and its bottom hairline side-by-side).
+    let _ = font_size;
     let mut action = None;
-    ui.column().w_fill().children(|ui| {
+    ui.column().w_fill().font(chat_font).children(|ui| {
         action = render_standard_message_row(
             ui,
             runtime,
@@ -157,6 +194,8 @@ pub fn render_message_row(
             copied_row_key,
             revealed_message_id,
             false,
+            scale,
+            lang,
         );
         if show_borders {
             hairline_h(ui, theme.divider);
@@ -165,18 +204,24 @@ pub fn render_message_row(
     action
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_automod_row(
     ui: &mut Ui<'_>,
     runtime: &mut AppRuntime,
     held: &crate::platforms::events::AutoModHeldEvent,
-    font_size: f32,
+    raw_font_size: f32,
+    scale: f32,
+    chat_font: FontKind,
+    lang: Language,
     show_borders: bool,
 ) -> Option<RowAction> {
     let theme = runtime.resolved_theme;
+    let font_size = raw_font_size / scale;
     let mut action = None;
 
     ui.column()
         .w_fill()
+        .font(chat_font)
         .bg(theme.semantic.warning.alpha(0.10))
         .children(|ui| {
             ui.row()
@@ -196,11 +241,11 @@ fn render_automod_row(
                     ui.column().w_fill().gap(2).children(|ui| {
                         ui.row().gap(6).items_center().children(|ui| {
                             ui.text(format!("AutoMod · {}", held.category))
-                                .text_size((font_size * 0.82).round())
+                                .text_size((raw_font_size * 0.82).round() / scale)
                                 .font_semibold()
                                 .text_color(theme.semantic.warning_soft);
                             ui.text(&held.user_display_name)
-                                .text_size((font_size * 0.88).round())
+                                .text_size((raw_font_size * 0.88).round() / scale)
                                 .font_bold()
                                 .text_color(theme.text);
                         });
@@ -216,8 +261,8 @@ fn render_automod_row(
                         .bg(theme.semantic.success.alpha(0.20))
                         .hover(|s| s.bg(theme.semantic.success.alpha(0.32)))
                         .children_with_response(|ui| {
-                            ui.text("Approve")
-                                .text_size(11)
+                            ui.text(tr(lang, "Approve", "Разрешить"))
+                                .text_size(11.0 / scale)
                                 .font_semibold()
                                 .text_color(theme.success_text);
                         });
@@ -238,8 +283,8 @@ fn render_automod_row(
                         .bg(theme.semantic.error.alpha(0.20))
                         .hover(|s| s.bg(theme.semantic.error.alpha(0.32)))
                         .children_with_response(|ui| {
-                            ui.text("Deny")
-                                .text_size(11)
+                            ui.text(tr(lang, "Deny", "Отклонить"))
+                                .text_size(11.0 / scale)
                                 .font_semibold()
                                 .text_color(theme.danger_text);
                         });
@@ -260,19 +305,23 @@ fn render_automod_row(
     action
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_seventv_notice_row(
     ui: &mut Ui<'_>,
     runtime: &mut AppRuntime,
     row: &EnrichedChatRow,
     action: SevenTvSystemAction,
-    font_size: f32,
+    raw_font_size: f32,
+    scale: f32,
+    chat_font: FontKind,
+    lang: Language,
     show_borders: bool,
 ) {
     let theme = runtime.resolved_theme;
     let compact = runtime.prefs.app_settings.chat_theme == ChatTheme::Compact;
     let show_ts = runtime.prefs.app_settings.show_timestamp;
     let ts_fmt = runtime.prefs.app_settings.timestamp_format;
-    let ts_size = (font_size * 0.78).round().max(10.0);
+    let ts_size = (raw_font_size * 0.78).round().max(10.0) / scale;
 
     let (row_bg, badge_bg, glyph_color, glyph) = match action {
         SevenTvSystemAction::Added => (
@@ -296,86 +345,128 @@ fn render_seventv_notice_row(
     };
 
     let px = if compact { 12 } else { 14 };
-    ui.column().w_fill().bg(row_bg).children(|ui| {
-        ui.row()
-            .w_fill()
-            .py(3)
-            .px(px)
-            .gap(8)
-            .items_center()
-            .children(|ui| {
-                if show_ts {
-                    let ts = format_timestamp(row.message.timestamp_ms, ts_fmt);
-                    ui.text(ts).text_size(ts_size).text_color(theme.text2);
-                }
-                ui.row()
-                    .size(17, 17)
-                    .rounded(9)
-                    .bg(badge_bg)
-                    .center()
-                    .children(|ui| {
-                        ui.text(glyph)
-                            .text_size(12)
-                            .font_bold()
-                            .text_color(glyph_color);
-                    });
-                ui.flow()
-                    .w_fill()
-                    .gap_x(3.5)
-                    .gap_y(2)
-                    .items_center()
-                    .children(|ui| {
-                        render_token_flow_children(
-                            ui,
-                            runtime,
-                            &row.tokens,
-                            (font_size * 0.88).round(),
-                            21.0,
-                            theme.text2,
-                            &row.message,
-                        );
-                    });
-            });
-        if show_borders {
-            hairline_h(ui, theme.divider);
-        }
-    });
+    ui.column()
+        .w_fill()
+        .font(chat_font)
+        .bg(row_bg)
+        .children(|ui| {
+            ui.row()
+                .w_fill()
+                .py(3)
+                .px(px)
+                .gap(8)
+                .items_center()
+                .children(|ui| {
+                    if show_ts {
+                        let ts = format_timestamp(row.message.timestamp_ms, ts_fmt);
+                        ui.text(ts).text_size(ts_size).text_color(theme.text2);
+                    }
+                    ui.row()
+                        .size(17, 17)
+                        .rounded(9)
+                        .bg(badge_bg)
+                        .center()
+                        .children(|ui| {
+                            ui.text(glyph)
+                                .text_size(12.0 / scale)
+                                .font_bold()
+                                .text_color(glyph_color);
+                        });
+                    ui.flow()
+                        .w_fill()
+                        .gap_x(3.5)
+                        .gap_y(2)
+                        .items_center()
+                        .children(|ui| {
+                            render_token_flow_children(
+                                ui,
+                                runtime,
+                                &row.tokens,
+                                (raw_font_size * 0.88).round(),
+                                scale,
+                                21.0,
+                                theme.text2,
+                                &row.message,
+                                lang,
+                            );
+                        });
+                });
+            if show_borders {
+                hairline_h(ui, theme.divider);
+            }
+        });
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_twitch_notice_row(
     ui: &mut Ui<'_>,
     runtime: &mut AppRuntime,
     row: &EnrichedChatRow,
     kind: NoticeKind,
     detail: Option<&str>,
-    font_size: f32,
+    raw_font_size: f32,
+    scale: f32,
+    chat_font: FontKind,
+    lang: Language,
     show_borders: bool,
 ) {
     let theme = runtime.resolved_theme;
     let show_ts = runtime.prefs.app_settings.show_timestamp;
     let ts_fmt = runtime.prefs.app_settings.timestamp_format;
-    let ts_size = (font_size * 0.78).round().max(10.0);
+    let ts_size = (raw_font_size * 0.78).round().max(10.0) / scale;
+    let font_size = raw_font_size / scale;
 
     let (tone, icon, label) = match kind {
-        NoticeKind::Sub => (Color::hex(0xC4A9FF), UiIcon::Star, "Sub"),
-        NoticeKind::Resub => (Color::hex(0xC4A9FF), UiIcon::Star, "Resub"),
-        NoticeKind::GiftSub | NoticeKind::CommunityGift => {
-            (Color::hex(0xF2A9DC), UiIcon::Gift, "Gift Sub")
-        }
-        NoticeKind::Raid => (Color::hex(0x77DDCA), UiIcon::Users, "Raid"),
-        NoticeKind::RewardGift => (Color::hex(0xF6CA78), UiIcon::ChannelPoints, "Reward"),
-        NoticeKind::Moderation => (Color::hex(0xF5AAA1), UiIcon::Alert, "Mod"),
-        NoticeKind::Modiversary => (Color::hex(0xC4A9FF), UiIcon::Sparkle, "Modiversary"),
-        NoticeKind::WatchStreak => (Color::hex(0xF6CA78), UiIcon::Sparkle, "Watch Streak"),
-        NoticeKind::Join => (theme.text2, UiIcon::Users, "Join"),
-        NoticeKind::Part => (theme.text2, UiIcon::Users, "Part"),
+        NoticeKind::Sub => (
+            Color::hex(0xC4A9FF),
+            UiIcon::Star,
+            tr(lang, "Sub", "Подписка"),
+        ),
+        NoticeKind::Resub => (
+            Color::hex(0xC4A9FF),
+            UiIcon::Star,
+            tr(lang, "Resub", "Продление"),
+        ),
+        NoticeKind::GiftSub | NoticeKind::CommunityGift => (
+            Color::hex(0xF2A9DC),
+            UiIcon::Gift,
+            tr(lang, "Gift Sub", "Подарочная подписка"),
+        ),
+        NoticeKind::Raid => (
+            Color::hex(0x77DDCA),
+            UiIcon::Users,
+            tr(lang, "Raid", "Рейд"),
+        ),
+        NoticeKind::RewardGift => (
+            Color::hex(0xF6CA78),
+            UiIcon::ChannelPoints,
+            tr(lang, "Reward", "Награда"),
+        ),
+        NoticeKind::Moderation => (
+            Color::hex(0xF5AAA1),
+            UiIcon::Alert,
+            tr(lang, "Mod", "Модерация"),
+        ),
+        NoticeKind::Modiversary => (
+            Color::hex(0xC4A9FF),
+            UiIcon::Sparkle,
+            tr(lang, "Modiversary", "Годовщина"),
+        ),
+        NoticeKind::WatchStreak => (
+            Color::hex(0xF6CA78),
+            UiIcon::Sparkle,
+            tr(lang, "Watch Streak", "Серия просмотра"),
+        ),
+        NoticeKind::Join => (theme.text2, UiIcon::Users, tr(lang, "Join", "Вход")),
+        NoticeKind::Part => (theme.text2, UiIcon::Users, tr(lang, "Part", "Выход")),
     };
 
     let bg_alpha = if theme.is_light { 0.09 } else { 0.12 };
-    let line_h = (font_size * 1.45).round();
+    let line_h = (raw_font_size * 1.45).round() / scale;
 
     ui.column()
         .w_fill()
+        .font(chat_font)
         .bg(tone.alpha(bg_alpha))
         .children(|ui| {
             ui.stack().w_fill().children(|ui| {
@@ -412,7 +503,7 @@ fn render_twitch_notice_row(
                                 .items_center()
                                 .children(|ui| {
                                     ui.text(label)
-                                        .text_size((font_size * 0.85).round())
+                                        .text_size((raw_font_size * 0.85).round() / scale)
                                         .font_bold()
                                         .text_color(tone);
                                     ui.text(&row.message.text)
@@ -446,9 +537,13 @@ fn render_announcement_row(
     pane_mod_mode: bool,
     copied_row_key: Option<(u64, Instant)>,
     revealed_message_id: Option<&str>,
+    chat_font: FontKind,
+    scale: f32,
+    lang: Language,
 ) -> Option<RowAction> {
     let theme = runtime.resolved_theme;
-    let font_size = f32::from(runtime.prefs.app_settings.font_size.clamp(10, 28));
+    let raw_font_size = f32::from(runtime.prefs.app_settings.font_size.clamp(10, 28));
+    let font_size = raw_font_size / scale;
     let accent = match color_name.to_ascii_lowercase().as_str() {
         "blue" => Color::hex(0x1E69FF),
         "green" => Color::hex(0x00A86B),
@@ -456,12 +551,13 @@ fn render_announcement_row(
         _ => Color::hex(0x9146FF),
     };
     let icon_color = readable_color_on(&color_to_hex(accent), theme.bg);
-    let icon_size = (font_size * 0.85).round().max(12.0);
+    let icon_size = (raw_font_size * 0.85).round().max(12.0);
     let bg_alpha = if theme.is_light { 0.12 } else { 0.20 };
     let mut out = None;
 
     ui.column()
         .w_fill()
+        .font(chat_font)
         .bg(accent.alpha(bg_alpha))
         .border(1, accent.alpha(0.65))
         .children(|ui| {
@@ -479,7 +575,7 @@ fn render_announcement_row(
                         icon_size,
                         icon_color,
                     );
-                    ui.text("Announcement")
+                    ui.text(tr(lang, "Announcement", "Объявление"))
                         .text_size(font_size)
                         .font_bold()
                         .text_color(theme.text);
@@ -494,6 +590,8 @@ fn render_announcement_row(
                 copied_row_key,
                 revealed_message_id,
                 true,
+                scale,
+                lang,
             );
         });
     out
@@ -510,17 +608,20 @@ fn render_standard_message_row(
     copied_row_key: Option<(u64, Instant)>,
     revealed_message_id: Option<&str>,
     inside_announcement: bool,
+    scale: f32,
+    lang: Language,
 ) -> Option<RowAction> {
     // Lazily trigger author avatar/7TV/community-badge resolution ONLY for visible rendered rows
     // (deduplicated with zero heap allocation on repeat frames).
     runtime.request_visible_row_author_metadata(&row.message);
 
     let theme = runtime.resolved_theme;
-    let font_size = f32::from(runtime.prefs.app_settings.font_size.clamp(10, 28));
-    let line_h = (font_size * 1.45).round();
-    let ts_size = (font_size * 0.78).round().max(10.0);
-    let emote_h = (font_size * 2.0).round();
-    let badge_sz = (font_size * 1.15).round().max(12.0);
+    let raw_font_size = f32::from(runtime.prefs.app_settings.font_size.clamp(10, 28));
+    let font_size = raw_font_size / scale;
+    let line_h = (raw_font_size * 1.45).round() / scale;
+    let ts_size = (raw_font_size * 0.78).round().max(10.0) / scale;
+    let emote_h = (raw_font_size * 2.0).round();
+    let badge_sz = (raw_font_size * 1.15).round().max(12.0);
     let compact = runtime.prefs.app_settings.chat_theme == ChatTheme::Compact;
     let ts_fmt = runtime.prefs.app_settings.timestamp_format;
     let username_mode = runtime.prefs.app_settings.username_display_mode;
@@ -640,7 +741,14 @@ fn render_standard_message_row(
             ui.column().w_fill().py(4).px(12).gap(2).children(|ui| {
                 if let Some(reply) = &row.message.reply
                     && !is_moderated
-                    && render_reply_preview(ui, &mut runtime.icon_cache, &theme, reply, font_size)
+                    && render_reply_preview(
+                        ui,
+                        &mut runtime.icon_cache,
+                        &theme,
+                        reply,
+                        raw_font_size,
+                        scale,
+                    )
                 {
                     action = Some(RowAction::OpenThread(row.message.clone()));
                 }
@@ -663,6 +771,7 @@ fn render_standard_message_row(
                                 &theme,
                                 row.message.platform,
                                 &row.message.channel_id,
+                                scale,
                             );
                         }
 
@@ -673,13 +782,15 @@ fn render_standard_message_row(
                                 &theme,
                                 &runtime.prefs.app_settings.moderation_buttons,
                                 &row.message,
+                                scale,
+                                lang,
                             )
                         {
                             action = Some(act);
                         }
 
                         if show_avatar {
-                            let av_sz = (font_size * 1.3).round().max(12.0);
+                            let av_sz = (raw_font_size * 1.3).round().max(12.0);
                             let rt_handle = runtime.tokio_rt.handle();
                             avatar_circle(
                                 ui,
@@ -698,7 +809,7 @@ fn render_standard_message_row(
                                 &mut runtime.icon_cache,
                                 &theme,
                                 row.message.platform,
-                                (font_size * 0.85).round().max(9.0),
+                                (raw_font_size * 0.85).round().max(9.0),
                             );
                         }
 
@@ -717,6 +828,7 @@ fn render_standard_message_row(
                                     &author_label,
                                     author_color,
                                     user_paint.as_ref(),
+                                    raw_font_size,
                                     font_size,
                                     line_h,
                                 ) {
@@ -734,6 +846,7 @@ fn render_standard_message_row(
                                 &author_label,
                                 author_color,
                                 user_paint.as_ref(),
+                                raw_font_size,
                                 font_size,
                                 line_h,
                             ) {
@@ -741,7 +854,7 @@ fn render_standard_message_row(
                             }
 
                             if is_first_msg {
-                                render_first_message_badge(ui, font_size);
+                                render_first_message_badge(ui, raw_font_size, scale, lang);
                             }
 
                             if !is_action {
@@ -756,34 +869,43 @@ fn render_standard_message_row(
                             ui,
                             runtime,
                             &row.tokens,
-                            font_size,
+                            raw_font_size,
+                            scale,
                             emote_h,
                             text_color,
                             &row.message,
+                            lang,
                         ) {
                             action = Some(tok_act);
                         }
                     });
 
-                if let Some(tr) = &row.translated_text {
-                    ui.text(format!("↳ {tr}"))
-                        .text_size((font_size * 0.88).round())
+                if let Some(tr_text) = &row.translated_text {
+                    ui.text(format!("↳ {tr_text}"))
+                        .text_size((raw_font_size * 0.88).round() / scale)
                         .text_color(theme.text2);
                 }
                 if !preview_urls.is_empty()
                     && let Some(url) =
-                        render_inline_image_previews(ui, runtime, &theme, &preview_urls)
+                        render_inline_image_previews(ui, runtime, &theme, &preview_urls, lang)
                 {
                     action = Some(RowAction::OpenImagePreview(url));
                 }
                 if let Some(mod_out) = &row.moderation {
-                    render_moderation_tombstone_label(ui, &theme, mod_out, font_size);
+                    render_moderation_tombstone_label(
+                        ui,
+                        &theme,
+                        mod_out,
+                        raw_font_size,
+                        scale,
+                        lang,
+                    );
                 }
             });
         } else {
             // MODERN LAYOUT (`ref-main-single-or-split.png`)
-            let avatar_sz = (font_size * 2.0).round().max(14.0);
-            let plat_sz = (font_size * 0.85).round().max(9.0);
+            let avatar_sz = (raw_font_size * 2.0).round().max(14.0);
+            let plat_sz = (raw_font_size * 0.85).round().max(9.0);
             let pad_x = 14.0;
             let gap_x = 10.0;
             let mut content_left = pad_x;
@@ -841,7 +963,8 @@ fn render_standard_message_row(
                             &mut runtime.icon_cache,
                             &theme,
                             reply,
-                            font_size,
+                            raw_font_size,
+                            scale,
                         )
                     {
                         action = Some(RowAction::OpenThread(row.message.clone()));
@@ -861,6 +984,7 @@ fn render_standard_message_row(
                                     &theme,
                                     row.message.platform,
                                     &row.message.channel_id,
+                                    scale,
                                 );
                             }
 
@@ -871,6 +995,8 @@ fn render_standard_message_row(
                                     &theme,
                                     &runtime.prefs.app_settings.moderation_buttons,
                                     &row.message,
+                                    scale,
+                                    lang,
                                 )
                             {
                                 action = Some(act);
@@ -886,6 +1012,7 @@ fn render_standard_message_row(
                                 &author_label,
                                 author_color,
                                 user_paint.as_ref(),
+                                raw_font_size,
                                 font_size,
                                 line_h,
                             ) {
@@ -893,7 +1020,7 @@ fn render_standard_message_row(
                             }
 
                             if is_first_msg {
-                                render_first_message_badge(ui, font_size);
+                                render_first_message_badge(ui, raw_font_size, scale, lang);
                             }
 
                             if show_ts {
@@ -915,28 +1042,37 @@ fn render_standard_message_row(
                                 ui,
                                 runtime,
                                 &row.tokens,
-                                font_size,
+                                raw_font_size,
+                                scale,
                                 emote_h,
                                 text_color,
                                 &row.message,
+                                lang,
                             ) {
                                 action = Some(tok_act);
                             }
                         });
 
-                    if let Some(tr) = &row.translated_text {
-                        ui.text(format!("↳ {tr}"))
-                            .text_size((font_size * 0.88).round())
+                    if let Some(tr_text) = &row.translated_text {
+                        ui.text(format!("↳ {tr_text}"))
+                            .text_size((raw_font_size * 0.88).round() / scale)
                             .text_color(theme.text2);
                     }
                     if !preview_urls.is_empty()
                         && let Some(url) =
-                            render_inline_image_previews(ui, runtime, &theme, &preview_urls)
+                            render_inline_image_previews(ui, runtime, &theme, &preview_urls, lang)
                     {
                         action = Some(RowAction::OpenImagePreview(url));
                     }
                     if let Some(mod_out) = &row.moderation {
-                        render_moderation_tombstone_label(ui, &theme, mod_out, font_size);
+                        render_moderation_tombstone_label(
+                            ui,
+                            &theme,
+                            mod_out,
+                            raw_font_size,
+                            scale,
+                            lang,
+                        );
                     }
                 });
         }
@@ -972,7 +1108,7 @@ fn render_standard_message_row(
                     if rep_btn.hovered() {
                         ui.set_cursor(CursorIcon::Pointer);
                     }
-                    ui.tooltip(&rep_btn, "Reply");
+                    ui.tooltip(&rep_btn, tr(lang, "Reply", "Ответить"));
                     if rep_btn.clicked() {
                         action = Some(RowAction::Reply(row.message.clone()));
                     }
@@ -1010,7 +1146,7 @@ fn render_standard_message_row(
                     if copy_btn.hovered() {
                         ui.set_cursor(CursorIcon::Pointer);
                     }
-                    ui.tooltip(&copy_btn, "Copy message");
+                    ui.tooltip(&copy_btn, tr(lang, "Copy message", "Копировать"));
                     if copy_btn.clicked() {
                         action = Some(RowAction::CopyText {
                             row_key: row.row_key,
@@ -1037,7 +1173,7 @@ fn render_standard_message_row(
                     if more_btn.hovered() {
                         ui.set_cursor(CursorIcon::Pointer);
                     }
-                    ui.tooltip(&more_btn, "Message actions");
+                    ui.tooltip(&more_btn, tr(lang, "Message actions", "Ещё"));
                     if more_btn.clicked() {
                         let r = more_btn.rect();
                         action = Some(RowAction::OpenContextMenu {
@@ -1084,9 +1220,10 @@ fn render_reply_preview(
     icon_cache: &mut crate::assets::IconCache,
     theme: &ResolvedTheme,
     reply: &crate::model::ReplyReference,
-    font_size: f32,
+    raw_font_size: f32,
+    scale: f32,
 ) -> bool {
-    let sub_sz = (font_size * 0.8).round().max(10.0);
+    let sub_sz = (raw_font_size * 0.8).round().max(10.0) / scale;
     let snippet: String = reply.parent_message_text.chars().take(80).collect();
     let (_, resp) = ui
         .row()
@@ -1122,6 +1259,7 @@ fn render_inline_image_previews(
     runtime: &mut AppRuntime,
     theme: &ResolvedTheme,
     urls: &[String],
+    lang: Language,
 ) -> Option<String> {
     let mut clicked: Option<String> = None;
     let frame_no = runtime.frame_no;
@@ -1152,7 +1290,7 @@ fn render_inline_image_previews(
                         }
                         ui.image(bmp).size(w.round(), h.round());
                     } else {
-                        ui.text("Loading image…")
+                        ui.text(tr(lang, "Loading image…", "Загрузка изображения…"))
                             .text_size(11)
                             .text_color(theme.text2);
                     }
@@ -1174,6 +1312,7 @@ fn render_feed_chip(
     theme: &ResolvedTheme,
     platform: Platform,
     channel_id: &str,
+    scale: f32,
 ) {
     ui.row()
         .pl(4)
@@ -1188,14 +1327,14 @@ fn render_feed_chip(
         .children(|ui| {
             platform_icon(ui, icon_cache, theme, platform, 12.0);
             ui.text(channel_id)
-                .text_size(11)
+                .text_size(11.0 / scale)
                 .text_color(theme.text2)
                 .truncate();
         });
 }
 
-fn render_first_message_badge(ui: &mut Ui<'_>, font_size: f32) {
-    let sz = (font_size * 0.70).round().max(10.0);
+fn render_first_message_badge(ui: &mut Ui<'_>, raw_font_size: f32, scale: f32, lang: Language) {
+    let sz = (raw_font_size * 0.70).round().max(10.0) / scale;
     ui.row()
         .ml(4)
         .px(4)
@@ -1204,7 +1343,7 @@ fn render_first_message_badge(ui: &mut Ui<'_>, font_size: f32) {
         .bg(Color::hex(0x422F16))
         .center()
         .children(|ui| {
-            ui.text("First message")
+            ui.text(tr(lang, "First message", "Первое сообщение"))
                 .text_size(sz)
                 .font_medium()
                 .text_color(Color::hex(0xFBBF24));
@@ -1215,27 +1354,38 @@ fn render_moderation_tombstone_label(
     ui: &mut Ui<'_>,
     theme: &ResolvedTheme,
     outcome: &crate::model::ModerationOutcome,
-    font_size: f32,
+    raw_font_size: f32,
+    scale: f32,
+    lang: Language,
 ) {
-    let label = match outcome.action {
-        ModerationAction::DeleteMessage => "Message deleted".to_string(),
-        ModerationAction::Timeout => match outcome.duration_seconds {
+    let label = match (outcome.action, lang) {
+        (ModerationAction::DeleteMessage, Language::En) => "Message deleted".to_string(),
+        (ModerationAction::DeleteMessage, Language::Ru) => "Сообщение удалено".to_string(),
+        (ModerationAction::Timeout, Language::En) => match outcome.duration_seconds {
             Some(secs) => format!("Timed out ({secs}s)"),
             None => "Timed out".to_string(),
         },
-        ModerationAction::Ban => "Permanently banned".to_string(),
+        (ModerationAction::Timeout, Language::Ru) => match outcome.duration_seconds {
+            Some(secs) => format!("Тайм-аут ({secs} с)"),
+            None => "Тайм-аут".to_string(),
+        },
+        (ModerationAction::Ban, Language::En) => "Permanently banned".to_string(),
+        (ModerationAction::Ban, Language::Ru) => "Забанен навсегда".to_string(),
     };
     ui.text(label)
-        .text_size((font_size * 0.82).round())
+        .text_size((raw_font_size * 0.82).round() / scale)
         .text_color(theme.text2);
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_inline_mod_buttons(
     ui: &mut Ui<'_>,
     icon_cache: &mut crate::assets::IconCache,
     theme: &ResolvedTheme,
     buttons: &[ModerationButtonConfig],
     message: &NormalizedChatMessage,
+    scale: f32,
+    lang: Language,
 ) -> Option<RowAction> {
     let mut act = None;
     ui.row().gap(2).items_center().children(|ui| {
@@ -1260,7 +1410,7 @@ fn render_inline_mod_buttons(
                     if r.hovered() {
                         ui.set_cursor(CursorIcon::Pointer);
                     }
-                    ui.tooltip(&r, "Ban user");
+                    ui.tooltip(&r, tr(lang, "Ban user", "Забанить пользователя"));
                     if r.clicked() {
                         act = Some(RowAction::Moderate {
                             message: message.clone(),
@@ -1289,12 +1439,18 @@ fn render_inline_mod_buttons(
                         .hover(|s| s.bg(theme.fill_hover))
                         .center()
                         .children_with_response(|ui| {
-                            ui.text(text).text_size(10).text_color(theme.warning_text);
+                            ui.text(text)
+                                .text_size(10.0 / scale)
+                                .text_color(theme.warning_text);
                         });
                     if r.hovered() {
                         ui.set_cursor(CursorIcon::Pointer);
                     }
-                    ui.tooltip(&r, format!("Timeout ({duration_seconds}s)"));
+                    let tip = match lang {
+                        Language::En => format!("Timeout ({duration_seconds}s)"),
+                        Language::Ru => format!("Тайм-аут ({duration_seconds} с)"),
+                    };
+                    ui.tooltip(&r, tip);
                     if r.clicked() {
                         act = Some(RowAction::Moderate {
                             message: message.clone(),
@@ -1319,7 +1475,7 @@ fn render_inline_mod_buttons(
                     if r.hovered() {
                         ui.set_cursor(CursorIcon::Pointer);
                     }
-                    ui.tooltip(&r, "Delete message");
+                    ui.tooltip(&r, tr(lang, "Delete message", "Удалить сообщение"));
                     if r.clicked() {
                         act = Some(RowAction::Moderate {
                             message: message.clone(),
@@ -1411,25 +1567,42 @@ fn render_badges(
     }
 }
 
+fn effective_paint_font_family(settings: &crate::model::AppSettings) -> &str {
+    let chat = settings.chat_font_family.trim();
+    if chat.is_empty()
+        || chat.eq_ignore_ascii_case(CHAT_FONT_INHERIT)
+        || chat.eq_ignore_ascii_case("default")
+    {
+        &settings.font_family
+    } else {
+        chat
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn render_author_name_widget(
     ui: &mut Ui<'_>,
     runtime: &mut AppRuntime,
     label: &str,
     author_color: Color,
     paint: Option<&crate::cosmetics::CosmeticPaint>,
+    raw_font_size: f32,
     font_size: f32,
     line_h: f32,
 ) -> bool {
     let scale = ui.scale_factor();
+    let paint_font = effective_paint_font_family(
+        runtime
+            .preview_app_settings
+            .as_ref()
+            .unwrap_or(&runtime.prefs.app_settings),
+    );
 
     if let Some(p) = paint
-        && let Ok(painted) = runtime.paint_cache.get_or_render(
-            label,
-            p,
-            &runtime.prefs.app_settings.font_family,
-            font_size,
-            scale,
-        )
+        && let Ok(painted) =
+            runtime
+                .paint_cache
+                .get_or_render(label, p, paint_font, raw_font_size, scale)
     {
         let (_, resp) = ui
             .row()
@@ -1458,17 +1631,21 @@ fn render_author_name_widget(
     resp.clicked()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_token_flow_children(
     ui: &mut Ui<'_>,
     runtime: &mut AppRuntime,
     tokens: &[RenderToken],
-    font_size: f32,
+    raw_font_size: f32,
+    ui_scale: f32,
     emote_h: f32,
     text_color: Color,
     message: &NormalizedChatMessage,
+    lang: Language,
 ) -> Option<RowAction> {
     let theme = runtime.resolved_theme;
-    let line_h = (font_size * 1.45).round();
+    let font_size = raw_font_size / ui_scale;
+    let line_h = (raw_font_size * 1.45).round() / ui_scale;
     let mention_style = runtime.prefs.app_settings.mention_avatar_style;
     let frame_no = runtime.frame_no;
     let rt_handle = runtime.tokio_rt.handle().clone();
@@ -1497,63 +1674,18 @@ fn render_token_flow_children(
                 }
             }
             RenderToken::Mention { text, username } => {
-                let mention_avatar = runtime
-                    .recent_authors
-                    .values()
-                    .flatten()
-                    .find(|a| {
-                        a.platform == message.platform
-                            && (a.display_name.eq_ignore_ascii_case(username)
-                                || a.username
-                                    .as_deref()
-                                    .is_some_and(|u| u.eq_ignore_ascii_case(username)))
-                    })
-                    .cloned();
-                let mention_color = mention_avatar
-                    .as_ref()
-                    .and_then(|a| a.color.as_deref())
-                    .map(|hex| crate::theme::color::readable_color_on(hex, theme.bg))
-                    .unwrap_or(theme.link);
-
-                match mention_style {
-                    crate::model::MentionAvatarStyle::Off => {
-                        ui.text(text)
-                            .text_size(font_size)
-                            .font_semibold()
-                            .line_height(line_h)
-                            .text_color(mention_color);
-                    }
-                    _ => {
-                        let av_sz = (font_size * 1.15).round().max(12.0);
-                        ui.row()
-                            .pl(3)
-                            .pr(6)
-                            .py(1)
-                            .gap(4)
-                            .rounded_full()
-                            .bg(theme.fill)
-                            .border(1, theme.hairline)
-                            .items_center()
-                            .hover(|s| s.bg(theme.fill_hover))
-                            .children(|ui| {
-                                avatar_circle(
-                                    ui,
-                                    &mut runtime.image_cache,
-                                    Some(&rt_handle),
-                                    mention_avatar
-                                        .as_ref()
-                                        .and_then(|a| a.avatar_url.as_deref()),
-                                    username,
-                                    mention_avatar.as_ref().and_then(|a| a.color.as_deref()),
-                                    av_sz,
-                                );
-                                ui.text(text)
-                                    .text_size(font_size)
-                                    .font_semibold()
-                                    .text_color(mention_color);
-                            });
-                    }
-                }
+                render_mention_token(
+                    ui,
+                    runtime,
+                    text,
+                    username,
+                    message,
+                    mention_style,
+                    raw_font_size,
+                    font_size,
+                    line_h,
+                    &rt_handle,
+                );
             }
             RenderToken::Emote {
                 emote,
@@ -1586,7 +1718,7 @@ fn render_token_flow_children(
                                 ui.image(bmp).size(w, emote_h);
                             } else {
                                 ui.text(&emote.name)
-                                    .text_size((font_size * 0.85).round())
+                                    .text_size((raw_font_size * 0.85).round() / ui_scale)
                                     .text_color(theme.text2);
                             }
 
@@ -1628,10 +1760,18 @@ fn render_token_flow_children(
                 let disp_name = alias.as_deref().unwrap_or(&emote.name).to_string();
                 let orig_name = emote.name.clone();
                 let prov_label = match emote.provider {
-                    Some(crate::model::EmoteProvider::SevenTv) => "7TV Emote",
-                    Some(crate::model::EmoteProvider::Bttv) => "BetterTTV Emote",
-                    Some(crate::model::EmoteProvider::Ffz) => "FrankerFaceZ Emote",
-                    Some(crate::model::EmoteProvider::Twitch) | None => "Channel Emote",
+                    Some(crate::model::EmoteProvider::SevenTv) => {
+                        tr(lang, "7TV Emote", "Эмоут 7TV")
+                    }
+                    Some(crate::model::EmoteProvider::Bttv) => {
+                        tr(lang, "BetterTTV Emote", "Эмоут BetterTTV")
+                    }
+                    Some(crate::model::EmoteProvider::Ffz) => {
+                        tr(lang, "FrankerFaceZ Emote", "Эмоут FrankerFaceZ")
+                    }
+                    Some(crate::model::EmoteProvider::Twitch) | None => {
+                        tr(lang, "Channel Emote", "Эмоут канала")
+                    }
                 };
                 let is_fav = runtime.is_favorite_emote(&emote.id, &emote.name);
                 let preview_bmp = cached.map(|(b, _)| b);
@@ -1661,15 +1801,22 @@ fn render_token_flow_children(
                                     .font_bold()
                                     .text_color(theme.text);
                                 if disp_name != orig_name {
-                                    ui.text(format!("Original: {orig_name}"))
-                                        .text_size(11)
-                                        .text_color(theme.text2);
+                                    ui.text(match lang {
+                                        Language::En => format!("Original: {orig_name}"),
+                                        Language::Ru => format!("Оригинал: {orig_name}"),
+                                    })
+                                    .text_size(11)
+                                    .text_color(theme.text2);
                                 }
                                 ui.text(prov_label).text_size(11).text_color(theme.text2);
                                 ui.text(if is_fav {
-                                    "★ Favorited (Shift+Click to remove)"
+                                    tr(
+                                        lang,
+                                        "★ Favorited (Shift+Click to remove)",
+                                        "★ В избранном (Shift+клик — убрать)",
+                                    )
                                 } else {
-                                    "Shift+Click to favorite"
+                                    tr(lang, "Shift+Click to favorite", "Shift+клик — в избранное")
                                 })
                                 .text_size(11)
                                 .text_color(theme.link);
@@ -1681,4 +1828,113 @@ fn render_token_flow_children(
     }
 
     action
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_mention_token(
+    ui: &mut Ui<'_>,
+    runtime: &mut AppRuntime,
+    text: &str,
+    username: &str,
+    message: &NormalizedChatMessage,
+    mention_style: MentionAvatarStyle,
+    raw_font_size: f32,
+    font_size: f32,
+    line_h: f32,
+    rt_handle: &tokio::runtime::Handle,
+) {
+    let theme = runtime.resolved_theme;
+    let clean_username = username.trim().trim_start_matches('@');
+    let appearance =
+        runtime.lookup_or_request_mention_appearance(message.platform, clean_username, true);
+    let mention_color = appearance
+        .as_ref()
+        .and_then(|a| a.color.as_deref())
+        .map(|hex| readable_color_on(hex, theme.bg))
+        .unwrap_or(theme.link);
+    let paint = if runtime.prefs.emote_preferences.paints {
+        appearance
+            .as_ref()
+            .and_then(|a| a.user_id.as_deref())
+            .filter(|uid| !uid.is_empty())
+            .and_then(|uid| runtime.cosmetics.get_user_paint(message.platform, uid))
+    } else {
+        None
+    };
+    let dpi_scale = ui.scale_factor();
+    let paint_font = effective_paint_font_family(
+        runtime
+            .preview_app_settings
+            .as_ref()
+            .unwrap_or(&runtime.prefs.app_settings),
+    );
+    let painted_mention = paint.as_ref().and_then(|p| {
+        runtime
+            .paint_cache
+            .get_or_render(text.trim_end(), p, paint_font, raw_font_size, dpi_scale)
+            .ok()
+    });
+    let av_sz = (raw_font_size * 1.15).round().max(12.0);
+
+    let render_mention_label = |ui: &mut Ui<'_>| {
+        if let Some(painted) = &painted_mention {
+            ui.row()
+                .mx(-painted.pad_x)
+                .my(-painted.pad_y)
+                .children(|ui| {
+                    ui.image(&painted.bitmap)
+                        .size(painted.logical_w, painted.logical_h);
+                });
+        } else {
+            ui.text(text)
+                .text_size(font_size)
+                .font_semibold()
+                .line_height(line_h)
+                .text_color(mention_color);
+        }
+    };
+
+    match mention_style {
+        MentionAvatarStyle::Pill => {
+            ui.row()
+                .pl(3)
+                .pr(6)
+                .py(1)
+                .gap(4)
+                .rounded_full()
+                .bg(theme.fill)
+                .border(1, theme.hairline)
+                .items_center()
+                .hover(|s| s.bg(theme.fill_hover))
+                .children(|ui| {
+                    avatar_circle(
+                        ui,
+                        &mut runtime.image_cache,
+                        Some(rt_handle),
+                        appearance.as_ref().and_then(|a| a.avatar_url.as_deref()),
+                        clean_username,
+                        appearance.as_ref().and_then(|a| a.color.as_deref()),
+                        av_sz,
+                    );
+                    render_mention_label(ui);
+                });
+        }
+        MentionAvatarStyle::Inline => {
+            ui.row().gap(4).items_center().children(|ui| {
+                avatar_circle(
+                    ui,
+                    &mut runtime.image_cache,
+                    Some(rt_handle),
+                    appearance.as_ref().and_then(|a| a.avatar_url.as_deref()),
+                    clean_username,
+                    appearance.as_ref().and_then(|a| a.color.as_deref()),
+                    av_sz,
+                );
+                render_mention_label(ui);
+            });
+        }
+        MentionAvatarStyle::Chip | MentionAvatarStyle::Off => {
+            render_mention_label(ui);
+        }
+    }
 }

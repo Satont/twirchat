@@ -8,6 +8,7 @@ pub const DEV_PORT_OFFSET: u16 = 10_000;
 
 pub const DEFAULT_APP_NAME: &str = "TwirChat";
 pub const DEFAULT_BACKEND_URL: &str = "http://127.0.0.1:3000";
+pub const DEFAULT_PROD_BACKEND_URL: &str = "https://chat.twir.app";
 pub const DESKTOP_WEBSOCKET_PATH: &str = "/ws";
 pub const DESKTOP_CLIENT_SECRET_HEADER: &str = "X-Client-Secret";
 
@@ -127,8 +128,17 @@ impl AppConfig {
             .and_then(|v| v.parse::<u16>().ok())
             .unwrap_or(DEFAULT_OVERLAY_SERVER_PORT.saturating_add(port_offset));
 
-        let backend_url =
-            env_non_empty("CHATRIX_BACKEND_URL").unwrap_or_else(|| DEFAULT_BACKEND_URL.to_string());
+        let backend_url = env_non_empty("CHATRIX_BACKEND_URL").unwrap_or_else(|| {
+            if is_dev {
+                DEFAULT_BACKEND_URL.to_string()
+            } else {
+                option_env!("TWIRCHAT_BACKEND_URL")
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(DEFAULT_PROD_BACKEND_URL)
+                    .to_string()
+            }
+        });
         let backend_ws_url = env_non_empty("CHATRIX_BACKEND_WS_URL")
             .unwrap_or_else(|| derive_backend_ws_url(&backend_url));
 
@@ -170,7 +180,12 @@ impl AppConfig {
         });
 
         let oauth_clients = OAuthClientConfig {
-            twitch_client_id: env_non_empty("TWIRCHAT_TWITCH_CLIENT_ID"),
+            twitch_client_id: env_non_empty("TWIRCHAT_TWITCH_CLIENT_ID").or_else(|| {
+                option_env!("TWIRCHAT_TWITCH_CLIENT_ID")
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+            }),
             youtube_client_id: env_non_empty("TWIRCHAT_YOUTUBE_CLIENT_ID"),
             youtube_client_secret: env_non_empty("TWIRCHAT_YOUTUBE_CLIENT_SECRET"),
             vkplay_client_id: env_non_empty("TWIRCHAT_VKPLAY_CLIENT_ID"),
@@ -280,8 +295,15 @@ mod tests {
         );
         assert_eq!(rel.auth_server_port, 45_821);
         assert_eq!(rel.overlay_server_port, 45_823);
-        assert_eq!(rel.endpoints.backend_url, "http://127.0.0.1:3000");
-        assert_eq!(rel.endpoints.backend_ws_url, "ws://127.0.0.1:3000/ws");
+        let expected_prod_backend = option_env!("TWIRCHAT_BACKEND_URL")
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(DEFAULT_PROD_BACKEND_URL);
+        assert_eq!(rel.endpoints.backend_url, expected_prod_backend);
+        assert_eq!(
+            rel.endpoints.backend_ws_url,
+            derive_backend_ws_url(expected_prod_backend)
+        );
 
         let mut dev_env = HashMap::new();
         dev_env.insert("TWIRCHAT_DEV", "1");
@@ -290,6 +312,8 @@ mod tests {
         assert_eq!(dev.profile_dir, PathBuf::from("/home/tester/.twirchat-dev"));
         assert_eq!(dev.auth_server_port, 55_821);
         assert_eq!(dev.overlay_server_port, 55_823);
+        assert_eq!(dev.endpoints.backend_url, "http://127.0.0.1:3000");
+        assert_eq!(dev.endpoints.backend_ws_url, "ws://127.0.0.1:3000/ws");
     }
 
     #[test]

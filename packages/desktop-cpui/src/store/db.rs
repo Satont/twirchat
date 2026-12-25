@@ -112,6 +112,13 @@ impl Database {
         conn.execute("DELETE FROM client_identity WHERE key = ?1", [&key])?;
         Ok(())
     }
+
+    /// Releases SQLite page cache memory back to the allocator.
+    pub fn shrink_memory(&self) -> Result<(), StoreError> {
+        let conn = self.lock()?;
+        conn.execute_batch("PRAGMA shrink_memory;")?;
+        Ok(())
+    }
 }
 
 fn configure_connection(conn: &Connection, enable_wal: bool) -> Result<(), StoreError> {
@@ -121,6 +128,7 @@ fn configure_connection(conn: &Connection, enable_wal: bool) -> Result<(), Store
     conn.pragma_update(None, "synchronous", "NORMAL")?;
     conn.pragma_update(None, "foreign_keys", "ON")?;
     conn.pragma_update(None, "busy_timeout", 5000)?;
+    conn.pragma_update(None, "cache_size", -512)?;
 
     conn.create_scalar_function(
         "twir_casefold",

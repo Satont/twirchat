@@ -220,6 +220,7 @@ fn render_panel_node(
     total_panels: usize,
 ) {
     let theme = runtime.resolved_theme;
+    ui_state.active_rendered_panes.insert(panel_id.to_string());
     let mut clicked_panel = false;
 
     ui.key(panel_id, |ui| {

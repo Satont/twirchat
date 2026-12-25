@@ -4,7 +4,9 @@ use cpui::{Color, CursorIcon, Scrollbar, Sizing, Ui};
 use uuid::Uuid;
 
 use crate::assets::UiIcon;
+use crate::i18n::tr;
 use crate::integrations::{ObsAudioInput, ObsReplayBufferState, ObsSceneItem};
+use crate::model::Language;
 use crate::runtime::{AppRuntime, ObsConnectionProfile};
 use crate::ui::widgets::{
     ActionButtonVariant, action_button, form_input, hairline_h, modal_backdrop_and_card,
@@ -120,6 +122,7 @@ pub fn format_obs_duration(ms: u64) -> String {
 /// Renders the full 1-to-1 `ObsRemoteController` view.
 pub fn render_obs_remote_view(ui: &mut Ui<'_>, runtime: &mut AppRuntime, obs_ui: &mut ObsUiState) {
     let theme = runtime.resolved_theme;
+    let lang = runtime.prefs.app_settings.language;
     let (win_w, _) = ui.window_size();
     let narrow = win_w < 900.0;
 
@@ -158,7 +161,7 @@ pub fn render_obs_remote_view(ui: &mut Ui<'_>, runtime: &mut AppRuntime, obs_ui:
 
     let mut actions = PendingObsActions::default();
 
-    ui.column().fill().bg(theme.bg).children(|ui| {
+    ui.column().fill().bg(theme.bg).overflow_hidden().children(|ui| {
         // 1. Header: title, live status, Add connection + profile switcher row
         ui.column()
             .w_fill()
@@ -181,21 +184,39 @@ pub fn render_obs_remote_view(ui: &mut Ui<'_>, runtime: &mut AppRuntime, obs_ui:
                                 .or(obs_ui.selected_profile_id.as_deref())
                                 .and_then(|id| profiles.iter().find(|p| p.id == id))
                                 .map(|p| p.name.as_str())
-                                .unwrap_or("No profile");
+                                .unwrap_or(tr(lang, "No profile", "Нет профиля"));
                             let (status_txt, status_col) = if connecting {
-                                (format!("Connecting to {active_prof_name}..."), theme.warning_text)
+                                (
+                                    match lang {
+                                        Language::En => format!("Connecting to {active_prof_name}..."),
+                                        Language::Ru => format!("Подключение к {active_prof_name}..."),
+                                    },
+                                    theme.warning_text,
+                                )
                             } else if let Some(s) = &snap
                                 && s.connected
                             {
                                 (
-                                    format!(
-                                        "Connected · OBS {} · {active_prof_name}",
-                                        if s.version.is_empty() { "v5" } else { &s.version }
-                                    ),
+                                    match lang {
+                                        Language::En => format!(
+                                            "Connected · OBS {} · {active_prof_name}",
+                                            if s.version.is_empty() { "v5" } else { &s.version }
+                                        ),
+                                        Language::Ru => format!(
+                                            "Подключено · OBS {} · {active_prof_name}",
+                                            if s.version.is_empty() { "v5" } else { &s.version }
+                                        ),
+                                    },
                                     theme.success_text,
                                 )
                             } else {
-                                (format!("Disconnected · {active_prof_name}"), theme.text2)
+                                (
+                                    match lang {
+                                        Language::En => format!("Disconnected · {active_prof_name}"),
+                                        Language::Ru => format!("Отключено · {active_prof_name}"),
+                                    },
+                                    theme.text2,
+                                )
                             };
                             ui.text(status_txt).text_size(11).text_color(status_col);
                         });
@@ -203,7 +224,7 @@ pub fn render_obs_remote_view(ui: &mut Ui<'_>, runtime: &mut AppRuntime, obs_ui:
                         if action_button(
                             ui,
                             &theme,
-                            "+ Add connection",
+                            tr(lang, "+ Add connection", "+ Добавить подключение"),
                             ActionButtonVariant::Accent,
                             false,
                         )
@@ -278,7 +299,7 @@ pub fn render_obs_remote_view(ui: &mut Ui<'_>, runtime: &mut AppRuntime, obs_ui:
                                 if action_button(
                                     ui,
                                     &theme,
-                                    "Disconnect",
+                                    tr(lang, "Disconnect", "Отключить"),
                                     ActionButtonVariant::Danger,
                                     false,
                                 )
@@ -289,7 +310,11 @@ pub fn render_obs_remote_view(ui: &mut Ui<'_>, runtime: &mut AppRuntime, obs_ui:
                             } else if action_button(
                                 ui,
                                 &theme,
-                                if connecting { "Connecting..." } else { "Connect" },
+                                if connecting {
+                                    tr(lang, "Connecting...", "Подключение...")
+                                } else {
+                                    tr(lang, "Connect", "Подключить")
+                                },
                                 ActionButtonVariant::Accent,
                                 connecting,
                             )
@@ -302,7 +327,7 @@ pub fn render_obs_remote_view(ui: &mut Ui<'_>, runtime: &mut AppRuntime, obs_ui:
                             if action_button(
                                 ui,
                                 &theme,
-                                "Edit",
+                                tr(lang, "Edit", "Изменить"),
                                 ActionButtonVariant::Default,
                                 false,
                             )
@@ -323,7 +348,7 @@ pub fn render_obs_remote_view(ui: &mut Ui<'_>, runtime: &mut AppRuntime, obs_ui:
                             if action_button(
                                 ui,
                                 &theme,
-                                "Remove",
+                                tr(lang, "Remove", "Удалить"),
                                 ActionButtonVariant::Danger,
                                 false,
                             )
@@ -374,13 +399,21 @@ pub fn render_obs_remote_view(ui: &mut Ui<'_>, runtime: &mut AppRuntime, obs_ui:
                                     28.0,
                                     theme.text2,
                                 );
-                                ui.text("No OBS connections configured")
-                                    .text_size(15)
-                                    .font_semibold()
-                                    .text_color(theme.text);
-                                ui.text("Add an OBS WebSocket v5 connection or paste an obsws:// link from OBS Tools -> WebSocket Server Settings.")
-                                    .text_size(12)
-                                    .text_color(theme.text2);
+                                ui.text(tr(
+                                    lang,
+                                    "No OBS connections configured",
+                                    "Подключения OBS не настроены",
+                                ))
+                                .text_size(15)
+                                .font_semibold()
+                                .text_color(theme.text);
+                                ui.text(tr(
+                                    lang,
+                                    "Add an OBS WebSocket v5 connection or paste an obsws:// link from OBS Tools -> WebSocket Server Settings.",
+                                    "Добавьте подключение OBS WebSocket v5 или вставьте ссылку obsws:// из меню Инструменты -> Настройки сервера WebSocket в OBS.",
+                                ))
+                                .text_size(12)
+                                .text_color(theme.text2);
                             });
                         return;
                     }
@@ -395,9 +428,13 @@ pub fn render_obs_remote_view(ui: &mut Ui<'_>, runtime: &mut AppRuntime, obs_ui:
                             .border(1, theme.border)
                             .items_center()
                             .children(|ui| {
-                                ui.text("Select a connection above and click Connect to control OBS Studio.")
-                                    .text_size(13)
-                                    .text_color(theme.text2);
+                                ui.text(tr(
+                                    lang,
+                                    "Select a connection above and click Connect to control OBS Studio.",
+                                    "Выберите подключение выше и нажмите «Подключить» для управления OBS Studio.",
+                                ))
+                                .text_size(13)
+                                .text_color(theme.text2);
                             });
                         return;
                     };
@@ -406,10 +443,16 @@ pub fn render_obs_remote_view(ui: &mut Ui<'_>, runtime: &mut AppRuntime, obs_ui:
                     ui.flow().w_fill().gap(6).items_center().children(|ui| {
                         // Stream
                         if s.stream.active {
-                            let lbl = format!(
-                                "Stop stream ({})",
-                                format_obs_duration(s.stream.duration_ms)
-                            );
+                            let lbl = match lang {
+                                Language::En => format!(
+                                    "Stop stream ({})",
+                                    format_obs_duration(s.stream.duration_ms)
+                                ),
+                                Language::Ru => format!(
+                                    "Остановить стрим ({})",
+                                    format_obs_duration(s.stream.duration_ms)
+                                ),
+                            };
                             if action_button(ui, &theme, &lbl, ActionButtonVariant::Danger, false)
                                 .clicked()
                             {
@@ -418,7 +461,7 @@ pub fn render_obs_remote_view(ui: &mut Ui<'_>, runtime: &mut AppRuntime, obs_ui:
                         } else if action_button(
                             ui,
                             &theme,
-                            "Go live",
+                            tr(lang, "Go live", "Начать стрим"),
                             ActionButtonVariant::Accent,
                             false,
                         )
@@ -429,10 +472,16 @@ pub fn render_obs_remote_view(ui: &mut Ui<'_>, runtime: &mut AppRuntime, obs_ui:
 
                         // Record
                         if s.record.active {
-                            let lbl = format!(
-                                "Stop recording ({})",
-                                format_obs_duration(s.record.duration_ms)
-                            );
+                            let lbl = match lang {
+                                Language::En => format!(
+                                    "Stop recording ({})",
+                                    format_obs_duration(s.record.duration_ms)
+                                ),
+                                Language::Ru => format!(
+                                    "Остановить запись ({})",
+                                    format_obs_duration(s.record.duration_ms)
+                                ),
+                            };
                             if action_button(ui, &theme, &lbl, ActionButtonVariant::Danger, false)
                                 .clicked()
                             {
@@ -442,9 +491,9 @@ pub fn render_obs_remote_view(ui: &mut Ui<'_>, runtime: &mut AppRuntime, obs_ui:
                                 ui,
                                 &theme,
                                 if s.record.paused {
-                                    "Resume recording"
+                                    tr(lang, "Resume recording", "Продолжить запись")
                                 } else {
-                                    "Pause recording"
+                                    tr(lang, "Pause recording", "Пауза записи")
                                 },
                                 ActionButtonVariant::Default,
                                 false,
@@ -456,7 +505,7 @@ pub fn render_obs_remote_view(ui: &mut Ui<'_>, runtime: &mut AppRuntime, obs_ui:
                         } else if action_button(
                             ui,
                             &theme,
-                            "Start recording",
+                            tr(lang, "Start recording", "Начать запись"),
                             ActionButtonVariant::Default,
                             false,
                         )
@@ -467,11 +516,15 @@ pub fn render_obs_remote_view(ui: &mut Ui<'_>, runtime: &mut AppRuntime, obs_ui:
 
                         // Virtual Camera
                         let vcam_lbl = if !s.virtual_camera_available {
-                            "Virtual Camera (Unavailable)"
+                            tr(
+                                lang,
+                                "Virtual Camera (Unavailable)",
+                                "Вирт. камера (недоступна)",
+                            )
                         } else if s.virtual_camera {
-                            "Stop Virtual Camera"
+                            tr(lang, "Stop Virtual Camera", "Остановить вирт. камеру")
                         } else {
-                            "Start Virtual Camera"
+                            tr(lang, "Start Virtual Camera", "Включить вирт. камеру")
                         };
                         if action_button(
                             ui,
@@ -496,7 +549,11 @@ pub fn render_obs_remote_view(ui: &mut Ui<'_>, runtime: &mut AppRuntime, obs_ui:
                                 action_button(
                                     ui,
                                     &theme,
-                                    "Replay Buffer (Unavailable)",
+                                    tr(
+                                        lang,
+                                        "Replay Buffer (Unavailable)",
+                                        "Буфер повторов (недоступен)",
+                                    ),
                                     ActionButtonVariant::Default,
                                     true,
                                 );
@@ -505,7 +562,7 @@ pub fn render_obs_remote_view(ui: &mut Ui<'_>, runtime: &mut AppRuntime, obs_ui:
                                 if action_button(
                                     ui,
                                     &theme,
-                                    "Start Replay Buffer",
+                                    tr(lang, "Start Replay Buffer", "Включить буфер повторов"),
                                     ActionButtonVariant::Default,
                                     false,
                                 )
@@ -518,7 +575,7 @@ pub fn render_obs_remote_view(ui: &mut Ui<'_>, runtime: &mut AppRuntime, obs_ui:
                                 if action_button(
                                     ui,
                                     &theme,
-                                    "Stop Replay Buffer",
+                                    tr(lang, "Stop Replay Buffer", "Остановить буфер повторов"),
                                     ActionButtonVariant::Danger,
                                     false,
                                 )
@@ -529,7 +586,7 @@ pub fn render_obs_remote_view(ui: &mut Ui<'_>, runtime: &mut AppRuntime, obs_ui:
                                 if action_button(
                                     ui,
                                     &theme,
-                                    "Save replay",
+                                    tr(lang, "Save replay", "Сохранить повтор"),
                                     ActionButtonVariant::Accent,
                                     false,
                                 )
@@ -545,9 +602,9 @@ pub fn render_obs_remote_view(ui: &mut Ui<'_>, runtime: &mut AppRuntime, obs_ui:
                             ui,
                             &theme,
                             if s.studio_mode {
-                                "Studio Mode: ON"
+                                tr(lang, "Studio Mode: ON", "Режим студии: ВКЛ")
                             } else {
-                                "Studio Mode: OFF"
+                                tr(lang, "Studio Mode: OFF", "Режим студии: ВЫКЛ")
                             },
                             if s.studio_mode {
                                 ActionButtonVariant::Accent
@@ -568,7 +625,10 @@ pub fn render_obs_remote_view(ui: &mut Ui<'_>, runtime: &mut AppRuntime, obs_ui:
                             if action_button(
                                 ui,
                                 &theme,
-                                &format!("Profile: {}", s.profile),
+                                &match lang {
+                                    Language::En => format!("Profile: {}", s.profile),
+                                    Language::Ru => format!("Профиль: {}", s.profile),
+                                },
                                 ActionButtonVariant::Default,
                                 s.profiles.is_empty(),
                             )
@@ -615,7 +675,10 @@ pub fn render_obs_remote_view(ui: &mut Ui<'_>, runtime: &mut AppRuntime, obs_ui:
                             if action_button(
                                 ui,
                                 &theme,
-                                &format!("Scene Collection: {}", s.collection),
+                                &match lang {
+                                    Language::En => format!("Scene Collection: {}", s.collection),
+                                    Language::Ru => format!("Коллекция сцен: {}", s.collection),
+                                },
                                 ActionButtonVariant::Default,
                                 s.collections.is_empty(),
                             )
@@ -667,6 +730,7 @@ pub fn render_obs_remote_view(ui: &mut Ui<'_>, runtime: &mut AppRuntime, obs_ui:
                             render_preview_and_stats_column(
                                 ui,
                                 &theme,
+                                lang,
                                 s,
                                 obs_ui,
                                 prog_frame.as_ref(),
@@ -676,6 +740,7 @@ pub fn render_obs_remote_view(ui: &mut Ui<'_>, runtime: &mut AppRuntime, obs_ui:
                             render_scenes_and_sources_column(
                                 ui,
                                 &theme,
+                                lang,
                                 s,
                                 obs_ui,
                                 &scene_thumbs,
@@ -688,6 +753,7 @@ pub fn render_obs_remote_view(ui: &mut Ui<'_>, runtime: &mut AppRuntime, obs_ui:
                             render_preview_and_stats_column(
                                 ui,
                                 &theme,
+                                lang,
                                 s,
                                 obs_ui,
                                 prog_frame.as_ref(),
@@ -697,6 +763,7 @@ pub fn render_obs_remote_view(ui: &mut Ui<'_>, runtime: &mut AppRuntime, obs_ui:
                             render_scenes_and_sources_column(
                                 ui,
                                 &theme,
+                                lang,
                                 s,
                                 obs_ui,
                                 &scene_thumbs,
@@ -707,7 +774,7 @@ pub fn render_obs_remote_view(ui: &mut Ui<'_>, runtime: &mut AppRuntime, obs_ui:
                     }
 
                     // ── Bottom: Audio Mixer + Stereo Peak Meters + Panic ────
-                    render_audio_mixer_section(ui, &theme, s, obs_ui, &meters, &mut actions);
+                    render_audio_mixer_section(ui, &theme, lang, s, obs_ui, &meters, &mut actions);
                 });
             });
     });
@@ -720,9 +787,11 @@ pub fn render_obs_remote_view(ui: &mut Ui<'_>, runtime: &mut AppRuntime, obs_ui:
     apply_pending_obs_actions(runtime, obs_ui, actions);
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_preview_and_stats_column(
     ui: &mut Ui<'_>,
     theme: &crate::theme::ResolvedTheme,
+    lang: Language,
     snap: &crate::integrations::ObsRemoteSnapshot,
     obs_ui: &mut ObsUiState,
     prog_frame: Option<&(String, cpui::Bitmap)>,
@@ -736,7 +805,8 @@ fn render_preview_and_stats_column(
                 render_preview_frame_box(
                     ui,
                     theme,
-                    "Preview",
+                    lang,
+                    tr(lang, "Preview", "Предпросмотр"),
                     Color::hex(0x22C55E),
                     &snap.preview_scene,
                     prev_frame,
@@ -745,7 +815,8 @@ fn render_preview_and_stats_column(
             render_preview_frame_box(
                 ui,
                 theme,
-                "Program",
+                lang,
+                tr(lang, "Program", "Эфир"),
                 Color::hex(0xEF4444),
                 &snap.program_scene,
                 prog_frame,
@@ -763,11 +834,11 @@ fn render_preview_and_stats_column(
                 .border(1, theme.border)
                 .children(|ui| {
                     ui.row().w_fill().gap(10).items_center().children(|ui| {
-                        ui.text("Transitions")
+                        ui.text(tr(lang, "Transitions", "Переходы"))
                             .text_size(12)
                             .font_bold()
                             .text_color(theme.text);
-                        ui.text("Duration (ms):")
+                        ui.text(tr(lang, "Duration (ms):", "Длительность (мс):"))
                             .text_size(11)
                             .text_color(theme.text2);
                         ui.row().w(72).children(|ui| {
@@ -815,20 +886,29 @@ fn render_preview_and_stats_column(
                     .bg(theme.surface)
                     .border(1, theme.border)
                     .children(|ui| {
-                        ui.text("OBS Stats")
+                        ui.text(tr(lang, "OBS Stats", "Статистика OBS"))
                             .text_size(11)
                             .font_bold()
                             .text_color(theme.text2);
                         ui.text(format!(
-                            "FPS: {:.1} · CPU: {:.1}% · Render: {:.1}ms",
-                            st.active_fps, st.cpu_usage, st.average_frame_render_time
+                            "FPS: {:.1} · CPU: {:.1}% · {}: {:.1}ms",
+                            st.active_fps,
+                            st.cpu_usage,
+                            tr(lang, "Render", "Рендер"),
+                            st.average_frame_render_time
                         ))
                         .text_size(12)
                         .text_color(theme.text);
-                        ui.text(format!(
-                            "Skipped: {} render / {} output · Free disk: {:.1} GiB",
-                            st.render_skipped_frames, st.output_skipped_frames, disk_gib
-                        ))
+                        ui.text(match lang {
+                            Language::En => format!(
+                                "Skipped: {} render / {} output · Free disk: {:.1} GiB",
+                                st.render_skipped_frames, st.output_skipped_frames, disk_gib
+                            ),
+                            Language::Ru => format!(
+                                "Пропуски: {} рендер / {} вывод · Диск: {:.1} ГБ",
+                                st.render_skipped_frames, st.output_skipped_frames, disk_gib
+                            ),
+                        })
                         .text_size(11)
                         .text_color(theme.text2);
                     });
@@ -842,7 +922,7 @@ fn render_preview_and_stats_column(
                 .bg(theme.surface)
                 .border(1, theme.border)
                 .children(|ui| {
-                    ui.text("Stream Output")
+                    ui.text(tr(lang, "Stream Output", "Вывод стрима"))
                         .text_size(11)
                         .font_bold()
                         .text_color(theme.text2);
@@ -853,22 +933,30 @@ fn render_preview_and_stats_column(
                             0.0
                         };
                         ui.text(format!(
-                            "LIVE {} · {:.0} kbps",
+                            "{} {} · {:.0} kbps",
+                            tr(lang, "LIVE", "В ЭФИРЕ"),
                             format_obs_duration(snap.stream.duration_ms),
                             snap.stream.bitrate_kbps
                         ))
                         .text_size(12)
                         .font_semibold()
                         .text_color(theme.success_text);
-                        ui.text(format!(
-                            "Dropped: {:.2}% · Congestion: {:.0}%",
-                            drop_pct,
-                            snap.stream.congestion * 100.0
-                        ))
+                        ui.text(match lang {
+                            Language::En => format!(
+                                "Dropped: {:.2}% · Congestion: {:.0}%",
+                                drop_pct,
+                                snap.stream.congestion * 100.0
+                            ),
+                            Language::Ru => format!(
+                                "Потери: {:.2}% · Загрузка сети: {:.0}%",
+                                drop_pct,
+                                snap.stream.congestion * 100.0
+                            ),
+                        })
                         .text_size(11)
                         .text_color(theme.text2);
                     } else {
-                        ui.text("Stream is offline")
+                        ui.text(tr(lang, "Stream is offline", "Стрим не в сети"))
                             .text_size(12)
                             .text_color(theme.text2);
                     }
@@ -880,6 +968,7 @@ fn render_preview_and_stats_column(
 fn render_preview_frame_box(
     ui: &mut Ui<'_>,
     theme: &crate::theme::ResolvedTheme,
+    lang: Language,
     heading: &str,
     accent: Color,
     scene_name: &str,
@@ -921,9 +1010,13 @@ fn render_preview_frame_box(
                     if let Some((_, bmp)) = frame {
                         ui.image(bmp).size(Sizing::FILL, Sizing::FILL);
                     } else {
-                        ui.text("Waiting for OBS frame...")
-                            .text_size(12)
-                            .text_color(theme.text2);
+                        ui.text(tr(
+                            lang,
+                            "Waiting for OBS frame...",
+                            "Ожидание кадра OBS...",
+                        ))
+                        .text_size(12)
+                        .text_color(theme.text2);
                     }
                 });
         });
@@ -933,6 +1026,7 @@ fn render_preview_frame_box(
 fn render_scenes_and_sources_column(
     ui: &mut Ui<'_>,
     theme: &crate::theme::ResolvedTheme,
+    lang: Language,
     snap: &crate::integrations::ObsRemoteSnapshot,
     obs_ui: &mut ObsUiState,
     thumbs: &HashMap<String, cpui::Bitmap>,
@@ -967,7 +1061,7 @@ fn render_scenes_and_sources_column(
                     .justify_between()
                     .items_center()
                     .children(|ui| {
-                        ui.text("Scenes")
+                        ui.text(tr(lang, "Scenes", "Сцены"))
                             .text_size(13)
                             .font_bold()
                             .text_color(theme.text);
@@ -976,9 +1070,9 @@ fn render_scenes_and_sources_column(
                                 ui,
                                 theme,
                                 if obs_ui.scenes_thumbnails {
-                                    "List"
+                                    tr(lang, "List", "Список")
                                 } else {
-                                    "Thumbs"
+                                    tr(lang, "Thumbs", "Превью")
                                 },
                                 ActionButtonVariant::Ghost,
                                 false,
@@ -991,9 +1085,9 @@ fn render_scenes_and_sources_column(
                                 ui,
                                 theme,
                                 if obs_ui.scenes_editing {
-                                    "Done"
+                                    tr(lang, "Done", "Готово")
                                 } else {
-                                    "Edit"
+                                    tr(lang, "Edit", "Изм.")
                                 },
                                 ActionButtonVariant::Ghost,
                                 false,
@@ -1080,7 +1174,7 @@ fn render_scenes_and_sources_column(
                                 if action_button(
                                     ui,
                                     theme,
-                                    "Prev",
+                                    tr(lang, "Prev", "Назад"),
                                     ActionButtonVariant::Ghost,
                                     obs_ui.scenes_page == 0,
                                 )
@@ -1095,7 +1189,7 @@ fn render_scenes_and_sources_column(
                                 if action_button(
                                     ui,
                                     theme,
-                                    "Next",
+                                    tr(lang, "Next", "Вперёд"),
                                     ActionButtonVariant::Ghost,
                                     obs_ui.scenes_page + 1 >= total_pages,
                                 )
@@ -1121,14 +1215,19 @@ fn render_scenes_and_sources_column(
                                             .or_insert_with(|| sc.name.clone());
                                         ui.row().w_fill().gap(4).items_center().children(|ui| {
                                             ui.row().fill().children(|ui| {
-                                                form_input(ui, theme, buf, "Scene name");
+                                                form_input(
+                                                    ui,
+                                                    theme,
+                                                    buf,
+                                                    tr(lang, "Scene name", "Имя сцены"),
+                                                );
                                             });
                                             if buf.trim() != sc.name
                                                 && !buf.trim().is_empty()
                                                 && action_button(
                                                     ui,
                                                     theme,
-                                                    "Save",
+                                                    tr(lang, "Save", "Сохр."),
                                                     ActionButtonVariant::Accent,
                                                     false,
                                                 )
@@ -1212,14 +1311,18 @@ fn render_scenes_and_sources_column(
                     .justify_between()
                     .items_center()
                     .children(|ui| {
-                        ui.text("Sources")
+                        ui.text(tr(lang, "Sources", "Источники"))
                             .text_size(13)
                             .font_bold()
                             .text_color(theme.text);
                         if action_button(
                             ui,
                             theme,
-                            if obs_ui.sources_open { "Hide" } else { "Show" },
+                            if obs_ui.sources_open {
+                                tr(lang, "Hide", "Скрыть")
+                            } else {
+                                tr(lang, "Show", "Показать")
+                            },
                             ActionButtonVariant::Ghost,
                             false,
                         )
@@ -1234,12 +1337,15 @@ fn render_scenes_and_sources_column(
                             ui,
                             theme,
                             &mut obs_ui.sources_target_preview,
-                            &[(false, "Program"), (true, "Preview")],
+                            &[
+                                (false, tr(lang, "Program", "Эфир")),
+                                (true, tr(lang, "Preview", "Предпросмотр")),
+                            ],
                         );
                     }
                     if let Some(sc) = target_scene {
                         if sc.items.is_empty() {
-                            ui.text("No sources in scene")
+                            ui.text(tr(lang, "No sources in scene", "В сцене нет источников"))
                                 .text_size(11)
                                 .text_color(theme.text2);
                         } else {
@@ -1368,6 +1474,7 @@ fn render_scene_items_tree(
 fn render_audio_mixer_section(
     ui: &mut Ui<'_>,
     theme: &crate::theme::ResolvedTheme,
+    lang: Language,
     snap: &crate::integrations::ObsRemoteSnapshot,
     obs_ui: &mut ObsUiState,
     meters: &HashMap<String, Vec<f32>>,
@@ -1389,7 +1496,7 @@ fn render_audio_mixer_section(
                 .gap(10)
                 .children(|ui| {
                     ui.row().gap(14).items_center().children(|ui| {
-                        ui.text("Audio Mixer")
+                        ui.text(tr(lang, "Audio Mixer", "Аудиомикшер"))
                             .text_size(14)
                             .font_bold()
                             .text_color(theme.text);
@@ -1415,7 +1522,14 @@ fn render_audio_mixer_section(
                             && action_button(
                                 ui,
                                 theme,
-                                &format!("Restore {} hidden", obs_ui.hidden_inputs.len()),
+                                &match lang {
+                                    Language::En => {
+                                        format!("Restore {} hidden", obs_ui.hidden_inputs.len())
+                                    }
+                                    Language::Ru => {
+                                        format!("Показать скрытые ({})", obs_ui.hidden_inputs.len())
+                                    }
+                                },
                                 ActionButtonVariant::Default,
                                 false,
                             )
@@ -1428,7 +1542,7 @@ fn render_audio_mixer_section(
                             if action_button(
                                 ui,
                                 theme,
-                                "Undo panic",
+                                tr(lang, "Undo panic", "Вернуть звук"),
                                 ActionButtonVariant::Accent,
                                 false,
                             )
@@ -1439,7 +1553,7 @@ fn render_audio_mixer_section(
                         } else if action_button(
                             ui,
                             theme,
-                            "Panic (mute all)",
+                            tr(lang, "Panic (mute all)", "Паника (заглушить всё)"),
                             ActionButtonVariant::Danger,
                             snap.inputs.is_empty(),
                         )
@@ -1459,9 +1573,13 @@ fn render_audio_mixer_section(
                 .collect();
 
             if visible_inputs.is_empty() {
-                ui.text("No visible OBS audio inputs.")
-                    .text_size(12)
-                    .text_color(theme.text2);
+                ui.text(tr(
+                    lang,
+                    "No visible OBS audio inputs.",
+                    "Нет видимых аудиовходов OBS.",
+                ))
+                .text_size(12)
+                .text_color(theme.text2);
             } else {
                 ui.flow().w_fill().gap(10).children(|ui| {
                     for inp in visible_inputs {
@@ -1501,15 +1619,21 @@ fn render_audio_mixer_section(
                                     );
 
                                     let mon_short = match inp.monitoring.as_str() {
-                                        "OBS_MONITORING_TYPE_MONITOR_ONLY" => "Monitor only",
-                                        "OBS_MONITORING_TYPE_MONITOR_AND_OUTPUT" => {
-                                            "Monitor & output"
+                                        "OBS_MONITORING_TYPE_MONITOR_ONLY" => {
+                                            tr(lang, "Monitor only", "Только мониторинг")
                                         }
-                                        _ => "Monitor off",
+                                        "OBS_MONITORING_TYPE_MONITOR_AND_OUTPUT" => {
+                                            tr(lang, "Monitor & output", "Мониторинг и вывод")
+                                        }
+                                        _ => tr(lang, "Monitor off", "Мониторинг выкл."),
                                     };
                                     ui.text(format!(
                                         "{} · {}",
-                                        if inp.active { "Active" } else { "Inactive" },
+                                        if inp.active {
+                                            tr(lang, "Active", "Активен")
+                                        } else {
+                                            tr(lang, "Inactive", "Неактивен")
+                                        },
                                         mon_short
                                     ))
                                     .text_size(10)
@@ -1540,7 +1664,7 @@ fn render_audio_mixer_section(
                                         if action_button(
                                             ui,
                                             theme,
-                                            "Set",
+                                            tr(lang, "Set", "Задать"),
                                             ActionButtonVariant::Default,
                                             false,
                                         )
@@ -1559,7 +1683,11 @@ fn render_audio_mixer_section(
                                         if action_button(
                                             ui,
                                             theme,
-                                            if inp.muted { "Unmute" } else { "Mute" },
+                                            if inp.muted {
+                                                tr(lang, "Unmute", "Вкл. звук")
+                                            } else {
+                                                tr(lang, "Mute", "Заглушить")
+                                            },
                                             if inp.muted {
                                                 ActionButtonVariant::Danger
                                             } else {
@@ -1574,7 +1702,7 @@ fn render_audio_mixer_section(
                                         if action_button(
                                             ui,
                                             theme,
-                                            "Monitor",
+                                            tr(lang, "Monitor", "Монитор"),
                                             ActionButtonVariant::Default,
                                             false,
                                         )
@@ -1607,7 +1735,7 @@ fn render_audio_mixer_section(
                                         if action_button(
                                             ui,
                                             theme,
-                                            "Hide",
+                                            tr(lang, "Hide", "Скрыть"),
                                             ActionButtonVariant::Ghost,
                                             false,
                                         )
@@ -1666,11 +1794,12 @@ fn render_obs_profile_editor_modal(
         return;
     }
     let theme = runtime.resolved_theme;
+    let lang = runtime.prefs.app_settings.language;
     let is_edit = obs_ui.profile_editor.editing_id.is_some();
     let title = if is_edit {
-        "Edit OBS Connection"
+        tr(lang, "Edit OBS Connection", "Изменить подключение OBS")
     } else {
-        "Add OBS Connection"
+        tr(lang, "Add OBS Connection", "Добавить подключение OBS")
     };
 
     let mut paste_link = false;
@@ -1687,7 +1816,7 @@ fn render_obs_profile_editor_modal(
         |ui, _| {
             let ed = &mut obs_ui.profile_editor;
             ui.column().w_fill().p(16).gap(10).children(|ui| {
-                ui.text("Profile name")
+                ui.text(tr(lang, "Profile name", "Название профиля"))
                     .text_size(12)
                     .text_color(theme.text2);
                 form_input(ui, &theme, &mut ed.name, "Streaming PC");
@@ -1697,13 +1826,13 @@ fn render_obs_profile_editor_modal(
                     .justify_between()
                     .items_center()
                     .children(|ui| {
-                        ui.text("WebSocket URL")
+                        ui.text(tr(lang, "WebSocket URL", "URL WebSocket"))
                             .text_size(12)
                             .text_color(theme.text2);
                         if action_button(
                             ui,
                             &theme,
-                            "Paste OBS link",
+                            tr(lang, "Paste OBS link", "Вставить ссылку OBS"),
                             ActionButtonVariant::Ghost,
                             false,
                         )
@@ -1719,19 +1848,33 @@ fn render_obs_profile_editor_modal(
                     .justify_between()
                     .items_center()
                     .children(|ui| {
-                        ui.text("Password (stored AES-256-GCM encrypted)")
-                            .text_size(12)
-                            .text_color(theme.text2);
+                        ui.text(tr(
+                            lang,
+                            "Password (stored AES-256-GCM encrypted)",
+                            "Пароль (хранится зашифрованным AES-256-GCM)",
+                        ))
+                        .text_size(12)
+                        .text_color(theme.text2);
                         ui.row().gap(4).children(|ui| {
-                            if action_button(ui, &theme, "Paste", ActionButtonVariant::Ghost, false)
-                                .clicked()
+                            if action_button(
+                                ui,
+                                &theme,
+                                tr(lang, "Paste", "Вставить"),
+                                ActionButtonVariant::Ghost,
+                                false,
+                            )
+                            .clicked()
                             {
                                 paste_pw = true;
                             }
                             if action_button(
                                 ui,
                                 &theme,
-                                if ed.show_password { "Hide" } else { "Show" },
+                                if ed.show_password {
+                                    tr(lang, "Hide", "Скрыть")
+                                } else {
+                                    tr(lang, "Show", "Показать")
+                                },
                                 ActionButtonVariant::Ghost,
                                 false,
                             )
@@ -1743,7 +1886,7 @@ fn render_obs_profile_editor_modal(
                                 && action_button(
                                     ui,
                                     &theme,
-                                    "Clear",
+                                    tr(lang, "Clear", "Очистить"),
                                     ActionButtonVariant::Danger,
                                     false,
                                 )
@@ -1755,10 +1898,20 @@ fn render_obs_profile_editor_modal(
                         });
                     });
                 if ed.show_password {
-                    form_input(ui, &theme, &mut ed.password, "Optional OBS password");
+                    form_input(
+                        ui,
+                        &theme,
+                        &mut ed.password,
+                        tr(lang, "Optional OBS password", "Пароль OBS (необязательно)"),
+                    );
                 } else {
                     let masked = if ed.password.is_empty() {
-                        "No password set (click Show or Paste)".to_string()
+                        tr(
+                            lang,
+                            "No password set (click Show or Paste)",
+                            "Пароль не задан (нажмите «Показать» или «Вставить»)",
+                        )
+                        .to_string()
                     } else {
                         "*".repeat(ed.password.len().clamp(8, 24))
                     };
@@ -1779,13 +1932,25 @@ fn render_obs_profile_editor_modal(
                 }
 
                 ui.row().w_fill().pt(6).gap(8).justify_end().children(|ui| {
-                    if action_button(ui, &theme, "Cancel", ActionButtonVariant::Ghost, false)
-                        .clicked()
+                    if action_button(
+                        ui,
+                        &theme,
+                        tr(lang, "Cancel", "Отмена"),
+                        ActionButtonVariant::Ghost,
+                        false,
+                    )
+                    .clicked()
                     {
                         cancel = true;
                     }
-                    if action_button(ui, &theme, "Save", ActionButtonVariant::Accent, false)
-                        .clicked()
+                    if action_button(
+                        ui,
+                        &theme,
+                        tr(lang, "Save", "Сохранить"),
+                        ActionButtonVariant::Accent,
+                        false,
+                    )
+                    .clicked()
                     {
                         save = true;
                     }
@@ -1872,53 +2037,98 @@ fn render_obs_confirm_modal(
         return;
     };
     let theme = runtime.resolved_theme;
+    let lang = runtime.prefs.app_settings.language;
     let (title, body, confirm_label, danger) = match &confirm {
         ObsConfirmAction::Stream(true) => (
-            "Start Stream",
-            "Start streaming live in OBS Studio now?".to_string(),
-            "Go live",
+            tr(lang, "Start Stream", "Запустить стрим"),
+            tr(
+                lang,
+                "Start streaming live in OBS Studio now?",
+                "Запустить прямую трансляцию в OBS Studio сейчас?",
+            )
+            .to_string(),
+            tr(lang, "Go live", "Начать стрим"),
             false,
         ),
         ObsConfirmAction::Stream(false) => (
-            "Stop Stream",
-            "Are you sure you want to stop the live stream in OBS Studio?".to_string(),
-            "Stop stream",
+            tr(lang, "Stop Stream", "Остановить стрим"),
+            tr(
+                lang,
+                "Are you sure you want to stop the live stream in OBS Studio?",
+                "Вы уверены, что хотите остановить трансляцию в OBS Studio?",
+            )
+            .to_string(),
+            tr(lang, "Stop stream", "Остановить стрим"),
             true,
         ),
         ObsConfirmAction::Record(true) => (
-            "Start Recording",
-            "Start recording in OBS Studio now?".to_string(),
-            "Start recording",
+            tr(lang, "Start Recording", "Начать запись"),
+            tr(
+                lang,
+                "Start recording in OBS Studio now?",
+                "Начать запись в OBS Studio сейчас?",
+            )
+            .to_string(),
+            tr(lang, "Start recording", "Начать запись"),
             false,
         ),
         ObsConfirmAction::Record(false) => (
-            "Stop Recording",
-            "Stop the active OBS Studio recording?".to_string(),
-            "Stop recording",
+            tr(lang, "Stop Recording", "Остановить запись"),
+            tr(
+                lang,
+                "Stop the active OBS Studio recording?",
+                "Остановить текущую запись в OBS Studio?",
+            )
+            .to_string(),
+            tr(lang, "Stop recording", "Остановить запись"),
             true,
         ),
         ObsConfirmAction::SwitchProfile(p) => (
-            "Switch OBS Profile",
-            format!("Switch OBS profile to \"{p}\"?"),
-            "Switch profile",
+            tr(lang, "Switch OBS Profile", "Сменить профиль OBS"),
+            match lang {
+                Language::En => format!("Switch OBS profile to \"{p}\"?"),
+                Language::Ru => format!("Переключить профиль OBS на «{p}»?"),
+            },
+            tr(lang, "Switch profile", "Переключить"),
             false,
         ),
         ObsConfirmAction::SwitchCollection(c) => (
-            "Switch Scene Collection",
-            format!("Switch OBS scene collection to \"{c}\"?"),
-            "Switch collection",
+            tr(lang, "Switch Scene Collection", "Сменить коллекцию сцен"),
+            match lang {
+                Language::En => format!("Switch OBS scene collection to \"{c}\"?"),
+                Language::Ru => format!("Переключить коллекцию сцен OBS на «{c}»?"),
+            },
+            tr(lang, "Switch collection", "Переключить"),
             false,
         ),
         ObsConfirmAction::RemoveProfile(_) => (
-            "Remove Connection Profile",
-            "Remove this OBS connection profile and its stored encrypted password?".to_string(),
-            "Remove",
+            tr(
+                lang,
+                "Remove Connection Profile",
+                "Удалить профиль подключения",
+            ),
+            tr(
+                lang,
+                "Remove this OBS connection profile and its stored encrypted password?",
+                "Удалить этот профиль подключения OBS и сохранённый зашифрованный пароль?",
+            )
+            .to_string(),
+            tr(lang, "Remove", "Удалить"),
             true,
         ),
         ObsConfirmAction::SaveActiveProfile => (
-            "Update Active Connection",
-            "Saving changes to the active OBS connection will reconnect. Continue?".to_string(),
-            "Save & reconnect",
+            tr(
+                lang,
+                "Update Active Connection",
+                "Обновить активное подключение",
+            ),
+            tr(
+                lang,
+                "Saving changes to the active OBS connection will reconnect. Continue?",
+                "Сохранение изменений активного подключения переподключит OBS. Продолжить?",
+            )
+            .to_string(),
+            tr(lang, "Save & reconnect", "Сохранить и переподключить"),
             false,
         ),
     };
@@ -1936,8 +2146,14 @@ fn render_obs_confirm_modal(
             ui.column().w_fill().p(16).gap(12).children(|ui| {
                 ui.text(&body).text_size(13).text_color(theme.text);
                 ui.row().w_fill().pt(4).gap(8).justify_end().children(|ui| {
-                    if action_button(ui, &theme, "Cancel", ActionButtonVariant::Ghost, false)
-                        .clicked()
+                    if action_button(
+                        ui,
+                        &theme,
+                        tr(lang, "Cancel", "Отмена"),
+                        ActionButtonVariant::Ghost,
+                        false,
+                    )
+                    .clicked()
                     {
                         cancelled = true;
                     }

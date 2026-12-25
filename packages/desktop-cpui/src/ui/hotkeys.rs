@@ -346,11 +346,13 @@ pub fn handle_global_hotkeys(ui: &mut Ui<'_>, runtime: &mut AppRuntime, ui_state
             }
             if NormalizedChord::parse(&legacy_cfg.next_tab).as_ref() == Some(&chord) {
                 runtime.cycle_tab(1);
+                ui_state.pending_cache_trim = true;
                 ui_state.main_view = ActiveMainView::Chat;
                 return;
             }
             if NormalizedChord::parse(&legacy_cfg.prev_tab).as_ref() == Some(&chord) {
                 runtime.cycle_tab(-1);
+                ui_state.pending_cache_trim = true;
                 ui_state.main_view = ActiveMainView::Chat;
                 return;
             }
@@ -377,6 +379,7 @@ pub fn handle_global_hotkeys(ui: &mut Ui<'_>, runtime: &mut AppRuntime, ui_state
     }
     if ui.shortcut_pressed(Shortcut::command('t').shift()) {
         runtime.reopen_closed_tab();
+        ui_state.pending_cache_trim = true;
         ui_state.main_view = ActiveMainView::Chat;
         return;
     }
@@ -386,11 +389,13 @@ pub fn handle_global_hotkeys(ui: &mut Ui<'_>, runtime: &mut AppRuntime, ui_state
     }
     if ui.shortcut_pressed(Shortcut::command(Key::Tab)) {
         runtime.cycle_tab(1);
+        ui_state.pending_cache_trim = true;
         ui_state.main_view = ActiveMainView::Chat;
         return;
     }
     if ui.shortcut_pressed(Shortcut::new(Key::Left).alt()) {
         runtime.cycle_tab(-1);
+        ui_state.pending_cache_trim = true;
         ui_state.main_view = ActiveMainView::Chat;
         return;
     }
@@ -424,6 +429,7 @@ pub fn handle_global_hotkeys(ui: &mut Ui<'_>, runtime: &mut AppRuntime, ui_state
         }
         let active = runtime.active_tab_id.clone();
         if active != HOME_TAB_ID {
+            ui_state.pending_cache_trim = true;
             runtime.close_tab(&active);
         }
         return;
@@ -492,6 +498,24 @@ pub fn handle_escape_layered(ui_state: &mut UiState) -> bool {
     }
 
     if !matches!(ui_state.modal, ModalKind::None) {
+        if matches!(ui_state.modal, ModalKind::ChatHistory { .. }) {
+            ui_state.dialogs_ui.chat_history.initialized_scope = None;
+            ui_state.dialogs_ui.chat_history.loaded_messages.clear();
+            ui_state
+                .dialogs_ui
+                .chat_history
+                .loaded_messages
+                .shrink_to_fit();
+            ui_state.pending_cache_trim = true;
+        } else if matches!(ui_state.modal, ModalKind::UserCard { .. }) {
+            ui_state.dialogs_ui.user_card.history_messages.clear();
+            ui_state
+                .dialogs_ui
+                .user_card
+                .history_messages
+                .shrink_to_fit();
+            ui_state.pending_cache_trim = true;
+        }
         ui_state.modal = ModalKind::None;
         return true;
     }
@@ -603,22 +627,26 @@ fn execute_window_action(
         ActionKind::RemoveTab => {
             let active = runtime.active_tab_id.clone();
             if active != HOME_TAB_ID {
+                ui_state.pending_cache_trim = true;
                 runtime.close_tab(&active);
             }
             true
         }
         ActionKind::ReopenSplit => {
             runtime.reopen_closed_tab();
+            ui_state.pending_cache_trim = true;
             ui_state.main_view = ActiveMainView::Chat;
             true
         }
         ActionKind::SelectTabHistoryBack => {
             runtime.tab_history_back();
+            ui_state.pending_cache_trim = true;
             ui_state.main_view = ActiveMainView::Chat;
             true
         }
         ActionKind::SelectTabHistoryForward => {
             runtime.tab_history_forward();
+            ui_state.pending_cache_trim = true;
             ui_state.main_view = ActiveMainView::Chat;
             true
         }

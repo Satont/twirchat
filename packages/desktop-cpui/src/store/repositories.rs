@@ -1029,16 +1029,19 @@ impl TwitchBadgeCatalogStore {
         Self { db }
     }
 
-    pub fn read(&self, scope: &str) -> Result<Option<StoredTwitchBadgeCatalog>, StoreError> {
+    pub fn read_raw(&self, scope: &str) -> Result<Option<(String, i64)>, StoreError> {
         let conn = self.db.lock()?;
-        let row: Option<(String, i64)> = conn
-            .query_row(
-                "SELECT payload, fetched_at FROM twitch_badge_catalogs WHERE scope = ?1",
-                [scope],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
-            .optional()?;
-        match row {
+        conn.query_row(
+            "SELECT payload, fetched_at FROM twitch_badge_catalogs WHERE scope = ?1",
+            [scope],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()
+        .map_err(StoreError::from)
+    }
+
+    pub fn read(&self, scope: &str) -> Result<Option<StoredTwitchBadgeCatalog>, StoreError> {
+        match self.read_raw(scope)? {
             Some((payload_str, fetched_at)) => Ok(Some(StoredTwitchBadgeCatalog {
                 payload: serde_json::from_str(&payload_str)?,
                 fetched_at,

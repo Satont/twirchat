@@ -378,7 +378,7 @@ pub fn suggest_emotes_and_emojis(
                 label: format!(":{shortcode}:"),
                 image_url: String::new(),
                 animated: false,
-                emoji: Some(glyph.clone()),
+                emoji: Some(glyph.to_string()),
             });
         }
     }

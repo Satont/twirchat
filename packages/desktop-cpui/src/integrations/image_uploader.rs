@@ -525,12 +525,7 @@ impl ImageUploaderClient {
         twir_resource_base: impl Into<String>,
         twir_upload_url: impl Into<String>,
     ) -> Self {
-        let http = reqwest::Client::builder()
-            .timeout(UPLOAD_TIMEOUT)
-            .redirect(reqwest::redirect::Policy::none())
-            .user_agent("TwirChat-CPUI/0.1")
-            .build()
-            .unwrap_or_else(|_| reqwest::Client::new());
+        let http = crate::net::http::shared_no_redirect_http_client();
         Self {
             http,
             twir_resource_base: twir_resource_base.into().trim_end_matches('/').to_string(),
@@ -592,6 +587,7 @@ impl ImageUploaderClient {
         let resp = self
             .http
             .post(&settings.request_url)
+            .timeout(UPLOAD_TIMEOUT)
             .headers(header_map)
             .multipart(form)
             .send()

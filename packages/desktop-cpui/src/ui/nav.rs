@@ -1,6 +1,7 @@
 use cpui::{Color, CursorIcon, Ui};
 
 use crate::assets::UiIcon;
+use crate::i18n::tr;
 use crate::model::StreamerMode;
 use crate::runtime::AppRuntime;
 use crate::ui::settings_view::request_main_view_switch;
@@ -12,107 +13,116 @@ pub fn render_app_navigation(ui: &mut Ui<'_>, runtime: &mut AppRuntime, ui_state
     let theme = runtime.resolved_theme;
     let connected_accounts = runtime.active_accounts.len();
     let streamer_mode_on = runtime.prefs.streamer_mode.mode == StreamerMode::On;
-    let show_obs = runtime.prefs.app_settings.show_obs_remote_button;
+    let (show_obs, lang) = {
+        let effective = ui_state.effective_app_settings(&runtime.prefs.app_settings);
+        (effective.show_obs_remote_button, effective.language)
+    };
 
-    ui.row().gap(4).mb(2).mr(6).items_center().children(|ui| {
-        // 1. Chat
-        if nav_button(
-            ui,
-            &mut runtime.icon_cache,
-            &theme,
-            UiIcon::Chat,
-            ui_state.main_view == ActiveMainView::Chat,
-            "Chat",
-            None,
-            false,
-        ) {
-            request_main_view_switch(
-                runtime,
-                &mut ui_state.main_view,
-                &mut ui_state.settings_ui,
-                ActiveMainView::Chat,
-            );
-        }
-
-        // 2. Platforms (with green connected count badge when > 0)
-        let count_badge = (connected_accounts > 0).then_some(connected_accounts);
-        if nav_button(
-            ui,
-            &mut runtime.icon_cache,
-            &theme,
-            UiIcon::Globe,
-            ui_state.main_view == ActiveMainView::Platforms,
-            "Platforms & Accounts",
-            count_badge,
-            false,
-        ) {
-            request_main_view_switch(
-                runtime,
-                &mut ui_state.main_view,
-                &mut ui_state.settings_ui,
-                ActiveMainView::Platforms,
-            );
-        }
-
-        // 3. Settings (with red 6x6 StreamerModeDot when active)
-        if nav_button(
-            ui,
-            &mut runtime.icon_cache,
-            &theme,
-            UiIcon::Settings,
-            ui_state.main_view == ActiveMainView::Settings,
-            "Settings",
-            None,
-            streamer_mode_on,
-        ) {
-            request_main_view_switch(
-                runtime,
-                &mut ui_state.main_view,
-                &mut ui_state.settings_ui,
-                ActiveMainView::Settings,
-            );
-        }
-
-        // 4. Optional OBS Remote
-        if show_obs
-            && nav_button(
+    ui.row()
+        .gap(4)
+        .pb(2)
+        .mr(6)
+        .self_start()
+        .items_center()
+        .children(|ui| {
+            // 1. Chat
+            if nav_button(
                 ui,
                 &mut runtime.icon_cache,
                 &theme,
-                UiIcon::Monitor,
-                ui_state.main_view == ActiveMainView::ObsRemote,
-                "OBS Remote",
+                UiIcon::Chat,
+                ui_state.main_view == ActiveMainView::Chat,
+                tr(lang, "Chat", "Чат"),
                 None,
                 false,
-            )
-        {
-            request_main_view_switch(
-                runtime,
-                &mut ui_state.main_view,
-                &mut ui_state.settings_ui,
-                ActiveMainView::ObsRemote,
-            );
-        }
+            ) {
+                request_main_view_switch(
+                    runtime,
+                    &mut ui_state.main_view,
+                    &mut ui_state.settings_ui,
+                    ActiveMainView::Chat,
+                );
+            }
 
-        // Vertical divider (1x18px)
-        ui.row().mx(2).children(|ui| {
-            hairline_v(ui, 18.0, theme.border);
+            // 2. Platforms (with green connected count badge when > 0)
+            let count_badge = (connected_accounts > 0).then_some(connected_accounts);
+            if nav_button(
+                ui,
+                &mut runtime.icon_cache,
+                &theme,
+                UiIcon::Globe,
+                ui_state.main_view == ActiveMainView::Platforms,
+                tr(lang, "Platforms", "Платформы"),
+                count_badge,
+                false,
+            ) {
+                request_main_view_switch(
+                    runtime,
+                    &mut ui_state.main_view,
+                    &mut ui_state.settings_ui,
+                    ActiveMainView::Platforms,
+                );
+            }
+
+            // 3. Settings (with red 6x6 StreamerModeDot when active)
+            if nav_button(
+                ui,
+                &mut runtime.icon_cache,
+                &theme,
+                UiIcon::Settings,
+                ui_state.main_view == ActiveMainView::Settings,
+                tr(lang, "Settings", "Настройки"),
+                None,
+                streamer_mode_on,
+            ) {
+                request_main_view_switch(
+                    runtime,
+                    &mut ui_state.main_view,
+                    &mut ui_state.settings_ui,
+                    ActiveMainView::Settings,
+                );
+            }
+
+            // 4. Optional OBS Remote
+            if show_obs
+                && nav_button(
+                    ui,
+                    &mut runtime.icon_cache,
+                    &theme,
+                    UiIcon::Monitor,
+                    ui_state.main_view == ActiveMainView::ObsRemote,
+                    "OBS Remote",
+                    None,
+                    false,
+                )
+            {
+                request_main_view_switch(
+                    runtime,
+                    &mut ui_state.main_view,
+                    &mut ui_state.settings_ui,
+                    ActiveMainView::ObsRemote,
+                );
+            }
+
+            // Vertical divider (1x18px)
+            ui.row().mx(2).children(|ui| {
+                hairline_v(ui, 18.0, theme.border);
+            });
+
+            // 5. Search all chats
+            if nav_button(
+                ui,
+                &mut runtime.icon_cache,
+                &theme,
+                UiIcon::Search,
+                matches!(ui_state.modal, ModalKind::SearchAllChats),
+                tr(lang, "Search all chats", "Поиск по всем чатам"),
+                None,
+                false,
+            ) {
+                ui_state.modal = ModalKind::SearchAllChats;
+            }
         });
-
-        // 5. Search all chats
-        if nav_button(
-            ui,
-            &mut runtime.icon_cache,
-            &theme,
-            UiIcon::Search,
-            matches!(ui_state.modal, ModalKind::SearchAllChats),
-            "Search all chats",
-            None,
-            false,
-        ) {
-            ui_state.modal = ModalKind::SearchAllChats;
-        }
-    });
 }
 
 #[allow(clippy::too_many_arguments)]

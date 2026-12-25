@@ -2,7 +2,8 @@ use cpui::{Align, Color, CursorIcon, Key, Place, Response, Scrollbar, Side, Ui};
 
 use crate::assets::{UiIcon, provider_logo_bitmap_for_theme};
 use crate::cosmetics::EmotePickerSectionKind;
-use crate::model::{EmoteProvider, Platform};
+use crate::i18n::tr;
+use crate::model::{EmoteProvider, Language, Platform};
 use crate::runtime::AppRuntime;
 use crate::ui::state::UiState;
 use crate::ui::widgets::{clicked_outside_rects, hairline_h, ui_icon};
@@ -22,9 +23,11 @@ pub fn render_emote_picker(
     author_id: Option<&str>,
 ) {
     let theme = runtime.resolved_theme;
+    let lang = ui_state.effective_language(&runtime.prefs.app_settings);
     let (win_w, win_h) = ui.window_size();
     let popup_w = 300.0_f32.min((win_w - 16.0).max(240.0));
-    let max_h = (win_h - 48.0).max(240.0);
+    let max_h = (win_h - 48.0).max(208.0);
+    let body_h = (max_h - 48.0).clamp(160.0, 340.0);
 
     let mut close_picker = ui.key_pressed(Key::Escape);
     let mut search_query = ui_state.pane_mut(panel_id).emote_picker_search.clone();
@@ -87,70 +90,76 @@ pub fn render_emote_picker(
                         theme.text2,
                     );
                     ui.text_input(&mut search_query)
-                        .placeholder("Search emotes...")
+                        .placeholder(tr(lang, "Search emotes…", "Поиск эмоутов…"))
                         .small()
                         .unframed()
                         .w_fill();
                 });
             hairline_h(ui, theme.border);
 
-            // Two-column body: 58px left category rail + 340px right emote grid
-            ui.row().w_fill().h(340).items_stretch().children(|ui| {
-                // Left Category Tab Rail (`58px` wide, `p(8)`, `gap(2)`)
-                ui.column()
+            // Two-column body: 58px left scrollable category rail + right emote grid
+            ui.row().w_fill().h(body_h).items_stretch().children(|ui| {
+                // Left Category Tab Rail (`58px` wide, scrollable for small windows)
+                ui.scroll()
                     .w(58)
                     .h_fill()
-                    .p(8)
-                    .gap(2)
-                    .items_center()
+                    .scrollbar(Scrollbar::Hover)
                     .children(|ui| {
-                        let rail_kinds: Vec<EmotePickerSectionKind> = if sections.is_empty() {
-                            vec![
-                                EmotePickerSectionKind::Global,
-                                EmotePickerSectionKind::SevenTv,
-                                EmotePickerSectionKind::Ffz,
-                                EmotePickerSectionKind::Bttv,
-                            ]
-                        } else {
-                            sections.iter().map(|s| s.kind).collect()
-                        };
+                        ui.column()
+                            .w_fill()
+                            .p(8)
+                            .gap(2)
+                            .items_center()
+                            .children(|ui| {
+                                let rail_kinds: Vec<EmotePickerSectionKind> = if sections.is_empty()
+                                {
+                                    vec![
+                                        EmotePickerSectionKind::Global,
+                                        EmotePickerSectionKind::SevenTv,
+                                        EmotePickerSectionKind::Ffz,
+                                        EmotePickerSectionKind::Bttv,
+                                    ]
+                                } else {
+                                    sections.iter().map(|s| s.kind).collect()
+                                };
 
-                        for kind in rail_kinds {
-                            let selected = active_section == Some(kind);
-                            let bg = if selected {
-                                theme.accent.tint15
-                            } else {
-                                Color::hex(0x000000).alpha(0.0)
-                            };
-                            let hover_bg = if selected {
-                                theme.accent.tint15
-                            } else {
-                                theme.fill_hover
-                            };
-                            let (_, r) = ui
-                                .row()
-                                .size(34, 34)
-                                .rounded(6)
-                                .bg(bg)
-                                .center()
-                                .hover(|s| s.bg(hover_bg))
-                                .children_with_response(|ui| {
-                                    render_section_rail_icon(
-                                        ui,
-                                        &mut runtime.icon_cache,
-                                        &theme,
-                                        kind,
-                                        selected,
-                                    );
-                                });
-                            if r.hovered() {
-                                ui.set_cursor(CursorIcon::Pointer);
-                            }
-                            ui.tooltip(&r, section_label(kind));
-                            if r.clicked() {
-                                active_section = Some(kind);
-                            }
-                        }
+                                for kind in rail_kinds {
+                                    let selected = active_section == Some(kind);
+                                    let bg = if selected {
+                                        theme.accent.tint15
+                                    } else {
+                                        Color::hex(0x000000).alpha(0.0)
+                                    };
+                                    let hover_bg = if selected {
+                                        theme.accent.tint15
+                                    } else {
+                                        theme.fill_hover
+                                    };
+                                    let (_, r) = ui
+                                        .row()
+                                        .size(34, 34)
+                                        .rounded(6)
+                                        .bg(bg)
+                                        .center()
+                                        .hover(|s| s.bg(hover_bg))
+                                        .children_with_response(|ui| {
+                                            render_section_rail_icon(
+                                                ui,
+                                                &mut runtime.icon_cache,
+                                                &theme,
+                                                kind,
+                                                selected,
+                                            );
+                                        });
+                                    if r.hovered() {
+                                        ui.set_cursor(CursorIcon::Pointer);
+                                    }
+                                    ui.tooltip(&r, section_label(kind, lang));
+                                    if r.clicked() {
+                                        active_section = Some(kind);
+                                    }
+                                }
+                            });
                     });
 
                 // Vertical 1px border between rail and grid
@@ -176,9 +185,13 @@ pub fn render_emote_picker(
                         if !has_any_emotes {
                             ui.column().w_fill().py(32).center().gap(6).children(|ui| {
                                 ui.text(if is_searching {
-                                    "No emotes found"
+                                    tr(lang, "No emotes found", "Эмоуты не найдены")
                                 } else {
-                                    "No emotes in this category"
+                                    tr(
+                                        lang,
+                                        "No emotes in this category",
+                                        "На этой вкладке пока нет эмоутов",
+                                    )
                                 })
                                 .text_size(12)
                                 .text_color(theme.text2);
@@ -188,8 +201,10 @@ pub fn render_emote_picker(
 
                         for section in display_sections {
                             // Section heading (`UPPERCASE`, `11px bold text2`)
+                            let heading =
+                                localized_section_heading(section.kind, &section.title, lang);
                             ui.row().w_fill().pt(10).pb(6).px(10).children(|ui| {
-                                ui.text(section.title.to_uppercase())
+                                ui.text(heading.to_uppercase())
                                     .text_size(11)
                                     .font_bold()
                                     .text_color(theme.text2);
@@ -200,8 +215,9 @@ pub fn render_emote_picker(
                                     if sub.emotes.is_empty() {
                                         continue;
                                     }
+                                    let sub_heading = localized_subgroup_label(&sub.label, lang);
                                     ui.row().w_fill().pt(6).pb(4).px(10).children(|ui| {
-                                        ui.text(sub.label.to_uppercase())
+                                        ui.text(sub_heading.to_uppercase())
                                             .text_size(10)
                                             .font_semibold()
                                             .text_color(theme.text2);
@@ -356,13 +372,44 @@ fn render_section_rail_icon(
     }
 }
 
-fn section_label(kind: EmotePickerSectionKind) -> &'static str {
+fn section_label(kind: EmotePickerSectionKind, lang: Language) -> &'static str {
     match kind {
-        EmotePickerSectionKind::Favorites => "Favorites",
-        EmotePickerSectionKind::Channel => "Channel",
-        EmotePickerSectionKind::Global => "Global",
+        EmotePickerSectionKind::Favorites => tr(lang, "Favorites", "Избранное"),
+        EmotePickerSectionKind::Channel => tr(lang, "Channel", "Канал"),
+        EmotePickerSectionKind::Global => tr(lang, "Global", "Глобальные"),
         EmotePickerSectionKind::SevenTv => "7TV",
         EmotePickerSectionKind::Bttv => "BetterTTV",
         EmotePickerSectionKind::Ffz => "FrankerFaceZ",
+    }
+}
+
+fn localized_section_heading(
+    kind: EmotePickerSectionKind,
+    raw_title: &str,
+    lang: Language,
+) -> &str {
+    match kind {
+        EmotePickerSectionKind::Favorites => tr(lang, "Favorites", "Избранное"),
+        EmotePickerSectionKind::Channel => tr(lang, "Channel", "Канал"),
+        EmotePickerSectionKind::Global => tr(lang, "Global", "Глобальные"),
+        _ => raw_title,
+    }
+}
+
+fn localized_subgroup_label(raw: &str, lang: Language) -> &str {
+    if lang == Language::En {
+        return raw;
+    }
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "no tier" | "follower" => "Без уровня",
+        "channel points" => "Баллы канала",
+        "tier 1" => "Уровень 1",
+        "tier 2" => "Уровень 2",
+        "tier 3" => "Уровень 3",
+        "collectibles" => "Коллекционные",
+        "personal" => "Личные",
+        "channel" => "Канал",
+        "global" => "Глобальные",
+        _ => raw,
     }
 }

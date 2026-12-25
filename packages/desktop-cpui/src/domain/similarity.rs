@@ -4,7 +4,7 @@ use crate::model::{
     Account, MessageKind, MessageSimilaritySettings, NormalizedChatMessage, Platform,
 };
 
-const CLASSIFICATION_LIMIT: usize = 4_000;
+const CLASSIFICATION_LIMIT: usize = 1_000;
 const MAX_TRACKED_CHANNELS: usize = 256;
 
 /// Exact longest common contiguous UTF-16 substring score, case-sensitive.

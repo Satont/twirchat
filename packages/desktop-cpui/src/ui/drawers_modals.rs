@@ -7,10 +7,11 @@ use url::Url;
 
 use crate::assets::UiIcon;
 use crate::domain::{CompiledSearchQuery, SearchDetails};
+use crate::i18n::tr;
 use crate::integrations::channel_stream_url;
 use crate::model::{
-    LayoutNode, MAX_FEED_SOURCES, NormalizedChatMessage, PanelContent, Platform, SplitDirection,
-    WatchedPaneSource,
+    Language, LayoutNode, MAX_FEED_SOURCES, NormalizedChatMessage, PanelContent, Platform,
+    SplitDirection, WatchedPaneSource,
 };
 use crate::platforms::events::TwitchWhisperEvent;
 use crate::platforms::twitch::{
@@ -199,10 +200,15 @@ pub fn render_add_channel_modal(
     split_direction: Option<SplitDirection>,
 ) {
     let theme = runtime.resolved_theme;
+    let lang = ui_state.effective_language(&runtime.prefs.app_settings);
     let title = match (&target_panel_id, split_direction) {
-        (Some(_), Some(_)) => "Split Pane With Channel",
-        (Some(_), None) => "Change Pane Channel",
-        _ => "Add Channel",
+        (Some(_), Some(_)) => tr(
+            lang,
+            "Split Pane With Channel",
+            "Разделить панель с каналом",
+        ),
+        (Some(_), None) => tr(lang, "Change Pane Channel", "Сменить канал панели"),
+        _ => tr(lang, "Add Channel", "Добавить канал"),
     };
 
     let mut submit = false;
@@ -217,9 +223,13 @@ pub fn render_add_channel_modal(
         &mut runtime.icon_cache,
         |ui, icon_cache| {
             ui.column().w_fill().p(18).gap(12).children(|ui| {
-                ui.text("Paste a channel URL or enter a channel login")
-                    .text_size(12)
-                    .text_color(theme.text2);
+                ui.text(tr(
+                    lang,
+                    "Paste a channel URL or enter a channel login",
+                    "Вставьте ссылку на канал или введите логин канала",
+                ))
+                .text_size(12)
+                .text_color(theme.text2);
 
                 // 4 platform radio buttons
                 ui.row().w_fill().gap(8).children(|ui| {
@@ -270,10 +280,26 @@ pub fn render_add_channel_modal(
                 // Input + Add button frame
                 ui.row().w_fill().gap(8).items_center().children(|ui| {
                     let placeholder = match ui_state.add_channel_platform {
-                        Platform::Twitch => "Channel login or twitch.tv/...",
-                        Platform::Kick => "Channel slug or kick.com/...",
-                        Platform::YouTube => "@handle, channel ID, or youtube.com/...",
-                        Platform::VkPlay => "Channel slug or live.vkvideo.ru/...",
+                        Platform::Twitch => tr(
+                            lang,
+                            "Channel login or twitch.tv/...",
+                            "Логин канала или twitch.tv/...",
+                        ),
+                        Platform::Kick => tr(
+                            lang,
+                            "Channel slug or kick.com/...",
+                            "Имя канала или kick.com/...",
+                        ),
+                        Platform::YouTube => tr(
+                            lang,
+                            "@handle, channel ID, or youtube.com/...",
+                            "@хэндл, ID канала или youtube.com/...",
+                        ),
+                        Platform::VkPlay => tr(
+                            lang,
+                            "Channel slug or live.vkvideo.ru/...",
+                            "Имя канала или live.vkvideo.ru/...",
+                        ),
                     };
                     let input_resp =
                         form_input(ui, &theme, &mut ui_state.add_channel_input, placeholder);
@@ -294,9 +320,9 @@ pub fn render_add_channel_modal(
                         ui,
                         &theme,
                         if split_direction.is_some() {
-                            "Split"
+                            tr(lang, "Split", "Разделить")
                         } else {
-                            "Add"
+                            tr(lang, "Add", "Добавить")
                         },
                         ActionButtonVariant::Accent,
                         disabled,
@@ -309,9 +335,13 @@ pub fn render_add_channel_modal(
                 });
 
                 if ui_state.add_channel_platform == Platform::YouTube {
-                    ui.text("Supports @handles, UC... channel IDs, or live video URLs.")
-                        .text_size(11)
-                        .text_color(theme.text2);
+                    ui.text(tr(
+                        lang,
+                        "Supports @handles, UC... channel IDs, or live video URLs.",
+                        "Поддерживаются @хэндлы, ID каналов UC... или ссылки на трансляции.",
+                    ))
+                    .text_size(11)
+                    .text_color(theme.text2);
                 }
 
                 if let Some(err) = &ui_state.add_channel_error {
@@ -329,7 +359,7 @@ pub fn render_add_channel_modal(
                         if action_button(
                             ui,
                             &theme,
-                            "Create combined feed",
+                            tr(lang, "Create combined feed", "Создать общую ленту"),
                             ActionButtonVariant::Default,
                             false,
                         )
@@ -337,8 +367,14 @@ pub fn render_add_channel_modal(
                         {
                             open_feed_modal = true;
                         }
-                        if action_button(ui, &theme, "Cancel", ActionButtonVariant::Ghost, false)
-                            .clicked()
+                        if action_button(
+                            ui,
+                            &theme,
+                            tr(lang, "Cancel", "Отмена"),
+                            ActionButtonVariant::Ghost,
+                            false,
+                        )
+                        .clicked()
                         {
                             cancel = true;
                         }
@@ -434,6 +470,8 @@ pub fn render_feed_sources_modal(
     panel_id: &str,
 ) {
     let theme = runtime.resolved_theme;
+    let lang = ui_state.effective_language(&runtime.prefs.app_settings);
+    let (_, win_h) = ui.window_size();
     let is_creating_new_tab = panel_id.is_empty();
 
     if ui_state
@@ -476,17 +514,25 @@ pub fn render_feed_sources_modal(
         &theme,
         440.0,
         if is_creating_new_tab {
-            "Create Combined Feed"
+            tr(lang, "Create Combined Feed", "Создать общую ленту")
         } else {
-            "Edit Feed Sources"
+            tr(lang, "Edit Feed Sources", "Источники общей ленты")
         },
         &mut runtime.icon_cache,
         |ui, icon_cache| {
             let fs = &mut ui_state.dialogs_ui.feed_sources;
+            let siblings_h = 200.0
+                + if fs.inline_add_open { 104.0 } else { 0.0 }
+                + if watched.len() > 5 { 44.0 } else { 0.0 };
+            let list_h = ((win_h * 0.85).max(200.0) - siblings_h).clamp(110.0, 250.0);
             ui.column().w_fill().p(16).gap(10).children(|ui| {
-                ui.text("Select multiple channels to read together in a single timeline.")
-                    .text_size(12)
-                    .text_color(theme.text2);
+                ui.text(tr(
+                    lang,
+                    "Select multiple channels to read together in a single timeline.",
+                    "Выберите несколько каналов для чтения в одной общей ленте.",
+                ))
+                .text_size(12)
+                .text_color(theme.text2);
 
                 // Count + Add channel toggle
                 ui.row()
@@ -494,10 +540,16 @@ pub fn render_feed_sources_modal(
                     .justify_between()
                     .items_center()
                     .children(|ui| {
-                        ui.text(format!(
-                            "{} selected (max {MAX_FEED_SOURCES})",
-                            fs.selected_ids.len()
-                        ))
+                        ui.text(match lang {
+                            Language::En => format!(
+                                "{} selected (max {MAX_FEED_SOURCES})",
+                                fs.selected_ids.len()
+                            ),
+                            Language::Ru => format!(
+                                "Выбрано: {} (макс. {MAX_FEED_SOURCES})",
+                                fs.selected_ids.len()
+                            ),
+                        })
                         .text_size(12)
                         .font_semibold()
                         .text_color(theme.text);
@@ -505,9 +557,9 @@ pub fn render_feed_sources_modal(
                             ui,
                             &theme,
                             if fs.inline_add_open {
-                                "Hide add form"
+                                tr(lang, "Hide add form", "Скрыть форму")
                             } else {
-                                "+ Add channel"
+                                tr(lang, "+ Add channel", "+ Добавить канал")
                             },
                             ActionButtonVariant::Default,
                             false,
@@ -545,7 +597,11 @@ pub fn render_feed_sources_modal(
                                     ui,
                                     &theme,
                                     &mut fs.inline_input,
-                                    "Channel login or URL...",
+                                    tr(
+                                        lang,
+                                        "Channel login or URL...",
+                                        "Логин канала или ссылка...",
+                                    ),
                                 );
                                 if r.changed()
                                     && let Some((plat, slug)) = parse_channel_url(&fs.inline_input)
@@ -559,7 +615,7 @@ pub fn render_feed_sources_modal(
                                 if action_button(
                                     ui,
                                     &theme,
-                                    "Add",
+                                    tr(lang, "Add", "Добавить"),
                                     ActionButtonVariant::Accent,
                                     fs.inline_input.trim().is_empty(),
                                 )
@@ -577,14 +633,19 @@ pub fn render_feed_sources_modal(
 
                 // Search filter
                 if watched.len() > 5 {
-                    form_input(ui, &theme, &mut fs.search_query, "Filter channels...");
+                    form_input(
+                        ui,
+                        &theme,
+                        &mut fs.search_query,
+                        tr(lang, "Filter channels...", "Фильтр каналов..."),
+                    );
                 }
 
                 // Checkbox channel list
                 let q = fs.search_query.trim().to_ascii_lowercase();
                 ui.scroll()
                     .w_fill()
-                    .h(250)
+                    .h(list_h)
                     .scrollbar(Scrollbar::Auto)
                     .children(|ui| {
                         ui.column()
@@ -597,9 +658,11 @@ pub fn render_feed_sources_modal(
                             .children(|ui| {
                                 if watched.is_empty() {
                                     ui.row().p(12).children(|ui| {
-                                        ui.text(
+                                        ui.text(tr(
+                                            lang,
                                             "No watched channels yet. Click '+ Add channel' above.",
-                                        )
+                                            "Нет добавленных каналов. Нажмите «+ Добавить канал» выше.",
+                                        ))
                                         .text_size(12)
                                         .text_color(theme.text2);
                                     });
@@ -690,9 +753,14 @@ pub fn render_feed_sources_modal(
                     .gap(8)
                     .children(|ui| {
                         if !enough {
-                            ui.text(format!("Select at least {min_required} channels"))
-                                .text_size(11)
-                                .text_color(theme.warning_text);
+                            ui.text(match lang {
+                                Language::En => format!("Select at least {min_required} channels"),
+                                Language::Ru => {
+                                    format!("Выберите минимум каналов: {min_required}")
+                                }
+                            })
+                            .text_size(11)
+                            .text_color(theme.warning_text);
                         } else {
                             ui.spacer();
                         }
@@ -700,7 +768,7 @@ pub fn render_feed_sources_modal(
                             if action_button(
                                 ui,
                                 &theme,
-                                "Cancel",
+                                tr(lang, "Cancel", "Отмена"),
                                 ActionButtonVariant::Ghost,
                                 false,
                             )
@@ -712,9 +780,9 @@ pub fn render_feed_sources_modal(
                                 ui,
                                 &theme,
                                 if is_creating_new_tab {
-                                    "Create feed"
+                                    tr(lang, "Create feed", "Создать ленту")
                                 } else {
-                                    "Save sources"
+                                    tr(lang, "Save sources", "Сохранить источники")
                                 },
                                 ActionButtonVariant::Accent,
                                 !enough,
@@ -810,6 +878,9 @@ pub fn render_tab_selector_modal(
     ui_state: &mut UiState,
 ) {
     let theme = runtime.resolved_theme;
+    let lang = ui_state.effective_language(&runtime.prefs.app_settings);
+    let (_, win_h) = ui.window_size();
+    let list_max_h = ((win_h * 0.85).max(200.0) - 120.0).clamp(120.0, 320.0);
     let query = ui_state.quick_switcher_query.trim().to_ascii_lowercase();
 
     let entries: Vec<(String, String, Option<Platform>, bool)> = runtime
@@ -817,7 +888,11 @@ pub fn render_tab_selector_modal(
         .into_iter()
         .filter_map(|tab_id| {
             let (label, plat, live) = if tab_id == HOME_TAB_ID {
-                ("My channels".to_string(), None, false)
+                (
+                    tr(lang, "My channels", "Мои каналы").to_string(),
+                    None,
+                    false,
+                )
             } else {
                 let custom_title = runtime
                     .prefs
@@ -838,7 +913,9 @@ pub fn render_tab_selector_modal(
                     )
                 } else {
                     (
-                        custom_title.unwrap_or_else(|| "Combined feed".to_string()),
+                        custom_title.unwrap_or_else(|| {
+                            tr(lang, "Combined feed", "Общая лента").to_string()
+                        }),
                         None,
                         false,
                     )
@@ -874,7 +951,7 @@ pub fn render_tab_selector_modal(
         ui,
         &theme,
         400.0,
-        "Quick Switcher",
+        tr(lang, "Quick Switcher", "Быстрый переход"),
         &mut runtime.icon_cache,
         |ui, icon_cache| {
             ui.column().w_fill().p(12).gap(8).children(|ui| {
@@ -882,7 +959,7 @@ pub fn render_tab_selector_modal(
                     ui,
                     &theme,
                     &mut ui_state.quick_switcher_query,
-                    "Jump to tab...",
+                    tr(lang, "Jump to tab...", "Перейти к вкладке..."),
                 );
                 if r.submitted()
                     && let Some((id, _, _, _)) = entries.get(ui_state.dialogs_ui.tab_selector_index)
@@ -892,7 +969,7 @@ pub fn render_tab_selector_modal(
 
                 ui.scroll()
                     .w_fill()
-                    .max_h(320)
+                    .max_h(list_max_h)
                     .scrollbar(Scrollbar::Auto)
                     .children(|ui| {
                         ui.column().w_fill().gap(2).children(|ui| {
@@ -950,7 +1027,7 @@ pub fn render_tab_selector_modal(
                             }
                             if entries.is_empty() {
                                 ui.row().p(10).children(|ui| {
-                                    ui.text("No matching tabs")
+                                    ui.text(tr(lang, "No matching tabs", "Подходящих вкладок нет"))
                                         .text_size(12)
                                         .text_color(theme.text2);
                                 });
@@ -964,6 +1041,7 @@ pub fn render_tab_selector_modal(
     if let Some(id) = picked {
         runtime.select_tab(&id);
         ui_state.main_view = ActiveMainView::Chat;
+        ui_state.pending_cache_trim = true;
         ui_state.modal = ModalKind::None;
     } else if dismissed {
         ui_state.modal = ModalKind::None;
@@ -1177,6 +1255,7 @@ pub fn render_search_all_chats_dialog(
     ui_state: &mut UiState,
 ) {
     let theme = runtime.resolved_theme;
+    let lang = ui_state.effective_language(&runtime.prefs.app_settings);
     let ts_fmt = runtime.prefs.app_settings.timestamp_format;
 
     if !ui_state.dialogs_ui.search_all.snapshot_taken {
@@ -1219,7 +1298,7 @@ pub fn render_search_all_chats_dialog(
         ui,
         &theme,
         820.0,
-        "Search All Chats",
+        tr(lang, "Search All Chats", "Поиск по всем чатам"),
         &mut runtime.icon_cache,
         |ui, _| {
             let sa = &mut ui_state.dialogs_ui.search_all;
@@ -1230,16 +1309,30 @@ pub fn render_search_all_chats_dialog(
                     .justify_between()
                     .items_center()
                     .children(|ui| {
-                        ui.text(format!(
-                            "{} chats · {} buffered messages · Snapshot at {}",
-                            sa.snapshot_chat_count,
-                            sa.snapshot_entries.len(),
-                            sa.snapshot_time_label
-                        ))
+                        ui.text(match lang {
+                            Language::En => format!(
+                                "{} chats · {} buffered messages · Snapshot at {}",
+                                sa.snapshot_chat_count,
+                                sa.snapshot_entries.len(),
+                                sa.snapshot_time_label
+                            ),
+                            Language::Ru => format!(
+                                "Чатов: {} · Сообщений в буфере: {} · Снимок в {}",
+                                sa.snapshot_chat_count,
+                                sa.snapshot_entries.len(),
+                                sa.snapshot_time_label
+                            ),
+                        })
                         .text_size(12)
                         .text_color(theme.text2);
-                        if action_button(ui, &theme, "Refresh", ActionButtonVariant::Default, false)
-                            .clicked()
+                        if action_button(
+                            ui,
+                            &theme,
+                            tr(lang, "Refresh", "Обновить"),
+                            ActionButtonVariant::Default,
+                            false,
+                        )
+                        .clicked()
                         {
                             do_refresh = true;
                         }
@@ -1250,7 +1343,11 @@ pub fn render_search_all_chats_dialog(
                     ui,
                     &theme,
                     &mut ui_state.global_search_query,
-                    "Search across all open chats (from:, in:, platform:, has:link, regex:)...",
+                    tr(
+                        lang,
+                        "Search across all open chats (from:, in:, platform:, has:link, regex:)...",
+                        "Поиск по всем открытым чатам (from:, in:, platform:, has:link, regex:)...",
+                    ),
                 );
                 if inp.submitted()
                     && let Some(&snap_idx) = sa.filtered_indices.get(sa.selected_result)
@@ -1269,23 +1366,41 @@ pub fn render_search_all_chats_dialog(
                         if let Some(err) = &err_msg {
                             ui.text(err).text_size(11).text_color(theme.warning_text);
                         } else if ui_state.global_search_query.trim().is_empty() {
-                            ui.text("Enter a query to search across all open tabs and panes.")
-                                .text_size(11)
-                                .text_color(theme.text2);
+                            ui.text(tr(
+                                lang,
+                                "Enter a query to search across all open tabs and panes.",
+                                "Введите запрос для поиска по всем открытым вкладкам и панелям.",
+                            ))
+                            .text_size(11)
+                            .text_color(theme.text2);
                         } else {
                             let scanning = sa.scan_cursor < sa.snapshot_entries.len();
                             let label = if scanning {
-                                format!(
-                                    "Scanning… {} matches ({}/{})",
-                                    sa.filtered_indices.len(),
-                                    sa.scan_cursor,
-                                    sa.snapshot_entries.len()
-                                )
+                                match lang {
+                                    Language::En => format!(
+                                        "Scanning… {} matches ({}/{})",
+                                        sa.filtered_indices.len(),
+                                        sa.scan_cursor,
+                                        sa.snapshot_entries.len()
+                                    ),
+                                    Language::Ru => format!(
+                                        "Поиск… совпадений: {} ({}/{})",
+                                        sa.filtered_indices.len(),
+                                        sa.scan_cursor,
+                                        sa.snapshot_entries.len()
+                                    ),
+                                }
                             } else {
-                                format!(
-                                    "{} matches · Click or press Enter to jump & reveal",
-                                    sa.filtered_indices.len()
-                                )
+                                match lang {
+                                    Language::En => format!(
+                                        "{} matches · Click or press Enter to jump & reveal",
+                                        sa.filtered_indices.len()
+                                    ),
+                                    Language::Ru => format!(
+                                        "Совпадений: {} · Нажмите или Enter для перехода",
+                                        sa.filtered_indices.len()
+                                    ),
+                                }
                             };
                             ui.text(label).text_size(11).text_color(theme.text2);
                         }
@@ -1303,9 +1418,17 @@ pub fn render_search_all_chats_dialog(
                         if sa.filtered_indices.is_empty() {
                             ui.column().fill().center().children(|ui| {
                                 ui.text(if ui_state.global_search_query.trim().is_empty() {
-                                    "Snapshot ready. Start typing to search."
+                                    tr(
+                                        lang,
+                                        "Snapshot ready. Start typing to search.",
+                                        "Снимок готов. Начните вводить запрос для поиска.",
+                                    )
                                 } else {
-                                    "No matching messages in snapshot."
+                                    tr(
+                                        lang,
+                                        "No matching messages in snapshot.",
+                                        "Совпадающих сообщений в снимке не найдено.",
+                                    )
                                 })
                                 .text_size(12)
                                 .text_color(theme.text2);
@@ -1336,43 +1459,45 @@ pub fn render_search_all_chats_dialog(
                                     let snippet: String =
                                         entry.message.text.chars().take(240).collect();
 
-                                    let (_, row_r) = ui
-                                        .column()
-                                        .w_fill()
-                                        .px(12)
-                                        .py(8)
-                                        .gap(3)
-                                        .bg(if is_sel {
-                                            theme.fill_hover
-                                        } else {
-                                            theme.dialog
-                                        })
-                                        .hover(|s| s.bg(theme.fill_hover))
-                                        .children_with_response(|ui| {
-                                            ui.text(format!(
-                                                "{} · #{} · {}",
-                                                entry.message.platform.display_name(),
-                                                entry.message.channel_id,
-                                                ts
-                                            ))
-                                            .text_size(11)
-                                            .text_color(theme.text2);
-                                            ui.text(author_hdr)
-                                                .text_size(12)
-                                                .font_semibold()
-                                                .text_color(theme.link);
-                                            ui.text(snippet)
-                                                .text_size(13)
-                                                .text_color(theme.text)
-                                                .truncate();
-                                        });
-                                    hairline_h(ui, theme.hairline);
-                                    if row_r.hovered() {
-                                        ui.set_cursor(CursorIcon::Pointer);
-                                    }
-                                    if row_r.clicked() {
-                                        jump_entry = Some(entry.clone());
-                                    }
+                                    ui.column().w_fill().children(|ui| {
+                                        let (_, row_r) = ui
+                                            .column()
+                                            .w_fill()
+                                            .px(12)
+                                            .py(8)
+                                            .gap(3)
+                                            .bg(if is_sel {
+                                                theme.fill_hover
+                                            } else {
+                                                theme.dialog
+                                            })
+                                            .hover(|s| s.bg(theme.fill_hover))
+                                            .children_with_response(|ui| {
+                                                ui.text(format!(
+                                                    "{} · #{} · {}",
+                                                    entry.message.platform.display_name(),
+                                                    entry.message.channel_id,
+                                                    ts
+                                                ))
+                                                .text_size(11)
+                                                .text_color(theme.text2);
+                                                ui.text(author_hdr)
+                                                    .text_size(12)
+                                                    .font_semibold()
+                                                    .text_color(theme.link);
+                                                ui.text(snippet)
+                                                    .text_size(13)
+                                                    .text_color(theme.text)
+                                                    .truncate();
+                                            });
+                                        hairline_h(ui, theme.hairline);
+                                        if row_r.hovered() {
+                                            ui.set_cursor(CursorIcon::Pointer);
+                                        }
+                                        if row_r.clicked() {
+                                            jump_entry = Some(entry.clone());
+                                        }
+                                    });
                                 });
                         }
                     });
@@ -1500,6 +1625,7 @@ pub fn render_chat_history_panel(
     initial_channel: Option<&str>,
 ) {
     let theme = runtime.resolved_theme;
+    let lang = ui_state.effective_language(&runtime.prefs.app_settings);
     let ts_fmt = runtime.prefs.app_settings.timestamp_format;
     let scope_key = (initial_platform, initial_channel.map(str::to_string));
 
@@ -1529,9 +1655,14 @@ pub fn render_chat_history_panel(
         ch.run_search(runtime, false);
     }
 
+    let (_, win_h) = ui.window_size();
+    let list_h = ((win_h * 0.85).max(200.0) - 340.0).clamp(130.0, 260.0);
     let title = match initial_channel {
-        Some(ch) if !ch.is_empty() => format!("Chat History — #{ch}"),
-        _ => "Chat History".to_string(),
+        Some(ch) if !ch.is_empty() => match lang {
+            Language::En => format!("Chat History — #{ch}"),
+            Language::Ru => format!("История чата — #{ch}"),
+        },
+        _ => tr(lang, "Chat History", "История чата").to_string(),
     };
 
     let mut do_refresh = false;
@@ -1550,9 +1681,11 @@ pub fn render_chat_history_panel(
             ui.column().w_fill().p(16).gap(10).children(|ui| {
                 // Platform filter pills
                 ui.row().w_fill().gap(6).items_center().children(|ui| {
-                    ui.text("Platform:").text_size(12).text_color(theme.text2);
+                    ui.text(tr(lang, "Platform:", "Платформа:"))
+                        .text_size(12)
+                        .text_color(theme.text2);
                     let options: &[(Option<Platform>, &str)] = &[
-                        (None, "All"),
+                        (None, tr(lang, "All", "Все")),
                         (Some(Platform::Twitch), "Twitch"),
                         (Some(Platform::Kick), "Kick"),
                         (Some(Platform::YouTube), "YouTube"),
@@ -1566,26 +1699,47 @@ pub fn render_chat_history_panel(
                 // Filter fields grid (Channel, Author, Message Contains, From, Until)
                 ui.grid_cols(3).w_fill().gap(8).children(|ui| {
                     ui.column().w_fill().gap(3).children(|ui| {
-                        ui.text("Channel").text_size(11).text_color(theme.text2);
-                        if form_input(ui, &theme, &mut ch.channel_input, "Channel slug...")
-                            .submitted()
-                        {
-                            do_refresh = true;
-                        }
-                    });
-                    ui.column().w_fill().gap(3).children(|ui| {
-                        ui.text("Author").text_size(11).text_color(theme.text2);
-                        if form_input(ui, &theme, &mut ch.author_input, "Username or ID...")
-                            .submitted()
-                        {
-                            do_refresh = true;
-                        }
-                    });
-                    ui.column().w_fill().gap(3).children(|ui| {
-                        ui.text("Message contains")
+                        ui.text(tr(lang, "Channel", "Канал"))
                             .text_size(11)
                             .text_color(theme.text2);
-                        if form_input(ui, &theme, &mut ch.text_input, "Substring...").submitted() {
+                        if form_input(
+                            ui,
+                            &theme,
+                            &mut ch.channel_input,
+                            tr(lang, "Channel slug...", "Имя канала..."),
+                        )
+                        .submitted()
+                        {
+                            do_refresh = true;
+                        }
+                    });
+                    ui.column().w_fill().gap(3).children(|ui| {
+                        ui.text(tr(lang, "Author", "Автор"))
+                            .text_size(11)
+                            .text_color(theme.text2);
+                        if form_input(
+                            ui,
+                            &theme,
+                            &mut ch.author_input,
+                            tr(lang, "Username or ID...", "Логин или ID..."),
+                        )
+                        .submitted()
+                        {
+                            do_refresh = true;
+                        }
+                    });
+                    ui.column().w_fill().gap(3).children(|ui| {
+                        ui.text(tr(lang, "Message contains", "Текст содержит"))
+                            .text_size(11)
+                            .text_color(theme.text2);
+                        if form_input(
+                            ui,
+                            &theme,
+                            &mut ch.text_input,
+                            tr(lang, "Substring...", "Подстрока..."),
+                        )
+                        .submitted()
+                        {
                             do_refresh = true;
                         }
                     });
@@ -1593,18 +1747,26 @@ pub fn render_chat_history_panel(
 
                 ui.grid_cols(2).w_fill().gap(8).children(|ui| {
                     ui.column().w_fill().gap(3).children(|ui| {
-                        ui.text("From (YYYY-MM-DD or ISO)")
-                            .text_size(11)
-                            .text_color(theme.text2);
+                        ui.text(tr(
+                            lang,
+                            "From (YYYY-MM-DD or ISO)",
+                            "От (ГГГГ-ММ-ДД или ISO)",
+                        ))
+                        .text_size(11)
+                        .text_color(theme.text2);
                         if form_input(ui, &theme, &mut ch.from_date_input, "2026-01-01").submitted()
                         {
                             do_refresh = true;
                         }
                     });
                     ui.column().w_fill().gap(3).children(|ui| {
-                        ui.text("Until (YYYY-MM-DD or ISO)")
-                            .text_size(11)
-                            .text_color(theme.text2);
+                        ui.text(tr(
+                            lang,
+                            "Until (YYYY-MM-DD or ISO)",
+                            "До (ГГГГ-ММ-ДД или ISO)",
+                        ))
+                        .text_size(11)
+                        .text_color(theme.text2);
                         if form_input(ui, &theme, &mut ch.until_date_input, "2026-12-31")
                             .submitted()
                         {
@@ -1624,7 +1786,7 @@ pub fn render_chat_history_panel(
                             if action_button(
                                 ui,
                                 &theme,
-                                "Refresh",
+                                tr(lang, "Refresh", "Обновить"),
                                 ActionButtonVariant::Accent,
                                 false,
                             )
@@ -1635,7 +1797,7 @@ pub fn render_chat_history_panel(
                             if action_button(
                                 ui,
                                 &theme,
-                                "Load older",
+                                tr(lang, "Load older", "Загрузить ещё"),
                                 ActionButtonVariant::Default,
                                 !ch.has_more,
                             )
@@ -1647,7 +1809,7 @@ pub fn render_chat_history_panel(
                             if action_button(
                                 ui,
                                 &theme,
-                                "Copy loaded",
+                                tr(lang, "Copy loaded", "Копировать"),
                                 ActionButtonVariant::Default,
                                 ch.loaded_messages.is_empty(),
                             )
@@ -1669,7 +1831,7 @@ pub fn render_chat_history_panel(
                 // Virtualized history list
                 ui.column()
                     .w_fill()
-                    .h(260)
+                    .h(list_h)
                     .rounded(8)
                     .bg(theme.surface)
                     .border(1, theme.border)
@@ -1677,9 +1839,13 @@ pub fn render_chat_history_panel(
                     .children(|ui| {
                         if ch.loaded_messages.is_empty() {
                             ui.column().fill().center().children(|ui| {
-                                ui.text("No persisted messages match these filters.")
-                                    .text_size(12)
-                                    .text_color(theme.text2);
+                                ui.text(tr(
+                                    lang,
+                                    "No persisted messages match these filters.",
+                                    "Сохранённых сообщений по этим фильтрам не найдено.",
+                                ))
+                                .text_size(12)
+                                .text_color(theme.text2);
                             });
                         } else {
                             let count = ch.loaded_messages.len();
@@ -1696,23 +1862,27 @@ pub fn render_chat_history_panel(
                                         m.author.color.as_deref().unwrap_or("#a78bfa"),
                                         theme.bg,
                                     );
-                                    ui.column().w_fill().px(10).py(5).gap(2).children(|ui| {
-                                        ui.text(format!(
-                                            "{ts} · {}/#{}",
-                                            m.platform.as_str(),
-                                            m.channel_id
-                                        ))
-                                        .text_size(10)
-                                        .text_color(theme.text2);
-                                        ui.flow().w_fill().gap_x(5).gap_y(1).children(|ui| {
-                                            ui.text(format!("{}:", m.author.display_name))
-                                                .text_size(12)
-                                                .font_bold()
-                                                .text_color(col);
-                                            ui.text(&m.text).text_size(12).text_color(theme.text);
+                                    ui.column().w_fill().children(|ui| {
+                                        ui.column().w_fill().px(10).py(5).gap(2).children(|ui| {
+                                            ui.text(format!(
+                                                "{ts} · {}/#{}",
+                                                m.platform.as_str(),
+                                                m.channel_id
+                                            ))
+                                            .text_size(10)
+                                            .text_color(theme.text2);
+                                            ui.flow().w_fill().gap_x(5).gap_y(1).children(|ui| {
+                                                ui.text(format!("{}:", m.author.display_name))
+                                                    .text_size(12)
+                                                    .font_bold()
+                                                    .text_color(col);
+                                                ui.text(&m.text)
+                                                    .text_size(12)
+                                                    .text_color(theme.text);
+                                            });
                                         });
+                                        hairline_h(ui, theme.divider);
                                     });
-                                    hairline_h(ui, theme.divider);
                                 });
                         }
                     });
@@ -1720,7 +1890,7 @@ pub fn render_chat_history_panel(
                 // Export transcript footer
                 hairline_h(ui, theme.border);
                 ui.row().w_fill().gap(8).items_center().children(|ui| {
-                    ui.text("Export path:")
+                    ui.text(tr(lang, "Export path:", "Путь экспорта:"))
                         .text_size(11)
                         .text_color(theme.text2);
                     form_input(
@@ -1732,7 +1902,7 @@ pub fn render_chat_history_panel(
                     if action_button(
                         ui,
                         &theme,
-                        "Export transcript",
+                        tr(lang, "Export transcript", "Экспортировать"),
                         ActionButtonVariant::Accent,
                         ch.export_path_input.trim().is_empty(),
                     )
@@ -1805,6 +1975,13 @@ pub fn render_chat_history_panel(
     }
     if dismissed {
         ui_state.dialogs_ui.chat_history.initialized_scope = None;
+        ui_state.dialogs_ui.chat_history.loaded_messages.clear();
+        ui_state
+            .dialogs_ui
+            .chat_history
+            .loaded_messages
+            .shrink_to_fit();
+        ui_state.pending_cache_trim = true;
         ui_state.modal = ModalKind::None;
     }
 }
@@ -1831,12 +2008,12 @@ pub enum ChatterRole {
 }
 
 impl ChatterRole {
-    fn heading(self) -> &'static str {
+    fn heading_for(self, lang: Language) -> &'static str {
         match self {
-            ChatterRole::Broadcaster => "BROADCASTER",
-            ChatterRole::Moderator => "MODERATORS",
-            ChatterRole::Vip => "VIPS",
-            ChatterRole::Viewer => "VIEWERS",
+            ChatterRole::Broadcaster => tr(lang, "BROADCASTER", "СТРИМЕР"),
+            ChatterRole::Moderator => tr(lang, "MODERATORS", "МОДЕРАТОРЫ"),
+            ChatterRole::Vip => tr(lang, "VIPS", "VIP"),
+            ChatterRole::Viewer => tr(lang, "VIEWERS", "ЗРИТЕЛИ"),
         }
     }
 }
@@ -2016,6 +2193,9 @@ pub fn render_chatters_dialog(
         .fetch(runtime, platform, channel_id, false);
 
     let theme = runtime.resolved_theme;
+    let lang = ui_state.effective_language(&runtime.prefs.app_settings);
+    let (_, win_h) = ui.window_size();
+    let list_h = ((win_h * 0.85).max(200.0) - 210.0).clamp(140.0, 340.0);
     let buf_key = channel_buffer_key(platform, channel_id);
 
     // Merge live Helix chatters with seen authors in this channel buffer.
@@ -2083,7 +2263,10 @@ pub fn render_chatters_dialog(
         ui,
         &theme,
         480.0,
-        &format!("Chatters — #{channel_id}"),
+        &match lang {
+            Language::En => format!("Chatters — #{channel_id}"),
+            Language::Ru => format!("Зрители в чате — #{channel_id}"),
+        },
         &mut runtime.icon_cache,
         |ui, _| {
             let gradient = Gradient::linear(135.0, theme.surface2, theme.dialog);
@@ -2096,14 +2279,21 @@ pub fn render_chatters_dialog(
                 .items_center()
                 .children(|ui| {
                     ui.column().gap(2).children(|ui| {
-                        ui.text(format!("{header_total} chatters"))
-                            .text_size(15)
-                            .font_bold()
-                            .text_color(theme.text);
+                        ui.text(match lang {
+                            Language::En => format!("{header_total} chatters"),
+                            Language::Ru => format!("Зрителей: {header_total}"),
+                        })
+                        .text_size(15)
+                        .font_bold()
+                        .text_color(theme.text);
                         ui.text(if ui_state.dialogs_ui.chatters.loading {
-                            "Loading live chatters…"
+                            tr(lang, "Loading live chatters…", "Загрузка списка зрителей…")
                         } else {
-                            "Click any user to open their User Card"
+                            tr(
+                                lang,
+                                "Click any user to open their User Card",
+                                "Нажмите на пользователя, чтобы открыть его карточку",
+                            )
                         })
                         .text_size(11)
                         .text_color(theme.text2);
@@ -2111,7 +2301,7 @@ pub fn render_chatters_dialog(
                     if action_button(
                         ui,
                         &theme,
-                        "Refresh",
+                        tr(lang, "Refresh", "Обновить"),
                         ActionButtonVariant::Default,
                         ui_state.dialogs_ui.chatters.loading,
                     )
@@ -2127,7 +2317,7 @@ pub fn render_chatters_dialog(
                     ui,
                     &theme,
                     &mut ui_state.dialogs_ui.chatters.search_query,
-                    "Filter chatters...",
+                    tr(lang, "Filter chatters...", "Поиск зрителей..."),
                 );
                 if let Some(err) = &ui_state.dialogs_ui.chatters.error {
                     ui.text(err).text_size(11).text_color(theme.warning_text);
@@ -2135,19 +2325,19 @@ pub fn render_chatters_dialog(
 
                 ui.scroll()
                     .w_fill()
-                    .h(340)
+                    .h(list_h)
                     .scrollbar(Scrollbar::Auto)
                     .children(|ui| {
                         ui.column().w_fill().gap(14).children(|ui| {
                             if grouped.is_empty() {
-                                ui.text("No chatters found.")
+                                ui.text(tr(lang, "No chatters found.", "Зрители не найдены."))
                                     .text_size(12)
                                     .text_color(theme.text2);
                             } else {
                                 for (role, users) in &grouped {
                                     ui.column().w_fill().gap(4).children(|ui| {
                                         ui.row().gap(6).items_center().children(|ui| {
-                                            ui.text(role.heading())
+                                            ui.text(role.heading_for(lang))
                                                 .text_size(11)
                                                 .font_bold()
                                                 .text_color(theme.text2);
@@ -2293,15 +2483,15 @@ impl ActivitiesTab {
         ActivitiesTab::Whispers,
     ];
 
-    fn label(self) -> &'static str {
+    fn label_for(self, lang: Language) -> &'static str {
         match self {
-            ActivitiesTab::Polls => "Polls",
-            ActivitiesTab::Predictions => "Predictions",
-            ActivitiesTab::Pins => "Pins",
-            ActivitiesTab::Rewards => "Rewards",
-            ActivitiesTab::Queue => "Queue",
-            ActivitiesTab::Following => "Following",
-            ActivitiesTab::Whispers => "Whispers",
+            ActivitiesTab::Polls => tr(lang, "Polls", "Опросы"),
+            ActivitiesTab::Predictions => tr(lang, "Predictions", "Прогнозы"),
+            ActivitiesTab::Pins => tr(lang, "Pins", "Закреплённые"),
+            ActivitiesTab::Rewards => tr(lang, "Rewards", "Награды"),
+            ActivitiesTab::Queue => tr(lang, "Queue", "Очередь наград"),
+            ActivitiesTab::Following => tr(lang, "Following", "Отслеживаемые"),
+            ActivitiesTab::Whispers => tr(lang, "Whispers", "Шёпоты"),
         }
     }
 }
@@ -2608,15 +2798,19 @@ pub fn render_twitch_activities_panel(
         .load(runtime, channel_id, reload);
 
     let theme = runtime.resolved_theme;
+    let lang = ui_state.effective_language(&runtime.prefs.app_settings);
     let mut do_refresh = false;
     let mut join_channel_slug: Option<String> = None;
     let mut open_stream_slug: Option<String> = None;
     let mut clear_pin_key: Option<String> = None;
 
     let title = if channel_id.is_empty() {
-        "Twitch Activities".to_string()
+        tr(lang, "Twitch Activities", "Активности Twitch").to_string()
     } else {
-        format!("Twitch Activities — #{channel_id}")
+        match lang {
+            Language::En => format!("Twitch Activities — #{channel_id}"),
+            Language::Ru => format!("Активности Twitch — #{channel_id}"),
+        }
     };
 
     let (win_w, win_h) = ui.window_size();
@@ -2632,7 +2826,7 @@ pub fn render_twitch_activities_panel(
             let (_, card_resp) = ui
                 .column()
                 .w(card_w)
-                .max_h(max_h)
+                .h(max_h)
                 .bg(theme.dialog)
                 .border(1, theme.dialog_border)
                 .rounded(14)
@@ -2660,7 +2854,7 @@ pub fn render_twitch_activities_panel(
                                 5.0,
                                 false,
                                 false,
-                                Some("Close"),
+                                Some(tr(lang, "Close", "Закрыть")),
                             )
                             .clicked()
                             {
@@ -2686,7 +2880,7 @@ pub fn render_twitch_activities_panel(
                                     if action_button(
                                         ui,
                                         &theme,
-                                        tab.label(),
+                                        tab.label_for(lang),
                                         if active {
                                             ActionButtonVariant::Accent
                                         } else {
@@ -2703,7 +2897,11 @@ pub fn render_twitch_activities_panel(
                             if action_button(
                                 ui,
                                 &theme,
-                                if act.loading { "Loading…" } else { "Refresh" },
+                                if act.loading {
+                                    tr(lang, "Loading…", "Загрузка…")
+                                } else {
+                                    tr(lang, "Refresh", "Обновить")
+                                },
                                 ActionButtonVariant::Default,
                                 act.loading,
                             )
@@ -2716,8 +2914,7 @@ pub fn render_twitch_activities_panel(
 
                     // Scrollable body
                     ui.scroll()
-                        .w_fill()
-                        .h((max_h - 115.0).max(240.0))
+                        .fill()
                         .scrollbar(Scrollbar::Auto)
                         .children(|ui| {
                             ui.column().w_fill().p(16).gap(12).children(|ui| {
@@ -3908,50 +4105,52 @@ fn render_activities_queue_tab(
                     .show(|ui, i| {
                         let r = &filtered[i];
                         let selected = act.selected_redemption_ids.contains(&r.id);
-                        let (_, row_r) = ui
-                            .column()
-                            .w_fill()
-                            .px(12)
-                            .py(8)
-                            .gap(3)
-                            .bg(if selected {
-                                theme.accent.tint15
-                            } else {
-                                Color::hex(0x000000).alpha(0.0)
-                            })
-                            .hover(|s| s.bg(theme.fill_hover))
-                            .children_with_response(|ui| {
-                                ui.row()
-                                    .w_fill()
-                                    .justify_between()
-                                    .items_center()
-                                    .children(|ui| {
-                                        ui.text(format!(
-                                            "{} · {} ({} pts)",
-                                            r.user_name, r.reward.title, r.reward.cost
-                                        ))
-                                        .text_size(12)
-                                        .font_bold()
-                                        .text_color(theme.text);
-                                        ui.text(&r.redeemed_at)
-                                            .text_size(10)
+                        ui.column().w_fill().children(|ui| {
+                            let (_, row_r) = ui
+                                .column()
+                                .w_fill()
+                                .px(12)
+                                .py(8)
+                                .gap(3)
+                                .bg(if selected {
+                                    theme.accent.tint15
+                                } else {
+                                    Color::hex(0x000000).alpha(0.0)
+                                })
+                                .hover(|s| s.bg(theme.fill_hover))
+                                .children_with_response(|ui| {
+                                    ui.row().w_fill().justify_between().items_center().children(
+                                        |ui| {
+                                            ui.text(format!(
+                                                "{} · {} ({} pts)",
+                                                r.user_name, r.reward.title, r.reward.cost
+                                            ))
+                                            .text_size(12)
+                                            .font_bold()
+                                            .text_color(theme.text);
+                                            ui.text(&r.redeemed_at)
+                                                .text_size(10)
+                                                .text_color(theme.text2);
+                                        },
+                                    );
+                                    if !r.user_input.is_empty() {
+                                        ui.text(&r.user_input)
+                                            .text_size(12)
                                             .text_color(theme.text2);
-                                    });
-                                if !r.user_input.is_empty() {
-                                    ui.text(&r.user_input).text_size(12).text_color(theme.text2);
-                                }
-                            });
-                        hairline_h(ui, theme.divider);
-                        if row_r.hovered() {
-                            ui.set_cursor(CursorIcon::Pointer);
-                        }
-                        if row_r.clicked() {
-                            if selected {
-                                act.selected_redemption_ids.remove(&r.id);
-                            } else {
-                                act.selected_redemption_ids.insert(r.id.clone());
+                                    }
+                                });
+                            hairline_h(ui, theme.divider);
+                            if row_r.hovered() {
+                                ui.set_cursor(CursorIcon::Pointer);
                             }
-                        }
+                            if row_r.clicked() {
+                                if selected {
+                                    act.selected_redemption_ids.remove(&r.id);
+                                } else {
+                                    act.selected_redemption_ids.insert(r.id.clone());
+                                }
+                            }
+                        });
                     });
             }
         });
@@ -4005,74 +4204,76 @@ fn render_activities_following_tab(
                     .row_key(|i| rows[i].follow.broadcaster_id.clone())
                     .show(|ui, i| {
                         let f = rows[i];
-                        ui.row()
-                            .w_fill()
-                            .px(12)
-                            .py(8)
-                            .gap(10)
-                            .justify_between()
-                            .items_center()
-                            .children(|ui| {
-                                ui.column().w_fill().gap(2).children(|ui| {
-                                    ui.row().gap(6).items_center().children(|ui| {
+                        ui.column().w_fill().children(|ui| {
+                            ui.row()
+                                .w_fill()
+                                .px(12)
+                                .py(8)
+                                .gap(10)
+                                .justify_between()
+                                .items_center()
+                                .children(|ui| {
+                                    ui.column().w_fill().gap(2).children(|ui| {
+                                        ui.row().gap(6).items_center().children(|ui| {
+                                            if let Some(s) = &f.live_stream {
+                                                ui.row()
+                                                    .size(7, 7)
+                                                    .rounded_full()
+                                                    .bg(theme.semantic.success);
+                                                ui.text(&f.follow.broadcaster_name)
+                                                    .text_size(13)
+                                                    .font_bold()
+                                                    .text_color(theme.text);
+                                                ui.text(format!(
+                                                    "{} · {}",
+                                                    format_viewer_count(s.viewer_count),
+                                                    s.game_name
+                                                ))
+                                                .text_size(11)
+                                                .text_color(theme.success_text);
+                                            } else {
+                                                ui.text(&f.follow.broadcaster_name)
+                                                    .text_size(13)
+                                                    .font_medium()
+                                                    .text_color(theme.text2);
+                                            }
+                                        });
                                         if let Some(s) = &f.live_stream {
-                                            ui.row()
-                                                .size(7, 7)
-                                                .rounded_full()
-                                                .bg(theme.semantic.success);
-                                            ui.text(&f.follow.broadcaster_name)
-                                                .text_size(13)
-                                                .font_bold()
-                                                .text_color(theme.text);
-                                            ui.text(format!(
-                                                "{} · {}",
-                                                format_viewer_count(s.viewer_count),
-                                                s.game_name
-                                            ))
-                                            .text_size(11)
-                                            .text_color(theme.success_text);
-                                        } else {
-                                            ui.text(&f.follow.broadcaster_name)
-                                                .text_size(13)
-                                                .font_medium()
-                                                .text_color(theme.text2);
+                                            ui.text(&s.title)
+                                                .text_size(11)
+                                                .text_color(theme.text2)
+                                                .truncate();
                                         }
                                     });
-                                    if let Some(s) = &f.live_stream {
-                                        ui.text(&s.title)
-                                            .text_size(11)
-                                            .text_color(theme.text2)
-                                            .truncate();
-                                    }
+                                    ui.row().gap(6).children(|ui| {
+                                        if action_button(
+                                            ui,
+                                            theme,
+                                            "Join chat",
+                                            ActionButtonVariant::Accent,
+                                            false,
+                                        )
+                                        .clicked()
+                                        {
+                                            *join_channel_slug =
+                                                Some(f.follow.broadcaster_login.clone());
+                                        }
+                                        if action_button(
+                                            ui,
+                                            theme,
+                                            "Open stream",
+                                            ActionButtonVariant::Default,
+                                            false,
+                                        )
+                                        .clicked()
+                                        {
+                                            *open_stream_slug =
+                                                Some(f.follow.broadcaster_login.clone());
+                                        }
+                                    });
                                 });
-                                ui.row().gap(6).children(|ui| {
-                                    if action_button(
-                                        ui,
-                                        theme,
-                                        "Join chat",
-                                        ActionButtonVariant::Accent,
-                                        false,
-                                    )
-                                    .clicked()
-                                    {
-                                        *join_channel_slug =
-                                            Some(f.follow.broadcaster_login.clone());
-                                    }
-                                    if action_button(
-                                        ui,
-                                        theme,
-                                        "Open stream",
-                                        ActionButtonVariant::Default,
-                                        false,
-                                    )
-                                    .clicked()
-                                    {
-                                        *open_stream_slug =
-                                            Some(f.follow.broadcaster_login.clone());
-                                    }
-                                });
-                            });
-                        hairline_h(ui, theme.divider);
+                            hairline_h(ui, theme.divider);
+                        });
                     });
             }
         });
@@ -4663,6 +4864,7 @@ pub fn render_chat_thread_drawer(
     };
 
     let theme = runtime.resolved_theme;
+    let lang = ui_state.effective_language(&runtime.prefs.app_settings);
     let ts_fmt = runtime.prefs.app_settings.timestamp_format;
     let mut close = ui.key_pressed(Key::Escape);
     let mut click_reply = false;
@@ -4708,10 +4910,13 @@ pub fn render_chat_thread_drawer(
                 .children(|ui| {
                     ui.row().gap(6).items_center().children(|ui| {
                         ui_icon(ui, &mut runtime.icon_cache, UiIcon::Reply, 13.0, theme.link);
-                        ui.text(format!("Thread ({} replies)", reply_rows.len()))
-                            .text_size(13)
-                            .font_semibold()
-                            .text_color(theme.text);
+                        ui.text(match lang {
+                            Language::En => format!("Thread ({} replies)", reply_rows.len()),
+                            Language::Ru => format!("Ветка (ответов: {})", reply_rows.len()),
+                        })
+                        .text_size(13)
+                        .font_semibold()
+                        .text_color(theme.text);
                     });
                     if icon_button(
                         ui,
@@ -4723,7 +4928,7 @@ pub fn render_chat_thread_drawer(
                         4.0,
                         false,
                         false,
-                        Some("Close thread (Esc)"),
+                        Some(tr(lang, "Close thread (Esc)", "Закрыть ветку (Esc)")),
                     )
                     .clicked()
                     {
@@ -4814,8 +5019,14 @@ pub fn render_chat_thread_drawer(
                 .justify_end()
                 .items_center()
                 .children(|ui| {
-                    if action_button(ui, &theme, "Reply", ActionButtonVariant::Accent, false)
-                        .clicked()
+                    if action_button(
+                        ui,
+                        &theme,
+                        tr(lang, "Reply", "Ответить"),
+                        ActionButtonVariant::Accent,
+                        false,
+                    )
+                    .clicked()
                     {
                         click_reply = true;
                     }
@@ -4843,6 +5054,9 @@ pub fn render_whisper_conversations_dialog(
     ui_state: &mut UiState,
 ) {
     let theme = runtime.resolved_theme;
+    let lang = ui_state.effective_language(&runtime.prefs.app_settings);
+    let (_, win_h) = ui.window_size();
+    let list_max_h = ((win_h * 0.85).max(200.0) - 165.0).clamp(120.0, 380.0);
     let self_login = runtime
         .active_accounts
         .get(&Platform::Twitch)
@@ -4901,7 +5115,7 @@ pub fn render_whisper_conversations_dialog(
         ui,
         &theme,
         420.0,
-        "Whispers",
+        tr(lang, "Whispers", "Шёпоты"),
         &mut runtime.icon_cache,
         |ui, _| {
             ui.column().w_fill().p(12).gap(10).children(|ui| {
@@ -4909,7 +5123,7 @@ pub fn render_whisper_conversations_dialog(
                     ui,
                     &theme,
                     &mut ui_state.dialogs_ui.whispers_search,
-                    "Search whisper contacts...",
+                    tr(lang, "Search whisper contacts...", "Поиск собеседников..."),
                 );
 
                 // Quick-open whisper thread with any Twitch username
@@ -4918,12 +5132,22 @@ pub fn render_whisper_conversations_dialog(
                         ui,
                         &theme,
                         &mut ui_state.dialogs_ui.whispers_new_user,
-                        "Start whisper with @username...",
+                        tr(
+                            lang,
+                            "Start whisper with @username...",
+                            "Начать шёпот с @username...",
+                        ),
                     );
                     let ready = !ui_state.dialogs_ui.whispers_new_user.trim().is_empty();
                     if (r.submitted()
-                        || action_button(ui, &theme, "Open", ActionButtonVariant::Accent, !ready)
-                            .clicked())
+                        || action_button(
+                            ui,
+                            &theme,
+                            tr(lang, "Open", "Открыть"),
+                            ActionButtonVariant::Accent,
+                            !ready,
+                        )
+                        .clicked())
                         && ready
                     {
                         let clean = ui_state
@@ -4944,14 +5168,18 @@ pub fn render_whisper_conversations_dialog(
 
                 ui.scroll()
                     .w_fill()
-                    .max_h(380)
+                    .max_h(list_max_h)
                     .scrollbar(Scrollbar::Auto)
                     .children(|ui| {
                         ui.column().w_fill().gap(4).children(|ui| {
                             if contacts.is_empty() {
-                                ui.text("No recent whisper conversations.")
-                                    .text_size(12)
-                                    .text_color(theme.text2);
+                                ui.text(tr(
+                                    lang,
+                                    "No recent whisper conversations.",
+                                    "Нет недавних диалогов в шёпотах.",
+                                ))
+                                .text_size(12)
+                                .text_color(theme.text2);
                             } else {
                                 for (target, preview, _) in &contacts {
                                     let (_, row_r) = ui
@@ -5029,6 +5257,7 @@ pub fn render_whisper_thread_drawer(
     };
 
     let theme = runtime.resolved_theme;
+    let lang = ui_state.effective_language(&runtime.prefs.app_settings);
     let ts_fmt = runtime.prefs.app_settings.timestamp_format;
     let rt_handle = runtime.tokio_rt.handle().clone();
     let mut close = ui.key_pressed(Key::Escape);
@@ -5098,7 +5327,7 @@ pub fn render_whisper_thread_drawer(
                         4.0,
                         false,
                         false,
-                        Some("Close whisper (Esc)"),
+                        Some(tr(lang, "Close whisper (Esc)", "Закрыть шёпот (Esc)")),
                     )
                     .clicked()
                     {
@@ -5115,10 +5344,15 @@ pub fn render_whisper_thread_drawer(
                 .children(|ui| {
                     ui.column().w_fill().p(10).gap(6).children(|ui| {
                         if messages.is_empty() {
-                            ui.text(format!(
-                                "Start a whisper conversation with @{}.",
-                                target.username
-                            ))
+                            ui.text(match lang {
+                                Language::En => format!(
+                                    "Start a whisper conversation with @{}.",
+                                    target.username
+                                ),
+                                Language::Ru => {
+                                    format!("Начните переписку в шёпоте с @{}.", target.username)
+                                }
+                            })
                             .text_size(12)
                             .text_color(theme.text2);
                         } else {
@@ -5151,11 +5385,22 @@ pub fn render_whisper_thread_drawer(
                     .whisper_drafts
                     .entry(draft_key.clone())
                     .or_default();
-                let inp = form_input(ui, &theme, draft, "Send a whisper...");
+                let inp = form_input(
+                    ui,
+                    &theme,
+                    draft,
+                    tr(lang, "Send a whisper...", "Отправить шёпот..."),
+                );
                 let ready = !draft.trim().is_empty();
                 if (inp.submitted()
-                    || action_button(ui, &theme, "Send", ActionButtonVariant::Accent, !ready)
-                        .clicked())
+                    || action_button(
+                        ui,
+                        &theme,
+                        tr(lang, "Send", "Отправить"),
+                        ActionButtonVariant::Accent,
+                        !ready,
+                    )
+                    .clicked())
                     && ready
                 {
                     send_text = Some(draft.trim().to_string());
@@ -5460,6 +5705,7 @@ pub fn render_image_preview_window(
     };
 
     let theme = runtime.resolved_theme;
+    let lang = ui_state.effective_language(&runtime.prefs.app_settings);
     let (win_w, win_h) = ui.window_size();
     let max_w = (win_w - 64.0).clamp(320.0, 960.0);
     let max_h = (win_h - 140.0).clamp(240.0, 680.0);
@@ -5474,7 +5720,7 @@ pub fn render_image_preview_window(
         ui,
         &theme,
         max_w,
-        "Image Preview",
+        tr(lang, "Image Preview", "Просмотр изображения"),
         &mut runtime.icon_cache,
         |ui, _| {
             ui.column()
@@ -5503,7 +5749,7 @@ pub fn render_image_preview_window(
                                 }
                                 ui.image(bmp).size(w.round(), h.round());
                             } else {
-                                ui.text("Loading image…")
+                                ui.text(tr(lang, "Loading image…", "Загрузка изображения…"))
                                     .text_size(13)
                                     .text_color(theme.text2);
                             }
@@ -5522,7 +5768,7 @@ pub fn render_image_preview_window(
                             if action_button(
                                 ui,
                                 &theme,
-                                "Open in browser",
+                                tr(lang, "Open in browser", "Открыть в браузере"),
                                 ActionButtonVariant::Default,
                                 false,
                             )
@@ -5632,6 +5878,9 @@ pub fn build_diagnostics_json(runtime: &AppRuntime, ui_state: &UiState) -> Strin
 
 pub fn render_diagnostics_modal(ui: &mut Ui<'_>, runtime: &mut AppRuntime, ui_state: &mut UiState) {
     let theme = runtime.resolved_theme;
+    let lang = ui_state.effective_language(&runtime.prefs.app_settings);
+    let (_, win_h) = ui.window_size();
+    let list_h = ((win_h * 0.85).max(200.0) - 140.0).clamp(160.0, 400.0);
     let json = build_diagnostics_json(runtime, ui_state);
     let mut copy_clicked = false;
 
@@ -5639,7 +5888,7 @@ pub fn render_diagnostics_modal(ui: &mut Ui<'_>, runtime: &mut AppRuntime, ui_st
         ui,
         &theme,
         620.0,
-        "Diagnostics",
+        tr(lang, "Diagnostics", "Диагностика"),
         &mut runtime.icon_cache,
         |ui, _| {
             ui.column().w_fill().p(16).gap(10).children(|ui| {
@@ -5648,13 +5897,17 @@ pub fn render_diagnostics_modal(ui: &mut Ui<'_>, runtime: &mut AppRuntime, ui_st
                     .justify_between()
                     .items_center()
                     .children(|ui| {
-                        ui.text("Live runtime, layout, transport, and cache diagnostics")
-                            .text_size(12)
-                            .text_color(theme.text2);
+                        ui.text(tr(
+                            lang,
+                            "Live runtime, layout, transport, and cache diagnostics",
+                            "Состояние рантайма, раскладки, подключений и кэшей",
+                        ))
+                        .text_size(12)
+                        .text_color(theme.text2);
                         if action_button(
                             ui,
                             &theme,
-                            "Copy JSON",
+                            tr(lang, "Copy JSON", "Копировать JSON"),
                             ActionButtonVariant::Accent,
                             false,
                         )
@@ -5665,7 +5918,7 @@ pub fn render_diagnostics_modal(ui: &mut Ui<'_>, runtime: &mut AppRuntime, ui_st
                     });
                 ui.scroll()
                     .w_fill()
-                    .h(400)
+                    .h(list_h)
                     .scrollbar(Scrollbar::Auto)
                     .children(|ui| {
                         ui.column()

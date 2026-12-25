@@ -77,21 +77,66 @@ pub fn kick_badge_icons() -> &'static KickBadgeIcons {
     })
 }
 
-pub fn emoji_shortcodes() -> &'static HashMap<String, String> {
-    static EMOJIS: OnceLock<HashMap<String, String>> = OnceLock::new();
-    EMOJIS.get_or_init(|| serde_json::from_str(EMOJI_SHORTCODES_JSON).unwrap_or_default())
+/// Returns the embedded SVG markup for a Kick role/gift badge name or `kick-badge://<role>` URI.
+pub fn kick_badge_svg(role_or_uri: &str) -> Option<&'static str> {
+    let trimmed = role_or_uri.trim();
+    let key = trimmed.strip_prefix("kick-badge://").unwrap_or(trimmed);
+    let icons = kick_badge_icons();
+    icons
+        .roles
+        .get(key)
+        .or_else(|| icons.gifts.get(key))
+        .map(String::as_str)
 }
 
-pub fn emoji_shortcodes_sorted() -> &'static [(String, String)] {
-    static SORTED: OnceLock<Vec<(String, String)>> = OnceLock::new();
+pub type EmojiShortcodeEntry = (Box<str>, Box<str>);
+
+/// Zero-overhead view over the single sorted emoji shortcode slice (`Box<[(Box<str>, Box<str>)]>`).
+#[derive(Debug, Clone, Copy)]
+pub struct EmojiShortcodeTable(&'static [EmojiShortcodeEntry]);
+
+impl EmojiShortcodeTable {
+    pub fn len(self) -> usize {
+        self.0.len()
+    }
+
+    pub fn is_empty(self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub fn get(self, shortcode: &str) -> Option<&'static str> {
+        let idx = self
+            .0
+            .binary_search_by(|(k, _)| k.as_ref().cmp(shortcode))
+            .ok()?;
+        Some(self.0[idx].1.as_ref())
+    }
+
+    pub fn as_slice(self) -> &'static [EmojiShortcodeEntry] {
+        self.0
+    }
+}
+
+pub fn emoji_shortcodes_sorted() -> &'static [EmojiShortcodeEntry] {
+    static SORTED: OnceLock<Box<[EmojiShortcodeEntry]>> = OnceLock::new();
     SORTED.get_or_init(|| {
-        let mut entries: Vec<(String, String)> = emoji_shortcodes()
-            .iter()
-            .map(|(k, v)| (k.clone(), v.clone()))
+        let map: HashMap<String, String> =
+            serde_json::from_str(EMOJI_SHORTCODES_JSON).unwrap_or_default();
+        let mut entries: Vec<EmojiShortcodeEntry> = map
+            .into_iter()
+            .map(|(k, v)| (k.into_boxed_str(), v.into_boxed_str()))
             .collect();
-        entries.sort_by(|a, b| a.0.cmp(&b.0));
-        entries
+        entries.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+        entries.into_boxed_slice()
     })
+}
+
+pub fn emoji_shortcodes() -> EmojiShortcodeTable {
+    EmojiShortcodeTable(emoji_shortcodes_sorted())
+}
+
+pub fn lookup_emoji_shortcode(shortcode: &str) -> Option<&'static str> {
+    emoji_shortcodes().get(shortcode)
 }
 
 pub fn app_window_icon() -> Result<Bitmap, AssetError> {
@@ -199,7 +244,7 @@ pub struct IconCache {
 
 impl Default for IconCache {
     fn default() -> Self {
-        Self::new(2048)
+        Self::new(256)
     }
 }
 

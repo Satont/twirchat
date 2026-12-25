@@ -3,6 +3,8 @@ use std::path::PathBuf;
 use cpui::{Color, CursorIcon, Ui};
 
 use crate::assets::UiIcon;
+use crate::assets::fonts::RegisteredFonts;
+use crate::i18n::{plural_ru, tr};
 use crate::model::{
     APP_FONT_SIZE_DEFAULT, APP_FONT_SIZE_MAX, APP_FONT_SIZE_MIN, CHAT_FONT_INHERIT, CustomPalette,
     Language, TabStyle, ThemeMode, ThemePreset, ThemeSelection,
@@ -14,8 +16,10 @@ use crate::store::{
 };
 use crate::theme::color::parse_color;
 use crate::theme::presets::find_preset;
-use crate::theme::{all_presets, dark_theme, resolve_theme_from_settings};
-use crate::ui::settings::{FontPickerTarget, SettingsUiState, settings_row, settings_section_card};
+use crate::theme::{all_presets, clamp_app_font_size, dark_theme, resolve_theme_from_settings};
+use crate::ui::settings::{
+    FontPickerTarget, SettingsUiState, settings_row, settings_section_card_with_desc,
+};
 use crate::ui::state::ModalKind;
 use crate::ui::widgets::{
     ActionButtonVariant, action_button, form_input, hairline_h, slider_bar, switch_toggle,
@@ -39,20 +43,34 @@ fn default_custom_palette() -> CustomPalette {
 }
 
 pub fn font_display_label(setting: &str, is_chat: bool) -> (String, &'static str) {
+    font_display_label_for(setting, is_chat, Language::En)
+}
+
+pub fn font_display_label_for(
+    setting: &str,
+    is_chat: bool,
+    lang: Language,
+) -> (String, &'static str) {
     let t = setting.trim();
     if is_chat && (t.is_empty() || t.eq_ignore_ascii_case(CHAT_FONT_INHERIT)) {
-        return ("Same as app".to_string(), "Inherited");
+        return (
+            tr(lang, "Same as app", "Как у приложения").to_string(),
+            tr(lang, "Inherited", "Как в приложении"),
+        );
     }
     if t.is_empty() || t.eq_ignore_ascii_case("inter") {
-        return ("Inter".to_string(), "Bundled");
+        return ("Inter".to_string(), tr(lang, "Bundled", "Встроенный"));
     }
     if t.eq_ignore_ascii_case("manrope") {
-        return ("Manrope".to_string(), "Bundled");
+        return ("Manrope".to_string(), tr(lang, "Bundled", "Встроенный"));
     }
     if t.eq_ignore_ascii_case("system") {
-        return ("System UI".to_string(), "Default");
+        return (
+            tr(lang, "System UI", "Системный").to_string(),
+            tr(lang, "Default", "По умолчанию"),
+        );
     }
-    (t.to_string(), "System")
+    (t.to_string(), tr(lang, "System", "Системный"))
 }
 
 /// Category 1: General (Appearance + All 42 Theme Presets + Custom 11-Field Palette + Fonts + Updates).
@@ -61,6 +79,7 @@ pub fn render_general_category(
     runtime: &mut AppRuntime,
     settings_ui: &mut SettingsUiState,
     active_modal: &mut ModalKind,
+    registered_fonts: &RegisteredFonts,
     dirty: bool,
     narrow: bool,
 ) {
@@ -70,14 +89,17 @@ pub fn render_general_category(
 
     let draft = settings_ui.ensure_draft(&runtime.prefs);
     let app = &mut draft.app_settings;
+    let lang = app.language;
 
     // Section 1: Appearance
-    settings_section_card(
+    settings_section_card_with_desc(
         ui,
         &mut runtime.icon_cache,
         &theme,
         Some(UiIcon::Brush),
-        "Appearance",
+        tr(lang, "Appearance", "Внешний вид"),
+        None,
+        lang,
         dirty,
         narrow,
         |ui, icon_cache| {
@@ -85,8 +107,12 @@ pub fn render_general_category(
             settings_row(
                 ui,
                 &theme,
-                "Language",
-                Some("Interface language (English or Russian)"),
+                tr(lang, "Language", "Язык"),
+                Some(tr(
+                    lang,
+                    "Interface language (English or Russian)",
+                    "Язык интерфейса",
+                )),
                 narrow,
                 |ui| {
                     toggle_group(
@@ -103,8 +129,16 @@ pub fn render_general_category(
             settings_row(
                 ui,
                 &theme,
-                "Show OBS Remote button in navigation",
-                Some("Pin the OBS Studio remote controller tab in the top navigation bar"),
+                tr(
+                    lang,
+                    "Show OBS Remote button in navigation",
+                    "Показывать кнопку OBS Remote",
+                ),
+                Some(tr(
+                    lang,
+                    "Pin the OBS Studio remote controller tab in the top navigation bar",
+                    "Закрепить кнопку пульта OBS Studio на верхней панели навигации",
+                )),
                 narrow,
                 |ui| {
                     switch_toggle(ui, &theme, &mut app.show_obs_remote_button, false);
@@ -116,15 +150,22 @@ pub fn render_general_category(
             settings_row(
                 ui,
                 &theme,
-                "Tab style",
-                Some("Standard channel tabs or compact low-height tabs"),
+                tr(lang, "Tab style", "Стиль вкладок"),
+                Some(tr(
+                    lang,
+                    "Standard channel tabs or compact low-height tabs",
+                    "Обычные или компактные вкладки каналов",
+                )),
                 narrow,
                 |ui| {
                     toggle_group(
                         ui,
                         &theme,
                         &mut app.tab_style,
-                        &[(TabStyle::Normal, "Normal"), (TabStyle::Compact, "Compact")],
+                        &[
+                            (TabStyle::Normal, tr(lang, "Normal", "Обычный")),
+                            (TabStyle::Compact, tr(lang, "Compact", "Компактный")),
+                        ],
                     );
                 },
             );
@@ -134,8 +175,16 @@ pub fn render_general_category(
             settings_row(
                 ui,
                 &theme,
-                "Extend wrapped tabs",
-                Some("Stretch channel tabs to fill available width when tabs wrap across rows"),
+                tr(
+                    lang,
+                    "Extend wrapped tabs",
+                    "Растягивать перенесённые вкладки",
+                ),
+                Some(tr(
+                    lang,
+                    "Stretch channel tabs to fill available width when tabs wrap across rows",
+                    "Заполнять свободную ширину в рядах вкладок перед последним рядом",
+                )),
                 narrow,
                 |ui| {
                     switch_toggle(ui, &theme, &mut app.extend_wrapped_tabs, false);
@@ -151,13 +200,17 @@ pub fn render_general_category(
                     .items_center()
                     .children(|ui| {
                         ui.column().gap(2).children(|ui| {
-                            ui.text("Theme")
+                            ui.text(tr(lang, "Theme", "Тема"))
                                 .text_size(14)
                                 .font_medium()
                                 .text_color(theme.text);
-                            ui.text("42 built-in presets (with dual Dark/Light palettes) plus full custom palette")
-                                .text_size(11)
-                                .text_color(theme.text2);
+                            ui.text(tr(
+                                lang,
+                                "42 built-in presets (with dual Dark/Light palettes) plus full custom palette",
+                                "42 встроенных темы (с тёмным и светлым режимом) и своя палитра",
+                            ))
+                            .text_size(11)
+                            .text_color(theme.text2);
                         });
                         let has_dual_mode = match app.theme {
                             ThemeSelection::Preset(p) => find_preset(p).light.is_some(),
@@ -168,7 +221,10 @@ pub fn render_general_category(
                                 ui,
                                 &theme,
                                 &mut app.theme_mode,
-                                &[(ThemeMode::Dark, "Dark"), (ThemeMode::Light, "Light")],
+                                &[
+                                    (ThemeMode::Dark, tr(lang, "Dark", "Тёмная")),
+                                    (ThemeMode::Light, tr(lang, "Light", "Светлая")),
+                                ],
                             );
                         }
                     });
@@ -302,7 +358,7 @@ pub fn render_general_category(
                                 .justify_between()
                                 .items_center()
                                 .children(|ui| {
-                                    ui.text("Custom")
+                                    ui.text(tr(lang, "Custom", "Своя тема"))
                                         .text_size(11)
                                         .font_bold()
                                         .text_color(theme.text);
@@ -346,14 +402,18 @@ pub fn render_general_category(
                                 .justify_between()
                                 .items_center()
                                 .children(|ui| {
-                                    ui.text("Custom Palette (hex / #rrggbbaa)")
-                                        .text_size(12)
-                                        .font_semibold()
-                                        .text_color(theme.text);
+                                    ui.text(tr(
+                                        lang,
+                                        "Custom Palette (hex / #rrggbbaa)",
+                                        "Своя палитра (hex / #rrggbbaa)",
+                                    ))
+                                    .text_size(12)
+                                    .font_semibold()
+                                    .text_color(theme.text);
                                     if action_button(
                                         ui,
                                         &theme,
-                                        "Reset to Dark",
+                                        tr(lang, "Reset to Dark", "Сбросить к тёмной теме"),
                                         ActionButtonVariant::Default,
                                         false,
                                     )
@@ -364,7 +424,7 @@ pub fn render_general_category(
                                 });
 
                             // 5 required fields
-                            ui.text("Required tokens")
+                            ui.text(tr(lang, "Required tokens", "Основные цвета"))
                                 .text_size(11)
                                 .font_semibold()
                                 .text_color(theme.text2);
@@ -372,69 +432,84 @@ pub fn render_general_category(
                                 render_palette_field(
                                     ui,
                                     &theme,
-                                    "Background",
+                                    tr(lang, "Background", "Фон"),
                                     &mut pal.background,
                                     "#17161c",
                                 );
                                 render_palette_field(
                                     ui,
                                     &theme,
-                                    "Surface",
+                                    tr(lang, "Surface", "Поверхность"),
                                     &mut pal.surface,
                                     "#1c1b22",
                                 );
-                                render_palette_field(ui, &theme, "Text", &mut pal.text, "#ecebf1");
                                 render_palette_field(
                                     ui,
                                     &theme,
-                                    "Muted",
+                                    tr(lang, "Text", "Текст"),
+                                    &mut pal.text,
+                                    "#ecebf1",
+                                );
+                                render_palette_field(
+                                    ui,
+                                    &theme,
+                                    tr(lang, "Muted", "Приглушённый текст"),
                                     &mut pal.muted,
                                     "#9896a8",
                                 );
                                 render_palette_field(
                                     ui,
                                     &theme,
-                                    "Accent",
+                                    tr(lang, "Accent", "Акцент"),
                                     &mut pal.accent,
                                     "#a78bfa",
                                 );
                             });
 
                             // 6 optional / inherited fields
-                            ui.text("Optional overrides (blank = inherited, supports #rrggbbaa)")
-                                .text_size(11)
-                                .font_semibold()
-                                .text_color(theme.text2);
+                            ui.text(tr(
+                                lang,
+                                "Optional overrides (blank = inherited, supports #rrggbbaa)",
+                                "Дополнительные цвета (пусто = из темы, поддерживает #rrggbbaa)",
+                            ))
+                            .text_size(11)
+                            .font_semibold()
+                            .text_color(theme.text2);
                             ui.flow().w_fill().gap(8).children(|ui| {
-                                render_opt_palette_field(ui, &theme, "Link", &mut pal.link);
                                 render_opt_palette_field(
                                     ui,
                                     &theme,
-                                    "System text",
+                                    tr(lang, "Link", "Ссылки"),
+                                    &mut pal.link,
+                                );
+                                render_opt_palette_field(
+                                    ui,
+                                    &theme,
+                                    tr(lang, "System text", "Системные сообщения"),
                                     &mut pal.system_text,
                                 );
                                 render_opt_palette_field(
                                     ui,
                                     &theme,
-                                    "Tab background",
+                                    tr(lang, "Tab background", "Неактивные вкладки"),
                                     &mut pal.tab_background,
                                 );
                                 render_opt_palette_field(
                                     ui,
                                     &theme,
-                                    "Active tab bg",
+                                    tr(lang, "Active tab bg", "Активная вкладка"),
                                     &mut pal.active_tab_background,
                                 );
                                 render_opt_palette_field(
                                     ui,
                                     &theme,
-                                    "Chat header bg",
+                                    tr(lang, "Chat header bg", "Шапка чата"),
                                     &mut pal.chat_header_background,
                                 );
                                 render_opt_palette_field(
                                     ui,
                                     &theme,
-                                    "Chat input bg",
+                                    tr(lang, "Chat input bg", "Поле ввода"),
                                     &mut pal.chat_input_background,
                                 );
                             });
@@ -444,12 +519,17 @@ pub fn render_general_category(
             hairline_h(ui, theme.border);
 
             // Application Font (FontPicker trigger)
-            let (app_font_label, app_font_kind) = font_display_label(&app.font_family, false);
+            let (app_font_label, app_font_kind_tag) =
+                font_display_label_for(&app.font_family, false, lang);
             settings_row(
                 ui,
                 &theme,
-                "Application font",
-                Some("Font used for navigation, headers, settings and modals"),
+                tr(lang, "Application font", "Шрифт приложения"),
+                Some(tr(
+                    lang,
+                    "Font used for navigation, headers, settings and modals",
+                    "Шрифт для меню, вкладок, настроек и диалогов",
+                )),
                 narrow,
                 |ui| {
                     ui.row().gap(6).items_center().children(|ui| {
@@ -475,7 +555,7 @@ pub fn render_general_category(
                                     .rounded(4)
                                     .bg(theme.fill)
                                     .children(|ui| {
-                                        ui.text(app_font_kind)
+                                        ui.text(app_font_kind_tag)
                                             .text_size(10)
                                             .text_color(theme.text2);
                                     });
@@ -487,8 +567,14 @@ pub fn render_general_category(
                             open_font = Some((FontPickerTarget::AppFont, app.font_family.clone()));
                         }
                         if !app.font_family.eq_ignore_ascii_case("inter")
-                            && action_button(ui, &theme, "Reset", ActionButtonVariant::Ghost, false)
-                                .clicked()
+                            && action_button(
+                                ui,
+                                &theme,
+                                tr(lang, "Reset", "Сбросить"),
+                                ActionButtonVariant::Ghost,
+                                false,
+                            )
+                            .clicked()
                         {
                             app.font_family = "inter".to_string();
                         }
@@ -501,8 +587,12 @@ pub fn render_general_category(
             settings_row(
                 ui,
                 &theme,
-                "Application font size",
-                Some("Base UI text scale from 11px to 20px"),
+                tr(lang, "Application font size", "Размер шрифта приложения"),
+                Some(tr(
+                    lang,
+                    "Base UI text scale from 11px to 20px",
+                    "Масштабирует текст в меню, вкладках, настройках и диалогах (11–20px)",
+                )),
                 narrow,
                 |ui| {
                     ui.row().gap(8).items_center().children(|ui| {
@@ -515,7 +605,7 @@ pub fn render_general_category(
                             .hover(|s| s.bg(theme.fill_hover))
                             .center()
                             .children_with_response(|ui| {
-                                ui.text("-")
+                                ui.text("−")
                                     .text_size(14)
                                     .font_bold()
                                     .text_color(theme.text);
@@ -568,8 +658,14 @@ pub fn render_general_category(
                             .text_color(theme.text);
 
                         if app.app_font_size != APP_FONT_SIZE_DEFAULT
-                            && action_button(ui, &theme, "Reset", ActionButtonVariant::Ghost, false)
-                                .clicked()
+                            && action_button(
+                                ui,
+                                &theme,
+                                tr(lang, "Reset", "Сбросить"),
+                                ActionButtonVariant::Ghost,
+                                false,
+                            )
+                            .clicked()
                         {
                             app.app_font_size = APP_FONT_SIZE_DEFAULT;
                         }
@@ -579,12 +675,17 @@ pub fn render_general_category(
             hairline_h(ui, theme.border);
 
             // Chat Font (FontPicker trigger)
-            let (chat_font_label, chat_font_kind) = font_display_label(&app.chat_font_family, true);
+            let (chat_font_label, chat_font_kind_tag) =
+                font_display_label_for(&app.chat_font_family, true, lang);
             settings_row(
                 ui,
                 &theme,
-                "Chat font",
-                Some("Override font family used inside chat message rows"),
+                tr(lang, "Chat font", "Шрифт чата"),
+                Some(tr(
+                    lang,
+                    "Override font family used inside chat message rows",
+                    "Отдельный шрифт для сообщений чата или как у приложения",
+                )),
                 narrow,
                 |ui| {
                     ui.row().gap(6).items_center().children(|ui| {
@@ -610,7 +711,7 @@ pub fn render_general_category(
                                     .rounded(4)
                                     .bg(theme.fill)
                                     .children(|ui| {
-                                        ui.text(chat_font_kind)
+                                        ui.text(chat_font_kind_tag)
                                             .text_size(10)
                                             .text_color(theme.text2);
                                     });
@@ -623,63 +724,99 @@ pub fn render_general_category(
                                 Some((FontPickerTarget::ChatFont, app.chat_font_family.clone()));
                         }
                         if !app.chat_font_family.eq_ignore_ascii_case(CHAT_FONT_INHERIT)
-                            && action_button(ui, &theme, "Reset", ActionButtonVariant::Ghost, false)
-                                .clicked()
+                            && action_button(
+                                ui,
+                                &theme,
+                                tr(lang, "Reset", "Сбросить"),
+                                ActionButtonVariant::Ghost,
+                                false,
+                            )
+                            .clicked()
                         {
                             app.chat_font_family = CHAT_FONT_INHERIT.to_string();
                         }
                     });
                 },
             );
-            hairline_h(ui, theme.border);
 
-            // Typography Preview cards (live preview of draft theme + font sizes)
+            // Typography Preview cards matching GPUIX `AppearanceSection.tsx:86-200`
             let preview_theme = resolve_theme_from_settings(app);
-            ui.row().w_fill().gap(10).py(6).children(|ui| {
+            let app_font_kind = registered_fonts.resolve_app_font(&app.font_family);
+            let chat_font_kind =
+                registered_fonts.resolve_chat_font(&app.chat_font_family, &app.font_family);
+            let ui_text_scale = f32::from(clamp_app_font_size(app.app_font_size)) / 14.0;
+            let preview_chat_px = f32::from(app.font_size.clamp(11, 18));
+            let preview_chat_sz = preview_chat_px / ui_text_scale.max(0.5);
+            let preview_chat_ts =
+                (preview_chat_px * 0.78).round().max(10.0) / ui_text_scale.max(0.5);
+
+            ui.row().w_fill().gap(10).pt(12).children(|ui| {
                 ui.column()
                     .fill()
-                    .p(12)
+                    .p(10)
                     .gap(4)
-                    .rounded(8)
-                    .bg(preview_theme.surface)
+                    .rounded(10)
+                    .bg(preview_theme.bg)
                     .border(1, preview_theme.border)
+                    .overflow_hidden()
+                    .font(app_font_kind)
                     .children(|ui| {
-                        ui.text(format!("UI · {}px ({app_font_label})", app.app_font_size))
-                            .text_size(11)
-                            .font_semibold()
-                            .text_color(preview_theme.accent.primary);
-                        ui.text("TwirChat Desktop Interface")
-                            .text_size(f32::from(app.app_font_size))
-                            .font_semibold()
-                            .text_color(preview_theme.text);
-                        ui.text("Panels, dialogs, tabs and menus adapt smoothly.")
-                            .text_size(12)
-                            .text_color(preview_theme.text2);
+                        ui.text(format!(
+                            "{} · {}px",
+                            tr(lang, "INTERFACE", "ИНТЕРФЕЙС"),
+                            app.app_font_size
+                        ))
+                        .text_size(10)
+                        .font_bold()
+                        .text_color(preview_theme.text2);
+                        ui.text(tr(
+                            lang,
+                            "Channel Settings · General",
+                            "Настройки канала · Основные",
+                        ))
+                        .text_size(13)
+                        .font_bold()
+                        .text_color(preview_theme.text);
+                        ui.text(tr(
+                            lang,
+                            "Quick switcher, tabs and menus — AaBbCc 0123",
+                            "Быстрый переход, вкладки и меню — АаБбВв 0123",
+                        ))
+                        .text_size(11)
+                        .text_color(preview_theme.text2);
                     });
 
                 ui.column()
                     .fill()
-                    .p(12)
+                    .p(10)
                     .gap(4)
-                    .rounded(8)
+                    .rounded(10)
                     .bg(preview_theme.bg)
                     .border(1, preview_theme.border)
+                    .overflow_hidden()
+                    .font(chat_font_kind)
                     .children(|ui| {
-                        ui.text(format!("Chat · {}px ({chat_font_label})", app.font_size))
-                            .text_size(11)
-                            .font_semibold()
-                            .text_color(preview_theme.accent.primary);
-                        ui.flow().w_fill().gap(5).items_center().children(|ui| {
-                            ui.text("21:42")
-                                .text_size(11)
-                                .text_color(preview_theme.text2);
-                            ui.text("pixelpanda:")
-                                .text_size(f32::from(app.font_size))
-                                .font_semibold()
-                                .text_color(preview_theme.accent.primary);
-                            ui.text("Clean readable chat typography!")
-                                .text_size(f32::from(app.font_size))
-                                .text_color(preview_theme.text);
+                        ui.text(format!("{} · {}px", tr(lang, "CHAT", "ЧАТ"), app.font_size))
+                            .text_size(10)
+                            .font_bold()
+                            .text_color(preview_theme.text2);
+                        ui.column().w_fill().gap(2).children(|ui| {
+                            ui.row().gap(5).items_center().children(|ui| {
+                                ui.text("21:42")
+                                    .text_size(preview_chat_ts)
+                                    .text_color(preview_theme.text2);
+                                ui.text("pixelpanda")
+                                    .text_size(preview_chat_sz)
+                                    .font_bold()
+                                    .text_color(Color::hex(0x53FC18));
+                            });
+                            ui.text(tr(
+                                lang,
+                                "This font looks crisp and readable in chat! @chat 0123",
+                                "Этот шрифт отлично читается в чате! @chat 0123",
+                            ))
+                            .text_size(preview_chat_sz)
+                            .text_color(preview_theme.text);
                         });
                     });
             });
@@ -687,20 +824,30 @@ pub fn render_general_category(
     );
 
     // Section 2: Updates
-    settings_section_card(
+    settings_section_card_with_desc(
         ui,
         &mut runtime.icon_cache,
         &theme,
         Some(UiIcon::Refresh),
-        "Updates",
+        tr(lang, "Updates", "Обновления"),
+        Some(tr(
+            lang,
+            "Automatic update checks",
+            "Автоматическая проверка обновлений",
+        )),
+        lang,
         false,
         narrow,
         |ui, _| {
             settings_row(
                 ui,
                 &theme,
-                "Installed version",
-                Some("Check GitHub Releases for newer TwirChat builds"),
+                tr(lang, "Installed version", "Версия"),
+                Some(tr(
+                    lang,
+                    "Check GitHub Releases for newer TwirChat builds",
+                    "Текущая установленная версия",
+                )),
                 narrow,
                 |ui| {
                     ui.row().gap(8).items_center().children(|ui| {
@@ -719,7 +866,7 @@ pub fn render_general_category(
                         if action_button(
                             ui,
                             &theme,
-                            "Check now",
+                            tr(lang, "Check now", "Проверить обновления"),
                             ActionButtonVariant::Default,
                             false,
                         )
@@ -734,8 +881,16 @@ pub fn render_general_category(
             settings_row(
                 ui,
                 &theme,
-                "Auto check on startup",
-                Some("Automatically check for updates when TwirChat starts"),
+                tr(
+                    lang,
+                    "Auto check on startup",
+                    "Автоматически проверять обновления",
+                ),
+                Some(tr(
+                    lang,
+                    "Automatically check for updates when TwirChat starts",
+                    "Проверять при запуске и каждые 10 минут",
+                )),
                 narrow,
                 |ui| {
                     switch_toggle(ui, &theme, &mut app.auto_check_updates, false);
@@ -809,6 +964,12 @@ pub fn render_import_category(
     narrow: bool,
 ) {
     let theme = runtime.resolved_theme;
+    let lang = settings_ui
+        .draft
+        .as_ref()
+        .map_or(runtime.prefs.app_settings.language, |d| {
+            d.app_settings.language
+        });
     let ch = &mut settings_ui.chatterino;
 
     // Auto-discover Chatterino / Fork installations on first visit.
@@ -824,19 +985,25 @@ pub fn render_import_category(
     let mut do_apply = false;
     let mut do_paste_clipboard = false;
 
-    settings_section_card(
+    settings_section_card_with_desc(
         ui,
         &mut runtime.icon_cache,
         &theme,
         Some(UiIcon::Download),
-        "Chatterino / Fork Importer",
+        tr(
+            lang,
+            "Chatterino / Fork Importer",
+            "Импорт из Chatterino и форков",
+        ),
+        Some(tr(
+            lang,
+            "Migrate settings, moderation buttons, highlights, commands, hotkeys & tabs from compatible clients",
+            "Перенесите настройки, кнопки модерации, подсветки, команды, хоткеи и вкладки из совместимых клиентов",
+        )),
+        lang,
         false,
         narrow,
         |ui, _| {
-            ui.text("Import settings, highlights, ignores, filters, custom commands, moderation buttons, and channel tabs from Chatterino2, Chatterino7, Dankerino, Leafyrino, Moltorino, or Homies.")
-                .text_size(12)
-                .text_color(theme.text2);
-
             // Source mode toggle: Folder / File vs Paste JSON
             ui.row()
                 .w_fill()
@@ -847,11 +1014,20 @@ pub fn render_import_category(
                         ui,
                         &theme,
                         &mut ch.paste_mode,
-                        &[(false, "Folder / File"), (true, "Paste JSON")],
+                        &[
+                            (false, tr(lang, "Folder / File", "Папка или файл")),
+                            (true, tr(lang, "Paste JSON", "Вставить JSON")),
+                        ],
                     );
                     if !ch.paste_mode
-                        && action_button(ui, &theme, "Rescan", ActionButtonVariant::Default, false)
-                            .clicked()
+                        && action_button(
+                            ui,
+                            &theme,
+                            tr(lang, "Rescan", "Обновить"),
+                            ActionButtonVariant::Default,
+                            false,
+                        )
+                        .clicked()
                     {
                         do_rescan = true;
                     }
@@ -860,12 +1036,16 @@ pub fn render_import_category(
             if !ch.paste_mode {
                 // Detected installations list
                 if ch.detected_sources.is_empty() {
-                    ui.text("No local Chatterino installations auto-detected. Enter a folder or file path below.")
-                        .text_size(12)
-                        .text_color(theme.text2);
+                    ui.text(tr(
+                        lang,
+                        "No local Chatterino installations auto-detected. Enter a folder or file path below.",
+                        "Стандартная папка Chatterino не найдена автоматически. Укажите путь ниже.",
+                    ))
+                    .text_size(12)
+                    .text_color(theme.text2);
                 } else {
                     ui.column().w_fill().gap(6).children(|ui| {
-                        ui.text("Detected installations")
+                        ui.text(tr(lang, "Detected installations", "Найденные клиенты"))
                             .text_size(12)
                             .font_semibold()
                             .text_color(theme.text2);
@@ -913,7 +1093,7 @@ pub fn render_import_category(
                                     if action_button(
                                         ui,
                                         &theme,
-                                        "Inspect",
+                                        tr(lang, "Inspect", "Проверить"),
                                         ActionButtonVariant::Accent,
                                         false,
                                     )
@@ -946,8 +1126,14 @@ pub fn render_import_category(
                         }
                     });
                     let disabled = ch.path_input.trim().is_empty();
-                    if action_button(ui, &theme, "Inspect", ActionButtonVariant::Accent, disabled)
-                        .clicked()
+                    if action_button(
+                        ui,
+                        &theme,
+                        tr(lang, "Inspect", "Проверить"),
+                        ActionButtonVariant::Accent,
+                        disabled,
+                    )
+                    .clicked()
                         && !disabled
                     {
                         inspect_source = Some(ChatterinoImportSource::Path(PathBuf::from(
@@ -959,7 +1145,11 @@ pub fn render_import_category(
                 // Paste JSON mode
                 ui.column().w_fill().gap(8).children(|ui| {
                     ui.textarea(&mut ch.json_input)
-                        .placeholder("Paste Chatterino settings.json, commands.json, or window-layout.json...")
+                        .placeholder(tr(
+                            lang,
+                            "Paste Chatterino settings.json, commands.json, or window-layout.json…",
+                            "Вставьте JSON настроек Chatterino / Leafyrino…",
+                        ))
                         .multiline(5)
                         .max_rows(8)
                         .w_fill();
@@ -967,7 +1157,7 @@ pub fn render_import_category(
                         if action_button(
                             ui,
                             &theme,
-                            "Paste clipboard",
+                            tr(lang, "Paste clipboard", "Вставить из буфера"),
                             ActionButtonVariant::Default,
                             false,
                         )
@@ -979,7 +1169,7 @@ pub fn render_import_category(
                         if action_button(
                             ui,
                             &theme,
-                            "Inspect JSON",
+                            tr(lang, "Inspect JSON", "Проверить JSON"),
                             ActionButtonVariant::Accent,
                             disabled,
                         )
@@ -1020,10 +1210,14 @@ pub fn render_import_category(
                             .children(|ui| {
                                 ui.column().gap(2).children(|ui| {
                                     ui.row().gap(8).items_center().children(|ui| {
-                                        ui.text("Dry-Run Preview")
-                                            .text_size(14)
-                                            .font_semibold()
-                                            .text_color(theme.text);
+                                        ui.text(tr(
+                                            lang,
+                                            "Dry-Run Preview",
+                                            "Предпросмотр импорта",
+                                        ))
+                                        .text_size(14)
+                                        .font_semibold()
+                                        .text_color(theme.text);
                                         ui.row()
                                             .px(7)
                                             .py(2)
@@ -1046,8 +1240,14 @@ pub fn render_import_category(
                                     &theme,
                                     &mut ch.mode,
                                     &[
-                                        (ChatterinoImportMode::Merge, "Merge"),
-                                        (ChatterinoImportMode::Replace, "Replace"),
+                                        (
+                                            ChatterinoImportMode::Merge,
+                                            tr(lang, "Merge", "Объединить"),
+                                        ),
+                                        (
+                                            ChatterinoImportMode::Replace,
+                                            tr(lang, "Replace", "Заменить"),
+                                        ),
                                     ],
                                 );
                             });
@@ -1056,7 +1256,7 @@ pub fn render_import_category(
                             if action_button(
                                 ui,
                                 &theme,
-                                "Select all",
+                                tr(lang, "Select all", "Выбрать все"),
                                 ActionButtonVariant::Ghost,
                                 false,
                             )
@@ -1071,7 +1271,7 @@ pub fn render_import_category(
                             if action_button(
                                 ui,
                                 &theme,
-                                "Select none",
+                                tr(lang, "Select none", "Снять все"),
                                 ActionButtonVariant::Ghost,
                                 false,
                             )
@@ -1083,9 +1283,9 @@ pub fn render_import_category(
 
                         for cat in &parsed.preview.categories {
                             let mut checked = ch.selected.contains(&cat.id);
-                            let label = chatterino_category_label(cat.id);
+                            let label = chatterino_category_label(cat.id, lang);
                             let detail = if cat.details.is_empty() {
-                                "Not found in source".to_string()
+                                tr(lang, "Not found in source", "Не найдено в профиле").to_string()
                             } else {
                                 cat.details.join(" · ")
                             };
@@ -1127,22 +1327,33 @@ pub fn render_import_category(
                         }
 
                         let count = ch.selected.len();
+                        let import_btn_label = match lang {
+                            Language::En => format!(
+                                "Import {count} {}",
+                                if count == 1 { "category" } else { "categories" }
+                            ),
+                            Language::Ru => format!(
+                                "Импортировать {count} {}",
+                                plural_ru(count, "категорию", "категории", "категорий")
+                            ),
+                        };
                         ui.row()
                             .w_fill()
                             .justify_between()
                             .items_center()
                             .pt(4)
                             .children(|ui| {
-                                ui.text("Credentials & OAuth tokens are never imported.")
-                                    .text_size(11)
-                                    .text_color(theme.text2);
+                                ui.text(tr(
+                                    lang,
+                                    "Credentials & OAuth tokens are never imported.",
+                                    "Аккаунты, OAuth-токены и пароли никогда не импортируются.",
+                                ))
+                                .text_size(11)
+                                .text_color(theme.text2);
                                 if action_button(
                                     ui,
                                     &theme,
-                                    &format!(
-                                        "Import {count} {}",
-                                        if count == 1 { "category" } else { "categories" }
-                                    ),
+                                    &import_btn_label,
                                     ActionButtonVariant::Accent,
                                     count == 0,
                                 )
@@ -1209,14 +1420,26 @@ pub fn render_import_category(
     }
 }
 
-fn chatterino_category_label(cat: ChatterinoImportCategory) -> &'static str {
+fn chatterino_category_label(cat: ChatterinoImportCategory, lang: Language) -> &'static str {
     match cat {
-        ChatterinoImportCategory::Appearance => "Appearance",
-        ChatterinoImportCategory::Moderation => "Moderation Buttons",
-        ChatterinoImportCategory::Rules => "Highlights, Ignores & Filters",
-        ChatterinoImportCategory::Commands => "Custom Commands",
-        ChatterinoImportCategory::Emotes => "Emotes & Cosmetics",
-        ChatterinoImportCategory::Similarity => "Local R9K Similarity",
-        ChatterinoImportCategory::Channels => "Channels & Split Tabs",
+        ChatterinoImportCategory::Appearance => tr(lang, "Appearance", "Внешний вид и чат"),
+        ChatterinoImportCategory::Moderation => {
+            tr(lang, "Moderation Buttons", "Модерация и тайм-ауты")
+        }
+        ChatterinoImportCategory::Rules => tr(
+            lang,
+            "Highlights, Ignores & Filters",
+            "Подсветка, игнор и фильтры",
+        ),
+        ChatterinoImportCategory::Commands => tr(lang, "Custom Commands", "Свои команды"),
+        ChatterinoImportCategory::Emotes => {
+            tr(lang, "Emotes & Cosmetics", "Эмоуты и значки сообществ")
+        }
+        ChatterinoImportCategory::Similarity => {
+            tr(lang, "Local R9K Similarity", "Похожие сообщения")
+        }
+        ChatterinoImportCategory::Channels => {
+            tr(lang, "Channels & Split Tabs", "Каналы и сплит-вкладки")
+        }
     }
 }

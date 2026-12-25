@@ -460,11 +460,7 @@ impl Default for TranslationClient {
 
 impl TranslationClient {
     pub fn new() -> Self {
-        let http = reqwest::Client::builder()
-            .timeout(Duration::from_secs(12))
-            .user_agent("TwirChat-CPUI/0.1")
-            .build()
-            .unwrap_or_else(|_| reqwest::Client::new());
+        let http = crate::net::http::shared_http_client();
         Self {
             http,
             cache: Arc::new(Mutex::new(TranslationCache::default())),
@@ -932,11 +928,7 @@ impl Default for BotIntegrationsClient {
 
 impl BotIntegrationsClient {
     pub fn new() -> Self {
-        let http = reqwest::Client::builder()
-            .timeout(Duration::from_secs(5))
-            .user_agent("TwirChat-CPUI/0.1")
-            .build()
-            .unwrap_or_else(|_| reqwest::Client::new());
+        let http = crate::net::http::shared_http_client();
         Self {
             http,
             commands_cache: Arc::new(Mutex::new(HashMap::new())),

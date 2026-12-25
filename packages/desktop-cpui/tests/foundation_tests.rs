@@ -237,7 +237,7 @@ fn embedded_pngs_kick_badges_donation_marks_and_emojis_load() {
 
     let emojis = emoji_shortcodes();
     assert!(emojis.len() > 1500);
-    assert_eq!(emojis.get("joy").map(String::as_str), Some("😂"));
+    assert_eq!(emojis.get("joy"), Some("😂"));
 }
 
 // ============================================================
