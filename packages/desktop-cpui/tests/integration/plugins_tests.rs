@@ -1,7 +1,9 @@
 use std::cmp::Ordering;
 use std::collections::HashSet;
+#[cfg(feature = "plugins-js")]
 use std::path::PathBuf;
 use std::sync::Arc;
+#[cfg(feature = "plugins-js")]
 use std::time::Duration;
 
 use axum::Router;
@@ -9,15 +11,19 @@ use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use axum::routing::get;
 use tempfile::TempDir;
+#[cfg(feature = "plugins-js")]
 use tokio::sync::mpsc;
 
+#[cfg(feature = "plugins-js")]
 use twirchat_cpui::integrations::{
-    PluginChannel, PluginCommandInput, PluginHost, PluginHostAction, PluginManifest,
-    build_plugin_http_client, compare_semver, download_remote_plugin,
+    PluginChannel, PluginCommandInput, PluginHost, PluginHostAction, download_remote_plugin,
+    read_remote_plugin_manifest,
+};
+use twirchat_cpui::integrations::{
+    PluginManifest, build_plugin_http_client, compare_semver,
     download_remote_plugin_with_endpoints, install_local_plugin_package,
-    install_remote_plugin_package, read_remote_plugin_manifest, remote_manifest_url,
-    remove_plugin_package, scan_installed_plugins, stage_remote_plugin_update,
-    write_plugin_enabled_marker,
+    install_remote_plugin_package, remote_manifest_url, remove_plugin_package,
+    scan_installed_plugins, stage_remote_plugin_update, write_plugin_enabled_marker,
 };
 
 #[test]
@@ -279,6 +285,7 @@ async fn remote_plugin_download_install_and_staged_update_with_mock_github() {
     server.abort();
 }
 
+#[cfg(feature = "plugins-js")]
 #[tokio::test]
 async fn embedded_quickjs_executes_ts_command_plugin_and_streamx_transport_plugin() {
     let temp = TempDir::new().unwrap();
@@ -407,6 +414,7 @@ export default function activate(api: {
     }
 }
 
+#[cfg(feature = "plugins-js")]
 #[tokio::test]
 #[ignore = "live network test against GitHub raw manifest URL"]
 async fn live_streamx_remote_manifest_install_and_start() {

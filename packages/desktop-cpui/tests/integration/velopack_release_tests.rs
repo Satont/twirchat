@@ -11,11 +11,14 @@ use twirchat_cpui::config::{
 };
 use twirchat_cpui::integrations::system::escape_applescript_string;
 use twirchat_cpui::store::Database;
+#[cfg(feature = "updater")]
+use twirchat_cpui::updater::prepare_linux_update_locator;
 use twirchat_cpui::updater::{
-    APP_ID, ReleaseSmokeReport, UpdateService, UpdateStatus, prepare_linux_update_locator,
-    read_skipped_sha256, write_skipped_sha256,
+    APP_ID, ReleaseSmokeReport, UpdateService, UpdateStatus, read_skipped_sha256,
+    write_skipped_sha256,
 };
 
+#[cfg(all(feature = "updater", unix))]
 fn sample_nuspec(app_id: &str, version: &str) -> String {
     format!(
         r#"<?xml version="1.0" encoding="utf-8"?>
@@ -69,7 +72,7 @@ fn release_smoke_flag_prints_expected_json_without_gui() {
     assert_eq!(report.version, app_version());
     assert_eq!(report.environment, "production");
     assert_eq!(report.target, release_target_channel());
-    assert!(report.velopack_startup);
+    assert_eq!(report.velopack_startup, cfg!(feature = "updater"));
 
     let expected_backend = option_env!("TWIRCHAT_BACKEND_URL")
         .or(option_env!("CHATRIX_BACKEND_URL"))
@@ -177,7 +180,7 @@ fn config_resolves_versions_channels_and_env_overrides() {
     );
 }
 
-#[cfg(unix)]
+#[cfg(all(feature = "updater", unix))]
 #[test]
 fn linux_appimage_locator_stages_updater_outside_mount_and_restages_atomically() {
     use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
@@ -288,6 +291,7 @@ fn linux_appimage_locator_stages_updater_outside_mount_and_restages_atomically()
     assert_eq!(vp_locator.get_manifest_version_full_string(), "1.1.0");
 }
 
+#[cfg(feature = "updater")]
 #[test]
 fn linux_appimage_locator_rejects_invalid_appimage_paths() {
     let tmp = TempDir::new().expect("create temp dir");

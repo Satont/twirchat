@@ -1,15 +1,24 @@
+#[cfg(feature = "updater")]
 use std::fs;
-use std::path::{Path, PathBuf};
+#[cfg(feature = "updater")]
+use std::path::Path;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Condvar, Mutex, OnceLock, mpsc};
+#[cfg(feature = "updater")]
+use std::sync::mpsc;
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::thread;
 use std::time::Duration;
 
 use cpui::Waker;
 use serde::{Deserialize, Serialize};
+#[cfg(feature = "updater")]
 use uuid::Uuid;
+#[cfg(feature = "updater")]
 use velopack::locator::VelopackLocatorConfig;
+#[cfg(feature = "updater")]
 use velopack::sources::GithubSource;
+#[cfg(feature = "updater")]
 use velopack::{UpdateCheck, UpdateInfo, UpdateManager, UpdateOptions, VelopackApp};
 
 use crate::config::{AppConfig, app_version, release_target_channel};
@@ -35,6 +44,7 @@ pub enum UpdaterError {
     CurrentExeUnavailable(String),
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
+    #[cfg(feature = "updater")]
     #[error("Velopack error: {0}")]
     Velopack(#[from] velopack::Error),
 }
@@ -46,6 +56,7 @@ pub enum UpdaterError {
 /// close the application on subsequent shortcut launches.
 pub fn run_velopack_startup_hook() {
     crate::ensure_rustls_crypto_provider();
+    #[cfg(feature = "updater")]
     VelopackApp::build()
         .set_auto_apply_on_startup(!cfg!(target_os = "linux"))
         .run();
@@ -86,7 +97,7 @@ pub fn build_release_smoke_report(config: &AppConfig) -> ReleaseSmokeReport {
         backend_ws_url: config.backend_ws_url().to_string(),
         environment: environment.to_string(),
         target: release_target_channel().to_string(),
-        velopack_startup: true,
+        velopack_startup: cfg!(feature = "updater"),
         executable,
         cwd,
     }
@@ -98,21 +109,23 @@ pub fn build_release_smoke_json(config: &AppConfig) -> String {
     serde_json::to_string(&report).unwrap_or_else(|_| "{}".to_string())
 }
 
+#[cfg(feature = "updater")]
 struct StagingCleanupGuard(PathBuf);
 
+#[cfg(feature = "updater")]
 impl Drop for StagingCleanupGuard {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
     }
 }
 
-#[cfg(unix)]
+#[cfg(all(feature = "updater", unix))]
 fn set_unix_mode(path: &Path, mode: u32) -> Result<(), std::io::Error> {
     use std::os::unix::fs::PermissionsExt;
     fs::set_permissions(path, fs::Permissions::from_mode(mode))
 }
 
-#[cfg(not(unix))]
+#[cfg(all(feature = "updater", not(unix)))]
 fn set_unix_mode(_path: &Path, _mode: u32) -> Result<(), std::io::Error> {
     Ok(())
 }
@@ -121,6 +134,7 @@ fn set_unix_mode(_path: &Path, _mode: u32) -> Result<(), std::io::Error> {
 /// into an external writable `<profile_dir>/update-runtime/usr/bin/` directory so `UpdateNix`
 /// can atomically replace the `.AppImage` file after the running process exits and the FUSE
 /// mount disappears.
+#[cfg(feature = "updater")]
 pub fn prepare_linux_update_locator(
     app_image: &Path,
     current_binary_dir: &Path,
@@ -204,6 +218,7 @@ pub enum UpdateStatus {
     Error(String),
 }
 
+#[cfg(feature = "updater")]
 enum ManagerSlot {
     Uninitialized,
     Ready(UpdateManager),
@@ -216,21 +231,31 @@ struct AutoCheckSignal {
     shutdown: bool,
 }
 
+#[cfg(feature = "updater")]
 type ShutdownHook = Box<dyn Fn() + Send + Sync>;
+#[cfg(feature = "updater")]
 type ExitHook = Box<dyn Fn(i32) + Send + Sync>;
 
 struct UpdaterState {
     status: UpdateStatus,
     banner_dismissed: bool,
+    #[cfg(feature = "updater")]
     manager: ManagerSlot,
+    #[cfg(feature = "updater")]
     pending_update: Option<UpdateInfo>,
+    #[cfg(feature = "updater")]
     in_flight_check: bool,
+    #[cfg(feature = "updater")]
     in_flight_download: bool,
+    #[cfg(feature = "updater")]
     in_flight_apply: bool,
+    #[cfg(feature = "updater")]
     profile_dir: Option<PathBuf>,
     db: Option<Database>,
     waker: Option<Waker>,
+    #[cfg(feature = "updater")]
     shutdown_hook: Option<ShutdownHook>,
+    #[cfg(feature = "updater")]
     exit_hook: Option<ExitHook>,
     configured: bool,
 }
@@ -240,15 +265,23 @@ impl Default for UpdaterState {
         Self {
             status: UpdateStatus::Idle,
             banner_dismissed: false,
+            #[cfg(feature = "updater")]
             manager: ManagerSlot::Uninitialized,
+            #[cfg(feature = "updater")]
             pending_update: None,
+            #[cfg(feature = "updater")]
             in_flight_check: false,
+            #[cfg(feature = "updater")]
             in_flight_download: false,
+            #[cfg(feature = "updater")]
             in_flight_apply: false,
+            #[cfg(feature = "updater")]
             profile_dir: None,
             db: None,
             waker: None,
+            #[cfg(feature = "updater")]
             shutdown_hook: None,
+            #[cfg(feature = "updater")]
             exit_hook: None,
             configured: false,
         }
@@ -363,8 +396,13 @@ impl UpdateService {
         waker: Option<Waker>,
         auto_check_enabled: bool,
     ) {
+        #[cfg(not(feature = "updater"))]
+        let _ = profile_dir;
         if let Ok(mut guard) = self.inner.state.lock() {
-            guard.profile_dir = Some(profile_dir);
+            #[cfg(feature = "updater")]
+            {
+                guard.profile_dir = Some(profile_dir);
+            }
             if db.is_some() {
                 guard.db = db;
             }
@@ -396,16 +434,22 @@ impl UpdateService {
 
     /// Registers a shutdown hook invoked right before `std::process::exit(0)` on apply/restart.
     pub fn set_shutdown_hook(&self, hook: impl Fn() + Send + Sync + 'static) {
+        #[cfg(feature = "updater")]
         if let Ok(mut guard) = self.inner.state.lock() {
             guard.shutdown_hook = Some(Box::new(hook));
         }
+        #[cfg(not(feature = "updater"))]
+        let _ = hook;
     }
 
     #[cfg(test)]
     fn set_exit_hook(&self, hook: impl Fn(i32) + Send + Sync + 'static) {
+        #[cfg(feature = "updater")]
         if let Ok(mut guard) = self.inner.state.lock() {
             guard.exit_hook = Some(Box::new(hook));
         }
+        #[cfg(not(feature = "updater"))]
+        let _ = hook;
     }
 
     /// Returns a monotonic counter incremented every time [`UpdateStatus`] transitions or
@@ -506,11 +550,18 @@ impl UpdateService {
 
     /// Returns true if an update release is currently staged in memory for download/apply.
     pub fn has_pending_update(&self) -> bool {
-        self.inner
-            .state
-            .lock()
-            .map(|g| g.pending_update.is_some())
-            .unwrap_or(false)
+        #[cfg(feature = "updater")]
+        {
+            self.inner
+                .state
+                .lock()
+                .map(|g| g.pending_update.is_some())
+                .unwrap_or(false)
+        }
+        #[cfg(not(feature = "updater"))]
+        {
+            false
+        }
     }
 
     /// Starts the non-blocking background auto-check thread once per `UpdateService` instance.
@@ -622,6 +673,21 @@ impl UpdateService {
 
     /// Synchronously checks for updates against GitHub Releases via Velopack.
     /// Graceful no-op (`UpdateStatus::Unpackaged`) when the binary is not packaged by Velopack.
+    #[cfg(not(feature = "updater"))]
+    pub fn check_now_blocking(&self, _manual: bool) -> UpdateStatus {
+        let waker = if let Ok(mut guard) = self.inner.state.lock() {
+            self.set_status_locked(&mut guard, UpdateStatus::Unpackaged);
+            guard.waker.clone()
+        } else {
+            None
+        };
+        wake_ui(waker);
+        UpdateStatus::Unpackaged
+    }
+
+    /// Synchronously checks for updates against GitHub Releases via Velopack.
+    /// Graceful no-op (`UpdateStatus::Unpackaged`) when the binary is not packaged by Velopack.
+    #[cfg(feature = "updater")]
     pub fn check_now_blocking(&self, manual: bool) -> UpdateStatus {
         let manager = {
             let Ok(mut guard) = self.inner.state.lock() else {
@@ -762,6 +828,7 @@ impl UpdateService {
         next_status
     }
 
+    #[cfg(feature = "updater")]
     fn begin_download(&self, clear_skipped: bool) -> Option<(UpdateManager, UpdateInfo)> {
         let (manager, info, db_opt, waker) = {
             let Ok(mut guard) = self.inner.state.lock() else {
@@ -800,6 +867,12 @@ impl UpdateService {
 
     /// Starts downloading the currently available update on a background thread with
     /// integer-percentage progress coalescing.
+    #[cfg(not(feature = "updater"))]
+    pub fn download(&self) {}
+
+    /// Starts downloading the currently available update on a background thread with
+    /// integer-percentage progress coalescing.
+    #[cfg(feature = "updater")]
     pub fn download(&self) {
         let Some((manager, info)) = self.begin_download(true) else {
             return;
@@ -824,6 +897,12 @@ impl UpdateService {
 
     /// Synchronously downloads the currently available update in the background auto-check
     /// loop so updates transition straight to [`UpdateStatus::ReadyToRestart`].
+    #[cfg(not(feature = "updater"))]
+    fn download_blocking(&self, _manual: bool) {}
+
+    /// Synchronously downloads the currently available update in the background auto-check
+    /// loop so updates transition straight to [`UpdateStatus::ReadyToRestart`].
+    #[cfg(feature = "updater")]
     fn download_blocking(&self, manual: bool) {
         let Some((manager, info)) = self.begin_download(manual) else {
             return;
@@ -831,6 +910,7 @@ impl UpdateService {
         self.download_worker(manager, info, manual);
     }
 
+    #[cfg(feature = "updater")]
     fn download_worker(&self, manager: UpdateManager, info: UpdateInfo, manual: bool) {
         let version = info.TargetFullRelease.Version.clone();
         let (tx, rx) = mpsc::channel::<i16>();
@@ -915,9 +995,11 @@ impl UpdateService {
             let Ok(mut guard) = self.inner.state.lock() else {
                 return;
             };
+            #[cfg(feature = "updater")]
             if guard.in_flight_download || guard.in_flight_apply {
                 return;
             }
+            #[cfg(feature = "updater")]
             let sha = guard
                 .pending_update
                 .as_ref()
@@ -929,7 +1011,17 @@ impl UpdateService {
                     }
                     _ => None,
                 });
-            guard.pending_update = None;
+            #[cfg(not(feature = "updater"))]
+            let sha = match &guard.status {
+                UpdateStatus::Available { sha256, .. } if !sha256.is_empty() => {
+                    Some(sha256.clone())
+                }
+                _ => None,
+            };
+            #[cfg(feature = "updater")]
+            {
+                guard.pending_update = None;
+            }
             self.set_status_locked(&mut guard, UpdateStatus::Idle);
             (sha, guard.db.clone(), guard.waker.clone())
         };
@@ -942,6 +1034,12 @@ impl UpdateService {
 
     /// Launches Velopack's updater helper to wait for process exit, apply the downloaded update,
     /// and restart TwirChat, then flushes SQLite / shutdown hook and exits cleanly.
+    #[cfg(not(feature = "updater"))]
+    pub fn apply_and_restart(&self) {}
+
+    /// Launches Velopack's updater helper to wait for process exit, apply the downloaded update,
+    /// and restart TwirChat, then flushes SQLite / shutdown hook and exits cleanly.
+    #[cfg(feature = "updater")]
     pub fn apply_and_restart(&self) {
         let (manager, info, profile_dir) = {
             let Ok(mut guard) = self.inner.state.lock() else {
@@ -972,6 +1070,7 @@ impl UpdateService {
             });
     }
 
+    #[cfg(feature = "updater")]
     fn apply_worker(&self, manager: UpdateManager, info: UpdateInfo, profile_dir: Option<PathBuf>) {
         let apply_result: Result<(), UpdaterError> = (|| {
             let apply_manager = prepare_apply_manager(&manager, profile_dir.as_deref())?;
@@ -1019,6 +1118,7 @@ impl UpdateService {
     }
 }
 
+#[cfg(feature = "updater")]
 fn default_update_options() -> UpdateOptions {
     UpdateOptions {
         AllowVersionDowngrade: false,
@@ -1027,13 +1127,14 @@ fn default_update_options() -> UpdateOptions {
     }
 }
 
+#[cfg(feature = "updater")]
 fn create_default_update_manager() -> Result<UpdateManager, velopack::Error> {
     crate::ensure_rustls_crypto_provider();
     let source = GithubSource::new(RELEASE_REPOSITORY_URL, None, false);
     UpdateManager::new(source, Some(default_update_options()), None)
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(all(feature = "updater", target_os = "linux"))]
 fn prepare_apply_manager(
     manager: &UpdateManager,
     profile_dir: Option<&Path>,
@@ -1078,7 +1179,7 @@ fn prepare_apply_manager(
     )?)
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(all(feature = "updater", not(target_os = "linux")))]
 fn prepare_apply_manager(
     manager: &UpdateManager,
     _profile_dir: Option<&Path>,
@@ -1092,6 +1193,7 @@ fn wake_ui(waker: Option<Waker>) {
     }
 }
 
+#[cfg(feature = "updater")]
 fn non_empty_trimmed(raw: &str) -> Option<String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
@@ -1128,6 +1230,7 @@ pub fn write_skipped_sha256(db: &Database, sha256: Option<&str>) {
     }
 }
 
+#[cfg(any(feature = "updater", test))]
 fn clear_skipped_if_matches(db: &Database, sha256: &str) {
     let target = sha256.trim();
     if target.is_empty() {
@@ -1140,6 +1243,7 @@ fn clear_skipped_if_matches(db: &Database, sha256: &str) {
     }
 }
 
+#[cfg(feature = "updater")]
 fn flush_sqlite_wal(db: &Database) {
     if let Ok(conn) = db.lock() {
         let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
@@ -1147,6 +1251,7 @@ fn flush_sqlite_wal(db: &Database) {
 }
 
 /// Translates Velopack errors into concise user-facing text (detecting GitHub HTTP 403/429 rate limits).
+#[cfg(feature = "updater")]
 pub fn format_updater_error(err: &velopack::Error) -> String {
     let raw = err.to_string();
     if is_rate_limit_error(&raw) {
@@ -1156,6 +1261,7 @@ pub fn format_updater_error(err: &velopack::Error) -> String {
     raw
 }
 
+#[cfg(any(feature = "updater", test))]
 fn is_rate_limit_error(message: &str) -> bool {
     let lower = message.to_ascii_lowercase();
     lower.contains("http status: 403")

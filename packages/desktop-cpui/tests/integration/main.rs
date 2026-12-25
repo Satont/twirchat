@@ -1,0 +1,11 @@
+mod cosmetics_integrations_tests;
+mod cpu_engine_emotes_tests;
+mod cpu_wakeups_ui_tests;
+mod emote_scale_tests;
+mod foundation_tests;
+mod pane_header_bars_tests;
+mod platforms_net_tests;
+mod plugins_tests;
+mod runtime_ui_tests;
+mod system_tray_tests;
+mod velopack_release_tests;
