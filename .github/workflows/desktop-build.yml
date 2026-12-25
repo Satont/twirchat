@@ -244,27 +244,27 @@ jobs:
       - name: Stage Linux Velopack pack directory
         if: runner.os == 'Linux'
         run: |
-          rm -rf packages/desktop/bin
-          mkdir -p packages/desktop/bin
-          cp packages/desktop-cpui/target/release/twirchat-cpui packages/desktop/bin/twirchat
-          chmod +x packages/desktop/bin/twirchat
+          rm -rf packages/desktop-cpui/bin
+          mkdir -p packages/desktop-cpui/bin
+          cp packages/desktop-cpui/target/release/twirchat-cpui packages/desktop-cpui/bin/twirchat
+          chmod +x packages/desktop-cpui/bin/twirchat
       - name: Stage Windows Velopack pack directory
         if: runner.os == 'Windows'
         run: |
-          rm -rf packages/desktop/bin
-          mkdir -p packages/desktop/bin
-          cp packages/desktop-cpui/target/release/twirchat-cpui.exe packages/desktop/bin/twirchat.exe
+          rm -rf packages/desktop-cpui/bin
+          mkdir -p packages/desktop-cpui/bin
+          cp packages/desktop-cpui/target/release/twirchat-cpui.exe packages/desktop-cpui/bin/twirchat.exe
       - name: Stage macOS application bundle
         if: runner.os == 'macOS'
         env:
           MACOS_SIGN_APP_IDENTITY: ${{ inputs.release && inputs.signing && runner.os == 'macOS' && secrets.MACOS_SIGN_APP_IDENTITY || '' }}
         run: |
-          rm -rf packages/desktop/bin
-          app='packages/desktop/bin/TwirChat.app'
+          rm -rf packages/desktop-cpui/bin
+          app='packages/desktop-cpui/bin/TwirChat.app'
           mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
           cp packages/desktop-cpui/target/release/twirchat-cpui "$app/Contents/MacOS/TwirChat"
           chmod +x "$app/Contents/MacOS/TwirChat"
-          iconutil -c icns packages/desktop/assets/icon.iconset -o "$app/Contents/Resources/icon.icns"
+          iconutil -c icns packages/desktop-cpui/assets/icon.iconset -o "$app/Contents/Resources/icon.icns"
           bundle_version="${RELEASE_VERSION%%-*}"
           cat > "$app/Contents/Info.plist" <<EOF
           <?xml version="1.0" encoding="UTF-8"?>
@@ -303,7 +303,7 @@ jobs:
           fi
       - name: Verify Windows executable description
         if: runner.os == 'Windows'
-        working-directory: packages/desktop
+        working-directory: packages/desktop-cpui
         shell: pwsh
         run: |
           $description = (Get-Item -LiteralPath 'bin/twirchat.exe').VersionInfo.FileDescription
@@ -313,7 +313,7 @@ jobs:
       - name: Verify Linux glibc baseline
         if: runner.os == 'Linux'
         run: |
-          versions="$(objdump -T packages/desktop/bin/twirchat | sed -n 's/.*GLIBC_\([0-9.]*\).*/\1/p' | sort -Vu)"
+          versions="$(objdump -T packages/desktop-cpui/bin/twirchat | sed -n 's/.*GLIBC_\([0-9.]*\).*/\1/p' | sort -Vu)"
           test -n "$versions"
           printf 'Required glibc versions:\n%s\n' "$versions"
           test "$(printf '%s\n2.35\n' "$versions" | sort -V | tail -n 1)" = 2.35
@@ -323,9 +323,9 @@ jobs:
           EXPECTED_BACKEND_URL: ${{ steps.metadata.outputs.backend-url }}
         run: |
           if [ "$RUNNER_OS" = "macOS" ]; then
-            staged_exe="$GITHUB_WORKSPACE/packages/desktop/bin/TwirChat.app/Contents/MacOS/TwirChat"
+            staged_exe="$GITHUB_WORKSPACE/packages/desktop-cpui/bin/TwirChat.app/Contents/MacOS/TwirChat"
           else
-            staged_exe="$GITHUB_WORKSPACE/packages/desktop/bin/twirchat"
+            staged_exe="$GITHUB_WORKSPACE/packages/desktop-cpui/bin/twirchat"
           fi
           test -x "$staged_exe"
           smoke_cwd="$(mktemp -d "$RUNNER_TEMP/twirchat-release-smoke.XXXXXX")"
@@ -366,7 +366,7 @@ jobs:
         env:
           EXPECTED_BACKEND_URL: ${{ steps.metadata.outputs.backend-url }}
         run: |
-          $exePath = (Resolve-Path (Join-Path $env:GITHUB_WORKSPACE 'packages/desktop/bin/twirchat.exe')).Path
+          $exePath = (Resolve-Path (Join-Path $env:GITHUB_WORKSPACE 'packages/desktop-cpui/bin/twirchat.exe')).Path
           $smokeDir = Join-Path $env:RUNNER_TEMP ('twirchat-release-smoke-' + [guid]::NewGuid().ToString('N'))
           New-Item -ItemType Directory -Path $smokeDir -Force | Out-Null
           try {
@@ -421,7 +421,7 @@ jobs:
           echo "$HOME/.dotnet/tools" >> "$GITHUB_PATH"
       - name: Download previous full package for delta generation
         if: inputs.release
-        working-directory: packages/desktop
+        working-directory: packages/desktop-cpui
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -434,7 +434,7 @@ jobs:
             echo "No published $RUNTIME feed; this is the first release for this architecture."
           fi
       - name: Package installer and architecture-specific update feed
-        working-directory: packages/desktop
+        working-directory: packages/desktop-cpui
         env:
           MACOS_SIGN_APP_IDENTITY: ${{ inputs.release && inputs.signing && runner.os == 'macOS' && secrets.MACOS_SIGN_APP_IDENTITY || '' }}
           MACOS_SIGN_INSTALL_IDENTITY: ${{ inputs.release && inputs.signing && runner.os == 'macOS' && secrets.MACOS_SIGN_INSTALL_IDENTITY || '' }}
@@ -462,7 +462,7 @@ jobs:
           test -s "releases/releases.$RUNTIME.json"
       - name: Verify packaged Windows installer, feed, and nupkg binary smoke
         if: runner.os == 'Windows'
-        working-directory: packages/desktop
+        working-directory: packages/desktop-cpui
         shell: pwsh
         env:
           EXPECTED_BACKEND_URL: ${{ steps.metadata.outputs.backend-url }}
@@ -539,19 +539,17 @@ jobs:
           }
       - name: Test the actual AppImage on an isolated virtual display
         if: runner.os == 'Linux'
-        working-directory: packages/desktop
         run: |
           bun_executable="$(bun -e 'console.log(process.execPath)')"
-          image="$PWD/releases/dev.twirchat.app-linux-x64.AppImage"
+          image="$PWD/packages/desktop-cpui/releases/dev.twirchat.app-linux-x64.AppImage"
           test -x "$image"
           bun run qa:gui --skip-native-runtime --node-env production --artifacts "$RUNNER_TEMP/distribution-qa" \
-            --timeout 45 -- "$bun_executable" "$PWD/scripts/qa-distribution.ts" "$image"
+            --timeout 45 -- "$bun_executable" "$PWD/scripts/qa/qa-distribution.ts" "$image"
       - name: Test Linux update and restart outside the original AppImage mount
         if: runner.os == 'Linux'
-        working-directory: packages/desktop
         run: |
           bun_executable="$(bun -e 'console.log(process.execPath)')"
-          image="$PWD/releases/dev.twirchat.app-linux-x64.AppImage"
+          image="$PWD/packages/desktop-cpui/releases/dev.twirchat.app-linux-x64.AppImage"
           extraction="$(mktemp -d "$RUNNER_TEMP/twirchat-update-qa.XXXXXX")"
           trap 'rm -rf "$extraction"' EXIT
           (
@@ -564,7 +562,7 @@ jobs:
           test -x "$updater"
           "$updater" --help > /dev/null
           bun run qa:gui --skip-native-runtime --node-env production --artifacts "$RUNNER_TEMP/linux-update-qa" \
-            --timeout 30 -- "$bun_executable" "$PWD/scripts/qa-linux-update.ts" "$updater"
+            --timeout 30 -- "$bun_executable" "$PWD/scripts/qa/qa-linux-update.ts" "$updater"
       - name: Preserve isolated distribution and update diagnostics
         if: always() && runner.os == 'Linux'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -581,7 +579,7 @@ jobs:
         with:
           name: desktop-${{ matrix.runtime }}
           overwrite: true
-          path: packages/desktop/releases/*
+          path: packages/desktop-cpui/releases/*
           if-no-files-found: error
           compression-level: 0
           retention-days: 7

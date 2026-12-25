@@ -41,7 +41,7 @@ Create a directory with this `manifest.json`.
 }
 ```
 
-Copy the [v1 API types](../packages/desktop/src/plugins/api.ts) into that directory as `plugin-api.ts`. Add this `index.ts`.
+Copy the [v1 API types](../plugins/api.ts) into that directory as `plugin-api.ts`. Add this `index.ts`.
 
 ```ts
 import type { PluginDefinition } from './plugin-api'

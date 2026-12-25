@@ -16,7 +16,7 @@ const WATCHED_ENV_VARS: &[&str] = &[
     "APPIMAGE",
 ];
 
-const WINDOWS_ICON_PATH: &str = "../desktop/assets/icon.ico";
+const WINDOWS_ICON_PATH: &str = "assets/icon.ico";
 
 fn main() {
     for var in WATCHED_ENV_VARS {

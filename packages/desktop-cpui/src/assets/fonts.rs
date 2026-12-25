@@ -2,11 +2,10 @@ use cpui::{FontKind, FontSet, FontSpec, FontStack, GenericFamily};
 
 use crate::model::CHAT_FONT_INHERIT;
 
-pub const INTER_VARIABLE_TTF: &[u8] =
-    include_bytes!("../../../desktop/public/fonts/InterVariable.ttf");
+pub const INTER_VARIABLE_TTF: &[u8] = include_bytes!("../../assets/fonts/InterVariable.ttf");
 
 pub const MANROPE_VARIABLE_TTF: &[u8] =
-    include_bytes!("../../../desktop/public/fonts/manrope/Manrope-VariableFont_wght.ttf");
+    include_bytes!("../../assets/fonts/manrope/Manrope-VariableFont_wght.ttf");
 
 fn font_specs_for_setting(setting: &str) -> Vec<FontSpec> {
     let trimmed = setting.trim();

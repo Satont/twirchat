@@ -154,9 +154,8 @@ process (12 logical CPU cores, 10s, 1s interval, child processes included, PSS m
 | RAM (PSS)                 | 350.57 MiB | 351.11 MiB |
 | Processes                 | 5.00       | 5          |
 
-This is a point-in-time idle/process snapshot, not a chat load benchmark. For reproducible chat
-performance measurements, use `bun run --cwd packages/desktop bench:chat` and see
-[docs/benchmarks/README.md](docs/benchmarks/README.md).
+This is a point-in-time idle/process snapshot, not a chat load benchmark. See
+[docs/benchmarks/README.md](docs/benchmarks/README.md) for historical benchmark methodology and reports.
 
 ## Installation and updates
 
@@ -164,11 +163,11 @@ Download the package for your platform and `SHA256SUMS` from the
 [latest release](https://github.com/Satont/twirchat/releases/latest). Compare the package's SHA-256
 checksum with its entry before running it.
 
-| Platform                     | Package and requirements                                                                                                              |
-| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| Linux x64                    | Make the AppImage executable with `chmod +x` and run it. Requires glibc 2.35+, a Vulkan driver, and FUSE 2 for mounting where needed. |
-| Windows x64                  | Run the Setup `.exe`. Use `Get-FileHash -Algorithm SHA256 <file>` to check it in PowerShell.                                          |
-| macOS Apple Silicon or Intel | Run the matching `.pkg` or install `TwirChat.app` from the archive. Requires macOS 13+. Check with `shasum -a 256 <file>`.            |
+| Platform                     | Package and requirements                                                                                                                                   |
+| ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Linux x64                    | Make the AppImage executable with `chmod +x` and run it. Requires glibc 2.35+ and FUSE 2 for mounting where needed (CPU-rendered; no GPU/Vulkan required). |
+| Windows x64                  | Run the Setup `.exe`. Use `Get-FileHash -Algorithm SHA256 <file>` to check it in PowerShell.                                                               |
+| macOS Apple Silicon or Intel | Run the matching `.pkg` or install `TwirChat.app` from the archive. Requires macOS 13+. Check with `shasum -a 256 <file>`.                                 |
 
 On Linux, run `sha256sum --check --ignore-missing SHA256SUMS` in the download directory. The
 [Linux install script](scripts/install-linux.sh) checks the AppImage and adds a launcher to your

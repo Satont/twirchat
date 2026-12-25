@@ -1,1 +1,0 @@
-export { UserCardMetadataSection } from './UserMetadataSection'

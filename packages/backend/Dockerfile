@@ -9,11 +9,10 @@ WORKDIR /app
 COPY package.json bun.lock ./
 COPY packages/backend/package.json ./packages/backend/
 COPY packages/shared/package.json ./packages/shared/
-COPY packages/desktop/package.json ./packages/desktop/
 COPY packages/landing/package.json ./packages/landing/
 
 # Install dependencies
-RUN bun install --frozen-lockfile --filter '!@twirchat/desktop' --filter '!@twirchat/landing'
+RUN bun install --frozen-lockfile --filter '!@twirchat/landing'
 
 # Copy source code
 COPY packages/backend ./packages/backend

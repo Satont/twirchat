@@ -1,30 +1,28 @@
+export { Badge as DesktopBadge } from './preview/components/Badge'
+export { ChatAnnouncement as DesktopChatAnnouncement } from './preview/components/ChatAnnouncement'
 export {
-  Badge as DesktopBadge,
-  ChatAnnouncement as DesktopChatAnnouncement,
-  ChatText as DesktopChatText,
   DONATION_BRAND_ACCENTS,
   DonationBrandMark as DesktopDonationBrandMark,
-  Dot as DesktopDot,
-  Icon as DesktopIcon,
-  PlatformIcon as DesktopPlatformIcon,
-  Switch as DesktopSwitch,
+} from './preview/components/DonationBrandMark'
+export { Dot as DesktopDot } from './preview/components/Dot'
+export { Icon as DesktopIcon, PlatformIcon as DesktopPlatformIcon } from './preview/components/Icon'
+export { Switch as DesktopSwitch } from './preview/components/Switch'
+export { ChatText as DesktopChatText, Text as DesktopText } from './preview/components/Text'
+export { UserCardTabs as DesktopUserCardTabs } from './preview/components/UserCardTabs'
+export { initialsOf } from './preview/display-text'
+export { hexMix } from './preview/format'
+export { icons, platformIconNames, type IconName } from './preview/icons'
+export {
   THEME_PRESETS as DESKTOP_THEME_PRESETS,
-  Text as DesktopText,
-  UserCardTabs as DesktopUserCardTabs,
   darkTheme,
-  hexMix,
-  icons,
-  initialsOf,
   lightTheme,
   platformColor,
   platformColors,
-  platformIconNames,
   readableOn,
   resolveTheme,
   semantic,
-  useTheme as useDesktopTheme,
   withAlpha,
-  type IconName,
   type Theme,
-} from '@twirchat/desktop/preview'
+} from './preview/theme'
+export { useTheme as useDesktopTheme } from './preview/theme/context'
 export { DesktopThemeProvider } from './DesktopThemeProvider'

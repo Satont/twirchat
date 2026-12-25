@@ -1,6 +1,6 @@
 # TwirChat Shared
 
-Shared types, constants, and protocol definitions for TwirChat monorepo. Consumed by both `@twirchat/desktop` and `@twirchat/backend`.
+Shared types, constants, and protocol definitions for the TwirChat monorepo. Consumed by `@twirchat/backend`, `@twirchat/landing`, and mirrored by the native desktop wire protocol (`packages/desktop-cpui`).
 
 ## OVERVIEW
 

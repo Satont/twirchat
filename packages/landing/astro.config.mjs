@@ -56,18 +56,6 @@ export default defineConfig({
             new URL('./src/lib/gpuix-web/gpuix-react-shim.tsx', import.meta.url),
           ),
         },
-        {
-          find: /^@gpuix\/(.+)$/,
-          replacement: `${fileURLToPath(new URL('../desktop/src/gpuix', import.meta.url))}/$1`,
-        },
-        {
-          find: /^@views\/(.+)$/,
-          replacement: `${fileURLToPath(new URL('../desktop/src/views', import.meta.url))}/$1`,
-        },
-        {
-          find: /^@desktop\/(.+)$/,
-          replacement: `${fileURLToPath(new URL('../desktop/src', import.meta.url))}/$1`,
-        },
       ],
     },
   },

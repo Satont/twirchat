@@ -38,7 +38,7 @@ assert_scope() {
 
 base="$(commit_files 'initial release' \
   packages/backend/src/index.ts \
-  packages/desktop/src/index.ts \
+  packages/desktop-cpui/src/main.rs \
   packages/shared/protocol.ts)"
 git -C "$repo" tag v1.0.0 "$base"
 
@@ -100,24 +100,18 @@ git -C "$repo" checkout -q -b branch-docs "$base"
 c_docs="$(commit_files 'docs only' docs/releasing.md)"
 assert_scope full auto v1.0.0 "$c_docs" 'docs only'
 
-# Untagged desktop-cpui commit followed by backend-only commit -> full.
+# Untagged desktop-cpui commit followed by backend-only commit -> full (compared to last desktop release).
 git -C "$repo" checkout -q -b branch-mixed-cpui "$base"
 commit_files 'untagged desktop-cpui feature' packages/desktop-cpui/src/main.rs > /dev/null
 c_mixed_cpui_backend="$(commit_files 'subsequent backend fix after cpui' packages/backend/src/index.ts)"
 assert_scope full auto v1.0.0 "$c_mixed_cpui_backend" 'untagged desktop-cpui commit plus backend fix'
 
-# Untagged desktop commit followed by backend-only commit -> full (compared to last desktop release).
-git -C "$repo" checkout -q -b branch-mixed "$base"
-commit_files 'untagged desktop feature' packages/desktop/src/index.ts > /dev/null
-c_mixed_backend="$(commit_files 'subsequent backend fix' packages/backend/src/index.ts)"
-assert_scope full auto v1.0.0 "$c_mixed_backend" 'untagged desktop commit plus backend fix'
-
 # Explicit backend-only override skips desktop even when desktop changed.
-assert_scope backend-only backend-only v1.0.0 "$c_mixed_backend" 'explicit backend-only override'
+assert_scope backend-only backend-only v1.0.0 "$c_mixed_cpui_backend" 'explicit backend-only override'
 
 # Unknown or non-ancestor base falls back to full.
 assert_scope full auto v9.9.9 "$c_backend1" 'missing base tag'
-assert_scope full auto "$c_mixed_backend" "$c_backend1" 'non-ancestor base'
+assert_scope full auto "$c_mixed_cpui_backend" "$c_backend1" 'non-ancestor base'
 
 # Invalid mode is rejected.
 if (cd "$repo" && bash "$classifier" invalid v1.0.0 "$c_backend1" > /dev/null 2>&1); then

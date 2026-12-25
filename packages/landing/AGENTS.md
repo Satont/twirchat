@@ -5,7 +5,7 @@ This package contains the TwirChat landing page (Astro + React TSX islands). Fol
 ## Desktop TSX reuse
 
 - Interactive previews live in `packages/landing/src/components/app/` as React `.tsx` islands.
-- Import desktop theme tokens, icons, and GPUIX TSX components directly from `@twirchat/desktop/preview` (re-exported with `DesktopThemeProvider` through `@/lib/gpuix-web`).
+- Import desktop theme tokens, icons, and preview TSX primitives from `@/lib/gpuix-web` (which provides `DesktopThemeProvider` and the local preview primitives under `src/lib/gpuix-web/preview/`).
 
 ## Code style
 

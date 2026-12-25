@@ -6,7 +6,7 @@ import type {
   PluginTransportContext,
   PluginTransportEmote,
   PluginTransportMessage,
-} from '../../packages/desktop/src/plugins/api'
+} from '../api'
 
 const ENDPOINT = 'https://streamx.satont.dev/api/query'
 const SUBSCRIPTION_ID = '1'
