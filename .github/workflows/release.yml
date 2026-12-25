@@ -235,6 +235,44 @@ jobs:
           gh release upload "$RELEASE_TAG" final-assets/* --clobber --repo "$GITHUB_REPOSITORY"
           gh release edit "$RELEASE_TAG" --draft=false --latest --repo "$GITHUB_REPOSITORY"
 
+  publish-aur:
+    name: Publish AUR twirchat-bin package
+    needs: [version, publish]
+    if: >-
+      !cancelled() &&
+      needs.version.outputs.build_desktop == 'true' &&
+      needs.publish.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.version.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: desktop-linux-x64
+          path: linux-assets
+      - name: Publish twirchat-bin PKGBUILD and .SRCINFO to AUR
+        shell: bash
+        env:
+          AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
+          AUR_MAINTAINER_NAME: ${{ vars.AUR_MAINTAINER_NAME }}
+          AUR_MAINTAINER_EMAIL: ${{ vars.AUR_MAINTAINER_EMAIL }}
+          RELEASE_TAG: ${{ needs.version.outputs.tag }}
+          RELEASE_VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          if test -z "$AUR_SSH_PRIVATE_KEY"; then
+            echo '::notice::AUR_SSH_PRIVATE_KEY secret is not configured; skipping AUR publication for twirchat-bin.'
+            exit 0
+          fi
+          curl --fail --silent --show-error --location --head --retry 5 --retry-delay 3 \
+            "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$RELEASE_TAG/dev.twirchat.app-linux-x64-Portable.tar.gz" \
+            > /dev/null
+          bash .github/scripts/publish-aur.sh linux-assets/PKGBUILD "$RELEASE_VERSION"
+
   deploy:
     needs: [version, backend, landing, publish]
     if: >-

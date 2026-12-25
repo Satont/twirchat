@@ -114,7 +114,10 @@ backend executable is built via `bun run build` and written to `packages/backend
      force a server-only deployment when unreleased desktop commits are already on `main`.
 5. For full releases, publication happens after the required builds succeed. The publisher creates
    a draft release (generating notes starting from the previous desktop GitHub Release), uploads
-   the installer packages, update feeds and `SHA256SUMS`, then publishes it. Server images are
+   the installer packages, update feeds and `SHA256SUMS`, then publishes it. Once the GitHub
+   Release is public, the `publish-aur` job pushes the updated `PKGBUILD` and `.SRCINFO` for
+   `twirchat-bin` to `ssh://aur@aur.archlinux.org/twirchat-bin.git` when the
+   `AUR_SSH_PRIVATE_KEY` secret is configured (skipping with a notice otherwise). Server images are
    published at `ghcr.io/satont/twirchat/backend:<version>` and `ghcr.io/satont/twirchat/landing:<version>`
    (plus `:latest`), and `backend-deploy.yml` updates the `production` branch and triggers Argo CD sync.
 
@@ -148,9 +151,10 @@ runtime or external `.node` native addons):
   - Self-updating `dev.twirchat.app-linux-x64.AppImage` (`--mainExe twirchat`). During self-update,
     `UpdateNix` and `sq.version` are staged outside the mounted AppImage squashfs so the updater can
     replace the AppImage atomically and restart the updated binary cleanly.
-  - Arch Linux `PKGBUILD` (`makepkg -si`), prebuilt `dev.twirchat.app-linux-x64.pkg.tar.zst`
-    (`pacman`), and portable `dev.twirchat.app-linux-x64-Portable.tar.gz` archives. These
-    non-AppImage builds do not run in-app Velopack self-updates; see the
+  - AUR `twirchat-bin` package (`yay -S twirchat-bin` / `paru -S twirchat-bin`), Arch Linux
+    `PKGBUILD` (`makepkg -si`), prebuilt `dev.twirchat.app-linux-x64.pkg.tar.zst` (`pacman`), and
+    portable `dev.twirchat.app-linux-x64-Portable.tar.gz` archives. These non-AppImage builds do
+    not run in-app Velopack self-updates; see the
     [Arch Linux install and update guide](arch-linux.md).
 - **Windows (`win-x64`)**: Velopack `dev.twirchat.app-win-x64-Setup.exe` (`--mainExe twirchat.exe`)
   and portable archive.
@@ -200,6 +204,24 @@ The macOS P12 must include both Developer ID identities. Enabling signing requir
 credential sets; missing credentials fail the release job. With signing disabled, each artifact
 includes a `signature-<runtime>.txt` file explicitly recording unsigned output. Do not add
 certificates or signing passwords to the source tree or release artifacts.
+
+### AUR publication (`twirchat-bin`)
+
+Full desktop releases automatically update the AUR `twirchat-bin` package once the GitHub Release
+is public. To enable automated AUR pushes in CI:
+
+1. Generate a dedicated Ed25519 SSH key pair without a passphrase (`ssh-keygen -t ed25519 -f ~/.ssh/id_aur_twirchat -N '' -C 'twirchat-aur-ci'`).
+2. Add the public key (`id_aur_twirchat.pub`) to your account on `aur.archlinux.org`.
+3. Store the private key (`id_aur_twirchat`) in GitHub **Settings → Secrets and variables → Actions → Secrets** as `AUR_SSH_PRIVATE_KEY`.
+4. Optionally override the default Git author (`Satont <satontworldwide@gmail.com>`) using repository variables `AUR_MAINTAINER_NAME` and `AUR_MAINTAINER_EMAIL`.
+
+To publish or re-sync a released version manually from a local checkout (using your configured AUR
+SSH key):
+
+```bash
+curl -fsSL -O https://github.com/Satont/twirchat/releases/download/v1.28.2/PKGBUILD
+bash .github/scripts/publish-aur.sh PKGBUILD 1.28.2
+```
 
 ## Deploy the backend
 
