@@ -13,12 +13,12 @@ The release pipeline is fully automated via GitHub Actions and triggers on:
 
 ### Desktop Application
 
-- **Linux**: x64 AppImage (Velopack, `linux-x64`)
+- **Linux**: x64 AppImage (Velopack, `linux-x64`), Arch Linux `.pkg.tar.zst` and `PKGBUILD`, and portable `.tar.gz`
 - **Windows**: x64 Setup `.exe` (Velopack, `win-x64`)
-- **macOS**: Apple Silicon (`osx-arm64`) and Intel (`osx-x64`) `.pkg` containing `TwirChat.app`
+- **macOS**: Apple Silicon (`osx-arm64`) `.pkg` containing `TwirChat.app`
 
 Velopack also publishes architecture-specific feeds named `releases.linux-x64.json`,
-`releases.win-x64.json`, `releases.osx-arm64.json`, and `releases.osx-x64.json` to the GitHub Release.
+`releases.win-x64.json`, and `releases.osx-arm64.json` to the GitHub Release.
 
 ### Backend
 
@@ -54,7 +54,7 @@ The workflow will automatically:
 1. Generate changelog from commits
 2. Build the native Rust CPUI desktop app (`packages/desktop-cpui`) for Linux, Windows, and macOS
 3. Create the GitHub Release with release metadata and `SHA256SUMS`
-4. Publish Velopack packages for each desktop channel (`linux-x64`, `win-x64`, `osx-arm64`, `osx-x64`)
+4. Publish Velopack packages for each desktop channel (`linux-x64`, `win-x64`, `osx-arm64`) plus Linux `.pkg.tar.zst`, `PKGBUILD`, and `.tar.gz` archives
 5. Build backend and landing Docker images
 
 ### Method 2: Manual Trigger
@@ -169,7 +169,7 @@ The desktop application uses Velopack for distribution and automatic updates:
 - **Stable only**: only stable version tags (`vX.Y.Z`) trigger a full Velopack release. Prerelease,
   beta, nightly, and unprefixed semver tags are rejected by the release contract.
 - **Platform feeds**: stable updates are provided through `releases.linux-x64.json`,
-  `releases.win-x64.json`, `releases.osx-arm64.json`, and `releases.osx-x64.json`.
+  `releases.win-x64.json`, and `releases.osx-arm64.json`.
 - **No signing**: current releases are unsigned and do not include Apple notarization or Windows code
   signing.
 

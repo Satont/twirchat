@@ -19,7 +19,7 @@ The `Quality` workflow validates pull requests and pushes to `main`:
 
 `Required checks` succeeds only after all prerequisite jobs succeed. Pull-request jobs have
 read-only repository access and do not publish packages or use signing credentials.
-On all four targets, desktop checks run the staged executable with `--twirchat-release-smoke`
+On all three targets, desktop checks run the staged executable with `--twirchat-release-smoke`
 from an isolated temporary working directory with ambient backend and mode environment variables
 cleared, verifying compile-time `RELEASE_VERSION`, `TWIRCHAT_BACKEND_URL`, derived WebSocket URL,
 `appId` (`dev.twirchat.app`), `environment` (`production`), target architecture, and
@@ -27,19 +27,20 @@ cleared, verifying compile-time `RELEASE_VERSION`, `TWIRCHAT_BACKEND_URL`, deriv
 Windows additionally verifies `VersionInfo.FileDescription == 'TwirChat'` and repeats the
 `--twirchat-release-smoke` probe against the `twirchat.exe` packaged inside the generated full
 `.nupkg` alongside checking `dev.twirchat.app-win-x64-Setup.exe` and `releases.win-x64.json`.
-Linux additionally enforces a `GLIBC <= 2.35` baseline via `objdump -T`, launches the packaged
-`.AppImage` (`APPIMAGE_EXTRACT_AND_RUN=1`) inside the isolated virtual X11 display (`qa:gui` with
-`Xvfb` and `bwrap`) requiring a painted frame and initialized SQLite profile database, and extracts
-the AppImage squashfs to verify `usr/bin/UpdateNix --help` and external `UpdateNix` + `sq.version`
-staging and atomic update/restart outside the AppImage mount (`qa-linux-update.ts`). Screenshots
-and logs are retained as the `distribution-qa-linux-x64` artifact.
+Linux additionally enforces a `GLIBC <= 2.35` baseline via `objdump -T`, builds and smoke-tests the
+portable `.tar.gz`, Arch `PKGBUILD`, and Arch `.pkg.tar.zst` archives (`package-linux-archives.sh`),
+launches the packaged `.AppImage` (`APPIMAGE_EXTRACT_AND_RUN=1`) inside the isolated virtual X11
+display (`qa:gui` with `Xvfb` and `bwrap`) requiring a painted frame and initialized SQLite profile
+database, and extracts the AppImage squashfs to verify `usr/bin/UpdateNix --help` and external
+`UpdateNix` + `sq.version` staging and atomic update/restart outside the AppImage mount
+(`qa-linux-update.ts`). Screenshots and logs are retained as the `distribution-qa-linux-x64`
+artifact.
 
 | Desktop target      | Native build runner | Installer/update channel |
 | ------------------- | ------------------- | ------------------------ |
 | Linux x64           | Ubuntu 22.04        | `linux-x64`              |
 | Windows x64         | Windows 2025        | `win-x64`                |
 | macOS Apple Silicon | macOS 15 arm64      | `osx-arm64`              |
-| macOS Intel         | macOS 15 Intel      | `osx-x64`                |
 
 Linux builds use Ubuntu 22.04 as the glibc 2.35 baseline. CPUI renders on the CPU through
 `softbuffer` over X11 or Wayland and does not require a GPU or Vulkan driver. macOS requires
@@ -143,20 +144,26 @@ detect damaged or mismatched downloads; they are published alongside the files i
 Each platform ships a single self-contained native Rust binary packaged with Velopack (no Bun
 runtime or external `.node` native addons):
 
-- **Linux (`linux-x64`)**: self-updating `dev.twirchat.app-linux-x64.AppImage` (`--mainExe twirchat`).
-  During self-update, `UpdateNix` and `sq.version` are staged outside the mounted AppImage squashfs
-  so the updater can replace the AppImage atomically and restart the updated binary cleanly.
+- **Linux (`linux-x64`)**:
+  - Self-updating `dev.twirchat.app-linux-x64.AppImage` (`--mainExe twirchat`). During self-update,
+    `UpdateNix` and `sq.version` are staged outside the mounted AppImage squashfs so the updater can
+    replace the AppImage atomically and restart the updated binary cleanly.
+  - Arch Linux `PKGBUILD` (`makepkg -si`), prebuilt `dev.twirchat.app-linux-x64.pkg.tar.zst`
+    (`pacman`), and portable `dev.twirchat.app-linux-x64-Portable.tar.gz` archives. These
+    non-AppImage builds do not run in-app Velopack self-updates; see the
+    [Arch Linux install and update guide](arch-linux.md).
 - **Windows (`win-x64`)**: Velopack `dev.twirchat.app-win-x64-Setup.exe` (`--mainExe twirchat.exe`)
   and portable archive.
-- **macOS (`osx-arm64`, `osx-x64`)**: `dev.twirchat.app-osx-{arm64,x64}-Setup.pkg` containing
-  `TwirChat.app` (`Contents/MacOS/TwirChat`, `Contents/Resources/icon.icns`, `Contents/Info.plist`).
+- **macOS (`osx-arm64`)**: `dev.twirchat.app-osx-arm64-Setup.pkg` containing `TwirChat.app`
+  (`Contents/MacOS/TwirChat`, `Contents/Resources/icon.icns`, `Contents/Info.plist`).
 
 Velopack CLI is pinned to `1.3.39-g8d2844f`. The package ID remains `dev.twirchat.app` and the
-channels remain `linux-x64`, `win-x64`, `osx-arm64`, and `osx-x64`, preserving 1-to-1 OTA upgrade
-compatibility for existing `dev.twirchat.app` installations. Each installed package records its
+channels are `linux-x64`, `win-x64`, and `osx-arm64`, preserving 1-to-1 OTA upgrade compatibility
+for existing `dev.twirchat.app` installations. Each installed package records its
 architecture-specific channel, and the updater reads `releases.<channel>.json` from the public
 GitHub release. Automatic checks respect the app setting. Users can download an available update
-and restart to apply it; development and unpackaged runs do not use the installed-app updater.
+and restart to apply it; development, portable, and Arch `pacman` runs do not use the installed-app
+updater.
 
 From the second release onward, packaging downloads the previous full package for the same
 channel before generating deltas. A previous feed JSON is not release notes and is not enough

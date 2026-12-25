@@ -78,11 +78,6 @@ jobs:
             rust-host: aarch64-apple-darwin
             main-exe: TwirChat
             pack-dir: bin/TwirChat.app
-          - os: macos-15-intel
-            runtime: osx-x64
-            rust-host: x86_64-apple-darwin
-            main-exe: TwirChat
-            pack-dir: bin/TwirChat.app
     defaults:
       run:
         shell: bash
@@ -153,11 +148,11 @@ jobs:
       - name: Install lockfile dependencies for Linux QA scripts
         if: runner.os == 'Linux'
         run: bun install --frozen-lockfile
-      - name: Install Linux build, AppImage, and isolated GUI QA dependencies
+      - name: Install Linux build, packaging, and isolated GUI QA dependencies
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y gcc g++ pkg-config libfuse2 \
+          sudo apt-get install -y gcc g++ pkg-config libfuse2 libarchive-tools zstd \
             libfontconfig-dev libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev \
             libx11-xcb-dev libxcb-shape0-dev libxcb-xfixes0-dev libssl-dev libzstd-dev \
             fonts-dejavu-core bubblewrap xvfb xauth xdotool
@@ -460,6 +455,68 @@ jobs:
             --releaseNotes release-notes.md "${icon[@]}" "${signing[@]}"
           printf 'Platform: %s\nVersion: %s\nSigning: %s\n' "$RUNTIME" "$RELEASE_VERSION" "$signature" > "releases/signature-$RUNTIME.txt"
           test -s "releases/releases.$RUNTIME.json"
+      - name: Package Linux portable tarball and Arch pacman archive
+        if: runner.os == 'Linux'
+        run: |
+          bash .github/scripts/package-linux-archives.sh \
+            packages/desktop-cpui/bin/twirchat \
+            packages/desktop-cpui/assets \
+            "$RELEASE_VERSION" \
+            packages/desktop-cpui/releases
+      - name: Verify Linux portable tarball and Arch pacman archive
+        if: runner.os == 'Linux'
+        env:
+          EXPECTED_BACKEND_URL: ${{ steps.metadata.outputs.backend-url }}
+        run: |
+          verify_dir="$(mktemp -d "$RUNNER_TEMP/twirchat-linux-archives.XXXXXX")"
+          trap 'rm -rf "$verify_dir"' EXIT
+          portable="$PWD/packages/desktop-cpui/releases/dev.twirchat.app-linux-x64-Portable.tar.gz"
+          arch_pkg="$PWD/packages/desktop-cpui/releases/dev.twirchat.app-linux-x64.pkg.tar.zst"
+          pkgbuild="$PWD/packages/desktop-cpui/releases/PKGBUILD"
+          test -s "$portable"
+          test -s "$arch_pkg"
+          test -s "$pkgbuild"
+          bash -n "$pkgbuild"
+          portable_sha256="$(sha256sum -- "$portable" | awk '{print $1}')"
+          grep -Fxq 'pkgname=twirchat' "$pkgbuild"
+          grep -Fxq "pkgver=${RELEASE_VERSION//-/_}" "$pkgbuild"
+          grep -Fxq "sha256sums=('${portable_sha256}')" "$pkgbuild"
+          mkdir -p "$verify_dir/portable" "$verify_dir/arch"
+          tar -xzf "$portable" -C "$verify_dir/portable"
+          test -x "$verify_dir/portable/twirchat/twirchat"
+          test -s "$verify_dir/portable/twirchat/dev.twirchat.app.desktop"
+          test -s "$verify_dir/portable/twirchat/icon.png"
+          test -s "$verify_dir/portable/twirchat/icon.svg"
+          zstd -dc "$arch_pkg" | bsdtar -xf - -C "$verify_dir/arch"
+          test -s "$verify_dir/arch/.PKGINFO"
+          test -s "$verify_dir/arch/.MTREE"
+          gzip -dc "$verify_dir/arch/.MTREE" | head -n 1 | grep -Fxq '#mtree'
+          grep -Fxq 'pkgname = twirchat' "$verify_dir/arch/.PKGINFO"
+          grep -Fxq "pkgver = ${RELEASE_VERSION//-/_}-1" "$verify_dir/arch/.PKGINFO"
+          grep -Fxq 'arch = x86_64' "$verify_dir/arch/.PKGINFO"
+          test -x "$verify_dir/arch/usr/bin/twirchat"
+          test -s "$verify_dir/arch/usr/share/applications/dev.twirchat.app.desktop"
+          test -s "$verify_dir/arch/usr/share/icons/hicolor/256x256/apps/dev.twirchat.app.png"
+          test -s "$verify_dir/arch/usr/share/icons/hicolor/scalable/apps/dev.twirchat.app.svg"
+          for packaged_exe in "$verify_dir/portable/twirchat/twirchat" "$verify_dir/arch/usr/bin/twirchat"; do
+            smoke_json="$(
+              cd "$verify_dir" && env \
+                -u CHATRIX_BACKEND_URL \
+                -u CHATRIX_BACKEND_WS_URL \
+                -u TWIRCHAT_BACKEND_URL \
+                -u TWIRCHAT_DEV \
+                -u NODE_ENV \
+                -u RELEASE_VERSION \
+                -u BACKEND_URL \
+                "$packaged_exe" --twirchat-release-smoke
+            )"
+            jq -e \
+              --arg version "$RELEASE_VERSION" \
+              --arg backend_url "$EXPECTED_BACKEND_URL" \
+              --arg target "$RUNTIME" \
+              '.appId == "dev.twirchat.app" and .version == $version and .backendUrl == $backend_url and .environment == "production" and .target == $target and .velopackStartup == true' \
+              <<< "$smoke_json" > /dev/null
+          done
       - name: Verify packaged Windows installer, feed, and nupkg binary smoke
         if: runner.os == 'Windows'
         working-directory: packages/desktop-cpui

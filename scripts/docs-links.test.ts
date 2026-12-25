@@ -4,7 +4,14 @@ import { isAbsolute, relative, resolve, sep } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const root = resolve(import.meta.dir, '..')
-const guides = ['AGENTS.md', 'docs/architecture.md', 'packages/backend/AGENTS.md']
+const guides = [
+  'AGENTS.md',
+  'README.md',
+  'docs/arch-linux.md',
+  'docs/architecture.md',
+  'docs/releasing.md',
+  'packages/backend/AGENTS.md',
+]
 
 function markdownLinks(markdown: string): Set<string> {
   const links = new Set<string>()

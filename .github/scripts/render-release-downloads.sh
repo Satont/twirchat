@@ -17,6 +17,8 @@ while IFS='|' read -r platform label filename; do
 done <<'DOWNLOADS'
 Windows (x64)|Installer (.exe)|dev.twirchat.app-win-x64-Setup.exe
 macOS (Apple Silicon)|Installer (.pkg)|dev.twirchat.app-osx-arm64-Setup.pkg
-macOS (Intel)|Installer (.pkg)|dev.twirchat.app-osx-x64-Setup.pkg
 Linux (x64)|AppImage|dev.twirchat.app-linux-x64.AppImage
+Linux (Arch x86_64)|Pacman package (.pkg.tar.zst)|dev.twirchat.app-linux-x64.pkg.tar.zst
+Linux (Arch PKGBUILD)|PKGBUILD|PKGBUILD
+Linux (x64 Portable)|Tarball (.tar.gz)|dev.twirchat.app-linux-x64-Portable.tar.gz
 DOWNLOADS

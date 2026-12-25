@@ -4,7 +4,7 @@ set -euo pipefail
 directory="${1:?Release asset directory required}"
 version="${2:?Release version required}"
 
-for runtime in linux-x64 win-x64 osx-arm64 osx-x64; do
+for runtime in linux-x64 win-x64 osx-arm64; do
   feed="$directory/releases.$runtime.json"
   jq -e --arg version "$version" '
     .Assets | type == "array" and length > 0
