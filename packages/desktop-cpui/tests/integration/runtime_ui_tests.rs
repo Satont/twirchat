@@ -433,6 +433,18 @@ fn autocomplete_favorites_local_commands_and_formatters_work() {
         AutocompleteSuggestion::Command { label, source: Some(twirchat_cpui::domain::BotCommandSource::StreamElements), .. }
         if label == "!donate"
     ));
+
+    // My channels (Home tab) resolves bot commands via target channel key when buffer_key is "home"
+    let home_bots = build_autocomplete_suggestions(
+        &rt,
+        "!d",
+        Platform::Twitch,
+        "satont",
+        twirchat_cpui::runtime::HOME_TAB_ID,
+        None,
+        None,
+    );
+    assert_eq!(home_bots.suggestions.len(), 2);
     let parsed = parse_composer_command("/pause").expect("parse /pause");
     assert_eq!(parsed.name, LocalCommandName::Pause);
 

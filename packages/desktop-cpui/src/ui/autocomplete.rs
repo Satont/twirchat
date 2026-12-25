@@ -11,7 +11,7 @@ use crate::domain::{
 use crate::model::{
     EmoteScalePreference, Platform, resolve_emote_inline_url, resolve_emote_scale_preference,
 };
-use crate::runtime::AppRuntime;
+use crate::runtime::{AppRuntime, HOME_TAB_ID, channel_buffer_key};
 use crate::theme::color::parse_color;
 use crate::ui::composer::build_mention_candidates;
 use crate::ui::state::UiState;
@@ -150,7 +150,30 @@ pub fn build_autocomplete_suggestions(
             active_bot_filter: None,
         },
         Some(AutocompleteMode::BotCommand) => {
-            let Some(cmds) = runtime.bot_commands.get(buffer_key) else {
+            let trimmed_slug = channel_slug.trim().trim_start_matches(['#', '@']);
+            let cmds = runtime
+                .bot_commands
+                .get(buffer_key)
+                .or_else(|| {
+                    (!trimmed_slug.is_empty())
+                        .then(|| channel_buffer_key(platform, trimmed_slug))
+                        .and_then(|key| runtime.bot_commands.get(&key))
+                })
+                .or_else(|| {
+                    if buffer_key != HOME_TAB_ID {
+                        return None;
+                    }
+                    runtime.active_accounts.iter().find_map(|(&acc_plat, acc)| {
+                        let uname = acc.username.trim();
+                        if uname.is_empty() {
+                            return None;
+                        }
+                        runtime
+                            .bot_commands
+                            .get(&channel_buffer_key(acc_plat, uname))
+                    })
+                });
+            let Some(cmds) = cmds else {
                 return AutocompleteSuggestionsResult::default();
             };
             let sources = enabled_bot_command_sources(runtime);
@@ -249,7 +272,15 @@ pub fn render_autocomplete_popup(
     let dpi_scale = ui.scale_factor();
     let emote_scale_settings = runtime.effective_app_settings().emote_scale;
 
-    let list_h = (suggestions.len() as f32 * 36.0 + 8.0).min(230.0);
+    let rail_content_h = if show_bot_rail {
+        // All button (26) + gap (4) + divider (1) + each bot icon button (26 + 4 gap)
+        31.0 + bot_sources.len() as f32 * 30.0
+    } else {
+        0.0
+    };
+    let list_h = (suggestions.len() as f32 * 36.0 + 8.0)
+        .max(rail_content_h)
+        .min(230.0);
     let mut clicked_idx: Option<usize> = None;
     let mut next_bot_filter: Option<Option<BotCommandSource>> = None;
 
