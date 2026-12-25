@@ -1,0 +1,250 @@
+use std::collections::HashMap;
+use std::time::Instant;
+
+use crate::cosmetics::EmotePickerSectionKind;
+use crate::domain::{BareTabCycleState, CompiledSearchQuery, ComposerState};
+use crate::model::{NormalizedChatMessage, Platform, SplitDirection};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ActiveMainView {
+    #[default]
+    Chat,
+    Platforms,
+    Settings,
+    ObsRemote,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum ModalKind {
+    #[default]
+    None,
+    AddChannel {
+        target_panel_id: Option<String>,
+        split_direction: Option<SplitDirection>,
+    },
+    FeedSources {
+        panel_id: String,
+    },
+    TabSelector,
+    SearchAllChats,
+    ChatHistory {
+        platform: Option<Platform>,
+        channel_id: Option<String>,
+    },
+    UserCard {
+        platform: Platform,
+        user_id: String,
+        username: String,
+        display_name: String,
+        channel_id: String,
+    },
+    ChatAppearance,
+    FontPicker,
+    Chatters {
+        platform: Platform,
+        channel_id: String,
+    },
+    TwitchActivities {
+        channel_id: String,
+    },
+    Whispers,
+    TwitchDeviceCode,
+    TabRenameColor {
+        tab_id: String,
+    },
+    ConfirmCloseTab {
+        tab_id: String,
+    },
+    Diagnostics,
+}
+
+#[derive(Debug, Clone)]
+pub struct ReplyTarget {
+    pub message_id: String,
+    pub author_name: String,
+    pub text_preview: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct MessageMenuTarget {
+    pub pane_id: String,
+    pub row_key: u64,
+    pub message: NormalizedChatMessage,
+    pub anchor_x: f32,
+    pub anchor_y: f32,
+}
+
+#[derive(Debug, Clone)]
+pub struct TabContextMenuState {
+    pub tab_id: String,
+    pub anchor_x: f32,
+    pub anchor_y: f32,
+}
+
+#[derive(Debug, Clone)]
+pub struct DividerDragState {
+    pub split_id: String,
+    pub divider_index: usize,
+    pub direction: SplitDirection,
+    pub last_pointer: f32,
+    pub pair_pixels: f32,
+}
+
+pub struct PaneUiState {
+    pub composer: ComposerState,
+    pub reply_target: Option<ReplyTarget>,
+    pub manual_paused: bool,
+    pub scroll_paused: bool,
+    pub missed_while_paused: usize,
+    pub last_seen_total: usize,
+    pub mentions_only: bool,
+    pub search_open: bool,
+    pub search_query: String,
+    pub compiled_search: CompiledSearchQuery,
+    pub filters_open: bool,
+    pub moderation_mode: bool,
+    pub emote_picker_open: bool,
+    pub emote_picker_search: String,
+    pub emote_picker_section: Option<EmotePickerSectionKind>,
+    pub autocomplete_selected: usize,
+    pub bare_tab_cycle: Option<BareTabCycleState>,
+    pub sender_menu_open: bool,
+    pub more_menu_open: bool,
+    pub home_send_platform: Platform,
+    pub pending_insert_text: Option<String>,
+    pub focus_composer_next: bool,
+    pub scroll_to_end_next: bool,
+    pub copied_row_key: Option<(u64, Instant)>,
+    pub dismissed_pinned_id: Option<String>,
+}
+
+impl Default for PaneUiState {
+    fn default() -> Self {
+        Self {
+            composer: ComposerState::default(),
+            reply_target: None,
+            manual_paused: false,
+            scroll_paused: false,
+            missed_while_paused: 0,
+            last_seen_total: 0,
+            mentions_only: false,
+            search_open: false,
+            search_query: String::new(),
+            compiled_search: CompiledSearchQuery::compile(""),
+            filters_open: false,
+            moderation_mode: false,
+            emote_picker_open: false,
+            emote_picker_search: String::new(),
+            emote_picker_section: None,
+            autocomplete_selected: 0,
+            bare_tab_cycle: None,
+            sender_menu_open: false,
+            more_menu_open: false,
+            home_send_platform: Platform::Twitch,
+            pending_insert_text: None,
+            focus_composer_next: false,
+            scroll_to_end_next: false,
+            copied_row_key: None,
+            dismissed_pinned_id: None,
+        }
+    }
+}
+
+impl PaneUiState {
+    pub fn is_paused(&self) -> bool {
+        self.manual_paused || self.scroll_paused
+    }
+
+    pub fn update_search_query(&mut self, next: String) {
+        if self.search_query != next {
+            self.search_query = next;
+            self.compiled_search = CompiledSearchQuery::compile(&self.search_query);
+        }
+    }
+}
+
+pub struct UiState {
+    pub main_view: ActiveMainView,
+    pub modal: ModalKind,
+    pub focused_pane_id: Option<String>,
+    pub panes: HashMap<String, PaneUiState>,
+    pub divider_drag: Option<DividerDragState>,
+    pub tab_context_menu: Option<TabContextMenuState>,
+    pub message_menu: Option<MessageMenuTarget>,
+
+    // Modal form state
+    pub add_channel_platform: Platform,
+    pub add_channel_input: String,
+    pub add_channel_error: Option<String>,
+    pub tab_rename_title: String,
+    pub tab_rename_color: String,
+    pub quick_switcher_query: String,
+    pub global_search_query: String,
+    pub obs_host_input: String,
+    pub obs_port_input: String,
+    pub obs_password_input: String,
+}
+
+impl Default for UiState {
+    fn default() -> Self {
+        Self {
+            main_view: ActiveMainView::Chat,
+            modal: ModalKind::None,
+            focused_pane_id: None,
+            panes: HashMap::new(),
+            divider_drag: None,
+            tab_context_menu: None,
+            message_menu: None,
+            add_channel_platform: Platform::Twitch,
+            add_channel_input: String::new(),
+            add_channel_error: None,
+            tab_rename_title: String::new(),
+            tab_rename_color: String::new(),
+            quick_switcher_query: String::new(),
+            global_search_query: String::new(),
+            obs_host_input: "127.0.0.1".to_string(),
+            obs_port_input: "4455".to_string(),
+            obs_password_input: String::new(),
+        }
+    }
+}
+
+impl UiState {
+    pub fn pane_mut(&mut self, pane_id: &str) -> &mut PaneUiState {
+        self.panes.entry(pane_id.to_string()).or_default()
+    }
+
+    pub fn open_add_channel(
+        &mut self,
+        target_panel_id: Option<String>,
+        split_direction: Option<SplitDirection>,
+    ) {
+        self.add_channel_input.clear();
+        self.add_channel_error = None;
+        self.modal = ModalKind::AddChannel {
+            target_panel_id,
+            split_direction,
+        };
+    }
+
+    pub fn open_tab_rename(
+        &mut self,
+        tab_id: String,
+        current_title: String,
+        current_color: String,
+    ) {
+        self.tab_rename_title = current_title;
+        self.tab_rename_color = current_color;
+        self.modal = ModalKind::TabRenameColor { tab_id };
+    }
+
+    pub fn close_popups(&mut self) {
+        self.tab_context_menu = None;
+        self.message_menu = None;
+        for pane in self.panes.values_mut() {
+            pane.emote_picker_open = false;
+            pane.sender_menu_open = false;
+            pane.more_menu_open = false;
+        }
+    }
+}

@@ -1,10 +1,10 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex as StdMutex};
 use std::time::{Duration, Instant};
 
-use cpui::Bitmap;
+use cpui::{Bitmap, Waker};
 use image::AnimationDecoder;
 use image::codecs::gif::{GifDecoder, GifEncoder};
 use image::imageops::FilterType;
@@ -522,6 +522,7 @@ pub struct ImageCache {
     avatar_lru: VecDeque<(String, u32)>,
     inflight_avatars: HashSet<(String, u32)>,
     max_avatar_entries: usize,
+    waker: Arc<StdMutex<Option<Waker>>>,
 }
 
 impl ImageCache {
@@ -561,6 +562,13 @@ impl ImageCache {
             avatar_lru: VecDeque::new(),
             inflight_avatars: HashSet::new(),
             max_avatar_entries: max_avatar_entries.max(32),
+            waker: Arc::new(StdMutex::new(None)),
+        }
+    }
+
+    pub fn set_waker(&self, waker: Waker) {
+        if let Ok(mut guard) = self.waker.lock() {
+            *guard = Some(waker);
         }
     }
 
@@ -754,6 +762,7 @@ impl ImageCache {
         let cache_dir = self.cache_dir.clone();
         let sem = Arc::clone(&self.semaphore);
         let tx = self.tx.clone();
+        let waker = Arc::clone(&self.waker);
 
         handle.spawn(async move {
             let _permit = match sem.acquire_owned().await {
@@ -767,6 +776,11 @@ impl ImageCache {
                 url: url_owned,
                 result,
             });
+            if let Ok(guard) = waker.lock()
+                && let Some(w) = guard.as_ref()
+            {
+                w.wake();
+            }
         });
     }
 
@@ -779,6 +793,7 @@ impl ImageCache {
         let cache_dir = self.cache_dir.clone();
         let sem = Arc::clone(&self.semaphore);
         let tx = self.tx.clone();
+        let waker = Arc::clone(&self.waker);
 
         handle.spawn(async move {
             let _permit = match sem.acquire_owned().await {
@@ -792,6 +807,11 @@ impl ImageCache {
                     make_circular_avatar_bitmap(&bytes, diameter).map_err(|e| e.to_string())
                 });
             let _ = tx.send(CompletedJob::Avatar { key, result });
+            if let Ok(guard) = waker.lock()
+                && let Some(w) = guard.as_ref()
+            {
+                w.wake();
+            }
         });
     }
 

@@ -288,6 +288,23 @@ impl PlatformCoordinator {
             .start(interval, self.internal_tx.clone());
     }
 
+    pub async fn set_status_targets(
+        &self,
+        targets: Vec<crate::net::backend_ws::ChannelStatusQuery>,
+    ) {
+        self.status_poller.lock().await.set_targets(targets).await;
+    }
+
+    pub async fn poll_statuses_now(&self, targets: &[crate::net::backend_ws::ChannelStatusQuery]) {
+        let statuses = self.status_poller.lock().await.poll_once(targets).await;
+        if !statuses.is_empty() {
+            let _ = self
+                .internal_tx
+                .send(PlatformRuntimeEvent::StreamStatuses(statuses))
+                .await;
+        }
+    }
+
     // ============================================================
     // Home Aggregator (500-msg ring buffer)
     // ============================================================

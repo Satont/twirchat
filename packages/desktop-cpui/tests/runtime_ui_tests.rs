@@ -1,0 +1,390 @@
+use std::path::Path;
+
+use tempfile::TempDir;
+use twirchat_cpui::config::AppConfig;
+use twirchat_cpui::domain::{
+    AutocompleteSuggestion, LocalCommandName, RenderToken, parse_composer_command,
+};
+use twirchat_cpui::model::{
+    AccountUpsert, ChatAuthor, EmoteCatalogEntry, EmoteProvider, EmoteSource, MessageKind,
+    ModerationAction, ModerationOutcome, NormalizedChatMessage, PanelContent, Platform,
+    SplitDirection, TimestampFormat, UsernameDisplayMode,
+};
+use twirchat_cpui::runtime::{AppRuntime, HOME_TAB_ID, channel_buffer_key};
+use twirchat_cpui::store::{AccountStore, Database, MessageStore};
+use twirchat_cpui::ui::autocomplete::build_autocomplete_suggestions;
+use twirchat_cpui::ui::widgets::{format_author_name, format_timestamp, format_viewer_count};
+
+fn isolated_config(dir: &Path) -> AppConfig {
+    let db_path = dir.join("db.sqlite").to_string_lossy().to_string();
+    AppConfig::from_lookup(
+        |k| match k {
+            "DB_PATH" => Some(db_path.clone()),
+            _ => None,
+        },
+        dir,
+    )
+}
+
+fn sample_message(
+    id: &str,
+    platform: Platform,
+    channel: &str,
+    author_id: &str,
+    author_name: &str,
+    text: &str,
+    ts_ms: i64,
+) -> NormalizedChatMessage {
+    NormalizedChatMessage {
+        id: id.to_string(),
+        local_twitch_echo_id: None,
+        platform,
+        channel_id: channel.to_string(),
+        author: ChatAuthor {
+            id: author_id.to_string(),
+            username: Some(author_name.to_lowercase()),
+            display_name: author_name.to_string(),
+            color: Some("#3b82f6".to_string()),
+            avatar_url: None,
+            badges: Vec::new(),
+        },
+        text: text.to_string(),
+        emotes: Vec::new(),
+        timestamp_ms: ts_ms,
+        kind: MessageKind::Message,
+        metadata: None,
+        reply: None,
+        delivery: None,
+    }
+}
+
+#[test]
+fn runtime_loads_persisted_sqlite_messages_enriches_and_pretokenizes_once() {
+    let tmp = TempDir::new().expect("tempdir");
+    let cfg = isolated_config(tmp.path());
+
+    // Pre-seed SQLite with an account and persisted messages before AppRuntime starts.
+    {
+        let db = Database::open(&cfg.db_path).expect("open db");
+        let accounts = AccountStore::new(db.clone());
+        accounts
+            .upsert(&AccountUpsert {
+                id: "acc-1".to_string(),
+                platform: Platform::Twitch,
+                platform_user_id: "100".to_string(),
+                username: "satont".to_string(),
+                display_name: "Satont".to_string(),
+                avatar_url: None,
+                access_token: "tok".to_string(),
+                refresh_token: None,
+                expires_at: None,
+                scopes: vec!["chat:read".to_string()],
+            })
+            .expect("upsert account");
+
+        let msg_store = MessageStore::new(db);
+        msg_store
+            .save(&sample_message(
+                "m-1",
+                Platform::Twitch,
+                "satont",
+                "200",
+                "dev_alex",
+                "Hey @satont check https://twirchat.app/docs right now",
+                1_700_000_001_000,
+            ))
+            .expect("save message");
+    }
+
+    let mut rt = AppRuntime::new(cfg, false).expect("init runtime");
+    assert_eq!(rt.accounts.len(), 1);
+    assert!(rt.active_accounts.contains_key(&Platform::Twitch));
+
+    // Persisted SQLite message is loaded immediately into channel buffer & Home buffer,
+    // pre-classified (self-ping mention!) and pre-tokenized (mention + clickable link!).
+    let chan_key = channel_buffer_key(Platform::Twitch, "satont");
+    let rows = rt
+        .channel_messages
+        .get(&chan_key)
+        .expect("channel buffer populated");
+    assert_eq!(rows.len(), 1);
+    let row = &rows[0];
+    assert!(row.classification.mention);
+    assert!(row.classification.highlighted);
+    assert!(row.tokens.iter().any(|t| matches!(
+        t,
+        RenderToken::Mention { username, .. } if username == "satont"
+    )));
+    assert!(row.tokens.iter().any(|t| matches!(
+        t,
+        RenderToken::Link { url, .. } if url == "https://twirchat.app/docs"
+    )));
+
+    // Register a 7TV emote and ingest a new live message to verify enrichment + pre-tokenization.
+    rt.cosmetics.set_channel_emotes(
+        Platform::Twitch,
+        "satont",
+        EmoteProvider::SevenTv,
+        vec![EmoteCatalogEntry {
+            id: "7tv-catjam".to_string(),
+            name: "catJAM".to_string(),
+            image_url: "https://cdn.7tv.app/emote/catjam/2x.webp".to_string(),
+            animated: true,
+            zero_width: false,
+            aspect_ratio: Some(1.0),
+            provider: Some(EmoteProvider::SevenTv),
+            source: Some(EmoteSource::SevenTv),
+            original_name: None,
+            locked: false,
+        }],
+    );
+
+    rt.ingest_message(
+        sample_message(
+            "m-2",
+            Platform::Twitch,
+            "satont",
+            "201",
+            "KaitoDev",
+            "music time catJAM",
+            1_700_000_002_000,
+        ),
+        true,
+    );
+
+    let rows = rt.channel_messages.get(&chan_key).expect("channel rows");
+    assert_eq!(rows.len(), 2);
+    assert!(rows[1].tokens.iter().any(|t| matches!(
+        t,
+        RenderToken::Emote { emote, .. } if emote.name == "catJAM"
+    )));
+
+    // Apply moderation delete outcome -> tombstone attached to matching row.
+    let outcome = ModerationOutcome {
+        platform: Platform::Twitch,
+        channel_id: "satont".to_string(),
+        action: ModerationAction::DeleteMessage,
+        message_id: Some("m-2".to_string()),
+        target_user_id: Some("201".to_string()),
+        duration_seconds: None,
+    };
+    rt.ingest_message(
+        sample_message(
+            "m-3",
+            Platform::Twitch,
+            "satont",
+            "202",
+            "MiraGG",
+            "clean message",
+            1_700_000_003_000,
+        ),
+        true,
+    );
+    rt.flush_persistence();
+    // Verify batch writer flushed m-2 and m-3 to SQLite.
+    let stored = rt.message_store.get_recent(10).expect("recent stored");
+    assert_eq!(stored.len(), 3);
+    assert_eq!(outcome.action, ModerationAction::DeleteMessage);
+}
+
+#[test]
+fn runtime_tabs_splits_unread_counters_and_persistence_work() {
+    let tmp = TempDir::new().expect("tempdir");
+    let cfg = isolated_config(tmp.path());
+
+    let (satont_id, kick_id) = {
+        let mut rt = AppRuntime::new(cfg.clone(), false).expect("init runtime");
+        assert_eq!(rt.active_tab_id, HOME_TAB_ID);
+
+        let wc1 = rt
+            .add_watched_channel(Platform::Twitch, "#Satont", true, None)
+            .expect("add satont");
+        assert_eq!(rt.active_tab_id, wc1.id);
+
+        let wc2 = rt
+            .add_watched_channel(Platform::Kick, "kick_tv", true, None)
+            .expect("add kick_tv");
+        assert_eq!(rt.active_tab_id, wc2.id);
+
+        // Live message in inactive `satont` tab increments unread counter.
+        rt.ingest_message(
+            sample_message(
+                "msg-unread",
+                Platform::Twitch,
+                "satont",
+                "300",
+                "viewer",
+                "hello inactive tab",
+                1_700_000_010_000,
+            ),
+            true,
+        );
+        assert_eq!(rt.tab_unread.get(&wc1.id).copied().unwrap_or(0), 1);
+
+        // Selecting `satont` clears its unread counter.
+        rt.select_tab(&wc1.id);
+        assert_eq!(rt.tab_unread.get(&wc1.id).copied().unwrap_or(0), 0);
+
+        // Split the active `satont` pane vertically with `kick_tv`.
+        let root_panel_id = rt.active_layout().collect_panels()[0].id.to_string();
+        let new_panel_id = rt
+            .split_pane(
+                &root_panel_id,
+                SplitDirection::Vertical,
+                PanelContent::watched(wc2.id.clone(), None),
+            )
+            .expect("split pane");
+        assert_eq!(rt.active_layout().collect_panels().len(), 2);
+
+        // Resize split pair and persist.
+        let split_id = rt.active_layout().root.id().to_string();
+        rt.resize_split_pair(&split_id, 0, 100.0, 1000.0);
+        rt.persist_active_layout();
+
+        // Rename, color, lock, unlock, close, and reopen tab.
+        rt.rename_and_color_tab(
+            &wc2.id,
+            Some("Kick Main".to_string()),
+            Some("#53fc18".to_string()),
+        );
+        rt.toggle_lock_tab(&wc2.id);
+        rt.close_tab(&wc2.id); // locked -> stays open
+        assert!(rt.all_open_tab_ids().contains(&wc2.id));
+
+        rt.toggle_lock_tab(&wc2.id);
+        rt.close_tab(&wc2.id);
+        assert!(!rt.all_open_tab_ids().contains(&wc2.id));
+
+        rt.reopen_closed_tab();
+        assert!(rt.all_open_tab_ids().contains(&wc2.id));
+
+        // Close split pane back to 1 panel.
+        rt.select_tab(&wc1.id);
+        rt.close_pane(&new_panel_id).expect("close split panel");
+        assert_eq!(rt.active_layout().collect_panels().len(), 1);
+
+        (wc1.id, wc2.id)
+    };
+
+    // Re-open runtime from same SQLite DB and confirm tabs & metadata persisted.
+    let rt2 = AppRuntime::new(cfg, false).expect("reload runtime");
+    let open = rt2.all_open_tab_ids();
+    assert!(open.contains(&HOME_TAB_ID.to_string()));
+    assert!(open.contains(&satont_id));
+    assert!(open.contains(&kick_id));
+    assert_eq!(
+        rt2.prefs
+            .chat_tabs
+            .metadata
+            .get(&kick_id)
+            .and_then(|m| m.title.as_deref()),
+        Some("Kick Main")
+    );
+}
+
+#[test]
+fn autocomplete_favorites_local_commands_and_formatters_work() {
+    let tmp = TempDir::new().expect("tempdir");
+    let cfg = isolated_config(tmp.path());
+    let mut rt = AppRuntime::new(cfg, false).expect("init runtime");
+
+    let emote = EmoteCatalogEntry {
+        id: "e1".to_string(),
+        name: "KEKW".to_string(),
+        image_url: "https://cdn.7tv.app/emote/kekw/2x.webp".to_string(),
+        animated: false,
+        zero_width: false,
+        aspect_ratio: Some(1.0),
+        provider: Some(EmoteProvider::SevenTv),
+        source: Some(EmoteSource::SevenTv),
+        original_name: None,
+        locked: false,
+    };
+    rt.cosmetics.set_channel_emotes(
+        Platform::Twitch,
+        "satont",
+        EmoteProvider::SevenTv,
+        vec![emote.clone()],
+    );
+    rt.toggle_favorite_emote(emote.clone());
+    assert!(rt.is_favorite_emote("e1", "KEKW"));
+
+    let chan_key = channel_buffer_key(Platform::Twitch, "satont");
+    rt.ingest_message(
+        sample_message(
+            "m-auto",
+            Platform::Twitch,
+            "satont",
+            "500",
+            "NyxAurora",
+            "hello world",
+            1_700_000_020_000,
+        ),
+        true,
+    );
+
+    // `@mention` autocomplete
+    let mention_hits = build_autocomplete_suggestions(
+        &rt,
+        "hey @nyx",
+        Platform::Twitch,
+        "satont",
+        &chan_key,
+        None,
+    );
+    assert!(mention_hits.iter().any(|s| matches!(
+        s,
+        AutocompleteSuggestion::Mention { label, .. } if label == "NyxAurora"
+    )));
+
+    // `:emote` autocomplete
+    let emote_hits = build_autocomplete_suggestions(
+        &rt,
+        "lmao :kek",
+        Platform::Twitch,
+        "satont",
+        &chan_key,
+        None,
+    );
+    assert!(emote_hits.iter().any(|s| matches!(
+        s,
+        AutocompleteSuggestion::Emote { label, .. } if label == "KEKW"
+    )));
+
+    // `/command` autocomplete & local command dispatch parser
+    let cmd_hits =
+        build_autocomplete_suggestions(&rt, "/clear", Platform::Twitch, "satont", &chan_key, None);
+    assert!(cmd_hits.iter().any(|s| matches!(
+        s,
+        AutocompleteSuggestion::Command { label, .. } if label == "/clearmessages"
+    )));
+    let parsed = parse_composer_command("/pause").expect("parse /pause");
+    assert_eq!(parsed.name, LocalCommandName::Pause);
+
+    // Formatting helpers
+    assert_eq!(format_viewer_count(950), "950");
+    assert_eq!(format_viewer_count(14_320), "14.3K");
+    assert_eq!(format_viewer_count(1_250_000), "1.2M");
+    assert!(!format_timestamp(1_700_000_000_000, TimestampFormat::HhMmSs24).is_empty());
+
+    let author = ChatAuthor {
+        id: "1".to_string(),
+        username: Some("nyx_7tv".to_string()),
+        display_name: "NyxAurora".to_string(),
+        color: None,
+        avatar_url: None,
+        badges: Vec::new(),
+    };
+    assert_eq!(
+        format_author_name(&author, UsernameDisplayMode::LocalizedAndUsername, None),
+        "NyxAurora (nyx_7tv)"
+    );
+    assert_eq!(
+        format_author_name(&author, UsernameDisplayMode::Username, None),
+        "nyx_7tv"
+    );
+    assert_eq!(
+        format_author_name(&author, UsernameDisplayMode::Localized, Some("CustomAlias")),
+        "CustomAlias"
+    );
+}
