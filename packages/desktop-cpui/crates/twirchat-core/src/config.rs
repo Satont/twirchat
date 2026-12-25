@@ -150,6 +150,32 @@ impl AppConfig {
         Self::from_lookup(|key| std::env::var(key).ok(), &home)
     }
 
+    /// Loads configuration from process environment variables, falling back to `.env` files
+    /// in debug builds (`cargo run` / `bun run dev:desktop`). Process env vars always take
+    /// precedence, and release builds ignore `.env` files.
+    pub fn from_env_with_dev_dotenv(paths: &[PathBuf]) -> Self {
+        if !cfg!(debug_assertions) {
+            return Self::from_env();
+        }
+        let mut fallback = std::collections::HashMap::new();
+        for path in paths {
+            if let Ok(contents) = std::fs::read_to_string(path) {
+                for (key, value) in parse_dotenv(&contents) {
+                    fallback.entry(key).or_insert(value);
+                }
+            }
+        }
+        let home = resolve_user_home_dir();
+        Self::from_lookup(
+            |key| {
+                std::env::var(key)
+                    .ok()
+                    .or_else(|| fallback.get(key).cloned())
+            },
+            &home,
+        )
+    }
+
     pub fn from_lookup<F>(lookup: F, home_dir: &Path) -> Self
     where
         F: Fn(&str) -> Option<String>,
@@ -479,4 +505,62 @@ mod tests {
         let missing_all = resolve_user_home_dir_from(|_| None, || None);
         assert_eq!(missing_all, PathBuf::from("."));
     }
+
+    #[test]
+    fn parse_dotenv_handles_comments_exports_and_quotes() {
+        let parsed = parse_dotenv(
+            r#"
+            # comment line
+            NODE_ENV=development
+            export TWIRCHAT_TWITCH_CLIENT_ID="abc123"
+            CHATRIX_BACKEND_URL='http://127.0.0.1:3000'
+            EMPTY=
+            INVALID_LINE
+            "#,
+        );
+        assert_eq!(
+            parsed.get("NODE_ENV").map(String::as_str),
+            Some("development")
+        );
+        assert_eq!(
+            parsed.get("TWIRCHAT_TWITCH_CLIENT_ID").map(String::as_str),
+            Some("abc123")
+        );
+        assert_eq!(
+            parsed.get("CHATRIX_BACKEND_URL").map(String::as_str),
+            Some("http://127.0.0.1:3000")
+        );
+        assert_eq!(parsed.get("EMPTY").map(String::as_str), Some(""));
+        assert!(!parsed.contains_key("INVALID_LINE"));
+    }
+}
+
+/// Parses simple `.env` `KEY=VALUE` lines (ignoring blank lines and `#` comments,
+/// stripping optional `export ` prefixes and matching surrounding quotes).
+pub fn parse_dotenv(contents: &str) -> std::collections::HashMap<String, String> {
+    let mut map = std::collections::HashMap::new();
+    for raw_line in contents.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let line = line.strip_prefix("export ").map_or(line, str::trim_start);
+        let Some((raw_key, raw_val)) = line.split_once('=') else {
+            continue;
+        };
+        let key = raw_key.trim();
+        if key.is_empty() {
+            continue;
+        }
+        let val = raw_val.trim();
+        let unquoted = if (val.starts_with('"') && val.ends_with('"') && val.len() >= 2)
+            || (val.starts_with('\'') && val.ends_with('\'') && val.len() >= 2)
+        {
+            &val[1..val.len() - 1]
+        } else {
+            val
+        };
+        map.insert(key.to_string(), unquoted.to_string());
+    }
+    map
 }
