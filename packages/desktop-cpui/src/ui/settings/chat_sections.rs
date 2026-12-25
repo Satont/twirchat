@@ -1706,10 +1706,9 @@ fn render_rules_editor(
                 .text_size(12)
                 .text_color(theme.text2);
             }
-            for idx in 0..len {
-                let rule_id = rules.highlights[idx].id.clone();
+            for (idx, rule) in rules.highlights.iter_mut().enumerate() {
+                let rule_id = rule.id.clone();
                 let is_open = expanded_id.as_deref() == Some(rule_id.as_str());
-                let rule = &mut rules.highlights[idx];
                 let preview_color = parse_color(&rule.color).unwrap_or(theme.accent.tint15);
                 let title = rule
                     .name
@@ -2016,10 +2015,9 @@ fn render_rules_editor(
                 .text_size(12)
                 .text_color(theme.text2);
             }
-            for idx in 0..len {
-                let rule_id = rules.ignores[idx].id.clone();
+            for (idx, rule) in rules.ignores.iter_mut().enumerate() {
+                let rule_id = rule.id.clone();
                 let is_open = expanded_id.as_deref() == Some(rule_id.as_str());
-                let rule = &mut rules.ignores[idx];
                 let title = rule
                     .name
                     .as_deref()

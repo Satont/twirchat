@@ -22,8 +22,8 @@ use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
 use cpui::{
-    Align, AppControl, Appearance, Color, Place, Rect, Side, SubpixelOrder, TextAntialias,
-    TextScale, Ui, Window,
+    Align, AppControl, Appearance, Color, CursorIcon, Place, Rect, Side, SubpixelOrder,
+    TextAntialias, TextScale, Ui, Window,
 };
 
 use crate::assets::fonts::RegisteredFonts;
@@ -41,6 +41,7 @@ use crate::ui::settings_view::{render_settings_leave_dialog, render_settings_vie
 use crate::ui::splits::render_watched_splits;
 use crate::ui::state::{ActiveMainView, ModalKind, PaneFilteredCache, UiState};
 use crate::ui::tab_bar::render_app_header;
+use crate::ui::widgets::hairline_h;
 
 pub struct TwirChatApp {
     pub runtime: AppRuntime,
@@ -470,6 +471,25 @@ impl cpui::App for TwirChatApp {
                 // 1. Top `app-header` (Navigation + ChannelTabBar + `+`)
                 render_app_header(ui, &mut self.runtime, &mut self.ui_state);
 
+                // 1b. Compact dismissible main-window OTA update bar when ReadyToRestart
+                if let Some(ready_version) = self.runtime.updater.ready_banner_version() {
+                    let lang = self
+                        .ui_state
+                        .effective_app_settings(&self.runtime.prefs.app_settings)
+                        .language;
+                    let (_, banner_action) =
+                        render_update_ready_banner(ui, &theme, &ready_version, lang);
+                    match banner_action {
+                        UpdateBannerAction::None => {}
+                        UpdateBannerAction::Restart => {
+                            self.runtime.updater.apply_and_restart();
+                        }
+                        UpdateBannerAction::Later => {
+                            self.runtime.updater.dismiss_banner();
+                        }
+                    }
+                }
+
                 // 2. Main content view area
                 ui.column()
                     .fill()
@@ -622,6 +642,109 @@ impl cpui::App for TwirChatApp {
             ui.request_repaint_after(delay);
         }
     }
+}
+
+/// User action triggered from the main-window ready-to-install update banner.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum UpdateBannerAction {
+    None,
+    Restart,
+    Later,
+}
+
+/// Renders a compact, non-intrusive dismissible update bar in the main window when an OTA
+/// update has finished downloading (`UpdateStatus::ReadyToRestart`) and has not been dismissed
+/// for the current session.
+pub(crate) fn render_update_ready_banner(
+    ui: &mut Ui<'_>,
+    theme: &crate::theme::ResolvedTheme,
+    version: &str,
+    lang: Language,
+) -> (Rect, UpdateBannerAction) {
+    let message = match lang {
+        Language::En => format!("Update v{version} ready to install"),
+        Language::Ru => format!("Обновление v{version} готово к установке"),
+    };
+    let restart_label = match lang {
+        Language::En => "Restart",
+        Language::Ru => "Перезапустить",
+    };
+    let later_label = match lang {
+        Language::En => "Later",
+        Language::Ru => "Позже",
+    };
+
+    let mut action = UpdateBannerAction::None;
+    let mut bar_rect = Rect::default();
+
+    ui.column().w_fill().bg(theme.accent.tint12).children(|ui| {
+        let (_, row_resp) = ui
+            .row()
+            .w_fill()
+            .px(12)
+            .py(5)
+            .gap(8)
+            .items_center()
+            .justify_between()
+            .children_with_response(|ui| {
+                ui.row().fill().gap(8).items_center().children(|ui| {
+                    ui.row().size(6, 6).rounded_full().bg(theme.accent.primary);
+                    ui.text(&message)
+                        .text_size(12)
+                        .font_medium()
+                        .text_color(theme.text)
+                        .truncate();
+                });
+
+                ui.row().gap(6).items_center().children(|ui| {
+                    let (_, restart_resp) = ui
+                        .row()
+                        .px(10)
+                        .py(3)
+                        .rounded(5)
+                        .bg(theme.accent.deep)
+                        .hover(|s| s.bg(theme.accent.deep_hover))
+                        .center()
+                        .children_with_response(|ui| {
+                            ui.text(restart_label)
+                                .text_size(12)
+                                .font_semibold()
+                                .text_color(theme.accent.on_deep);
+                        });
+                    if restart_resp.hovered() {
+                        ui.set_cursor(CursorIcon::Pointer);
+                    }
+                    if restart_resp.clicked() {
+                        action = UpdateBannerAction::Restart;
+                    }
+
+                    let (_, later_resp) = ui
+                        .row()
+                        .px(8)
+                        .py(3)
+                        .rounded(5)
+                        .bg(Color::hex(0x000000).alpha(0.0))
+                        .hover(|s| s.bg(theme.fill_hover))
+                        .center()
+                        .children_with_response(|ui| {
+                            ui.text(later_label)
+                                .text_size(12)
+                                .font_medium()
+                                .text_color(theme.text2);
+                        });
+                    if later_resp.hovered() {
+                        ui.set_cursor(CursorIcon::Pointer);
+                    }
+                    if later_resp.clicked() {
+                        action = UpdateBannerAction::Later;
+                    }
+                });
+            });
+        bar_rect = row_resp.rect();
+        hairline_h(ui, theme.accent.tint45);
+    });
+
+    (bar_rect, action)
 }
 
 /// Renders the global top-center `ChatNotice` toast matching GPUIX `App.tsx:ChatNotice`.
@@ -1162,5 +1285,64 @@ mod tests {
             next >= Duration::from_millis(30),
             "coalesced emotes should defer next wakeup to >= 30ms, got {next:?}"
         );
+    }
+
+    #[test]
+    fn update_ready_banner_renders_compact_bar_and_dismissal_marks_runtime_dirty() {
+        use crate::updater::{UpdateService, UpdateStatus};
+
+        struct BannerHarness {
+            theme: crate::theme::ResolvedTheme,
+            lang: Language,
+            rect: Rect,
+        }
+
+        impl cpui::App for BannerHarness {
+            fn ui(&mut self, ui: &mut Ui<'_>) {
+                ui.column().fill().children(|ui| {
+                    let (rect, _) = render_update_ready_banner(ui, &self.theme, "1.9.0", self.lang);
+                    self.rect = rect;
+                });
+            }
+        }
+
+        let (_dir, mut runtime) = isolated_test_runtime();
+        let updater = UpdateService::new();
+        runtime.set_updater(updater.clone());
+
+        updater.set_status_for_test(UpdateStatus::ReadyToRestart {
+            version: "1.9.0".to_string(),
+        });
+        assert!(runtime.poll());
+        assert_eq!(updater.ready_banner_version().as_deref(), Some("1.9.0"));
+
+        for lang in [Language::En, Language::Ru] {
+            let mut target = cpui::Offscreen::new(640.0, 200.0, 1.0).expect("offscreen");
+            let mut ctx = cpui::Context::new(cpui::Theme::dark());
+            let mut harness = BannerHarness {
+                theme: runtime.resolved_theme,
+                lang,
+                rect: Rect::default(),
+            };
+            ctx.frame(&mut target, &mut harness);
+            ctx.frame(&mut target, &mut harness);
+            assert!(
+                harness.rect.w > 200.0 && harness.rect.h > 18.0 && harness.rect.h < 60.0,
+                "update ready banner for {lang:?} must be compact and visible: {:?}",
+                harness.rect
+            );
+        }
+
+        // Dismissing the banner must mark runtime.poll() visually dirty and hide the banner
+        // while keeping the gear attention indicator active.
+        assert!(!runtime.poll());
+        updater.dismiss_banner();
+        assert!(
+            runtime.poll(),
+            "dismissing main-window update banner must mark AppRuntime::poll() visually dirty"
+        );
+        assert_eq!(updater.ready_banner_version(), None);
+        assert!(updater.has_attention_indicator());
+        updater.shutdown();
     }
 }

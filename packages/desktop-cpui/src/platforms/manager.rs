@@ -1057,12 +1057,12 @@ impl Drop for PlatformCoordinator {
     fn drop(&mut self) {
         let _ = self.pump_shutdown.send(true);
         if let Ok(home) = self.home_adapters.try_lock() {
-            for (_, (_, adapter)) in home.iter() {
+            for (_, adapter) in home.values() {
                 adapter.stop_now();
             }
         }
         if let Ok(watched) = self.watched_active.try_lock() {
-            for (_, entry) in watched.iter() {
+            for entry in watched.values() {
                 entry.adapter.stop_now();
             }
         }

@@ -221,6 +221,7 @@ type ExitHook = Box<dyn Fn(i32) + Send + Sync>;
 
 struct UpdaterState {
     status: UpdateStatus,
+    banner_dismissed: bool,
     manager: ManagerSlot,
     pending_update: Option<UpdateInfo>,
     in_flight_check: bool,
@@ -238,6 +239,7 @@ impl Default for UpdaterState {
     fn default() -> Self {
         Self {
             status: UpdateStatus::Idle,
+            banner_dismissed: false,
             manager: ManagerSlot::Uninitialized,
             pending_update: None,
             in_flight_check: false,
@@ -406,14 +408,18 @@ impl UpdateService {
         }
     }
 
-    /// Returns a monotonic counter incremented every time [`UpdateStatus`] transitions,
-    /// allowing `AppRuntime::poll()` to mark `visual_dirty = true` for background updater wakes.
+    /// Returns a monotonic counter incremented every time [`UpdateStatus`] transitions or
+    /// banner visibility changes, allowing `AppRuntime::poll()` to mark `visual_dirty = true`
+    /// for background updater wakes.
     pub fn revision(&self) -> u64 {
         self.inner.revision.load(Ordering::Acquire)
     }
 
     fn set_status_locked(&self, guard: &mut UpdaterState, next: UpdateStatus) {
         if guard.status != next {
+            if matches!(next, UpdateStatus::ReadyToRestart { .. }) {
+                guard.banner_dismissed = false;
+            }
             guard.status = next;
             self.inner.revision.fetch_add(1, Ordering::Release);
         }
@@ -426,6 +432,76 @@ impl UpdateService {
             .lock()
             .map(|g| g.status.clone())
             .unwrap_or(UpdateStatus::Idle)
+    }
+
+    /// Returns true when the Settings gear icon should display an update attention indicator
+    /// (`Available`, `Downloading`, or `ReadyToRestart`), even after the main-window banner
+    /// has been dismissed for the current session.
+    pub fn has_attention_indicator(&self) -> bool {
+        self.inner
+            .state
+            .lock()
+            .map(|g| {
+                matches!(
+                    g.status,
+                    UpdateStatus::Available { .. }
+                        | UpdateStatus::Downloading { .. }
+                        | UpdateStatus::ReadyToRestart { .. }
+                )
+            })
+            .unwrap_or(false)
+    }
+
+    /// Returns the ready-to-install version for the main-window update banner when the
+    /// status is [`UpdateStatus::ReadyToRestart`] and the banner has not been dismissed.
+    pub fn ready_banner_version(&self) -> Option<String> {
+        let guard = self.inner.state.lock().ok()?;
+        if guard.banner_dismissed {
+            return None;
+        }
+        match &guard.status {
+            UpdateStatus::ReadyToRestart { version } => Some(version.clone()),
+            _ => None,
+        }
+    }
+
+    /// Returns true if the main-window update banner has been dismissed for this session.
+    pub fn is_banner_dismissed(&self) -> bool {
+        self.inner
+            .state
+            .lock()
+            .map(|g| g.banner_dismissed)
+            .unwrap_or(false)
+    }
+
+    /// Dismisses the main-window update banner for the current session while keeping
+    /// `UpdateStatus::ReadyToRestart`, Settings -> General actions, and the Settings gear
+    /// indicator dot available.
+    pub fn dismiss_banner(&self) {
+        let waker = {
+            let Ok(mut guard) = self.inner.state.lock() else {
+                return;
+            };
+            if guard.banner_dismissed {
+                return;
+            }
+            guard.banner_dismissed = true;
+            self.inner.revision.fetch_add(1, Ordering::Release);
+            guard.waker.clone()
+        };
+        wake_ui(waker);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_status_for_test(&self, next: UpdateStatus) {
+        let waker = {
+            let Ok(mut guard) = self.inner.state.lock() else {
+                return;
+            };
+            self.set_status_locked(&mut guard, next);
+            guard.waker.clone()
+        };
+        wake_ui(waker);
     }
 
     /// Returns true if an update release is currently staged in memory for download/apply.
@@ -459,24 +535,28 @@ impl UpdateService {
         }
     }
 
+    fn is_auto_check_active(&self) -> bool {
+        self.inner
+            .auto_signal
+            .lock()
+            .map(|sig| !sig.shutdown && sig.enabled)
+            .unwrap_or(false)
+    }
+
     fn auto_check_worker(&self, initial_delay: Duration, interval: Duration) {
         if !self.wait_until_enabled_or_shutdown(Some(initial_delay)) {
             return;
         }
 
         loop {
-            let should_check = self
-                .inner
-                .auto_signal
-                .lock()
-                .map(|sig| !sig.shutdown && sig.enabled)
-                .unwrap_or(false);
-
-            if should_check {
+            if self.is_auto_check_active() {
                 let status = self.check_now_blocking(false);
                 if matches!(status, UpdateStatus::Unpackaged) {
                     // Stop background timer cleanly when running an unpackaged/dev build.
                     return;
+                }
+                if matches!(status, UpdateStatus::Available { .. }) && self.is_auto_check_active() {
+                    self.download_blocking(false);
                 }
             }
 
@@ -682,24 +762,20 @@ impl UpdateService {
         next_status
     }
 
-    /// Starts downloading the currently available update on a background thread with
-    /// integer-percentage progress coalescing.
-    pub fn download(&self) {
+    fn begin_download(&self, clear_skipped: bool) -> Option<(UpdateManager, UpdateInfo)> {
         let (manager, info, db_opt, waker) = {
             let Ok(mut guard) = self.inner.state.lock() else {
-                return;
+                return None;
             };
             if guard.in_flight_download || guard.in_flight_apply {
-                return;
+                return None;
             }
             if matches!(guard.status, UpdateStatus::ReadyToRestart { .. }) {
-                return;
+                return None;
             }
-            let Some(info) = guard.pending_update.clone() else {
-                return;
-            };
+            let info = guard.pending_update.clone()?;
             let ManagerSlot::Ready(mgr) = &guard.manager else {
-                return;
+                return None;
             };
             let mgr = mgr.clone();
             let version = info.TargetFullRelease.Version.clone();
@@ -715,20 +791,47 @@ impl UpdateService {
         };
 
         // User explicitly chose to download — clear any skipped-version marker.
-        if let Some(ref db) = db_opt {
+        if clear_skipped && let Some(ref db) = db_opt {
             clear_skipped_if_matches(db, &info.TargetFullRelease.SHA256);
         }
         wake_ui(waker);
-
-        let service = self.clone();
-        let _ = thread::Builder::new()
-            .name("twirchat-updater-download".to_string())
-            .spawn(move || {
-                service.download_worker(manager, info);
-            });
+        Some((manager, info))
     }
 
-    fn download_worker(&self, manager: UpdateManager, info: UpdateInfo) {
+    /// Starts downloading the currently available update on a background thread with
+    /// integer-percentage progress coalescing.
+    pub fn download(&self) {
+        let Some((manager, info)) = self.begin_download(true) else {
+            return;
+        };
+        let service = self.clone();
+        if let Err(err) = thread::Builder::new()
+            .name("twirchat-updater-download".to_string())
+            .spawn(move || {
+                service.download_worker(manager, info, true);
+            })
+        {
+            tracing::warn!(error = %err, "Failed to spawn updater download thread");
+            if let Ok(mut guard) = self.inner.state.lock() {
+                guard.in_flight_download = false;
+                self.set_status_locked(
+                    &mut guard,
+                    UpdateStatus::Error(format!("Failed to start download thread: {err}")),
+                );
+            }
+        }
+    }
+
+    /// Synchronously downloads the currently available update in the background auto-check
+    /// loop so updates transition straight to [`UpdateStatus::ReadyToRestart`].
+    fn download_blocking(&self, manual: bool) {
+        let Some((manager, info)) = self.begin_download(manual) else {
+            return;
+        };
+        self.download_worker(manager, info, manual);
+    }
+
+    fn download_worker(&self, manager: UpdateManager, info: UpdateInfo, manual: bool) {
         let version = info.TargetFullRelease.Version.clone();
         let (tx, rx) = mpsc::channel::<i16>();
 
@@ -771,7 +874,21 @@ impl UpdateService {
             guard.in_flight_download = false;
             let next = match result {
                 Ok(()) => UpdateStatus::ReadyToRestart { version },
-                Err(err) => UpdateStatus::Error(format_updater_error(&err)),
+                Err(err) => {
+                    let formatted = format_updater_error(&err);
+                    if manual {
+                        UpdateStatus::Error(formatted)
+                    } else {
+                        tracing::warn!(error = %formatted, "Automatic update download failed");
+                        let target = &info.TargetFullRelease;
+                        UpdateStatus::Available {
+                            version: target.Version.clone(),
+                            sha256: target.SHA256.trim().to_string(),
+                            size_bytes: target.Size,
+                            release_notes: non_empty_trimmed(&target.NotesMarkdown),
+                        }
+                    }
+                }
             };
             self.set_status_locked(&mut guard, next);
             guard.waker.clone()
@@ -1086,5 +1203,72 @@ mod tests {
         assert_eq!(status, UpdateStatus::Unpackaged);
         assert_eq!(service.status(), UpdateStatus::Unpackaged);
         service.shutdown();
+    }
+
+    #[test]
+    fn banner_dismissal_bumps_revision_and_preserves_gear_indicator() {
+        let service = UpdateService::new();
+        assert!(!service.has_attention_indicator());
+        assert_eq!(service.ready_banner_version(), None);
+        assert!(!service.is_banner_dismissed());
+
+        service.set_status_for_test(UpdateStatus::Available {
+            version: "2.0.0".to_string(),
+            sha256: "abc".to_string(),
+            size_bytes: 1024,
+            release_notes: None,
+        });
+        assert!(service.has_attention_indicator());
+        assert_eq!(service.ready_banner_version(), None);
+
+        service.set_status_for_test(UpdateStatus::Downloading {
+            version: "2.0.0".to_string(),
+            progress_percent: 42,
+        });
+        assert!(service.has_attention_indicator());
+        assert_eq!(service.ready_banner_version(), None);
+
+        service.set_status_for_test(UpdateStatus::ReadyToRestart {
+            version: "2.0.0".to_string(),
+        });
+        assert!(service.has_attention_indicator());
+        assert_eq!(service.ready_banner_version().as_deref(), Some("2.0.0"));
+        assert!(!service.is_banner_dismissed());
+
+        let rev_before_dismiss = service.revision();
+        service.dismiss_banner();
+        assert!(
+            service.revision() > rev_before_dismiss,
+            "dismiss_banner() must bump revision for AppRuntime::poll()"
+        );
+        assert!(service.is_banner_dismissed());
+        assert_eq!(service.ready_banner_version(), None);
+        // Dismissing the banner must keep ReadyToRestart and gear indicator active.
+        assert!(service.has_attention_indicator());
+        assert_eq!(
+            service.status(),
+            UpdateStatus::ReadyToRestart {
+                version: "2.0.0".to_string()
+            }
+        );
+
+        // Repeated dismiss is a no-op and does not bump revision.
+        let rev_after_dismiss = service.revision();
+        service.dismiss_banner();
+        assert_eq!(service.revision(), rev_after_dismiss);
+
+        // Re-setting the same ReadyToRestart version does not reopen the dismissed banner.
+        service.set_status_for_test(UpdateStatus::ReadyToRestart {
+            version: "2.0.0".to_string(),
+        });
+        assert!(service.is_banner_dismissed());
+        assert_eq!(service.ready_banner_version(), None);
+
+        // A newer downloaded version re-enables the banner cleanly.
+        service.set_status_for_test(UpdateStatus::ReadyToRestart {
+            version: "2.1.0".to_string(),
+        });
+        assert!(!service.is_banner_dismissed());
+        assert_eq!(service.ready_banner_version().as_deref(), Some("2.1.0"));
     }
 }

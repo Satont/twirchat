@@ -864,7 +864,7 @@ fn rgb_or_rgba_to_rgba(buf: &[u8], width: u32, height: u32, has_alpha: bool) -> 
         buf.to_vec()
     } else {
         let mut out = Vec::with_capacity(width as usize * height as usize * 4);
-        for chunk in buf.chunks_exact(3) {
+        for chunk in buf.as_chunks::<3>().0 {
             out.extend_from_slice(&[chunk[0], chunk[1], chunk[2], 255]);
         }
         out

@@ -1096,7 +1096,12 @@ fn rasterize_painted_text_with_font(
 
     // Convert premultiplied f32 canvas to straight-alpha u8 RGBA for `cpui::Bitmap`.
     let mut rgba_out = vec![0u8; width * height * 4];
-    for (dst_px, pm) in rgba_out.chunks_exact_mut(4).zip(canvas.iter()) {
+    for (dst_px, pm) in rgba_out
+        .as_chunks_mut::<4>()
+        .0
+        .iter_mut()
+        .zip(canvas.iter())
+    {
         let a = pm[3].clamp(0.0, 1.0);
         if a <= 1e-5 {
             continue;
@@ -1168,7 +1173,15 @@ mod tests {
             .expect("Segoe paint rasterization should succeed");
         let (sw, sh) = segoe_bmp.bitmap.size();
         assert!(sw > 0 && sh > 0);
-        assert!(segoe_bmp.bitmap.rgba().chunks_exact(4).any(|px| px[3] > 0));
+        assert!(
+            segoe_bmp
+                .bitmap
+                .rgba()
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .any(|px| px[3] > 0)
+        );
 
         // Unknown family falls back cleanly to embedded InterVariable (faux-bold path).
         let missing = "__TwirChatNonExistentFontFamily__";
@@ -1182,7 +1195,9 @@ mod tests {
             fallback_bmp
                 .bitmap
                 .rgba()
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .any(|px| px[3] > 0)
         );
     }

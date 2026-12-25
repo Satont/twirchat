@@ -278,7 +278,9 @@ fn paint_cache_rasterizes_linear_radial_image_and_shadows() {
     let non_transparent = rendered
         .bitmap
         .rgba()
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .filter(|px| px[3] > 20)
         .count();
     assert!(
@@ -328,7 +330,15 @@ fn paint_cache_rasterizes_linear_radial_image_and_shadows() {
     let radial = cache
         .get_or_render("Forsen", &complex_paint, "manrope", 16.0, 1.0)
         .expect("radial paint renders");
-    assert!(radial.bitmap.rgba().chunks_exact(4).any(|px| px[3] > 180));
+    assert!(
+        radial
+            .bitmap
+            .rgba()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|px| px[3] > 180)
+    );
     assert_eq!(cache.len(), 2);
 }
 

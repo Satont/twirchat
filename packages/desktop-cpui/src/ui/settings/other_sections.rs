@@ -107,8 +107,7 @@ pub fn render_emotes_category(
 
                 let mut swap: Option<(usize, usize)> = None;
                 let len = em.precedence.len();
-                for idx in 0..len {
-                    let prov = em.precedence[idx];
+                for (idx, &prov) in em.precedence.iter().enumerate() {
                     let mut enabled = em.enabled.get(&prov).copied().unwrap_or(true);
                     ui.row()
                         .w_fill()
@@ -1272,10 +1271,10 @@ pub fn render_moderation_category(
             let mut swap: Option<(usize, usize)> = None;
             let mut del: Option<usize> = None;
             let len = app.moderation_buttons.len();
-            for idx in 0..len {
-                let bid = mod_btn_id(&app.moderation_buttons[idx]).to_string();
+            for (idx, btn) in app.moderation_buttons.iter_mut().enumerate() {
+                let bid = mod_btn_id(btn).to_string();
                 let is_open = settings_ui.expanded_mod_btn_id.as_deref() == Some(bid.as_str());
-                let chip = mod_btn_chip_label(&app.moderation_buttons[idx]);
+                let chip = mod_btn_chip_label(btn);
 
                 ui.key(bid.as_str(), |ui| {
                     ui.column()
@@ -1286,7 +1285,6 @@ pub fn render_moderation_category(
                         .bg(theme.surface2)
                         .border(1, theme.border)
                         .children(|ui| {
-                            let btn = &mut app.moderation_buttons[idx];
                             ui.row()
                                 .w_fill()
                                 .justify_between()
@@ -1719,10 +1717,9 @@ pub fn render_commands_category(
                 .text_size(12)
                 .text_color(theme.text2);
             }
-            for idx in 0..len {
-                let cid = draft.custom_commands[idx].id.clone();
+            for (idx, cmd) in draft.custom_commands.iter_mut().enumerate() {
+                let cid = cmd.id.clone();
                 let is_open = settings_ui.expanded_cmd_id.as_deref() == Some(cid.as_str());
-                let cmd = &mut draft.custom_commands[idx];
                 ui.key(cid.as_str(), |ui| {
                     ui.column()
                         .w_fill()

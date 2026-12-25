@@ -1,21 +1,53 @@
+use std::borrow::Cow;
+
 use cpui::{Color, CursorIcon, Ui};
 
 use crate::assets::UiIcon;
 use crate::i18n::tr;
-use crate::model::StreamerMode;
+use crate::model::{Language, StreamerMode};
 use crate::runtime::AppRuntime;
 use crate::ui::settings_view::request_main_view_switch;
 use crate::ui::state::{ActiveMainView, ModalKind, UiState};
 use crate::ui::widgets::{hairline_v, ui_icon};
+use crate::updater::UpdateStatus;
 
 /// Renders the leading `AppNavigation` cluster inside `app-header` matching GPUIX `AppNavigation.tsx`.
 pub fn render_app_navigation(ui: &mut Ui<'_>, runtime: &mut AppRuntime, ui_state: &mut UiState) {
     let theme = runtime.resolved_theme;
     let connected_accounts = runtime.active_accounts.len();
     let streamer_mode_on = runtime.prefs.streamer_mode.mode == StreamerMode::On;
+    let update_indicator = runtime.updater.has_attention_indicator();
     let (show_obs, lang) = {
         let effective = ui_state.effective_app_settings(&runtime.prefs.app_settings);
         (effective.show_obs_remote_button, effective.language)
+    };
+    let settings_tooltip: Cow<'static, str> = if update_indicator {
+        match runtime.updater.status() {
+            UpdateStatus::ReadyToRestart { version } => match lang {
+                Language::En => format!("Settings — Update v{version} ready to install").into(),
+                Language::Ru => {
+                    format!("Настройки — Обновление v{version} готово к установке").into()
+                }
+            },
+            UpdateStatus::Downloading {
+                version,
+                progress_percent,
+            } => match lang {
+                Language::En => {
+                    format!("Settings — Downloading v{version} ({progress_percent}%)").into()
+                }
+                Language::Ru => {
+                    format!("Настройки — Загрузка v{version} ({progress_percent}%)").into()
+                }
+            },
+            UpdateStatus::Available { version, .. } => match lang {
+                Language::En => format!("Settings — Update v{version} available").into(),
+                Language::Ru => format!("Настройки — Доступно обновление v{version}").into(),
+            },
+            _ => Cow::Borrowed(tr(lang, "Settings", "Настройки")),
+        }
+    } else {
+        Cow::Borrowed(tr(lang, "Settings", "Настройки"))
     };
 
     ui.row()
@@ -34,6 +66,7 @@ pub fn render_app_navigation(ui: &mut Ui<'_>, runtime: &mut AppRuntime, ui_state
                 ui_state.main_view == ActiveMainView::Chat,
                 tr(lang, "Chat", "Чат"),
                 None,
+                false,
                 false,
             ) {
                 request_main_view_switch(
@@ -55,6 +88,7 @@ pub fn render_app_navigation(ui: &mut Ui<'_>, runtime: &mut AppRuntime, ui_state
                 tr(lang, "Platforms", "Платформы"),
                 count_badge,
                 false,
+                false,
             ) {
                 request_main_view_switch(
                     runtime,
@@ -64,16 +98,17 @@ pub fn render_app_navigation(ui: &mut Ui<'_>, runtime: &mut AppRuntime, ui_state
                 );
             }
 
-            // 3. Settings (with red 6x6 StreamerModeDot when active)
+            // 3. Settings (with red StreamerMode dot and/or accent OTA update indicator dot)
             if nav_button(
                 ui,
                 &mut runtime.icon_cache,
                 &theme,
                 UiIcon::Settings,
                 ui_state.main_view == ActiveMainView::Settings,
-                tr(lang, "Settings", "Настройки"),
+                &settings_tooltip,
                 None,
                 streamer_mode_on,
+                update_indicator,
             ) {
                 request_main_view_switch(
                     runtime,
@@ -93,6 +128,7 @@ pub fn render_app_navigation(ui: &mut Ui<'_>, runtime: &mut AppRuntime, ui_state
                     ui_state.main_view == ActiveMainView::ObsRemote,
                     "OBS Remote",
                     None,
+                    false,
                     false,
                 )
             {
@@ -119,6 +155,7 @@ pub fn render_app_navigation(ui: &mut Ui<'_>, runtime: &mut AppRuntime, ui_state
                 tr(lang, "Search all chats", "Поиск по всем чатам"),
                 None,
                 false,
+                false,
             ) {
                 ui_state.dialogs_ui.search_all.snapshot_taken = false;
                 ui_state.modal = ModalKind::SearchAllChats;
@@ -136,6 +173,7 @@ fn nav_button(
     tooltip: &str,
     count_badge: Option<usize>,
     streamer_dot: bool,
+    update_dot: bool,
 ) -> bool {
     let bg = if active {
         theme.nav_active_bg
@@ -188,6 +226,26 @@ fn nav_button(
                     .size(6, 6)
                     .rounded_full()
                     .bg(theme.semantic.error);
+            }
+
+            if update_dot {
+                if streamer_dot {
+                    ui.row()
+                        .absolute()
+                        .bottom(4)
+                        .right(3)
+                        .size(6, 6)
+                        .rounded_full()
+                        .bg(theme.accent.primary);
+                } else {
+                    ui.row()
+                        .absolute()
+                        .top(4)
+                        .right(3)
+                        .size(6, 6)
+                        .rounded_full()
+                        .bg(theme.accent.primary);
+                }
             }
         });
 

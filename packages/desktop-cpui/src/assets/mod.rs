@@ -197,7 +197,7 @@ pub fn provider_logo_bitmap_for_theme(provider: EmoteProvider, is_light: bool) -
                         let img = image::load_from_memory(SEVENTV_LOGO_PNG).ok()?.to_rgba8();
                         let (w, h) = img.dimensions();
                         let mut rgba = img.into_raw();
-                        for px in rgba.chunks_exact_mut(4) {
+                        for px in rgba.as_chunks_mut::<4>().0 {
                             if px[3] > 0 {
                                 px[0] = 255;
                                 px[1] = 255;
@@ -242,13 +242,18 @@ pub fn rasterize_color_svg(svg: &str, width_px: u32, height_px: u32) -> Result<B
     // Convert premultiplied RGBA from tiny-skia to straight RGBA for cpui::Bitmap.
     let src = pixmap.data();
     let mut straight = vec![0u8; src.len()];
-    for (dst_px, src_px) in straight.chunks_exact_mut(4).zip(src.chunks_exact(4)) {
+    for (dst_px, src_px) in straight
+        .as_chunks_mut::<4>()
+        .0
+        .iter_mut()
+        .zip(src.as_chunks::<4>().0)
+    {
         let a = src_px[3];
         if a == 0 {
             continue;
         }
         if a == 255 {
-            dst_px.copy_from_slice(src_px);
+            *dst_px = *src_px;
         } else {
             let a_u16 = u16::from(a);
             dst_px[0] = ((u16::from(src_px[0]) * 255 + a_u16 / 2) / a_u16).min(255) as u8;
@@ -364,7 +369,12 @@ impl IconCache {
 
         let src = pixmap.data();
         let mut tinted = vec![0u8; src.len()];
-        for (dst_px, src_px) in tinted.chunks_exact_mut(4).zip(src.chunks_exact(4)) {
+        for (dst_px, src_px) in tinted
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .zip(src.as_chunks::<4>().0)
+        {
             let mask_a = u16::from(src_px[3]);
             if mask_a == 0 {
                 continue;

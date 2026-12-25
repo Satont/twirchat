@@ -1,3 +1,4 @@
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use url::Url;
@@ -326,14 +327,27 @@ impl AppConfig {
 /// (`$HOME` on Linux/macOS, `%USERPROFILE%` on Windows) so existing accounts and settings
 /// in `~/.twirchat/db.sqlite` survive cross-platform OTA updates.
 pub fn resolve_user_home_dir() -> PathBuf {
-    if let Some(dir) = dirs::home_dir() {
-        return dir;
-    }
-    #[cfg(target_os = "windows")]
-    if let Some(profile) = std::env::var_os("USERPROFILE").filter(|v| !v.is_empty()) {
+    resolve_user_home_dir_from(|key| std::env::var_os(key), dirs::home_dir)
+}
+
+fn resolve_user_home_dir_from<F, G>(env_var_os: F, fallback_home: G) -> PathBuf
+where
+    F: Fn(&str) -> Option<OsString>,
+    G: FnOnce() -> Option<PathBuf>,
+{
+    #[cfg(windows)]
+    if let Some(profile) = env_var_os("USERPROFILE").filter(|v| !v.is_empty()) {
         return PathBuf::from(profile);
     }
-    if let Some(home) = std::env::var_os("HOME").filter(|v| !v.is_empty()) {
+    #[cfg(unix)]
+    if let Some(home) = env_var_os("HOME").filter(|v| !v.is_empty()) {
+        return PathBuf::from(home);
+    }
+    if let Some(dir) = fallback_home() {
+        return dir;
+    }
+    #[cfg(not(unix))]
+    if let Some(home) = env_var_os("HOME").filter(|v| !v.is_empty()) {
         return PathBuf::from(home);
     }
     PathBuf::from(".")
@@ -441,5 +455,28 @@ mod tests {
             Some("cid-123")
         );
         assert_eq!(cfg.oauth_clients.donationalerts_client_id, None);
+    }
+
+    #[test]
+    fn resolve_user_home_dir_prefers_platform_env_var_over_fallback() {
+        #[cfg(windows)]
+        let primary_key = "USERPROFILE";
+        #[cfg(unix)]
+        let primary_key = "HOME";
+
+        let overridden = resolve_user_home_dir_from(
+            |k| (k == primary_key).then(|| OsString::from("/custom/profile")),
+            || Some(PathBuf::from("/fallback/home")),
+        );
+        assert_eq!(overridden, PathBuf::from("/custom/profile"));
+
+        let empty_falls_back = resolve_user_home_dir_from(
+            |k| (k == primary_key).then(OsString::new),
+            || Some(PathBuf::from("/fallback/home")),
+        );
+        assert_eq!(empty_falls_back, PathBuf::from("/fallback/home"));
+
+        let missing_all = resolve_user_home_dir_from(|_| None, || None);
+        assert_eq!(missing_all, PathBuf::from("."));
     }
 }
