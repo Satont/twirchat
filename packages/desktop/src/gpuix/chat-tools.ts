@@ -8,10 +8,19 @@ export function chatMessageKey(message: NormalizedChatMessage): string {
   return `${message.platform}:${normalizeMessageChannel(message.platform, message.channelId)}:${message.id}`
 }
 
-/** Compile once per account change, rather than once per rendered row. */
+const NO_MENTION_MATCH = (): boolean => false
+const mentionMatcherCache = new WeakMap<
+  readonly Account[],
+  (message: NormalizedChatMessage) => boolean
+>()
+
+/** Compile once per account array identity, rather than once per rendered row. */
 export function createMentionMatcher(
   accounts: Account[],
 ): (message: NormalizedChatMessage) => boolean {
+  if (accounts.length === 0) return NO_MENTION_MATCH
+  const cached = mentionMatcherCache.get(accounts)
+  if (cached) return cached
   const matchers = accounts.map((account) => {
     const names = [
       ...new Set([account.username, account.displayName].map((n) => n.trim()).filter(Boolean)),
@@ -24,7 +33,7 @@ export function createMentionMatcher(
         : null,
     }
   })
-  return (message) => {
+  const matcher = (message: NormalizedChatMessage) => {
     if (message.type === 'system') return false
     return matchers.some(({ account, pattern }) => {
       if (message.platform !== account.platform) return false
@@ -44,6 +53,8 @@ export function createMentionMatcher(
       return pattern?.test(message.text.replace(/(?:https?:\/\/|www\.)\S+/giu, ' ')) ?? false
     })
   }
+  mentionMatcherCache.set(accounts, matcher)
+  return matcher
 }
 
 export interface SearchDetails {

@@ -5,7 +5,7 @@ import type { EmoteCatalogEntry } from '@twirchat/shared/protocol'
  * primitive: 64px preview, name, "View on 7TV" link.
  */
 import type { Emote } from '@twirchat/shared/types'
-import { useEffect, type ReactNode } from 'react'
+import { useCallback, useEffect, useState, type ReactNode } from 'react'
 
 import { emoteProvider } from '../../../../services/provider-emotes'
 import { isChannelPointsEmote } from '../../../../views/main/utils/emote-catalog'
@@ -25,10 +25,12 @@ import {
 import { useStoreSelector } from '../../../state/use-store'
 import type { Theme } from '../../../theme'
 import { useFont } from '../../../theme/context'
+import { cancelHoverTooltip, scheduleHoverTooltip } from '../hover-tooltip-timer'
 import { Icon } from '../Icons/Icon'
 import { RemoteImage } from '../Images/RemoteImage'
 
 const TOOLTIP_DELAY_MS = 150
+const CLOSED_WRAPPER_STYLE = { display: 'flex', alignItems: 'center', flexShrink: 0 }
 
 interface EmoteTooltipDetails {
   emote: Omit<Emote, 'positions'>
@@ -46,8 +48,31 @@ export function EmoteTooltip({
   children,
   theme,
 }: EmoteTooltipDetails & { children: ReactNode }) {
+  const [open, setOpen] = useState(false)
+  const openNow = useCallback(() => setOpen(true), [])
+  const handleEnter = useCallback(() => scheduleHoverTooltip(TOOLTIP_DELAY_MS, openNow), [openNow])
+  const handleCancel = useCallback(() => cancelHoverTooltip(openNow), [openNow])
+  const handleOpenChange = useCallback((next: boolean) => {
+    if (!next) setOpen(false)
+  }, [])
+
+  if (!open) {
+    return (
+      <div
+        onMouseEnter={handleEnter}
+        onMouseLeave={handleCancel}
+        onMouseDown={handleCancel}
+        onFocus={openNow}
+        onBlur={handleCancel}
+        style={CLOSED_WRAPPER_STYLE}
+      >
+        {children}
+      </div>
+    )
+  }
+
   return (
-    <Tooltip delayDuration={TOOLTIP_DELAY_MS}>
+    <Tooltip defaultOpen onOpenChange={handleOpenChange} delayDuration={0}>
       <TooltipTrigger asChild>{children}</TooltipTrigger>
       <TooltipContent
         side="top"

@@ -12,6 +12,7 @@ import {
   PAINT_GLYPH_HORIZONTAL_PADDING,
   PAINT_GLYPH_VERTICAL_PADDING,
   PAINT_LINE_HEIGHT_RATIO,
+  readWebpDimensions,
 } from '../src/services/paint-renderer'
 import { required } from './fixture-values'
 
@@ -71,6 +72,29 @@ test('projects a CSS diagonal onto the actual width and height of the glyph box'
   expect(pixel(95, 0).red).toBeLessThan(5)
   expect(pixel(0, 31).blue).toBeLessThan(5)
   expect(pixel(-1, 0).alpha).toBe(0)
+})
+
+test('readWebpDimensions parses VP8, VP8L and VP8X headers accurately', async () => {
+  const lossy = await sharp({
+    create: { width: 137, height: 41, channels: 3, background: '#112233' },
+  })
+    .webp({ quality: 80 })
+    .toBuffer()
+  const lossless = await sharp({
+    create: { width: 83, height: 29, channels: 4, background: { r: 10, g: 20, b: 30, alpha: 0.5 } },
+  })
+    .webp({ lossless: true })
+    .toBuffer()
+  const frames = Buffer.alloc(64 * 24 * 2 * 4, 200)
+  const animated = await sharp(frames, {
+    raw: { width: 64, height: 48, pageHeight: 24, channels: 4 },
+  })
+    .webp({ delay: [50, 50], loop: 0 })
+    .toBuffer()
+  expect(readWebpDimensions(lossy)).toEqual({ width: 137, height: 41 })
+  expect(readWebpDimensions(lossless)).toEqual({ width: 83, height: 29 })
+  expect(readWebpDimensions(animated)).toEqual({ width: 64, height: 24 })
+  expect(readWebpDimensions(new Uint8Array(10))).toBeNull()
 })
 
 test('uses farthest-corner radial gradients and preserves explicit ellipses', async () => {

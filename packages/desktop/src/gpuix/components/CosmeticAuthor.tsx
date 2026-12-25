@@ -1,5 +1,6 @@
 import { useGpuix } from '@gpuix/react'
 import type { NormalizedChatMessage } from '@twirchat/shared/types'
+import { useContext, useSyncExternalStore } from 'react'
 
 import { t } from '../../i18n'
 import type { CosmeticPaint } from '../../services/cosmetic-paint'
@@ -8,17 +9,29 @@ import {
   PAINT_GLYPH_HORIZONTAL_PADDING,
   PAINT_GLYPH_VERTICAL_PADDING,
 } from '../../services/paint-renderer'
+import type { EmotePreferences } from '../../services/provider-emotes'
 import { usePaintImage, useUserCosmetics } from '../hooks/use-cosmetics'
 import { claimMessageRowClick, claimMessageRowContextMenu } from '../message-row-click'
 import { emotePreferencesStore } from '../state/emote-preferences'
-import { useStoreSelector } from '../state/use-store'
 import { useChatFont } from '../theme/context'
+import { ChatPaneRenderContext } from './chat-render-context'
 import { BadgeTooltip } from './ui/Badges/BadgeTooltip'
 import { RemoteImage } from './ui/Images/RemoteImage'
 import { ChatText } from './ui/Texts/Text'
 
+const NOOP_SUBSCRIBE = () => () => {}
+
+function useEmotePreferencesFromPane(): EmotePreferences {
+  const pane = useContext(ChatPaneRenderContext)
+  return useSyncExternalStore(
+    pane ? NOOP_SUBSCRIBE : emotePreferencesStore.subscribe,
+    () => pane?.emotePreferences ?? emotePreferencesStore.get().value,
+    () => pane?.emotePreferences ?? emotePreferencesStore.get().value,
+  )
+}
+
 export function useAuthorCosmetics(message: NormalizedChatMessage, visible = true) {
-  const preferences = useStoreSelector(emotePreferencesStore, (state) => state.value)
+  const preferences = useEmotePreferencesFromPane()
   const configured =
     preferences.badges ||
     preferences.paints ||
@@ -93,7 +106,7 @@ export function CosmeticAuthorName({
 }) {
   const font = useChatFont()
   const { renderer } = useGpuix()
-  const enabled = useStoreSelector(emotePreferencesStore, (state) => state.value.paints)
+  const enabled = useEmotePreferencesFromPane().paints
   const image = usePaintImage(name, enabled ? paint : undefined, fontSize, font)
   return (
     <div
@@ -148,7 +161,7 @@ export function CosmeticBadges({
   size: number
   marginRight?: number
 }) {
-  const enabled = useStoreSelector(emotePreferencesStore, (state) => state.value.badges)
+  const enabled = useEmotePreferencesFromPane().badges
   if (!enabled || !badges.some((badge) => badge.imageUrl)) return null
   return (
     <div

@@ -91,6 +91,61 @@ const DISK_LIMITS: ImageSweepLimits = {
   maxFiles: 512,
   keepFiles: 450,
 }
+const MAX_PAINT_IMAGE_CACHE_ENTRIES = 12
+const MAX_PAINT_IMAGE_CACHE_BYTES = 8 * 1024 * 1024
+
+/** Read canvas dimensions from a WebP header without loading sharp/libvips on cache hits. */
+export function readWebpDimensions(bytes: Uint8Array): { width: number; height: number } | null {
+  if (bytes.byteLength < 30) return null
+  if (
+    bytes[0] !== 0x52 ||
+    bytes[1] !== 0x49 ||
+    bytes[2] !== 0x46 ||
+    bytes[3] !== 0x46 ||
+    bytes[8] !== 0x57 ||
+    bytes[9] !== 0x45 ||
+    bytes[10] !== 0x42 ||
+    bytes[11] !== 0x50
+  )
+    return null
+  const c0 = bytes[12]
+  const c1 = bytes[13]
+  const c2 = bytes[14]
+  const c3 = bytes[15]
+  // VP8X (extended / animated WebP)
+  if (c0 === 0x56 && c1 === 0x50 && c2 === 0x38 && c3 === 0x58) {
+    const width = 1 + ((bytes[24] ?? 0) | ((bytes[25] ?? 0) << 8) | ((bytes[26] ?? 0) << 16))
+    const height = 1 + ((bytes[27] ?? 0) | ((bytes[28] ?? 0) << 8) | ((bytes[29] ?? 0) << 16))
+    return width > 0 && height > 0 ? { width, height } : null
+  }
+  // VP8L (lossless WebP)
+  if (c0 === 0x56 && c1 === 0x50 && c2 === 0x38 && c3 === 0x4c && bytes[20] === 0x2f) {
+    const bits =
+      ((bytes[21] ?? 0) |
+        ((bytes[22] ?? 0) << 8) |
+        ((bytes[23] ?? 0) << 16) |
+        ((bytes[24] ?? 0) << 24)) >>>
+      0
+    const width = (bits & 0x3fff) + 1
+    const height = ((bits >> 14) & 0x3fff) + 1
+    return width > 0 && height > 0 ? { width, height } : null
+  }
+  // VP8  (lossy WebP)
+  if (
+    c0 === 0x56 &&
+    c1 === 0x50 &&
+    c2 === 0x38 &&
+    c3 === 0x20 &&
+    bytes[23] === 0x9d &&
+    bytes[24] === 0x01 &&
+    bytes[25] === 0x2a
+  ) {
+    const width = ((bytes[26] ?? 0) | ((bytes[27] ?? 0) << 8)) & 0x3fff
+    const height = ((bytes[28] ?? 0) | ((bytes[29] ?? 0) << 8)) & 0x3fff
+    return width > 0 && height > 0 ? { width, height } : null
+  }
+  return null
+}
 
 const isStandalone = (): boolean =>
   import.meta.dir.includes('$bunfs') || import.meta.dir.includes('~BUN')
@@ -105,6 +160,8 @@ export function loadSharp(): typeof import('sharp').default {
     standalone ? join(dirname(process.execPath), 'node_modules/sharp/dist/index.cjs') : 'sharp',
   )
   sharp.cache(false)
+  // Keep libvips to one worker thread so it does not spin up per-core glibc arenas.
+  sharp.concurrency(1)
   sharpFactory = sharp
   return sharpFactory
 }
@@ -114,15 +171,36 @@ export function createPaintRenderer(
 ) {
   const fetcher = options.fetch ?? fetchProviderImage
   const images = new Map<string, Promise<ImageData>>()
+  const imageBytes = new Map<string, number>()
+  let cachedImageBytes = 0
   const renders = new Map<string, Promise<RenderedPaint>>()
   const capWidths = new Map<string, number>()
   const waiting: Array<() => void> = []
   let active = 0
 
+  const evictImages = (protectedUrl?: string) => {
+    for (const key of images.keys()) {
+      if (
+        images.size <= MAX_PAINT_IMAGE_CACHE_ENTRIES &&
+        cachedImageBytes <= MAX_PAINT_IMAGE_CACHE_BYTES
+      )
+        break
+      if (key === protectedUrl) continue
+      images.delete(key)
+      cachedImageBytes -= imageBytes.get(key) ?? 0
+      imageBytes.delete(key)
+    }
+  }
+
   const loadImage = (url: string): Promise<ImageData> => {
     const pending = images.get(url)
-    if (pending) return pending
-    const promise = (async () => {
+    if (pending) {
+      images.delete(url)
+      images.set(url, pending)
+      return pending
+    }
+    let promise: Promise<ImageData> | undefined
+    promise = (async () => {
       if (!/^https:\/\/cdn\.7tv\.(?:app|io)\//i.test(url))
         throw new Error('Untrusted paint image host.')
       const response = await fetcher(url, { signal: AbortSignal.timeout(10_000) })
@@ -143,6 +221,11 @@ export function createPaintRenderer(
       const delay = Array.from({ length: pages }, (_, index) =>
         Math.max(20, Math.min(10_000, metadata.delay?.[index] ?? 100)),
       )
+      if (images.get(url) === promise) {
+        imageBytes.set(url, bytes.byteLength)
+        cachedImageBytes += bytes.byteLength
+        evictImages(url)
+      }
       return {
         bytes,
         pages,
@@ -151,11 +234,15 @@ export function createPaintRenderer(
         loop: metadata.loop ?? 0,
       }
     })().catch((error: unknown) => {
-      images.delete(url)
+      if (images.get(url) === promise) {
+        images.delete(url)
+        cachedImageBytes -= imageBytes.get(url) ?? 0
+        imageBytes.delete(url)
+      }
       throw error
     })
     images.set(url, promise)
-    while (images.size > 24) deleteOldestEntry(images)
+    evictImages(url)
     return promise
   }
 
@@ -191,6 +278,13 @@ export function createPaintRenderer(
         const directory =
           options.directory?.() ?? join(dirname(getDbPath()), 'image-cache', 'paints')
         await sweepImageDirectoryOnce(directory, DISK_LIMITS)
+        const path = join(directory, `${key}.webp`)
+        const cachedFile = Bun.file(path)
+        if (await cachedFile.exists()) {
+          const header = new Uint8Array(await cachedFile.slice(0, 32).arrayBuffer())
+          const dimensions = readWebpDimensions(header)
+          if (dimensions) return { path, ...dimensions }
+        }
         if (isStandalone()) {
           const workerPath = join(dirname(process.execPath), PACKAGED_PAINT_WORKER)
           if (!(await Bun.file(workerPath).exists()))
@@ -217,8 +311,7 @@ export function createPaintRenderer(
           return result
         }
         const sharp = loadSharp()
-        const path = join(directory, `${key}.webp`)
-        if (await Bun.file(path).exists()) {
+        if (await cachedFile.exists()) {
           const metadata = await sharp(path).metadata()
           return { path, width: metadata.width, height: metadata.pageHeight ?? metadata.height }
         }

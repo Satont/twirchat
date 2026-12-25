@@ -16,7 +16,16 @@ import type {
   PlatformStatusInfo,
   WatchedChannel,
 } from '@twirchat/shared/types'
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react'
 
 import {
   createPauseController,
@@ -74,6 +83,7 @@ import {
   channelStatusStore,
   chatActivityStore,
   clearModerationSanction,
+  emoteStore,
   homeMessagesStore,
   moderationViewStore,
   settingsStore,
@@ -108,6 +118,7 @@ import {
   sharedDonationFeeds,
   type DonationRow,
 } from '../state/donation-feed'
+import { emotePreferencesStore } from '../state/emote-preferences'
 import { useTextInputFocusTracking } from '../state/focus'
 import { highlightFlashStore } from '../state/highlight-notifications'
 import { notificationPreferences } from '../state/highlight-notifications'
@@ -149,28 +160,50 @@ import { useWindowPresentation } from '../state/window-presentation'
 import { useWindowScope } from '../state/window-scope'
 import { platformColor, withAlpha } from '../theme'
 import { useTheme } from '../theme/context'
+import { ChatPaneRenderContext, type ChatPaneRenderContextValue } from './chat-render-context'
 import { PaneAccountChip } from './ChatAccountControl'
 import { ChatFeedTargetPicker } from './ChatFeedControls'
-import { ChatHistoryPanel } from './ChatHistoryPanel'
 import { ChatInput } from './ChatInput'
 import { ChatMessageRow } from './ChatMessageRow'
 import { ChatPaneHeader, HeaderButton } from './ChatPaneHeader'
-import { ChattersDialog } from './ChattersDialog'
-import { ChatThreadPanel } from './ChatThreadPanel'
 import { ChatTwirNowPlaying } from './ChatTwirNowPlaying'
 import { DonationChatRow } from './DonationChatRow'
 import { PluginChatRow } from './PluginChatRow'
-import { ChatAppearanceDialog } from './settings-panel/chat/editors/ChatAppearanceDialog'
-import { TwitchActivitiesPanel } from './TwitchActivitiesPanel'
 import { TwitchAutoModChatRow } from './TwitchAutoModChatRow'
 import { Switch } from './ui/Forms/Switch'
 import { Icon, type IconName } from './ui/Icons/Icon'
 import { RemoteImage } from './ui/Images/RemoteImage'
 import { Modal } from './ui/Modals/Modal'
 import { Text } from './ui/Texts/Text'
-import { UserCardDialog } from './UserCardDialog'
-import { WhisperConversationsDialog } from './WhisperConversationsDialog'
-import { WhisperThreadPanel } from './WhisperThreadPanel'
+
+const ChatAppearanceDialog = lazy(() =>
+  import('./settings-panel/chat/editors/ChatAppearanceDialog').then((module) => ({
+    default: module.ChatAppearanceDialog,
+  })),
+)
+const ChatHistoryPanel = lazy(() =>
+  import('./ChatHistoryPanel').then((module) => ({ default: module.ChatHistoryPanel })),
+)
+const ChattersDialog = lazy(() =>
+  import('./ChattersDialog').then((module) => ({ default: module.ChattersDialog })),
+)
+const ChatThreadPanel = lazy(() =>
+  import('./ChatThreadPanel').then((module) => ({ default: module.ChatThreadPanel })),
+)
+const TwitchActivitiesPanel = lazy(() =>
+  import('./TwitchActivitiesPanel').then((module) => ({ default: module.TwitchActivitiesPanel })),
+)
+const UserCardDialog = lazy(() =>
+  import('./UserCardDialog').then((module) => ({ default: module.UserCardDialog })),
+)
+const WhisperConversationsDialog = lazy(() =>
+  import('./WhisperConversationsDialog').then((module) => ({
+    default: module.WhisperConversationsDialog,
+  })),
+)
+const WhisperThreadPanel = lazy(() =>
+  import('./WhisperThreadPanel').then((module) => ({ default: module.WhisperThreadPanel })),
+)
 
 const EMPTY_MESSAGES: NormalizedChatMessage[] = []
 const EMPTY_CHANNEL_IDS: readonly string[] = []
@@ -917,6 +950,26 @@ export function ChatView({
     windowStart > 0
       ? { estimatedItemHeight: 56, itemCount: displayedTimeline.length, windowStart }
       : { estimatedItemHeight: 56 }
+  const emotePreferences = useStoreSelector(emotePreferencesStore, (state) => state.value)
+  const emoteCatalogs = useStore(emoteStore)
+  const ownUserIdByPlatform = useMemo(() => {
+    const map = new Map<Platform, string>()
+    for (const account of ownAccounts) {
+      if (!map.has(account.platform) && account.platformUserId) {
+        map.set(account.platform, account.platformUserId)
+      }
+    }
+    return map
+  }, [ownAccounts])
+  const paneRenderContext = useMemo<ChatPaneRenderContextValue>(
+    () => ({
+      doubleClickLinks: pausePreferences.doubleClickLinks,
+      emotePreferences,
+      emoteCatalogs,
+      ownUserIdByPlatform,
+    }),
+    [pausePreferences.doubleClickLinks, emotePreferences, emoteCatalogs, ownUserIdByPlatform],
+  )
   // The list applies a wheel before the wrapper listener receives it, so a
   // Ctrl+wheel needs the range from before the gesture. Settling the snapshot
   // after a pause keeps the whole gesture anchored to one spot.
@@ -1902,7 +1955,12 @@ export function ChatView({
           </HeaderButton>
 
           {settings && chatSettingsOpen ? (
-            <ChatAppearanceDialog settings={settings} onClose={() => setChatSettingsOpen(false)} />
+            <Suspense fallback={null}>
+              <ChatAppearanceDialog
+                settings={settings}
+                onClose={() => setChatSettingsOpen(false)}
+              />
+            </Suspense>
           ) : null}
 
           <div style={{ position: 'relative', display: 'flex', flexDirection: 'row', gap: 2 }}>
@@ -2429,177 +2487,183 @@ export function ChatView({
             }}
           >
             {displayedTimeline.length > 0 ? (
-              <virtual-list
-                ref={listRef}
-                alignment="bottom"
-                followTail={!paused}
-                {...windowProps}
-                onVisibleRange={(event) => {
-                  const end = event.endIndex ?? 0
-                  const start = event.startIndex ?? 0
-                  setVisibleRange((current) =>
-                    current?.start === start && current.end === end ? current : { start, end },
-                  )
-                  const atTail = end >= displayedTimeline.length
-                  if (rangeSettleTimer.current !== null) clearTimeout(rangeSettleTimer.current)
-                  rangeSettleTimer.current = null
-                  if (atTail) {
-                    setAtBottom(true)
-                  } else {
-                    // The list scrolls natively before the Ctrl+wheel listener can
-                    // undo it. Leaving the tail for that instant would expand the
-                    // whole history and rebuild every retained row.
-                    rangeSettleTimer.current = setTimeout(() => {
-                      rangeSettleTimer.current = null
-                      if (performance.now() - fontWheelAt.current < FONT_WHEEL_SETTLE_MS) return
-                      setAtBottom(false)
-                    }, 0)
-                  }
-                }}
-                style={{
-                  flexGrow: 1,
-                  minHeight: 0,
-                  scrollbarColor: theme.scrollbar,
-                  scrollbarWidth: 5,
-                }}
-              >
-                {renderedTimeline.map((message, index) => {
-                  if ('hold' in message)
-                    return (
-                      <TwitchAutoModChatRow
-                        key={message.key}
-                        row={message}
-                        hideBlockedTerms={
-                          streamerMode.effectiveEnabled && streamerMode.settings.hideBlockedTermText
-                        }
-                        fontSize={settings?.fontSize}
-                        showTimestamp={settings?.showTimestamp}
-                        timestampFormat={settings?.timestampFormat}
-                        chatTheme={settings?.chatTheme}
-                      />
+              <ChatPaneRenderContext.Provider value={paneRenderContext}>
+                <virtual-list
+                  ref={listRef}
+                  alignment="bottom"
+                  followTail={!paused}
+                  {...windowProps}
+                  onVisibleRange={(event) => {
+                    const end = event.endIndex ?? 0
+                    const start = event.startIndex ?? 0
+                    setVisibleRange((current) =>
+                      current?.start === start && current.end === end ? current : { start, end },
                     )
-                  if ('donation' in message)
+                    const atTail = end >= displayedTimeline.length
+                    if (rangeSettleTimer.current !== null) clearTimeout(rangeSettleTimer.current)
+                    rangeSettleTimer.current = null
+                    if (atTail) {
+                      setAtBottom(true)
+                    } else {
+                      // The list scrolls natively before the Ctrl+wheel listener can
+                      // undo it. Leaving the tail for that instant would expand the
+                      // whole history and rebuild every retained row.
+                      rangeSettleTimer.current = setTimeout(() => {
+                        rangeSettleTimer.current = null
+                        if (performance.now() - fontWheelAt.current < FONT_WHEEL_SETTLE_MS) return
+                        setAtBottom(false)
+                      }, 0)
+                    }
+                  }}
+                  style={{
+                    flexGrow: 1,
+                    minHeight: 0,
+                    scrollbarColor: theme.scrollbar,
+                    scrollbarWidth: 5,
+                  }}
+                >
+                  {renderedTimeline.map((message, index) => {
+                    if ('hold' in message)
+                      return (
+                        <TwitchAutoModChatRow
+                          key={message.key}
+                          row={message}
+                          hideBlockedTerms={
+                            streamerMode.effectiveEnabled &&
+                            streamerMode.settings.hideBlockedTermText
+                          }
+                          fontSize={settings?.fontSize}
+                          showTimestamp={settings?.showTimestamp}
+                          timestampFormat={settings?.timestampFormat}
+                          chatTheme={settings?.chatTheme}
+                        />
+                      )
+                    if ('donation' in message)
+                      return (
+                        <DonationChatRow
+                          key={message.key}
+                          donation={message.donation}
+                          fontSize={settings?.fontSize}
+                          showTimestamp={settings?.showTimestamp}
+                          timestampFormat={settings?.timestampFormat}
+                          chatTheme={settings?.chatTheme}
+                        />
+                      )
+                    if ('message' in message) {
+                      return (
+                        <PluginChatRow
+                          key={message.key}
+                          message={message.message}
+                          source={
+                            feedChannels || pluginFeed.channels.length > 1
+                              ? `${message.channel.transportName} · ${message.channel.displayName}`
+                              : message.channel.transportName
+                          }
+                          fontSize={settings?.fontSize}
+                          showTimestamp={settings?.showTimestamp}
+                          timestampFormat={settings?.timestampFormat}
+                          chatTheme={settings?.chatTheme}
+                          showMessageBorders={settings?.showMessageBorders}
+                        />
+                      )
+                    }
+                    const key = chatMessageKey(message)
+                    const logicalIndex = windowStart + index
+                    const source = feedChannels ? getFeedSource(message) : undefined
+                    const revealed = revealedMessageKey === key
+                    const outcome = moderationView.outcomeFor(message)
+                    const classification = ruleEngine.classify(message)
                     return (
-                      <DonationChatRow
-                        key={message.key}
-                        donation={message.donation}
-                        fontSize={settings?.fontSize}
-                        showTimestamp={settings?.showTimestamp}
-                        timestampFormat={settings?.timestampFormat}
-                        chatTheme={settings?.chatTheme}
-                      />
-                    )
-                  if ('message' in message) {
-                    return (
-                      <PluginChatRow
-                        key={message.key}
-                        message={message.message}
-                        source={
-                          feedChannels || pluginFeed.channels.length > 1
-                            ? `${message.channel.transportName} · ${message.channel.displayName}`
-                            : message.channel.transportName
+                      <ChatMessageRow
+                        key={key}
+                        gray={similarityReader.get(message)?.gray ?? false}
+                        revealedColor={revealed ? theme.accent.primary : undefined}
+                        onPauseDoubleClick={
+                          pausePreferences.doubleClickLinks && !classification.hidden
+                            ? pauseForDoubleClick
+                            : undefined
                         }
-                        fontSize={settings?.fontSize}
+                        visible={
+                          visibleRange
+                            ? logicalIndex >= visibleRange.start - 4 &&
+                              logicalIndex < visibleRange.end + 4
+                            : index >= renderedTimeline.length - 32
+                        }
+                        message={revealed ? message : classification.message}
+                        hiddenLabel={
+                          classification.hidden && !revealed ? t('chat.message.hidden') : undefined
+                        }
+                        channelSlug={
+                          feedChannels ? source?.channelSlug : getChannelSlugForMessage(message)
+                        }
+                        feedSource={source}
+                        feedSourceIndicator={settings?.feedSourceIndicator}
+                        sourceAccountId={source && feedAccounts?.get(source.id)?.id}
+                        alias={aliasMap.get(`${message.platform}:${message.author.id}`)}
+                        showPlatformColorStripe={
+                          singleChannel ? false : settings?.showPlatformColorStripe
+                        }
+                        showPlatformIcon={
+                          !singleChannel && !feedChannels && settings?.showPlatformIcon
+                        }
                         showTimestamp={settings?.showTimestamp}
-                        timestampFormat={settings?.timestampFormat}
-                        chatTheme={settings?.chatTheme}
                         showMessageBorders={settings?.showMessageBorders}
+                        timestampFormat={settings?.timestampFormat}
+                        usernameDisplayMode={settings?.usernameDisplayMode}
+                        showAvatar={settings?.showAvatars}
+                        showBadges={settings?.showBadges}
+                        mentionAvatarStyle={resolveMentionAvatarStyle(
+                          settings?.mentionAvatarStyle,
+                          settings?.showMentionAvatar,
+                        )}
+                        showImagePreviews={
+                          settings?.showChatImagePreviews === true &&
+                          !(
+                            streamerMode.effectiveEnabled &&
+                            streamerMode.settings.hideLinkThumbnails
+                          )
+                        }
+                        fontSize={settings?.fontSize}
+                        chatTheme={settings?.chatTheme}
+                        accounts={ownAccounts}
+                        selfPingEnabled={settings?.selfPing?.enabled}
+                        selfPingColor={
+                          classification.color
+                            ? classification.color.length === 7
+                              ? withAlpha(classification.color, 0.16)
+                              : classification.color
+                            : settings?.selfPing?.color
+                        }
+                        highlighted={
+                          classification.highlighted &&
+                          (classification.rules.length > 0 ||
+                            message.metadata?.highlighted === true ||
+                            settings?.selfPing?.enabled === true)
+                        }
+                        moderationOutcome={outcome}
+                        onOpenUserCard={setUserCardTarget}
+                        onReply={replyFromRow}
+                        onMentionAuthor={mentionAuthor}
+                        replyOnDoubleClick={settings?.replyOnDoubleClick}
+                        onOpenThread={showThread}
+                        onSearch={openSearch}
+                        canModerate={
+                          showModerationRail && (!feedChannels || source?.id === watchedChannel?.id)
+                        }
+                        moderationButtons={
+                          !feedChannels || source?.id === watchedChannel?.id
+                            ? activeModerationButtons
+                            : undefined
+                        }
+                        moderationPending={moderationPendingIds.has(
+                          feedChannels ? chatMessageIdentity(message) : message.id,
+                        )}
+                        onModerate={handleModeration}
                       />
                     )
-                  }
-                  const key = chatMessageKey(message)
-                  const logicalIndex = windowStart + index
-                  const source = feedChannels ? getFeedSource(message) : undefined
-                  const revealed = revealedMessageKey === key
-                  const outcome = moderationView.outcomeFor(message)
-                  const classification = ruleEngine.classify(message)
-                  return (
-                    <ChatMessageRow
-                      key={key}
-                      gray={similarityReader.get(message)?.gray ?? false}
-                      revealedColor={revealed ? theme.accent.primary : undefined}
-                      onPauseDoubleClick={
-                        pausePreferences.doubleClickLinks && !classification.hidden
-                          ? pauseForDoubleClick
-                          : undefined
-                      }
-                      visible={
-                        visibleRange
-                          ? logicalIndex >= visibleRange.start - 4 &&
-                            logicalIndex < visibleRange.end + 4
-                          : index >= renderedTimeline.length - 32
-                      }
-                      message={revealed ? message : classification.message}
-                      hiddenLabel={
-                        classification.hidden && !revealed ? t('chat.message.hidden') : undefined
-                      }
-                      channelSlug={
-                        feedChannels ? source?.channelSlug : getChannelSlugForMessage(message)
-                      }
-                      feedSource={source}
-                      feedSourceIndicator={settings?.feedSourceIndicator}
-                      sourceAccountId={source && feedAccounts?.get(source.id)?.id}
-                      alias={aliasMap.get(`${message.platform}:${message.author.id}`)}
-                      showPlatformColorStripe={
-                        singleChannel ? false : settings?.showPlatformColorStripe
-                      }
-                      showPlatformIcon={
-                        !singleChannel && !feedChannels && settings?.showPlatformIcon
-                      }
-                      showTimestamp={settings?.showTimestamp}
-                      showMessageBorders={settings?.showMessageBorders}
-                      timestampFormat={settings?.timestampFormat}
-                      usernameDisplayMode={settings?.usernameDisplayMode}
-                      showAvatar={settings?.showAvatars}
-                      showBadges={settings?.showBadges}
-                      mentionAvatarStyle={resolveMentionAvatarStyle(
-                        settings?.mentionAvatarStyle,
-                        settings?.showMentionAvatar,
-                      )}
-                      showImagePreviews={
-                        settings?.showChatImagePreviews === true &&
-                        !(streamerMode.effectiveEnabled && streamerMode.settings.hideLinkThumbnails)
-                      }
-                      fontSize={settings?.fontSize}
-                      chatTheme={settings?.chatTheme}
-                      accounts={ownAccounts}
-                      selfPingEnabled={settings?.selfPing?.enabled}
-                      selfPingColor={
-                        classification.color
-                          ? classification.color.length === 7
-                            ? withAlpha(classification.color, 0.16)
-                            : classification.color
-                          : settings?.selfPing?.color
-                      }
-                      highlighted={
-                        classification.highlighted &&
-                        (classification.rules.length > 0 ||
-                          message.metadata?.highlighted === true ||
-                          settings?.selfPing?.enabled === true)
-                      }
-                      moderationOutcome={outcome}
-                      onOpenUserCard={setUserCardTarget}
-                      onReply={replyFromRow}
-                      onMentionAuthor={mentionAuthor}
-                      replyOnDoubleClick={settings?.replyOnDoubleClick}
-                      onOpenThread={showThread}
-                      onSearch={openSearch}
-                      canModerate={
-                        showModerationRail && (!feedChannels || source?.id === watchedChannel?.id)
-                      }
-                      moderationButtons={
-                        !feedChannels || source?.id === watchedChannel?.id
-                          ? activeModerationButtons
-                          : undefined
-                      }
-                      moderationPending={moderationPendingIds.has(
-                        feedChannels ? chatMessageIdentity(message) : message.id,
-                      )}
-                      onModerate={handleModeration}
-                    />
-                  )
-                })}
-              </virtual-list>
+                  })}
+                </virtual-list>
+              </ChatPaneRenderContext.Provider>
             ) : filtered || clearedKeys.size > 0 || paused ? (
               <div
                 style={{
@@ -2683,31 +2747,33 @@ export function ChatView({
               </div>
             </div>
           ) : null}
-          {threadMessage && (!feedChannels || threadChannel) ? (
-            <PaneAccountContext.Provider
-              value={threadChannel ? feedAccounts?.get(threadChannel.id)?.id : paneAccountId}
-            >
-              <ChatThreadPanel
-                key={chatMessageKey(threadMessage)}
-                selected={threadMessage}
-                messages={readingMessages}
-                channelSlug={threadChannel?.channelSlug ?? threadMessage.channelId}
-                settings={settings}
-                ruleEngine={ruleEngine}
-                moderationView={moderationView}
-                streamerMode={streamerMode}
-                clearedKeys={clearedKeys}
-                aliases={aliasMap}
-                onClose={closeThread}
-                onReply={canReplyFromThread ? replyFromThread : undefined}
-                onMentionAuthor={mentionAuthor}
-                onOpenUserCard={setUserCardTarget}
-              />
-            </PaneAccountContext.Provider>
-          ) : null}
-          {whisperTarget ? (
-            <WhisperThreadPanel target={whisperTarget} onClose={closeWhispers} />
-          ) : null}
+          <Suspense fallback={null}>
+            {threadMessage && (!feedChannels || threadChannel) ? (
+              <PaneAccountContext.Provider
+                value={threadChannel ? feedAccounts?.get(threadChannel.id)?.id : paneAccountId}
+              >
+                <ChatThreadPanel
+                  key={chatMessageKey(threadMessage)}
+                  selected={threadMessage}
+                  messages={readingMessages}
+                  channelSlug={threadChannel?.channelSlug ?? threadMessage.channelId}
+                  settings={settings}
+                  ruleEngine={ruleEngine}
+                  moderationView={moderationView}
+                  streamerMode={streamerMode}
+                  clearedKeys={clearedKeys}
+                  aliases={aliasMap}
+                  onClose={closeThread}
+                  onReply={canReplyFromThread ? replyFromThread : undefined}
+                  onMentionAuthor={mentionAuthor}
+                  onOpenUserCard={setUserCardTarget}
+                />
+              </PaneAccountContext.Provider>
+            ) : null}
+            {whisperTarget ? (
+              <WhisperThreadPanel target={whisperTarget} onClose={closeWhispers} />
+            ) : null}
+          </Suspense>
         </div>
 
         {/* Composer */}
@@ -2812,56 +2878,58 @@ export function ChatView({
             </div>
           </Modal>
         ) : null}
-        {historyOpen && (watchedChannel || isHome) ? (
-          <ChatHistoryPanel
-            key={feedChannels ? watchedChannel?.id : undefined}
-            channel={
-              watchedChannel
-                ? {
-                    platform: watchedChannel.platform,
-                    channelId: watchedChannel.channelSlug,
-                    displayName: watchedChannel.displayName,
-                  }
-                : undefined
-            }
-            onClose={() => setHistoryOpen(false)}
-          />
-        ) : null}
-        {activitiesOpen && twitchChannel ? (
-          <TwitchActivitiesPanel
-            channelSlug={twitchChannel}
-            initialTab={activitiesTab}
-            onClose={() => setActivitiesOpen(false)}
-          />
-        ) : null}
-        {chattersOpen && chattersTargets.length > 0 ? (
-          <ChattersDialog
-            targets={chattersTargets}
-            onClose={() => setChattersOpen(false)}
-            onOpenUserCard={(target) => {
-              setChattersOpen(false)
-              setUserCardTarget(target)
-            }}
-          />
-        ) : null}
-        {whisperListOpen ? (
-          <WhisperConversationsDialog
-            channelSlug={twitchChannel ?? undefined}
-            onClose={() => setWhisperListOpen(false)}
-            onOpen={(target) => {
-              setWhisperListOpen(false)
-              setWhisperTarget(target)
-            }}
-          />
-        ) : null}
-        {userCardTarget ? (
-          <UserCardDialog
-            target={userCardTarget}
-            currentAlias={currentAlias}
-            onClose={closeUserCard}
-            onOpenWhispers={openWhispers}
-          />
-        ) : null}
+        <Suspense fallback={null}>
+          {historyOpen && (watchedChannel || isHome) ? (
+            <ChatHistoryPanel
+              key={feedChannels ? watchedChannel?.id : undefined}
+              channel={
+                watchedChannel
+                  ? {
+                      platform: watchedChannel.platform,
+                      channelId: watchedChannel.channelSlug,
+                      displayName: watchedChannel.displayName,
+                    }
+                  : undefined
+              }
+              onClose={() => setHistoryOpen(false)}
+            />
+          ) : null}
+          {activitiesOpen && twitchChannel ? (
+            <TwitchActivitiesPanel
+              channelSlug={twitchChannel}
+              initialTab={activitiesTab}
+              onClose={() => setActivitiesOpen(false)}
+            />
+          ) : null}
+          {chattersOpen && chattersTargets.length > 0 ? (
+            <ChattersDialog
+              targets={chattersTargets}
+              onClose={() => setChattersOpen(false)}
+              onOpenUserCard={(target) => {
+                setChattersOpen(false)
+                setUserCardTarget(target)
+              }}
+            />
+          ) : null}
+          {whisperListOpen ? (
+            <WhisperConversationsDialog
+              channelSlug={twitchChannel ?? undefined}
+              onClose={() => setWhisperListOpen(false)}
+              onOpen={(target) => {
+                setWhisperListOpen(false)
+                setWhisperTarget(target)
+              }}
+            />
+          ) : null}
+          {userCardTarget ? (
+            <UserCardDialog
+              target={userCardTarget}
+              currentAlias={currentAlias}
+              onClose={closeUserCard}
+              onOpenWhispers={openWhispers}
+            />
+          ) : null}
+        </Suspense>
       </div>
     </PaneAccountContext.Provider>
   )

@@ -184,7 +184,7 @@ export function createEmoteProviderService(fetcher: ProviderFetch = fetchProvide
         const value: unknown = JSON.parse(new TextDecoder().decode(bytes))
         cache.delete(url)
         cache.set(url, { value, expires: Date.now() + ttl })
-        while (cache.size > 250) deleteOldestEntry(cache)
+        while (cache.size > 64) deleteOldestEntry(cache)
         errors.delete(url)
         return value
       } catch (error) {
@@ -200,13 +200,17 @@ export function createEmoteProviderService(fetcher: ProviderFetch = fetchProvide
         const next = waiting.shift()
         if (next) next()
         else active--
-        while (cache.size > 250) deleteOldestEntry(cache)
+        while (cache.size > 64) deleteOldestEntry(cache)
       }
     })().finally(() => pending.delete(url))
     pending.set(url, task)
     return task
   }
-  const communityBadgeService = createCommunityBadgeService(request)
+  const communityBadgeService = createCommunityBadgeService(request, {
+    onConsumed: (url) => {
+      cache.delete(url)
+    },
+  })
   const personal = async (platform: Platform, userId: string): Promise<EmoteCatalogEntry[]> => {
     if (platform === 'youtube' || !userId) return []
     const connection = row(
@@ -489,6 +493,7 @@ export function createEmoteProviderService(fetcher: ProviderFetch = fetchProvide
       await Promise.allSettled(pending.values())
       cache.clear()
       channels.clear()
+      communityBadgeService.invalidate()
       bttvBadgeIndexCache.value = undefined
       bttvBadgeIndexCache.expires = 0
       ffzBadgeIndexCache.value = undefined

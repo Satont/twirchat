@@ -1,5 +1,5 @@
 import { motion, useGpuixRequired } from '@gpuix/react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 /**
  * The app header, tabbed content, modals and toasts sit below the native titlebar.
  */
@@ -69,25 +69,44 @@ import {
   initialUpdateToastState,
   nextUpdateToastState,
 } from '../update-toast-state'
-import { AddChannelModal } from './AddChannelModal'
 import { AppNavigation } from './AppNavigation'
 import { ChannelTabBar, type WatchedLiveStatus } from './ChannelTabBar'
-import { ObsRemoteController } from './obs-remote/ObsRemoteController'
-import { PlatformsPanel } from './platforms-panel'
-import { SavedAccounts } from './saved-accounts'
-import { SearchAllChatsDialog } from './SearchAllChatsDialog'
-import { SettingsPanel } from './settings-panel'
 import { TabSelectorModal, type TabItem } from './TabSelectorModal'
 import { NewYearGarland } from './theme-attribute/new-year/NewYearGarland'
 import { NewYearSnow } from './theme-attribute/new-year/NewYearSnow'
-import { TwitchActivitiesPanel } from './TwitchActivitiesPanel'
 import { TwitchDeviceDialog } from './TwitchDeviceDialog'
 import { ActionButton } from './ui/Forms/Form'
 import { Icon } from './ui/Icons/Icon'
 import { Modal } from './ui/Modals/Modal'
 import { Text } from './ui/Texts/Text'
-import { UpdateChangelogModal } from './update-changelog'
 import { WatchedView } from './WatchedView'
+
+const AddChannelModal = lazy(() =>
+  import('./AddChannelModal').then((module) => ({ default: module.AddChannelModal })),
+)
+const ObsRemoteController = lazy(() =>
+  import('./obs-remote/ObsRemoteController').then((module) => ({
+    default: module.ObsRemoteController,
+  })),
+)
+const PlatformsPanel = lazy(() =>
+  import('./platforms-panel').then((module) => ({ default: module.PlatformsPanel })),
+)
+const SavedAccounts = lazy(() =>
+  import('./saved-accounts').then((module) => ({ default: module.SavedAccounts })),
+)
+const SearchAllChatsDialog = lazy(() =>
+  import('./SearchAllChatsDialog').then((module) => ({ default: module.SearchAllChatsDialog })),
+)
+const SettingsPanel = lazy(() =>
+  import('./settings-panel').then((module) => ({ default: module.SettingsPanel })),
+)
+const TwitchActivitiesPanel = lazy(() =>
+  import('./TwitchActivitiesPanel').then((module) => ({ default: module.TwitchActivitiesPanel })),
+)
+const UpdateChangelogModal = lazy(() =>
+  import('./update-changelog').then((module) => ({ default: module.UpdateChangelogModal })),
+)
 import {
   useWindowsCustomChrome,
   WINDOWS_HEADER_CONTROL_HEIGHT,
@@ -700,57 +719,61 @@ export function App() {
                     onGoToPlatforms={() => setMainTab('platforms')}
                   />
                 ) : null}
-                {activeTab === 'platforms' ? <PlatformsPanel /> : null}
-                {activeTab === 'settings' ? <SettingsPanel /> : null}
-                {hasOpenedObsRemote ? <ObsRemoteController active={obsRemoteActive} /> : null}
+                <Suspense fallback={null}>
+                  {activeTab === 'platforms' ? <PlatformsPanel /> : null}
+                  {activeTab === 'settings' ? <SettingsPanel /> : null}
+                  {hasOpenedObsRemote ? <ObsRemoteController active={obsRemoteActive} /> : null}
+                </Suspense>
                 {activeTab === 'chat' ? <NewYearSnow /> : null}
               </div>
 
-              {showAddModal ? (
-                <AddChannelModal
-                  onConfirm={(platform, slug) => void onAddChannel(platform, slug)}
-                  onCreateFeed={(sources) => createChatFeedTab(backend, sources)}
-                  onCancel={() => setShowAddModal(false)}
-                />
-              ) : null}
+              <Suspense fallback={null}>
+                {showAddModal ? (
+                  <AddChannelModal
+                    onConfirm={(platform, slug) => void onAddChannel(platform, slug)}
+                    onCreateFeed={(sources) => createChatFeedTab(backend, sources)}
+                    onCancel={() => setShowAddModal(false)}
+                  />
+                ) : null}
 
-              {showTabSelector ? (
-                <TabSelectorModal
-                  tabs={tabSelectorItems}
-                  activeTabId={activeWatchedTab}
-                  onSelect={selectWatchedTab}
-                  onClose={() => setShowTabSelector(false)}
-                />
-              ) : null}
-              {showAllChatSearch ? (
-                <SearchAllChatsDialog onClose={() => setShowAllChatSearch(false)} />
-              ) : null}
-              {showAccounts ? (
-                <Modal width={660} onClose={() => setShowAccounts(false)}>
-                  <SavedAccounts />
-                </Modal>
-              ) : null}
-              <TwitchDeviceDialog />
-              {showFollowing ? (
-                <TwitchActivitiesPanel
-                  channelSlug={
-                    accounts.find((account) => account.platform === 'twitch')?.username ?? ''
-                  }
-                  initialTab="following"
-                  onClose={() => setShowFollowing(false)}
-                />
-              ) : null}
-              {showChangelog && changelogData ? (
-                <UpdateChangelogModal
-                  version={changelogData.version}
-                  releaseNotes={changelogData.releaseNotes}
-                  publishedAt={changelogData.publishedAt}
-                  onClose={() => {
-                    setShowChangelog(false)
-                    setChangelogData(null)
-                  }}
-                />
-              ) : null}
+                {showTabSelector ? (
+                  <TabSelectorModal
+                    tabs={tabSelectorItems}
+                    activeTabId={activeWatchedTab}
+                    onSelect={selectWatchedTab}
+                    onClose={() => setShowTabSelector(false)}
+                  />
+                ) : null}
+                {showAllChatSearch ? (
+                  <SearchAllChatsDialog onClose={() => setShowAllChatSearch(false)} />
+                ) : null}
+                {showAccounts ? (
+                  <Modal width={660} onClose={() => setShowAccounts(false)}>
+                    <SavedAccounts />
+                  </Modal>
+                ) : null}
+                <TwitchDeviceDialog />
+                {showFollowing ? (
+                  <TwitchActivitiesPanel
+                    channelSlug={
+                      accounts.find((account) => account.platform === 'twitch')?.username ?? ''
+                    }
+                    initialTab="following"
+                    onClose={() => setShowFollowing(false)}
+                  />
+                ) : null}
+                {showChangelog && changelogData ? (
+                  <UpdateChangelogModal
+                    version={changelogData.version}
+                    releaseNotes={changelogData.releaseNotes}
+                    publishedAt={changelogData.publishedAt}
+                    onClose={() => {
+                      setShowChangelog(false)
+                      setChangelogData(null)
+                    }}
+                  />
+                ) : null}
+              </Suspense>
 
               <ChatNotice />
               <UpdateToast />

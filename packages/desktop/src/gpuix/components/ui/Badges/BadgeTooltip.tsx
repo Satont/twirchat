@@ -1,13 +1,27 @@
-import { Tooltip, TooltipContent, TooltipTrigger, useWindowSize } from '@gpuix/react'
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+  useWindowSize,
+  type StyleDesc,
+} from '@gpuix/react'
 import type { Badge, Platform } from '@twirchat/shared/types'
-import type { ReactNode } from 'react'
+import { useCallback, useState, type ReactNode } from 'react'
 
 import { sanitizeDisplayText } from '../../../../views/shared/utils/display-text'
 import { platformLabel } from '../../../platforms'
 import { useTheme } from '../../../theme/context'
+import { cancelHoverTooltip, scheduleHoverTooltip } from '../hover-tooltip-timer'
 import { Text } from '../Texts/Text'
 
 const TOOLTIP_DELAY_MS = 150
+const TRIGGER_STYLE: StyleDesc = {
+  display: 'flex',
+  alignItems: 'center',
+  flexShrink: 0,
+  userSelect: 'none',
+}
+const TOOLTIP_STYLE: StyleDesc = { flexShrink: 0 }
 
 function badgeSource(badge: Badge, platform?: Platform): string {
   switch (badge.type) {
@@ -32,6 +46,7 @@ function badgeSource(badge: Badge, platform?: Platform): string {
   }
 }
 
+/** Mounted only while the tooltip is open, so chat rows hold no per-badge window subscriptions. */
 function BadgeDetails({ badge, platform }: { badge: Badge; platform?: Platform }) {
   const theme = useTheme()
   const windowSize = useWindowSize()
@@ -88,13 +103,45 @@ export function BadgeTooltip({
   platform?: Platform
   children: ReactNode
 }) {
+  const [open, setOpen] = useState(false)
+  const openNow = useCallback(() => setOpen(true), [])
+  const handleEnter = useCallback(() => scheduleHoverTooltip(TOOLTIP_DELAY_MS, openNow), [openNow])
+  const handleCancel = useCallback(() => cancelHoverTooltip(openNow), [openNow])
+  const handleOpenChange = useCallback((next: boolean) => {
+    if (!next) setOpen(false)
+  }, [])
+
+  if (!open) {
+    return (
+      <div
+        testId={`badge-trigger-${badge.id}`}
+        aria-label={badge.text || badge.type}
+        tabIndex={-1}
+        onMouseEnter={handleEnter}
+        onMouseLeave={handleCancel}
+        onMouseDown={handleCancel}
+        onFocus={openNow}
+        onBlur={handleCancel}
+        style={TRIGGER_STYLE}
+      >
+        {children}
+      </div>
+    )
+  }
+
   return (
-    <Tooltip delayDuration={TOOLTIP_DELAY_MS} disableHoverableContent style={{ flexShrink: 0 }}>
+    <Tooltip
+      defaultOpen
+      onOpenChange={handleOpenChange}
+      delayDuration={0}
+      disableHoverableContent
+      style={TOOLTIP_STYLE}
+    >
       <TooltipTrigger asChild tabIndex={-1}>
         <div
           testId={`badge-trigger-${badge.id}`}
           aria-label={badge.text || badge.type}
-          style={{ display: 'flex', alignItems: 'center', flexShrink: 0, userSelect: 'none' }}
+          style={TRIGGER_STYLE}
         >
           {children}
         </div>
