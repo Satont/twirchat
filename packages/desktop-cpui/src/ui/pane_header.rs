@@ -1082,9 +1082,10 @@ pub fn render_pane_header_and_subbars(
                             }
                         });
 
-                    // Track title + muted dot + artist + copy button
+                    // Track title + muted dot + artist
                     let (_, info_resp) = ui
                         .row()
+                        .w_fill()
                         .gap(6)
                         .items_center()
                         .overflow_hidden()
@@ -1099,47 +1100,47 @@ pub fn render_pane_header_and_subbars(
                                 ui.row().size(4, 4).rounded_full().bg(theme.text2);
                                 ui.text(&track.artist)
                                     .text_size(12)
-                                    .text_color(theme.text2)
+                                    .text_color(theme.accent.light)
                                     .truncate();
-                            }
-
-                            let (_, copy_resp) = ui
-                                .row()
-                                .size(22, 22)
-                                .rounded(4)
-                                .center()
-                                .hover(|s| s.bg(theme.fill_hover))
-                                .children_with_response(|ui| {
-                                    ui_icon(
-                                        ui,
-                                        &mut runtime.icon_cache,
-                                        if copied_recently {
-                                            UiIcon::Check
-                                        } else {
-                                            UiIcon::Copy
-                                        },
-                                        12.0,
-                                        if copied_recently {
-                                            theme.semantic.success
-                                        } else {
-                                            theme.text2
-                                        },
-                                    );
-                                });
-                            if copy_resp.hovered() {
-                                ui.set_cursor(CursorIcon::Pointer);
-                            }
-                            let copy_tip = if track.track_url.is_some() {
-                                tr(lang, "Copy track link", "Скопировать ссылку на трек")
-                            } else {
-                                tr(lang, "Copy track name", "Скопировать название трека")
-                            };
-                            ui.tooltip(&copy_resp, copy_tip);
-                            if copy_resp.clicked() {
-                                copy_clicked = true;
                             }
                         });
                     ui.tooltip(&info_resp, &tooltip_label);
+
+                    let (_, copy_resp) = ui
+                        .row()
+                        .size(22, 22)
+                        .rounded(4)
+                        .center()
+                        .hover(|s| s.bg(theme.fill_hover))
+                        .children_with_response(|ui| {
+                            ui_icon(
+                                ui,
+                                &mut runtime.icon_cache,
+                                if copied_recently {
+                                    UiIcon::Check
+                                } else {
+                                    UiIcon::Copy
+                                },
+                                12.0,
+                                if copied_recently {
+                                    theme.semantic.success
+                                } else {
+                                    theme.text2
+                                },
+                            );
+                        });
+                    if copy_resp.hovered() {
+                        ui.set_cursor(CursorIcon::Pointer);
+                    }
+                    let copy_tip = if track.track_url.is_some() {
+                        tr(lang, "Copy track link", "Скопировать ссылку на трек")
+                    } else {
+                        tr(lang, "Copy track name", "Скопировать название трека")
+                    };
+                    ui.tooltip(&copy_resp, copy_tip);
+                    if copy_resp.clicked() {
+                        copy_clicked = true;
+                    }
                 });
             hairline_h(ui, theme.border);
         });
