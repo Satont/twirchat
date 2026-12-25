@@ -116,10 +116,23 @@ impl Default for DialogsUiState {
 }
 
 impl DialogsUiState {
-    pub fn poll_whisper_errors(&mut self, runtime: &mut AppRuntime) {
+    pub fn poll_whisper_errors(&mut self, runtime: &mut AppRuntime) -> bool {
+        let mut changed = false;
         while let Ok(err) = self.whisper_error_rx.try_recv() {
             runtime.push_toast(err, true);
+            changed = true;
         }
+        changed
+    }
+
+    pub fn poll_all_async(&mut self, runtime: &mut AppRuntime) -> bool {
+        let mut changed = false;
+        changed |= self.poll_whisper_errors(runtime);
+        changed |= self.user_card.poll_async(runtime);
+        changed |= self.chatters.poll();
+        changed |= self.activities.poll_updates(runtime);
+        changed |= self.channel_points.poll(runtime);
+        changed
     }
 }
 
@@ -891,6 +904,7 @@ pub fn render_feed_sources_modal(
             let _ = runtime
                 .settings_store
                 .save_chat_tabs(&runtime.prefs.chat_tabs);
+            runtime.rebuild_tab_channel_index();
             runtime.select_tab(&new_tab_id);
             ui_state.main_view = ActiveMainView::Chat;
         } else {
@@ -899,6 +913,7 @@ pub fn render_feed_sources_modal(
                 .root
                 .replace_panel(panel_id, next_content);
             runtime.persist_active_layout();
+            runtime.rebuild_tab_channel_index();
             runtime.sync_active_watched_connections();
         }
         ui_state.dialogs_ui.feed_sources.initialized_for_panel = None;
@@ -1147,12 +1162,11 @@ impl SearchAllChatsUiState {
                                         panel_id: panel.id.to_string(),
                                         row_key: row.row_key,
                                         alias: runtime
-                                            .user_aliases
-                                            .get(&(
+                                            .user_alias(
                                                 row.message.platform,
-                                                row.message.author.id.clone(),
-                                            ))
-                                            .cloned(),
+                                                &row.message.author.id,
+                                            )
+                                            .map(str::to_string),
                                         highlighted: row.classification.highlighted,
                                         deleted: row.moderation.is_some(),
                                         similar: row.similarity.similar,
@@ -1175,12 +1189,11 @@ impl SearchAllChatsUiState {
                                             panel_id: panel.id.to_string(),
                                             row_key: row.row_key,
                                             alias: runtime
-                                                .user_aliases
-                                                .get(&(
+                                                .user_alias(
                                                     row.message.platform,
-                                                    row.message.author.id.clone(),
-                                                ))
-                                                .cloned(),
+                                                    &row.message.author.id,
+                                                )
+                                                .map(str::to_string),
                                             highlighted: row.classification.highlighted,
                                             deleted: row.moderation.is_some(),
                                             similar: row.similarity.similar,
@@ -1205,12 +1218,11 @@ impl SearchAllChatsUiState {
                                                 panel_id: panel.id.to_string(),
                                                 row_key: row.row_key,
                                                 alias: runtime
-                                                    .user_aliases
-                                                    .get(&(
+                                                    .user_alias(
                                                         row.message.platform,
-                                                        row.message.author.id.clone(),
-                                                    ))
-                                                    .cloned(),
+                                                        &row.message.author.id,
+                                                    )
+                                                    .map(str::to_string),
                                                 highlighted: row.classification.highlighted,
                                                 deleted: row.moderation.is_some(),
                                                 similar: row.similarity.similar,
@@ -2117,7 +2129,8 @@ impl Default for ChattersUiState {
 }
 
 impl ChattersUiState {
-    fn poll(&mut self) {
+    fn poll(&mut self) -> bool {
+        let mut changed = false;
         while let Ok(res) = self.rx.try_recv() {
             match res {
                 ChattersAsyncResult::Loaded {
@@ -2131,10 +2144,12 @@ impl ChattersUiState {
                         self.total_count = total;
                         self.live_rows = rows;
                         self.error = error;
+                        changed = true;
                     }
                 }
             }
         }
+        changed
     }
 
     fn fetch(&mut self, runtime: &AppRuntime, platform: Platform, channel_id: &str, force: bool) {
@@ -2626,6 +2641,7 @@ pub struct TwitchActivitiesUiState {
     // Whispers
     pub whisper_recipient: String,
     pub whisper_message: String,
+    pending_reload: bool,
 
     tx: mpsc::Sender<ActivitiesAsyncEvent>,
     rx: mpsc::Receiver<ActivitiesAsyncEvent>,
@@ -2663,6 +2679,7 @@ impl Default for TwitchActivitiesUiState {
             following_live_only: true,
             whisper_recipient: String::new(),
             whisper_message: String::new(),
+            pending_reload: false,
             tx,
             rx,
         }
@@ -2670,8 +2687,8 @@ impl Default for TwitchActivitiesUiState {
 }
 
 impl TwitchActivitiesUiState {
-    pub fn poll_async(&mut self, runtime: &mut AppRuntime) -> bool {
-        let mut needs_reload = false;
+    pub fn poll_updates(&mut self, runtime: &mut AppRuntime) -> bool {
+        let mut changed = false;
         while let Ok(ev) = self.rx.try_recv() {
             match ev {
                 ActivitiesAsyncEvent::Loaded {
@@ -2697,6 +2714,7 @@ impl TwitchActivitiesUiState {
                         self.redemptions = redemptions;
                         self.followed = followed;
                         self.error = error;
+                        changed = true;
                     }
                 }
                 ActivitiesAsyncEvent::ActionResult {
@@ -2706,15 +2724,22 @@ impl TwitchActivitiesUiState {
                 } => {
                     runtime.push_toast(message, is_error);
                     if reload {
-                        needs_reload = true;
+                        self.pending_reload = true;
                     }
+                    changed = true;
                 }
                 ActivitiesAsyncEvent::WhisperSent(w) => {
                     runtime.push_whisper_local(w);
+                    changed = true;
                 }
             }
         }
-        needs_reload
+        changed
+    }
+
+    pub fn poll_async(&mut self, runtime: &mut AppRuntime) -> bool {
+        self.poll_updates(runtime);
+        std::mem::take(&mut self.pending_reload)
     }
 
     pub fn load(&mut self, runtime: &AppRuntime, channel_id: &str, force: bool) {
@@ -4519,8 +4544,10 @@ impl Default for ChannelPointsUiState {
 }
 
 impl ChannelPointsUiState {
-    pub fn poll(&mut self, runtime: &mut AppRuntime) {
+    pub fn poll(&mut self, runtime: &mut AppRuntime) -> bool {
+        let mut changed = false;
         while let Ok(ev) = self.rx.try_recv() {
+            changed = true;
             match ev {
                 ChannelPointsAsyncEvent::Loaded {
                     channel_slug,
@@ -4538,6 +4565,7 @@ impl ChannelPointsUiState {
                 }
             }
         }
+        changed
     }
 
     pub fn ensure_loaded(&mut self, runtime: &AppRuntime, channel_slug: &str) {

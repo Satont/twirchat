@@ -1133,9 +1133,8 @@ pub fn build_mention_candidates(runtime: &AppRuntime, buffer_key: &str) -> Vec<M
                         .filter(|s| !s.is_empty())
                         .unwrap_or_else(|| a.display_name.clone());
                     let alias = runtime
-                        .user_aliases
-                        .get(&(a.platform, a.user_id.clone()))
-                        .cloned();
+                        .user_alias(a.platform, &a.user_id)
+                        .map(str::to_string);
                     MentionCandidate {
                         platform: a.platform,
                         platform_user_id: a.user_id.clone(),

@@ -175,13 +175,15 @@ impl Default for UserCardUiState {
 }
 
 impl UserCardUiState {
-    pub fn poll_async(&mut self, runtime: &mut AppRuntime) {
+    pub fn poll_async(&mut self, runtime: &mut AppRuntime) -> bool {
+        let mut changed = false;
         while let Ok(ev) = self.async_rx.try_recv() {
             match ev {
                 UserCardAsyncEvent::MetadataLoaded(loaded) => {
                     if self.active_key.as_ref() != Some(&loaded.request_key) {
                         continue;
                     }
+                    changed = true;
                     self.loading_metadata = false;
                     self.metadata_error = loaded.error;
                     if let Some(uid) = loaded.resolved_user_id
@@ -190,8 +192,8 @@ impl UserCardUiState {
                         self.resolved_user_id = uid.clone();
                         // Reload local stores now that numeric user_id is resolved.
                         let plat = loaded.request_key.platform;
-                        if let Some(alias) = runtime.user_aliases.get(&(plat, uid.clone())) {
-                            self.alias_draft = alias.clone();
+                        if let Some(alias) = runtime.user_alias(plat, &uid) {
+                            self.alias_draft = alias.to_string();
                         }
                         if let Ok(Some(note)) = runtime.notes_store.get(plat, &uid) {
                             self.notes_draft = note.clone();
@@ -228,16 +230,20 @@ impl UserCardUiState {
                     }
                 }
                 UserCardAsyncEvent::ActionFinished { message, is_error } => {
+                    changed = true;
                     runtime.push_toast(message, is_error);
                 }
                 UserCardAsyncEvent::FollowStateChanged(followed) => {
+                    changed = true;
                     self.is_followed = Some(followed);
                 }
                 UserCardAsyncEvent::BlockStateChanged(blocked) => {
+                    changed = true;
                     self.is_blocked = blocked;
                 }
             }
         }
+        changed
     }
 
     pub fn load_history_page(
@@ -335,9 +341,8 @@ impl UserCardUiState {
 
             // Load local alias & notes immediately from SQLite.
             self.alias_draft = runtime
-                .user_aliases
-                .get(&(key.platform, key.user_id.clone()))
-                .cloned()
+                .user_alias(key.platform, &key.user_id)
+                .map(str::to_string)
                 .unwrap_or_default();
             let note = if !key.user_id.is_empty() {
                 runtime
@@ -792,9 +797,8 @@ pub fn render_user_card_dialog(
         .unwrap_or(theme.accent.primary);
 
     let current_alias = runtime
-        .user_aliases
-        .get(&(platform, effective_uid.clone()))
-        .cloned();
+        .user_alias(platform, &effective_uid)
+        .map(str::to_string);
     let merged_badges = collect_user_badges(
         runtime,
         platform,
@@ -1582,11 +1586,11 @@ fn render_profile_tab(
                                 .text_size(12)
                                 .text_color(theme.text2);
                             let scale = ui.scale_factor();
-                            let font = runtime.prefs.app_settings.font_family.clone();
+                            let font = runtime.prefs.app_settings.font_family.as_str();
                             if let Ok(painted) = runtime.paint_cache.get_or_render(
                                 &paint.name,
                                 paint,
-                                &font,
+                                font,
                                 14.0,
                                 scale,
                             ) {
@@ -2552,9 +2556,7 @@ fn render_alias_and_notes_tab(
     user_id: &str,
     display_name: &str,
 ) {
-    let has_saved_alias = runtime
-        .user_aliases
-        .contains_key(&(platform, user_id.to_string()));
+    let has_saved_alias = runtime.user_alias(platform, user_id).is_some();
     let mut save_alias = false;
     let mut remove_alias = false;
     let mut save_notes = false;

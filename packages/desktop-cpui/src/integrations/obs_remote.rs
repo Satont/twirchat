@@ -1,5 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use base64::Engine;
@@ -18,7 +19,7 @@ use uuid::Uuid;
 pub const OBS_EVENT_SUBSCRIPTION_ALL: u64 = 0x0000_07FF;
 pub const OBS_EVENT_SUBSCRIPTION_INPUT_VOLUME_METERS: u64 = 1 << 16;
 
-const METER_MIN_INTERVAL: Duration = Duration::from_millis(16);
+const METER_MIN_INTERVAL: Duration = Duration::from_millis(50);
 const METER_SILENCE_FLOOR: f32 = 1e-4;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -175,7 +176,7 @@ impl Default for ObsRemoteSnapshot {
 #[derive(Debug, Clone)]
 pub enum ObsRemoteEvent {
     Snapshot(Box<ObsRemoteSnapshot>),
-    /// Stereo/multi-channel peak levels (0.0..=1.0 mul) throttled to 16ms.
+    /// Stereo/multi-channel peak levels (0.0..=1.0 mul) throttled to 50ms.
     VolumeMeters(HashMap<String, Vec<f32>>),
     Disconnected(Option<String>),
 }
@@ -264,6 +265,7 @@ pub struct ObsRemoteClient {
     snapshot: Arc<Mutex<ObsRemoteSnapshot>>,
     panic_mutes: Arc<Mutex<HashMap<String, bool>>>,
     groups: Arc<Mutex<HashSet<String>>>,
+    metering: Arc<AtomicBool>,
     event_tx: mpsc::UnboundedSender<ObsRemoteEvent>,
 }
 
@@ -371,14 +373,17 @@ impl ObsRemoteClient {
         }));
         let panic_mutes = Arc::new(Mutex::new(HashMap::new()));
         let groups = Arc::new(Mutex::new(HashSet::new()));
+        let metering = Arc::new(AtomicBool::new(include_volume_meters));
 
         let pending_bg = Arc::clone(&pending);
         let snapshot_bg = Arc::clone(&snapshot);
         let panic_bg = Arc::clone(&panic_mutes);
+        let metering_bg = Arc::clone(&metering);
         let event_tx_bg = event_tx.clone();
 
         tokio::spawn(async move {
             let mut last_meter_emit = Instant::now() - METER_MIN_INTERVAL;
+            let mut last_meters_silent = true;
             loop {
                 tokio::select! {
                     maybe_out = out_rx.recv() => {
@@ -459,8 +464,10 @@ impl ObsRemoteClient {
                                             d,
                                             &snapshot_bg,
                                             &panic_bg,
+                                            &metering_bg,
                                             &event_tx_bg,
                                             &mut last_meter_emit,
+                                            &mut last_meters_silent,
                                         )
                                         .await;
                                     }
@@ -488,6 +495,7 @@ impl ObsRemoteClient {
             snapshot,
             panic_mutes,
             groups,
+            metering,
             event_tx,
         };
         Ok(client)
@@ -524,8 +532,14 @@ impl ObsRemoteClient {
         }
     }
 
+    /// Returns whether `InputVolumeMeters` metering is currently enabled on this client.
+    pub fn is_metering_enabled(&self) -> bool {
+        self.metering.load(Ordering::Relaxed)
+    }
+
     /// Sends Op 3 `Reidentify` to toggle `InputVolumeMeters` metering on/off.
     pub fn set_metering(&self, enabled: bool) -> Result<(), ObsError> {
+        self.metering.store(enabled, Ordering::Relaxed);
         let subs = OBS_EVENT_SUBSCRIPTION_ALL
             | if enabled {
                 OBS_EVENT_SUBSCRIPTION_INPUT_VOLUME_METERS
@@ -1199,14 +1213,19 @@ async fn handle_obs_event(
     d: &Value,
     snapshot: &Arc<Mutex<ObsRemoteSnapshot>>,
     panic_mutes: &Arc<Mutex<HashMap<String, bool>>>,
+    metering: &Arc<AtomicBool>,
     event_tx: &mpsc::UnboundedSender<ObsRemoteEvent>,
     last_meter_emit: &mut Instant,
+    last_meters_silent: &mut bool,
 ) {
     let event_type = d.get("eventType").and_then(Value::as_str).unwrap_or("");
     let data = d.get("eventData").unwrap_or(&Value::Null);
 
     match event_type {
         "InputVolumeMeters" => {
+            if !metering.load(Ordering::Relaxed) {
+                return;
+            }
             if last_meter_emit.elapsed() < METER_MIN_INTERVAL {
                 return;
             }
@@ -1240,6 +1259,11 @@ async fn handle_obs_event(
                     meters.insert(name.to_string(), channels);
                 }
             }
+            let new_silent = meters.is_empty();
+            if new_silent && *last_meters_silent {
+                return;
+            }
+            *last_meters_silent = new_silent;
             *last_meter_emit = Instant::now();
             let _ = event_tx.send(ObsRemoteEvent::VolumeMeters(meters));
         }

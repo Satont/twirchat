@@ -105,17 +105,24 @@ fn paint_range<A: App>(
             };
             continue;
         }
+        // A partial redraw skips what it cannot reach. A clipping container clips every
+        // same-layer descendant to `seen`, so its entire subtree can be skipped in O(1);
+        // floating overlays declared inside it live on higher layers and are visited in
+        // their own `paint_layer` pass.
+        if !frame.damaged(seen.inset(-2.0, -2.0)) {
+            i = if node.style.clip {
+                node.end as usize
+            } else {
+                i + 1
+            };
+            continue;
+        }
         let has_inner = i + 1 < node.end as usize || !matches!(ctx.elements[i], Content::Box);
         let rounded = node.style.clip && node.style.radius.max() > 0.0;
         if rounded && has_inner {
             // Its children are drawn inside its corners, so they are not visited on their own.
             paint_rounded_clip(ctx, frame, app, layer, i);
             i = node.end as usize;
-            continue;
-        }
-        // A partial redraw skips what it cannot reach; the children are visited on their own.
-        if !frame.damaged(seen.inset(-2.0, -2.0)) {
-            i += 1;
             continue;
         }
         in_place(ctx, frame, i, |frame, rect, clip| {

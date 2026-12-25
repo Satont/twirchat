@@ -252,6 +252,20 @@ fn eval_sequence(
 
 /// Top-level per-frame keyboard & `Ctrl+Wheel` shortcut handler called from `TwirChatApp::ui`.
 pub fn handle_global_hotkeys(ui: &mut Ui<'_>, runtime: &mut AppRuntime, ui_state: &mut UiState) {
+    // Fast-path exit on steady-state / pointer-only / animation frames before cloning any
+    // bindings, categories, or hotkey config strings.
+    let (has_zoom_gesture, has_shortcuts, has_keys) = {
+        let inp = ui.input();
+        (
+            inp.pinch.is_some() || (inp.command && inp.scroll.abs() > 0.1),
+            !inp.shortcuts.is_empty(),
+            !inp.keys.is_empty(),
+        )
+    };
+    if !has_zoom_gesture && !has_shortcuts && !has_keys {
+        return;
+    }
+
     // Do not fire global shortcuts while the user is recording a keybinding in Settings.
     if ui_state.main_view == ActiveMainView::Settings
         && (ui_state.settings_ui.recording_legacy_hotkey.is_some()
@@ -263,7 +277,8 @@ pub fn handle_global_hotkeys(ui: &mut Ui<'_>, runtime: &mut AppRuntime, ui_state
     let now = Instant::now();
 
     // 1. Ctrl+Wheel / Pinch chat font size step (`50ms` interval) when in Chat view without modal.
-    if ui_state.main_view == ActiveMainView::Chat
+    if has_zoom_gesture
+        && ui_state.main_view == ActiveMainView::Chat
         && matches!(ui_state.modal, ModalKind::None)
         && ui_state.dialogs_ui.image_preview_window.is_none()
     {
@@ -292,49 +307,57 @@ pub fn handle_global_hotkeys(ui: &mut Ui<'_>, runtime: &mut AppRuntime, ui_state
         }
     }
 
-    // 2. Collect incoming shortcuts from CPUI Input and match user-configured multi-chord bindings first.
-    let shortcuts: Vec<Shortcut> = ui.input().shortcuts.clone();
-    let has_modal_or_popup = !matches!(ui_state.modal, ModalKind::None)
-        || ui_state.dialogs_ui.image_preview_window.is_some();
-    let categories: Vec<ActionCategory> = if has_modal_or_popup {
-        vec![ActionCategory::PopupWindow]
-    } else {
-        vec![
-            ActionCategory::SplitInput,
-            ActionCategory::Split,
-            ActionCategory::Window,
-        ]
-    };
-
-    let bindings = runtime.prefs.action_bindings.bindings.clone();
-    let mut custom_matched = false;
-    for sc in &shortcuts {
-        let Some(chord) = NormalizedChord::from_cpui_shortcut(*sc) else {
-            continue;
-        };
-        match ui_state
-            .hotkeys_ui
-            .match_chord(chord, now, &bindings, &categories)
-        {
-            ChordMatchOutcome::Matched(binding) => {
-                if execute_action_binding(ui, runtime, ui_state, &binding) {
-                    custom_matched = true;
-                }
-            }
-            ChordMatchOutcome::PrefixPending => {
-                custom_matched = true;
-            }
-            ChordMatchOutcome::NoMatch => {}
-        }
-    }
-    if custom_matched {
+    if !has_shortcuts && !has_keys {
         return;
     }
 
-    // 3. Standard built-in & legacy navigation shortcuts
-    let legacy_nav = runtime.prefs.action_bindings.legacy_navigation;
-    let legacy_cfg = runtime.prefs.app_settings.hotkeys.clone();
+    // 2. Collect incoming shortcuts from CPUI Input and match user-configured multi-chord bindings first.
+    let has_modal_or_popup = !matches!(ui_state.modal, ModalKind::None)
+        || ui_state.dialogs_ui.image_preview_window.is_some();
+    let shortcuts: Vec<Shortcut> = if has_shortcuts {
+        ui.input().shortcuts.clone()
+    } else {
+        Vec::new()
+    };
 
+    if !shortcuts.is_empty() {
+        let categories: &[ActionCategory] = if has_modal_or_popup {
+            &[ActionCategory::PopupWindow]
+        } else {
+            &[
+                ActionCategory::SplitInput,
+                ActionCategory::Split,
+                ActionCategory::Window,
+            ]
+        };
+
+        let bindings = runtime.prefs.action_bindings.bindings.clone();
+        let mut custom_matched = false;
+        for sc in &shortcuts {
+            let Some(chord) = NormalizedChord::from_cpui_shortcut(*sc) else {
+                continue;
+            };
+            match ui_state
+                .hotkeys_ui
+                .match_chord(chord, now, &bindings, categories)
+            {
+                ChordMatchOutcome::Matched(binding) => {
+                    if execute_action_binding(ui, runtime, ui_state, &binding) {
+                        custom_matched = true;
+                    }
+                }
+                ChordMatchOutcome::PrefixPending => {
+                    custom_matched = true;
+                }
+                ChordMatchOutcome::NoMatch => {}
+            }
+        }
+        if custom_matched {
+            return;
+        }
+    }
+
+    // 3. Standard built-in & legacy navigation shortcuts
     // Consuming Escape layered dismissal in strict topmost z-order so a single Escape never
     // double-dismisses two layers in the same frame.
     if has_escape_layer(ui_state) && ui.take_key(Key::Escape) {
@@ -367,12 +390,22 @@ pub fn handle_global_hotkeys(ui: &mut Ui<'_>, runtime: &mut AppRuntime, ui_state
         }
     }
 
+    if shortcuts.is_empty() {
+        return;
+    }
+
     // Check legacy configured chords (or standard defaults)
-    for sc in &shortcuts {
-        let Some(chord) = NormalizedChord::from_cpui_shortcut(*sc) else {
-            continue;
-        };
-        if legacy_nav {
+    let legacy_nav = runtime.prefs.action_bindings.legacy_navigation;
+    let legacy_cfg = if legacy_nav {
+        Some(runtime.prefs.app_settings.hotkeys.clone())
+    } else {
+        None
+    };
+    if let Some(legacy_cfg) = legacy_cfg {
+        for sc in &shortcuts {
+            let Some(chord) = NormalizedChord::from_cpui_shortcut(*sc) else {
+                continue;
+            };
             if NormalizedChord::parse(&legacy_cfg.new_tab).as_ref() == Some(&chord) {
                 ui_state.open_add_channel(None, None);
                 return;

@@ -29,7 +29,7 @@ use cpui::{
 use crate::assets::fonts::RegisteredFonts;
 use crate::cosmetics::MIN_ANIMATION_REPAINT_INTERVAL;
 use crate::i18n::cpui_locale;
-use crate::model::{Language, ThemeSelection};
+use crate::model::{CustomPalette, Language, Platform, ThemeMode, ThemeSelection};
 use crate::runtime::{AppRuntime, ToastNotice, UiRuntimeCallback};
 use crate::theme::{clamp_app_font_size, resolve_theme_from_settings};
 use crate::ui::drawers_modals::{ComposerImageUploadState, render_image_preview_window};
@@ -48,22 +48,32 @@ pub struct TwirChatApp {
     waker_bound: bool,
     applied_app_font_size: u16,
     applied_language: Language,
+    applied_theme_inputs: (ThemeSelection, ThemeMode, Option<CustomPalette>),
     applied_font_tuple: (String, String, Option<String>),
     applied_text_antialias: Option<TextAntialias>,
     last_active_tab_id: String,
     last_main_view: ActiveMainView,
+    last_pruned_layout_rev: u64,
+    last_pruned_active_tab: String,
 }
 
 impl TwirChatApp {
     pub fn new(runtime: AppRuntime, registered_fonts: RegisteredFonts) -> Self {
         let applied_app_font_size = clamp_app_font_size(runtime.prefs.app_settings.app_font_size);
         let applied_language = runtime.prefs.app_settings.language;
+        let applied_theme_inputs = (
+            runtime.prefs.app_settings.theme,
+            runtime.prefs.app_settings.theme_mode,
+            runtime.prefs.app_settings.custom_palette.clone(),
+        );
         let applied_font_tuple = (
             runtime.prefs.app_settings.font_family.clone(),
             runtime.prefs.app_settings.chat_font_family.clone(),
             None,
         );
         let last_active_tab_id = runtime.active_tab_id.clone();
+        let last_pruned_layout_rev = runtime.tab_layout_revision;
+        let last_pruned_active_tab = runtime.active_tab_id.clone();
         let ui_state = UiState {
             registered_fonts,
             ..UiState::default()
@@ -75,10 +85,13 @@ impl TwirChatApp {
             waker_bound: false,
             applied_app_font_size,
             applied_language,
+            applied_theme_inputs,
             applied_font_tuple,
             applied_text_antialias: None,
             last_active_tab_id,
             last_main_view,
+            last_pruned_layout_rev,
+            last_pruned_active_tab,
         }
     }
 
@@ -96,7 +109,48 @@ impl TwirChatApp {
         };
         if self.runtime.preview_app_settings.as_ref() != desired {
             self.runtime.preview_app_settings = desired.cloned();
+            self.runtime.sync_show_twitch_join_part_flag();
         }
+    }
+
+    fn sync_visible_wake_context(&mut self) {
+        let has_global_chat_modal = matches!(
+            self.ui_state.modal,
+            ModalKind::SearchAllChats
+                | ModalKind::ChatHistory {
+                    channel_id: None,
+                    ..
+                }
+        );
+        let mut modal_channels: Vec<(Platform, String)> = Vec::new();
+        match &self.ui_state.modal {
+            ModalKind::ChatHistory {
+                platform: Some(p),
+                channel_id: Some(c),
+            } => {
+                modal_channels.push((*p, c.clone()));
+            }
+            ModalKind::UserCard {
+                platform,
+                channel_id,
+                ..
+            } if !channel_id.is_empty() => {
+                modal_channels.push((*platform, channel_id.clone()));
+            }
+            _ => {}
+        }
+        for pane_id in &self.ui_state.active_rendered_panes {
+            if let Some(pane) = self.ui_state.panes.get(pane_id)
+                && let Some(thread) = &pane.open_thread
+            {
+                modal_channels.push((thread.platform, thread.channel_id.clone()));
+            }
+        }
+        self.runtime.sync_visible_wake_context(
+            self.ui_state.main_view,
+            modal_channels,
+            has_global_chat_modal,
+        );
     }
 
     fn sync_text_antialias(&mut self, ui: &mut Ui<'_>) {
@@ -116,8 +170,13 @@ impl TwirChatApp {
     fn sync_live_appearance_preview(&mut self, ui: &mut Ui<'_>) -> bool {
         self.sync_preview_app_settings();
         let effective = self.runtime.effective_app_settings();
-        let next_theme = if effective.theme == ThemeSelection::Custom
-            && self.ui_state.settings_ui.validation_error().is_some()
+        let theme_inputs_changed = self.runtime.theme_dirty
+            || effective.theme != self.applied_theme_inputs.0
+            || effective.theme_mode != self.applied_theme_inputs.1
+            || effective.custom_palette != self.applied_theme_inputs.2;
+        let next_theme = if !theme_inputs_changed
+            || (effective.theme == ThemeSelection::Custom
+                && self.ui_state.settings_ui.validation_error().is_some())
         {
             self.runtime.resolved_theme
         } else {
@@ -125,6 +184,15 @@ impl TwirChatApp {
         };
         let next_font_size = clamp_app_font_size(effective.app_font_size);
         let next_language = effective.language;
+        let next_theme_inputs = if theme_inputs_changed {
+            Some((
+                effective.theme,
+                effective.theme_mode,
+                effective.custom_palette.clone(),
+            ))
+        } else {
+            None
+        };
 
         let preview_font_ref: Option<&str> = if matches!(self.ui_state.modal, ModalKind::FontPicker)
         {
@@ -174,6 +242,10 @@ impl TwirChatApp {
             || next_font_size != self.applied_app_font_size
             || next_language != self.applied_language
         {
+            if next_theme != self.runtime.resolved_theme {
+                self.runtime.readable_color_cache.clear();
+                self.runtime.tab_bar_revision = self.runtime.tab_bar_revision.wrapping_add(1);
+            }
             self.runtime.resolved_theme = next_theme;
             self.runtime.theme_dirty = false;
             ui.set_theme(next_theme.to_cpui_theme(14.0));
@@ -188,6 +260,9 @@ impl TwirChatApp {
             self.applied_app_font_size = next_font_size;
             self.applied_language = next_language;
             changed = true;
+        }
+        if let Some(inputs) = next_theme_inputs {
+            self.applied_theme_inputs = inputs;
         }
 
         changed
@@ -242,8 +317,10 @@ impl TwirChatApp {
         }
     }
 
-    fn drain_runtime_callbacks(&mut self) {
+    fn drain_runtime_callbacks(&mut self) -> bool {
+        let mut drained = false;
         while let Some(cb) = self.runtime.pending_callbacks.pop_front() {
+            drained = true;
             match cb {
                 UiRuntimeCallback::SendSucceeded {
                     pane_id,
@@ -290,6 +367,25 @@ impl TwirChatApp {
                 }
             }
         }
+        drained
+    }
+
+    fn has_pending_ui_transition(&self) -> bool {
+        self.runtime.theme_dirty
+            || self.runtime.pending_copy_text.is_some()
+            || self.ui_state.pending_cache_trim
+            || self.ui_state.modal != self.ui_state.last_modal
+            || self.ui_state.focus_modal_input_next
+            || self.ui_state.panes.values().any(|pane| {
+                pane.focus_composer_next
+                    || pane.focus_search_next
+                    || pane.move_caret_to_end_next
+                    || pane.scroll_to_end_next
+                    || pane.scroll_to_top_next
+                    || pane.scroll_page_delta != 0
+                    || pane.pending_insert_text.is_some()
+                    || pane.scroll_to_message_id.is_some()
+            })
     }
 
     fn handle_global_shortcuts(&mut self, ui: &mut Ui<'_>) {
@@ -303,11 +399,14 @@ impl cpui::App for TwirChatApp {
             self.runtime.set_waker(app.waker());
             self.waker_bound = true;
         }
-        self.runtime.poll();
-        self.drain_runtime_callbacks();
+        let mut visual_dirty = self.runtime.poll();
+        visual_dirty |= self.drain_runtime_callbacks();
+        visual_dirty |= self.ui_state.dialogs_ui.poll_all_async(&mut self.runtime);
         if app.windows().is_empty() {
             self.runtime.flush_persistence();
             app.quit();
+        } else if !visual_dirty && !self.has_pending_ui_transition() {
+            app.request_skip_wake_redraw();
         }
     }
 
@@ -327,6 +426,8 @@ impl cpui::App for TwirChatApp {
         self.runtime.paint_cache.set_frame_no(self.runtime.frame_no);
         self.runtime.poll();
         self.drain_runtime_callbacks();
+        self.runtime
+            .set_obs_metering_active(self.ui_state.main_view == ActiveMainView::ObsRemote);
         self.ui_state
             .dialogs_ui
             .poll_whisper_errors(&mut self.runtime);
@@ -453,8 +554,21 @@ impl cpui::App for TwirChatApp {
             self.last_main_view = self.ui_state.main_view;
         }
 
-        // 6. Release filtered row caches for non-rendered background tabs and prune removed panes.
-        self.prune_inactive_pane_caches();
+        // 6. Release filtered row caches for non-rendered background tabs and prune removed panes
+        //    ONLY when tab layout, active tab, or explicit trim flag actually changed.
+        if self.ui_state.pending_cache_trim
+            || self.runtime.tab_layout_revision != self.last_pruned_layout_rev
+            || self.runtime.active_tab_id != self.last_pruned_active_tab
+        {
+            self.prune_inactive_pane_caches();
+            self.last_pruned_layout_rev = self.runtime.tab_layout_revision;
+            self.last_pruned_active_tab = self.runtime.active_tab_id.clone();
+        }
+
+        // Keep OBS metering gate and background wake filter synced with post-click view/modal state.
+        self.runtime
+            .set_obs_metering_active(self.ui_state.main_view == ActiveMainView::ObsRemote);
+        self.sync_visible_wake_context();
 
         // 6. Sync live appearance preview after Settings/modals handled clicks this frame so any
         //    theme, font size, or language change repaints immediately on the next frame.

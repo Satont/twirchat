@@ -220,6 +220,7 @@ pub use winit::raw_window_handle;
 #[doc(hidden)]
 #[allow(missing_docs)]
 pub mod __test_support {
+    pub use crate::app::WakeRedrawState;
     pub use cpui_render::directwrite_lut;
     pub use winit::keyboard::{KeyCode as WinitKeyCode, PhysicalKey as WinitPhysicalKey};
 
@@ -229,5 +230,43 @@ pub mod __test_support {
 
     pub fn physical_shortcut_char(physical: WinitPhysicalKey) -> Option<char> {
         crate::platform::physical_shortcut_char(physical)
+    }
+
+    pub fn bitmap_key(bitmap: &crate::Bitmap) -> u64 {
+        bitmap.key()
+    }
+
+    pub fn scaled_image_key(
+        ctx: &crate::Context,
+        bitmap: &crate::Bitmap,
+        rect: crate::Rect,
+        scale: f32,
+    ) -> Option<u64> {
+        ctx.images.get(bitmap, rect, scale).map(crate::Bitmap::key)
+    }
+
+    pub fn scaled_image_cache_len(ctx: &crate::Context) -> usize {
+        ctx.images.copies_len()
+    }
+
+    pub fn run_app_update_skip_wake_redraw(app: &mut impl crate::App) -> bool {
+        let windows = [crate::Window::MAIN];
+        let waker = crate::Waker::new(|| {});
+        let mut requests = crate::app::Requests::default();
+        let mut ctrl =
+            crate::AppControl::new(&windows, &[], &|_| false, &waker, false, &mut requests);
+        app.update(&mut ctrl);
+        let structural = !requests.open.is_empty()
+            || !requests.close.is_empty()
+            || !requests.request_close.is_empty()
+            || !requests.show.is_empty()
+            || !requests.focus.is_empty()
+            || !requests.minimize.is_empty()
+            || requests.quit;
+        requests.skip_wake_redraw && !structural
+    }
+
+    pub fn last_damage_rects(target: &crate::Offscreen) -> Option<Vec<(i32, i32, i32, i32)>> {
+        target.renderer.last_damage_rects()
     }
 }

@@ -56,6 +56,13 @@ struct ChannelCatalogState {
     ffz_room_badges: FfzRoomBadges,
 }
 
+#[derive(Debug)]
+struct StoredUserCosmetics {
+    cosmetics: SevenTvUserCosmetics,
+    paint: Option<Arc<CosmeticPaint>>,
+    last_used_seq: u64,
+}
+
 #[derive(Debug, Default)]
 struct RegistryInner {
     preferences: EmotePreferences,
@@ -76,9 +83,11 @@ struct RegistryInner {
     /// Pre-compiled personal lookup maps keyed by `(platform, user_id)` (max 256).
     compiled_personal: HashMap<(Platform, String), CompiledEmoteMap>,
     personal_emotes_order: VecDeque<(Platform, String)>,
-    /// Cached 7TV user cosmetics (active badge, paint, inventory badges; max 1,024).
-    user_cosmetics: HashMap<(Platform, String), SevenTvUserCosmetics>,
-    user_cosmetics_order: VecDeque<(Platform, String)>,
+    /// Cached 7TV user cosmetics (active badge, `Arc<CosmeticPaint>`, inventory badges; max 1,024).
+    /// Nested by `Platform` so lookups take `&str` with zero `String` allocation.
+    user_cosmetics: HashMap<Platform, HashMap<String, StoredUserCosmetics>>,
+    user_cosmetics_count: usize,
+    user_cosmetics_seq: u64,
     /// Cached non-7TV provider & community badges keyed by `(platform, user_id)` (max 1,024).
     user_provider_badges: HashMap<(Platform, String), Vec<ChatBadge>>,
     user_provider_badges_order: VecDeque<(Platform, String)>,
@@ -388,23 +397,49 @@ impl CosmeticsRegistry {
         if user_id.is_empty() {
             return;
         }
-        let key = (platform, user_id.to_string());
+        let paint = cosmetics.paint.clone().map(Arc::new);
         if let Ok(mut g) = self.inner.write() {
-            if !g.user_cosmetics.contains_key(&key) {
-                while g.user_cosmetics.len() >= MAX_USER_COSMETICS {
-                    let Some(oldest) = g.user_cosmetics_order.pop_front() else {
+            g.user_cosmetics_seq = g.user_cosmetics_seq.wrapping_add(1);
+            let seq = g.user_cosmetics_seq;
+            let already_present = g
+                .user_cosmetics
+                .get(&platform)
+                .is_some_and(|m| m.contains_key(user_id));
+            if !already_present {
+                while g.user_cosmetics_count >= MAX_USER_COSMETICS {
+                    let mut oldest: Option<(u64, Platform, String)> = None;
+                    for (&plat, map) in &g.user_cosmetics {
+                        for (uid, stored) in map {
+                            if oldest
+                                .as_ref()
+                                .is_none_or(|(best, _, _)| stored.last_used_seq < *best)
+                            {
+                                oldest = Some((stored.last_used_seq, plat, uid.clone()));
+                            }
+                        }
+                    }
+                    let Some((_, plat, uid)) = oldest else {
                         break;
                     };
-                    g.user_cosmetics.remove(&oldest);
+                    if let Some(map) = g.user_cosmetics.get_mut(&plat)
+                        && map.remove(&uid).is_some()
+                    {
+                        g.user_cosmetics_count = g.user_cosmetics_count.saturating_sub(1);
+                    }
                 }
-                g.user_cosmetics_order.push_back(key.clone());
-            } else {
-                if let Some(pos) = g.user_cosmetics_order.iter().position(|k| k == &key) {
-                    g.user_cosmetics_order.remove(pos);
-                }
-                g.user_cosmetics_order.push_back(key.clone());
+                g.user_cosmetics_count += 1;
             }
-            g.user_cosmetics.insert(key, cosmetics);
+            let entry = StoredUserCosmetics {
+                cosmetics,
+                paint,
+                last_used_seq: seq,
+            };
+            let by_user = g.user_cosmetics.entry(platform).or_default();
+            if let Some(slot) = by_user.get_mut(user_id) {
+                *slot = entry;
+            } else {
+                by_user.insert(user_id.to_string(), entry);
+            }
         }
     }
 
@@ -437,6 +472,25 @@ impl CosmeticsRegistry {
         }
     }
 
+    /// Zero-clone, zero-allocation lookup of a user's active 7TV paint as a shared `Arc`.
+    pub fn get_user_paint_arc(
+        &self,
+        platform: Platform,
+        user_id: &str,
+    ) -> Option<Arc<CosmeticPaint>> {
+        let guard = self.inner.read().ok()?;
+        if !guard.preferences.paints {
+            return None;
+        }
+        guard
+            .user_cosmetics
+            .get(&platform)?
+            .get(user_id)?
+            .paint
+            .as_ref()
+            .map(Arc::clone)
+    }
+
     pub fn get_user_paint(&self, platform: Platform, user_id: &str) -> Option<CosmeticPaint> {
         let guard = self.inner.read().ok()?;
         if !guard.preferences.paints {
@@ -444,8 +498,11 @@ impl CosmeticsRegistry {
         }
         guard
             .user_cosmetics
-            .get(&(platform, user_id.to_string()))
-            .and_then(|c| c.paint.clone())
+            .get(&platform)?
+            .get(user_id)?
+            .paint
+            .as_deref()
+            .cloned()
     }
 
     pub fn get_user_cosmetics(
@@ -456,8 +513,9 @@ impl CosmeticsRegistry {
         let guard = self.inner.read().ok()?;
         guard
             .user_cosmetics
-            .get(&(platform, user_id.to_string()))
-            .cloned()
+            .get(&platform)?
+            .get(user_id)
+            .map(|stored| stored.cosmetics.clone())
     }
 
     fn get_or_compile_channel_map(
@@ -749,10 +807,14 @@ impl CosmeticsRegistry {
             }
 
             if !message.author.id.is_empty() {
-                let user_key = (message.platform, message.author.id.clone());
-                if let Some(cosmetics) = guard.user_cosmetics.get(&user_key) {
-                    append_unique_badges(&mut badges, &cosmetics.badges);
+                if let Some(stored) = guard
+                    .user_cosmetics
+                    .get(&message.platform)
+                    .and_then(|m| m.get(message.author.id.as_str()))
+                {
+                    append_unique_badges(&mut badges, &stored.cosmetics.badges);
                 }
+                let user_key = (message.platform, message.author.id.clone());
                 if let Some(extra) = guard.user_provider_badges.get(&user_key) {
                     for b in extra {
                         if is_badge_allowed_by_prefs(b, prefs)

@@ -3,10 +3,14 @@ use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, mpsc};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 
 use chrono::{TimeZone, Utc};
 use rusqlite::types::Value as SqlValue;
-use rusqlite::{params, params_from_iter};
+use rusqlite::{Connection, OptionalExtension, params, params_from_iter};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -17,8 +21,14 @@ use crate::model::{
 };
 
 const MAX_PENDING_MESSAGES: usize = 5_000;
+const BATCH_FLUSH_INTERVAL: Duration = Duration::from_secs(2);
+const BATCH_FLUSH_COUNT: usize = 200;
+const PRUNE_MIN_INTERVAL: Duration = Duration::from_secs(120);
+const PRUNE_MIN_INSERTED: usize = 1_000;
 const MAX_QUEUED_LOG_BYTES: usize = 8 * 1024 * 1024;
 const LOG_FLUSH_CHUNK_BYTES: usize = 64 * 1024;
+const LOG_FLUSH_INTERVAL: Duration = Duration::from_secs(2);
+const LOG_FLUSH_COUNT: usize = 200;
 const ORDER_DESC: &str = "created_at DESC, id DESC, platform DESC, channel_id DESC";
 const ORDER_ASC: &str = "created_at ASC, id ASC, platform ASC, channel_id ASC";
 const HISTORY_COLUMNS: &str = "id, platform, channel_id, created_at, data, local_twitch_echo_id, author_id, author_name, text, type";
@@ -149,45 +159,7 @@ impl MessageStore {
             return Ok(());
         }
         let mut conn = self.db.lock()?;
-        let tx = conn.transaction()?;
-        {
-            let mut stmt = tx.prepare(
-                "INSERT INTO chat_messages
-                 (id, platform, channel_id, author_id, author_name, text, type, created_at, data, local_twitch_echo_id)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
-                 ON CONFLICT(platform, channel_id, id) DO UPDATE SET
-                   author_id = excluded.author_id,
-                   author_name = excluded.author_name,
-                   text = excluded.text,
-                   type = excluded.type,
-                   created_at = excluded.created_at,
-                   data = excluded.data,
-                   local_twitch_echo_id = COALESCE(excluded.local_twitch_echo_id, chat_messages.local_twitch_echo_id)",
-            )?;
-            for msg in messages {
-                let channel = msg.platform.normalize_channel_id(&msg.channel_id);
-                let mut stored = msg.clone();
-                stored.channel_id = channel.clone();
-                let data_json = serde_json::to_string(&stored)?;
-                stmt.execute(params![
-                    msg.id,
-                    msg.platform.as_str(),
-                    channel,
-                    msg.author.id,
-                    msg.author.display_name,
-                    msg.text,
-                    msg.kind.as_str(),
-                    msg.timestamp_ms,
-                    data_json,
-                    msg.local_twitch_echo_id,
-                ])?;
-            }
-        }
-        if let Some(ret) = retention {
-            prune_tx(&tx, ret)?;
-        }
-        tx.commit()?;
-        Ok(())
+        save_many_on_conn(&mut conn, messages, retention)
     }
 
     pub fn prune(&self, retention: HistoryRetention) -> Result<(), StoreError> {
@@ -435,21 +407,85 @@ impl MessageStore {
     }
 }
 
+fn save_many_on_conn(
+    conn: &mut Connection,
+    messages: &[NormalizedChatMessage],
+    retention: Option<HistoryRetention>,
+) -> Result<(), StoreError> {
+    if messages.is_empty() {
+        return Ok(());
+    }
+    let tx = conn.transaction()?;
+    {
+        let mut stmt = tx.prepare(
+            "INSERT INTO chat_messages
+             (id, platform, channel_id, author_id, author_name, text, type, created_at, data, local_twitch_echo_id)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+             ON CONFLICT(platform, channel_id, id) DO UPDATE SET
+               author_id = excluded.author_id,
+               author_name = excluded.author_name,
+               text = excluded.text,
+               type = excluded.type,
+               created_at = excluded.created_at,
+               data = excluded.data,
+               local_twitch_echo_id = COALESCE(excluded.local_twitch_echo_id, chat_messages.local_twitch_echo_id)",
+        )?;
+        for msg in messages {
+            let channel = msg.platform.normalize_channel_id(&msg.channel_id);
+            let mut stored = msg.clone();
+            stored.channel_id = channel.clone();
+            let data_json = serde_json::to_string(&stored)?;
+            stmt.execute(params![
+                msg.id,
+                msg.platform.as_str(),
+                channel,
+                msg.author.id,
+                msg.author.display_name,
+                msg.text,
+                msg.kind.as_str(),
+                msg.timestamp_ms,
+                data_json,
+                msg.local_twitch_echo_id,
+            ])?;
+        }
+    }
+    if let Some(ret) = retention {
+        prune_tx(&tx, ret)?;
+    }
+    tx.commit()?;
+    Ok(())
+}
+
 fn prune_tx(tx: &rusqlite::Transaction<'_>, retention: HistoryRetention) -> Result<(), StoreError> {
     let max_messages = retention.max_messages.clamp(1, 1_000_000) as i64;
     if retention.max_age_days > 0 {
         let cutoff = Utc::now().timestamp_millis() - i64::from(retention.max_age_days) * 86_400_000;
         tx.execute("DELETE FROM chat_messages WHERE created_at < ?1", [cutoff])?;
     }
-    tx.execute(
-        &format!(
-            "DELETE FROM chat_messages WHERE rowid IN (
-               SELECT rowid FROM chat_messages ORDER BY {ORDER_ASC}
-               LIMIT MAX(0, (SELECT COUNT(*) FROM chat_messages) - ?1)
-             )"
-        ),
-        [max_messages],
-    )?;
+    // Use `idx_chat_messages_chronology` (`created_at DESC, id DESC, platform DESC, channel_id DESC`)
+    // directly to locate the `max_messages`-th newest row without scanning `SELECT COUNT(*)`.
+    let cutoff_row: Option<(i64, String, String, String)> = tx
+        .query_row(
+            &format!(
+                "SELECT created_at, id, platform, channel_id
+                 FROM chat_messages
+                 ORDER BY {ORDER_DESC}
+                 LIMIT 1 OFFSET ?1"
+            ),
+            [max_messages.saturating_sub(1)],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        )
+        .optional()?;
+    if let Some((cut_ts, cut_id, cut_platform, cut_channel)) = cutoff_row {
+        tx.execute("DELETE FROM chat_messages WHERE created_at < ?1", [cut_ts])?;
+        tx.execute(
+            "DELETE FROM chat_messages
+             WHERE created_at = ?1
+               AND (id < ?2
+                 OR (id = ?2 AND (platform < ?3 OR (platform = ?3 AND channel_id < ?4))))",
+            params![cut_ts, cut_id, cut_platform, cut_channel],
+        )?;
+    }
     Ok(())
 }
 
@@ -480,46 +516,289 @@ fn map_history_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<HistoryRow> {
     })
 }
 
-/// Bounded in-memory queue for batched transactional SQLite message writes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PruneMode {
+    None,
+    Throttled,
+    Force,
+}
+
+enum WriterCommand {
+    Enqueue(Box<NormalizedChatMessage>),
+    SetRetention(HistoryRetention),
+    Flush {
+        prune: PruneMode,
+        ack: mpsc::SyncSender<Result<usize, StoreError>>,
+    },
+    Shutdown,
+}
+
+enum WriterBackend {
+    Dedicated(Connection),
+    Shared(MessageStore),
+}
+
+impl WriterBackend {
+    fn save_many(
+        &mut self,
+        messages: &[NormalizedChatMessage],
+        retention: Option<HistoryRetention>,
+    ) -> Result<(), StoreError> {
+        match self {
+            WriterBackend::Dedicated(conn) => save_many_on_conn(conn, messages, retention),
+            WriterBackend::Shared(store) => store.save_many(messages, retention),
+        }
+    }
+}
+
+fn open_writer_wal_connection(db_path: &Path) -> Result<Connection, StoreError> {
+    let conn = Connection::open(db_path)?;
+    conn.pragma_update(None, "journal_mode", "WAL")?;
+    conn.pragma_update(None, "synchronous", "NORMAL")?;
+    conn.pragma_update(None, "foreign_keys", "ON")?;
+    conn.pragma_update(None, "busy_timeout", 5000)?;
+    conn.pragma_update(None, "cache_size", -512)?;
+    Ok(conn)
+}
+
+/// Asynchronous batched SQLite message writer running on a dedicated background worker thread
+/// so the UI thread never blocks on JSON serialization, SQLite transactions, or table pruning.
 pub struct MessageBatchWriter {
-    store: MessageStore,
-    pending: VecDeque<NormalizedChatMessage>,
-    retention: HistoryRetention,
+    tx: mpsc::Sender<WriterCommand>,
+    queued_len: Arc<AtomicUsize>,
+    worker: Option<JoinHandle<()>>,
 }
 
 impl MessageBatchWriter {
+    /// Creates an async batch writer backed by `store` (supports both file and in-memory DBs).
     pub fn new(store: MessageStore, retention: HistoryRetention) -> Self {
+        Self::spawn_inner(store, None, retention)
+    }
+
+    /// Creates an async batch writer that opens its own WAL SQLite connection to `db_path`
+    /// (`busy_timeout(5000)`, `synchronous = NORMAL`) on the background worker thread, falling
+    /// back to `store` only if opening `db_path` fails.
+    pub fn with_db_path(
+        store: MessageStore,
+        db_path: PathBuf,
+        retention: HistoryRetention,
+    ) -> Self {
+        Self::spawn_inner(store, Some(db_path), retention)
+    }
+
+    fn spawn_inner(
+        store: MessageStore,
+        db_path: Option<PathBuf>,
+        retention: HistoryRetention,
+    ) -> Self {
+        let (tx, rx) = mpsc::channel::<WriterCommand>();
+        let queued_len = Arc::new(AtomicUsize::new(0));
+        let queued_bg = Arc::clone(&queued_len);
+
+        let worker = std::thread::Builder::new()
+            .name("twirchat-db-writer".to_string())
+            .spawn(move || {
+                let mut backend = match db_path.as_deref().map(open_writer_wal_connection) {
+                    Some(Ok(conn)) => WriterBackend::Dedicated(conn),
+                    _ => WriterBackend::Shared(store),
+                };
+                run_batch_writer_worker(&mut backend, rx, queued_bg, retention);
+            })
+            .ok();
+
         Self {
-            store,
-            pending: VecDeque::new(),
-            retention,
+            tx,
+            queued_len,
+            worker,
         }
     }
 
     pub fn set_retention(&mut self, retention: HistoryRetention) {
-        self.retention = retention;
+        let _ = self.tx.send(WriterCommand::SetRetention(retention));
     }
 
     pub fn pending_len(&self) -> usize {
-        self.pending.len()
+        self.queued_len.load(Ordering::Relaxed)
     }
 
     pub fn enqueue(&mut self, message: NormalizedChatMessage) {
-        if self.pending.len() >= MAX_PENDING_MESSAGES {
-            self.pending.pop_front();
+        if self.queued_len.load(Ordering::Relaxed) >= MAX_PENDING_MESSAGES * 2 {
+            return;
         }
-        self.pending.push_back(message);
+        self.queued_len.fetch_add(1, Ordering::Relaxed);
+        if self
+            .tx
+            .send(WriterCommand::Enqueue(Box::new(message)))
+            .is_err()
+        {
+            self.queued_len.fetch_sub(1, Ordering::Relaxed);
+        }
     }
 
+    /// Synchronously flushes all queued messages to SQLite (barrier for tests, shutdown, and
+    /// read-after-write modals such as ChatHistory / UserCard).
     pub fn flush(&mut self, prune: bool) -> Result<usize, StoreError> {
-        if self.pending.is_empty() {
+        let mode = if prune {
+            PruneMode::Force
+        } else {
+            PruneMode::None
+        };
+        self.flush_with_mode(mode)
+    }
+
+    /// Synchronous barrier that commits all queued messages immediately while keeping pruning
+    /// throttled to at most once every 120s or 1,000 inserted messages.
+    pub fn flush_now(&mut self) -> Result<usize, StoreError> {
+        self.flush_with_mode(PruneMode::Throttled)
+    }
+
+    fn flush_with_mode(&mut self, prune: PruneMode) -> Result<usize, StoreError> {
+        let (ack_tx, ack_rx) = mpsc::sync_channel(1);
+        if self
+            .tx
+            .send(WriterCommand::Flush { prune, ack: ack_tx })
+            .is_err()
+        {
             return Ok(0);
         }
-        let batch: Vec<NormalizedChatMessage> = self.pending.drain(..).collect();
+        match ack_rx.recv() {
+            Ok(res) => res,
+            Err(_) => Ok(0),
+        }
+    }
+}
+
+impl Drop for MessageBatchWriter {
+    fn drop(&mut self) {
+        let _ = self.tx.send(WriterCommand::Shutdown);
+        if let Some(handle) = self.worker.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
+fn run_batch_writer_worker(
+    backend: &mut WriterBackend,
+    rx: mpsc::Receiver<WriterCommand>,
+    queued_len: Arc<AtomicUsize>,
+    mut retention: HistoryRetention,
+) {
+    let mut pending: VecDeque<NormalizedChatMessage> = VecDeque::new();
+    let mut batch_started_at: Option<Instant> = None;
+    let mut last_prune_at: Option<Instant> = None;
+    let mut inserted_since_prune: usize = 0;
+
+    let mut do_flush = |backend: &mut WriterBackend,
+                        pending: &mut VecDeque<NormalizedChatMessage>,
+                        batch_started_at: &mut Option<Instant>,
+                        retention: HistoryRetention,
+                        mode: PruneMode|
+     -> Result<usize, StoreError> {
+        *batch_started_at = None;
+        if pending.is_empty() {
+            return Ok(0);
+        }
+        let batch: Vec<NormalizedChatMessage> = pending.drain(..).collect();
         let count = batch.len();
-        self.store
-            .save_many(&batch, if prune { Some(self.retention) } else { None })?;
-        Ok(count)
+        queued_len.fetch_sub(
+            count.min(queued_len.load(Ordering::Relaxed)),
+            Ordering::Relaxed,
+        );
+
+        let should_prune = match mode {
+            PruneMode::None => false,
+            PruneMode::Force => true,
+            PruneMode::Throttled => {
+                inserted_since_prune = inserted_since_prune.saturating_add(count);
+                inserted_since_prune >= PRUNE_MIN_INSERTED
+                    || last_prune_at.is_none_or(|t| t.elapsed() >= PRUNE_MIN_INTERVAL)
+            }
+        };
+        let res = backend.save_many(&batch, should_prune.then_some(retention));
+        if res.is_ok() && should_prune {
+            last_prune_at = Some(Instant::now());
+            inserted_since_prune = 0;
+        }
+        res.map(|()| count)
+    };
+
+    loop {
+        let cmd = if let Some(started) = batch_started_at {
+            let remaining = BATCH_FLUSH_INTERVAL.saturating_sub(started.elapsed());
+            match rx.recv_timeout(remaining) {
+                Ok(cmd) => Some(cmd),
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    let _ = do_flush(
+                        backend,
+                        &mut pending,
+                        &mut batch_started_at,
+                        retention,
+                        PruneMode::Throttled,
+                    );
+                    continue;
+                }
+                Err(mpsc::RecvTimeoutError::Disconnected) => None,
+            }
+        } else {
+            rx.recv().ok()
+        };
+
+        let Some(cmd) = cmd else {
+            let _ = do_flush(
+                backend,
+                &mut pending,
+                &mut batch_started_at,
+                retention,
+                PruneMode::Throttled,
+            );
+            break;
+        };
+
+        match cmd {
+            WriterCommand::Enqueue(msg) => {
+                if pending.is_empty() {
+                    batch_started_at = Some(Instant::now());
+                }
+                if pending.len() >= MAX_PENDING_MESSAGES {
+                    pending.pop_front();
+                    queued_len
+                        .fetch_sub(1.min(queued_len.load(Ordering::Relaxed)), Ordering::Relaxed);
+                }
+                pending.push_back(*msg);
+                if pending.len() >= BATCH_FLUSH_COUNT {
+                    let _ = do_flush(
+                        backend,
+                        &mut pending,
+                        &mut batch_started_at,
+                        retention,
+                        PruneMode::Throttled,
+                    );
+                }
+            }
+            WriterCommand::SetRetention(ret) => {
+                retention = ret;
+            }
+            WriterCommand::Flush { prune, ack } => {
+                let res = do_flush(
+                    backend,
+                    &mut pending,
+                    &mut batch_started_at,
+                    retention,
+                    prune,
+                );
+                let _ = ack.send(res);
+            }
+            WriterCommand::Shutdown => {
+                let _ = do_flush(
+                    backend,
+                    &mut pending,
+                    &mut batch_started_at,
+                    retention,
+                    PruneMode::Throttled,
+                );
+                break;
+            }
+        }
     }
 }
 
@@ -541,13 +820,19 @@ pub struct FileLoggerStatus {
     pub last_error: Option<String>,
 }
 
+enum LogCommand {
+    Enqueue(PendingLogEntry),
+    Flush(mpsc::SyncSender<Result<usize, StoreError>>),
+    Shutdown,
+}
+
 pub struct ChatFileLogger {
-    queue: VecDeque<PendingLogEntry>,
-    queued_bytes: usize,
+    tx: Option<mpsc::Sender<LogCommand>>,
+    worker: Option<JoinHandle<()>>,
+    queued_count: Arc<AtomicUsize>,
+    queued_bytes: Arc<AtomicUsize>,
     session_tag: String,
-    known_sizes: HashMap<PathBuf, u64>,
-    sequence: u64,
-    last_error: Option<String>,
+    last_error: Arc<Mutex<Option<String>>>,
 }
 
 impl Default for ChatFileLogger {
@@ -562,19 +847,38 @@ impl ChatFileLogger {
             .to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
             .replace([':', '.'], "-");
         Self {
-            queue: VecDeque::new(),
-            queued_bytes: 0,
+            tx: None,
+            worker: None,
+            queued_count: Arc::new(AtomicUsize::new(0)),
+            queued_bytes: Arc::new(AtomicUsize::new(0)),
             session_tag,
-            known_sizes: HashMap::new(),
-            sequence: 0,
-            last_error: None,
+            last_error: Arc::new(Mutex::new(None)),
         }
+    }
+
+    fn ensure_worker(&mut self) -> Option<&mpsc::Sender<LogCommand>> {
+        if self.tx.is_none() {
+            let (tx, rx) = mpsc::channel::<LogCommand>();
+            let count_bg = Arc::clone(&self.queued_count);
+            let bytes_bg = Arc::clone(&self.queued_bytes);
+            let err_bg = Arc::clone(&self.last_error);
+            if let Ok(handle) = std::thread::Builder::new()
+                .name("twirchat-file-log".to_string())
+                .spawn(move || {
+                    run_file_logger_worker(rx, count_bg, bytes_bg, err_bg);
+                })
+            {
+                self.tx = Some(tx);
+                self.worker = Some(handle);
+            }
+        }
+        self.tx.as_ref()
     }
 
     pub fn status(&self) -> FileLoggerStatus {
         FileLoggerStatus {
-            queued: self.queue.len(),
-            last_error: self.last_error.clone(),
+            queued: self.queued_count.load(Ordering::Relaxed),
+            last_error: self.last_error.lock().ok().and_then(|guard| guard.clone()),
         }
     }
 
@@ -613,11 +917,13 @@ impl ChatFileLogger {
         }
 
         let bytes = line.len();
-        if self.queued_bytes + bytes > MAX_QUEUED_LOG_BYTES {
-            self.last_error = Some(
-                "The chat log queue is full. Some messages remain available only in local history."
-                    .to_string(),
-            );
+        if self.queued_bytes.load(Ordering::Relaxed) + bytes > MAX_QUEUED_LOG_BYTES {
+            if let Ok(mut err) = self.last_error.lock() {
+                *err = Some(
+                    "The chat log queue is full. Some messages remain available only in local history."
+                        .to_string(),
+                );
+            }
             return;
         }
 
@@ -630,80 +936,198 @@ impl ChatFileLogger {
             .join(channel_dir_component(&message.channel_id))
             .join(format!("{file_stem}.log"));
 
-        self.queued_bytes += bytes;
-        self.queue.push_back(PendingLogEntry {
+        let entry = PendingLogEntry {
             path,
             line,
             limit: settings.max_file_bytes.max(64),
             bytes,
-        });
+        };
+
+        let count_arc = Arc::clone(&self.queued_count);
+        let bytes_arc = Arc::clone(&self.queued_bytes);
+        if let Some(tx) = self.ensure_worker() {
+            count_arc.fetch_add(1, Ordering::Relaxed);
+            bytes_arc.fetch_add(bytes, Ordering::Relaxed);
+            if tx.send(LogCommand::Enqueue(entry)).is_err() {
+                count_arc.fetch_sub(1, Ordering::Relaxed);
+                bytes_arc.fetch_sub(bytes, Ordering::Relaxed);
+            }
+        }
     }
 
     pub fn flush(&mut self) -> Result<usize, StoreError> {
-        if self.queue.is_empty() {
+        let Some(tx) = &self.tx else {
+            return Ok(0);
+        };
+        let (ack_tx, ack_rx) = mpsc::sync_channel(1);
+        if tx.send(LogCommand::Flush(ack_tx)).is_err() {
             return Ok(0);
         }
-        let entries: Vec<PendingLogEntry> = self.queue.drain(..).collect();
-        self.queued_bytes = 0;
-
-        let mut groups: HashMap<PathBuf, Vec<PendingLogEntry>> = HashMap::new();
-        for entry in entries {
-            groups.entry(entry.path.clone()).or_default().push(entry);
+        match ack_rx.recv() {
+            Ok(res) => res,
+            Err(_) => Ok(0),
         }
+    }
+}
 
-        let mut written_count = 0usize;
-        for (path, group) in groups {
-            if let Some(parent) = path.parent() {
-                fs::create_dir_all(parent)?;
+impl Drop for ChatFileLogger {
+    fn drop(&mut self) {
+        if let Some(tx) = self.tx.take() {
+            let _ = tx.send(LogCommand::Shutdown);
+        }
+        if let Some(handle) = self.worker.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
+fn run_file_logger_worker(
+    rx: mpsc::Receiver<LogCommand>,
+    queued_count: Arc<AtomicUsize>,
+    queued_bytes: Arc<AtomicUsize>,
+    last_error: Arc<Mutex<Option<String>>>,
+) {
+    let mut queue: VecDeque<PendingLogEntry> = VecDeque::new();
+    let mut pending_bytes: usize = 0;
+    let mut known_sizes: HashMap<PathBuf, u64> = HashMap::new();
+    let mut sequence: u64 = 0;
+    let mut batch_started_at: Option<Instant> = None;
+
+    let mut do_flush = |queue: &mut VecDeque<PendingLogEntry>,
+                        pending_bytes: &mut usize,
+                        batch_started_at: &mut Option<Instant>|
+     -> Result<usize, StoreError> {
+        *batch_started_at = None;
+        if queue.is_empty() {
+            return Ok(0);
+        }
+        let entries: Vec<PendingLogEntry> = queue.drain(..).collect();
+        let drained_count = entries.len();
+        let drained_bytes = *pending_bytes;
+        *pending_bytes = 0;
+        queued_count.fetch_sub(
+            drained_count.min(queued_count.load(Ordering::Relaxed)),
+            Ordering::Relaxed,
+        );
+        queued_bytes.fetch_sub(
+            drained_bytes.min(queued_bytes.load(Ordering::Relaxed)),
+            Ordering::Relaxed,
+        );
+
+        let res = flush_log_entries(entries, &mut known_sizes, &mut sequence);
+        if let Ok(mut err_slot) = last_error.lock() {
+            match &res {
+                Ok(_) => *err_slot = None,
+                Err(e) => *err_slot = Some(e.to_string()),
             }
-            let mut size = match self.known_sizes.get(&path) {
-                Some(&s) => s,
-                None => fs::metadata(&path).map(|m| m.len()).unwrap_or(0),
-            };
+        }
+        res
+    };
 
-            let mut chunk = String::new();
-            let mut chunk_count = 0usize;
-            for entry in group {
-                if !chunk.is_empty()
-                    && (size + chunk.len() as u64 + entry.bytes as u64 > entry.limit
-                        || chunk.len() + entry.bytes > LOG_FLUSH_CHUNK_BYTES)
-                {
-                    append_chunk(&path, &chunk)?;
-                    size += chunk.len() as u64;
-                    self.known_sizes.insert(path.clone(), size);
-                    written_count += chunk_count;
-                    chunk.clear();
-                    chunk_count = 0;
+    loop {
+        let cmd = if let Some(started) = batch_started_at {
+            let remaining = LOG_FLUSH_INTERVAL.saturating_sub(started.elapsed());
+            match rx.recv_timeout(remaining) {
+                Ok(cmd) => Some(cmd),
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    let _ = do_flush(&mut queue, &mut pending_bytes, &mut batch_started_at);
+                    continue;
                 }
-
-                if size > 0 && size + entry.bytes as u64 > entry.limit {
-                    let rotated = rotated_log_path(&path, self.sequence);
-                    self.sequence += 1;
-                    if path.exists() {
-                        fs::rename(&path, &rotated)?;
-                    }
-                    size = 0;
-                    self.known_sizes.insert(path.clone(), 0);
-                }
-
-                chunk.push_str(&entry.line);
-                chunk_count += 1;
+                Err(mpsc::RecvTimeoutError::Disconnected) => None,
             }
+        } else {
+            rx.recv().ok()
+        };
 
-            if !chunk.is_empty() {
+        let Some(cmd) = cmd else {
+            let _ = do_flush(&mut queue, &mut pending_bytes, &mut batch_started_at);
+            break;
+        };
+
+        match cmd {
+            LogCommand::Enqueue(entry) => {
+                if queue.is_empty() {
+                    batch_started_at = Some(Instant::now());
+                }
+                pending_bytes = pending_bytes.saturating_add(entry.bytes);
+                queue.push_back(entry);
+                if queue.len() >= LOG_FLUSH_COUNT || pending_bytes >= LOG_FLUSH_CHUNK_BYTES {
+                    let _ = do_flush(&mut queue, &mut pending_bytes, &mut batch_started_at);
+                }
+            }
+            LogCommand::Flush(ack) => {
+                let res = do_flush(&mut queue, &mut pending_bytes, &mut batch_started_at);
+                let _ = ack.send(res);
+            }
+            LogCommand::Shutdown => {
+                let _ = do_flush(&mut queue, &mut pending_bytes, &mut batch_started_at);
+                break;
+            }
+        }
+    }
+}
+
+fn flush_log_entries(
+    entries: Vec<PendingLogEntry>,
+    known_sizes: &mut HashMap<PathBuf, u64>,
+    sequence: &mut u64,
+) -> Result<usize, StoreError> {
+    let mut groups: HashMap<PathBuf, Vec<PendingLogEntry>> = HashMap::new();
+    for entry in entries {
+        groups.entry(entry.path.clone()).or_default().push(entry);
+    }
+
+    let mut written_count = 0usize;
+    for (path, group) in groups {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let mut size = match known_sizes.get(&path) {
+            Some(&s) => s,
+            None => fs::metadata(&path).map(|m| m.len()).unwrap_or(0),
+        };
+
+        let mut chunk = String::new();
+        let mut chunk_count = 0usize;
+        for entry in group {
+            if !chunk.is_empty()
+                && (size + chunk.len() as u64 + entry.bytes as u64 > entry.limit
+                    || chunk.len() + entry.bytes > LOG_FLUSH_CHUNK_BYTES)
+            {
                 append_chunk(&path, &chunk)?;
                 size += chunk.len() as u64;
-                self.known_sizes.insert(path.clone(), size);
+                known_sizes.insert(path.clone(), size);
                 written_count += chunk_count;
+                chunk.clear();
+                chunk_count = 0;
             }
+
+            if size > 0 && size + entry.bytes as u64 > entry.limit {
+                let rotated = rotated_log_path(&path, *sequence);
+                *sequence += 1;
+                if path.exists() {
+                    fs::rename(&path, &rotated)?;
+                }
+                size = 0;
+                known_sizes.insert(path.clone(), 0);
+            }
+
+            chunk.push_str(&entry.line);
+            chunk_count += 1;
         }
 
-        if self.known_sizes.len() > 1000 {
-            self.known_sizes.clear();
+        if !chunk.is_empty() {
+            append_chunk(&path, &chunk)?;
+            size += chunk.len() as u64;
+            known_sizes.insert(path.clone(), size);
+            written_count += chunk_count;
         }
-        self.last_error = None;
-        Ok(written_count)
     }
+
+    if known_sizes.len() > 1000 {
+        known_sizes.clear();
+    }
+    Ok(written_count)
 }
 
 fn append_chunk(path: &Path, content: &str) -> Result<(), std::io::Error> {

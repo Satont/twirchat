@@ -15,6 +15,7 @@ use crate::style::Length;
 use crate::theme::Theme;
 use crate::ui::{Bitmap, Ui};
 use crate::window::Window;
+pub use runner::WakeRedrawState;
 use runner::Runner;
 
 /// An application.
@@ -173,6 +174,8 @@ pub(crate) struct Requests {
     /// Windows to hide or, with `true`, show.
     pub(crate) show: Vec<(Window, bool)>,
     pub(crate) quit: bool,
+    /// `App::update` drained a wake with no visual changes and asks to skip `redraw_all()`.
+    pub(crate) skip_wake_redraw: bool,
 }
 
 impl<'a> AppControl<'a> {
@@ -449,6 +452,15 @@ impl<'a> AppControl<'a> {
     /// ```
     pub fn quit(&mut self) {
         self.requests.quit = true;
+    }
+
+    /// Tells the event loop that this [`App::update`] pass drained background work with no visual
+    /// change, so open windows do not need a redraw for this wake.
+    ///
+    /// If an earlier wake or window action already requires a redraw that has not yet been
+    /// rendered, that pending redraw is preserved until a frame is drawn.
+    pub fn request_skip_wake_redraw(&mut self) {
+        self.requests.skip_wake_redraw = true;
     }
 
     /// Returns a waker that runs `update` and then draws the open windows, from any thread.

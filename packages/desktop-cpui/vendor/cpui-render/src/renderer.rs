@@ -58,6 +58,8 @@ pub struct Renderer {
     /// Changes of recent frames, `[0]` the last; `None` means everything. Buffers rotate, so a
     /// redraw must catch up on them.
     history: [Option<Change>; HISTORY],
+    /// Actual partial region painted by the most recent frame (`None` = full-window redraw).
+    last_painted_region: Option<Region>,
     /// The next frame must be redrawn whole.
     stale: bool,
     /// See [`Self::set_wallpaper`]; windows may share one.
@@ -953,6 +955,7 @@ impl Renderer {
             damage: None,
             moved: None,
             history: [None; HISTORY],
+            last_painted_region: None,
             stale: true,
             wallpaper: None,
             wall_map: (Vec::new(), Vec::new()),
@@ -1420,6 +1423,7 @@ impl Renderer {
         {
             (self.damage, self.cover, self.moved) = (None, None, None);
             self.base.clear();
+            self.last_painted_region = Some(Region::EMPTY);
             return true;
         }
         let (w, h) = self.logical_size();
@@ -1560,10 +1564,12 @@ impl Renderer {
 
         // A presenter that finds no buffer returns without painting.
         let mut ran = false;
+        let mut painted_region = None;
         let drawn = match &mut self.target {
             Target::Window(window, presenter) => presenter.frame(|canvas, age| {
                 ran = true;
                 let painted = paint(canvas, age);
+                painted_region = painted;
                 window.pre_present_notify();
                 painted
             }),
@@ -1574,7 +1580,7 @@ impl Renderer {
                 let image = &mut images.images[k];
                 let (w, h) = (image.width as usize, image.height as usize);
                 ran = true;
-                let _ = paint(Canvas::new(&mut image.pixels, w, h, w), age);
+                painted_region = paint(Canvas::new(&mut image.pixels, w, h, w), age);
                 images.serial += 1;
                 (images.drawn[k], images.last) = (images.serial, k);
                 true
@@ -1584,12 +1590,27 @@ impl Renderer {
         if drawn && ran {
             self.history.rotate_right(1);
             self.history[0] = requested.map(|damage| Change { damage, moved });
+            self.last_painted_region = painted_region;
             self.stale = false;
         } else if drawn {
             // Nothing of this frame reached a buffer: the next one draws everything.
+            self.last_painted_region = None;
             self.stale = true;
         }
         drawn
+    }
+
+    /// Returns the actual disjoint damage rectangles `(x, y, w, h)` in physical pixels painted by
+    /// the most recent frame, or `None` when the frame performed a full-window redraw.
+    #[doc(hidden)]
+    pub fn last_damage_rects(&self) -> Option<Vec<(i32, i32, i32, i32)>> {
+        let region = self.last_painted_region.as_ref()?;
+        Some(
+            region
+                .iter()
+                .map(|r| (r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0))
+                .collect(),
+        )
     }
 }
 

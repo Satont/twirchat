@@ -141,6 +141,7 @@ pub struct TwitchIrcReaderPool {
     accounts: Option<AccountStore>,
     twitch_auth: Option<TwitchAuth>,
     event_tx: mpsc::Sender<PlatformRuntimeEvent>,
+    show_join_part: Arc<AtomicBool>,
     inner: Arc<StdMutex<PoolInner>>,
 }
 
@@ -158,12 +159,26 @@ impl TwitchIrcReaderPool {
             accounts,
             twitch_auth,
             event_tx,
+            show_join_part: Arc::new(AtomicBool::new(true)),
             inner: Arc::new(StdMutex::new(PoolInner {
                 next_shard_id: 1,
                 next_sub_id: 1,
                 shards: HashMap::new(),
             })),
         }
+    }
+
+    pub fn with_show_join_part(mut self, show_join_part: Arc<AtomicBool>) -> Self {
+        self.show_join_part = show_join_part;
+        self
+    }
+
+    pub fn set_show_join_part(&self, enabled: bool) {
+        self.show_join_part.store(enabled, Ordering::Relaxed);
+    }
+
+    pub fn show_join_part_flag(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.show_join_part)
     }
 
     pub fn subscribe(
@@ -230,6 +245,7 @@ impl TwitchIrcReaderPool {
                     self.accounts.clone(),
                     self.twitch_auth.clone(),
                     self.event_tx.clone(),
+                    Arc::clone(&self.show_join_part),
                     cmd_rx,
                     shutdown_rx,
                 ));
@@ -445,6 +461,82 @@ impl TwitchIrcReader {
     }
 }
 
+struct ChannelMembershipBatcher {
+    batcher: MembershipBatcher,
+    join_deadline: Option<Instant>,
+    part_deadline: Option<Instant>,
+}
+
+impl ChannelMembershipBatcher {
+    fn new() -> Self {
+        Self {
+            batcher: MembershipBatcher::new(MEMBERSHIP_WINDOW, MEMBERSHIP_BATCH_SIZE),
+            join_deadline: None,
+            part_deadline: None,
+        }
+    }
+
+    fn push_join(
+        &mut self,
+        channel: &str,
+        username: String,
+        now: Instant,
+    ) -> Option<crate::model::NormalizedChatMessage> {
+        if self.join_deadline.is_none() {
+            self.join_deadline = Some(now + MEMBERSHIP_WINDOW);
+        }
+        let out = self.batcher.push_join(channel, username, now);
+        if out.is_some() {
+            self.join_deadline = None;
+        }
+        out
+    }
+
+    fn push_part(
+        &mut self,
+        channel: &str,
+        username: String,
+        now: Instant,
+    ) -> Option<crate::model::NormalizedChatMessage> {
+        if self.part_deadline.is_none() {
+            self.part_deadline = Some(now + MEMBERSHIP_WINDOW);
+        }
+        let out = self.batcher.push_part(channel, username, now);
+        if out.is_some() {
+            self.part_deadline = None;
+        }
+        out
+    }
+
+    fn flush_expired(
+        &mut self,
+        channel: &str,
+        now: Instant,
+    ) -> Vec<crate::model::NormalizedChatMessage> {
+        let out = self.batcher.flush_expired(channel, now);
+        if self.join_deadline.is_some_and(|d| now >= d) {
+            self.join_deadline = None;
+        }
+        if self.part_deadline.is_some_and(|d| now >= d) {
+            self.part_deadline = None;
+        }
+        out
+    }
+
+    fn next_deadline(&self) -> Option<Instant> {
+        match (self.join_deadline, self.part_deadline) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (Some(a), None) => Some(a),
+            (None, Some(b)) => Some(b),
+            (None, None) => None,
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.join_deadline.is_none() && self.part_deadline.is_none()
+    }
+}
+
 struct ShardLocalState {
     channel_subs: HashMap<String, Vec<(u64, String)>>,
     channel_order: VecDeque<String>,
@@ -452,7 +544,7 @@ struct ShardLocalState {
     pending_join_set: HashSet<String>,
     joined_channels: HashSet<String>,
     room_states: HashMap<String, RoomState>,
-    membership_batchers: HashMap<String, MembershipBatcher>,
+    membership_batchers: HashMap<String, ChannelMembershipBatcher>,
 }
 
 impl ShardLocalState {
@@ -561,6 +653,7 @@ async fn run_pooled_irc_socket(
     accounts: Option<AccountStore>,
     twitch_auth: Option<TwitchAuth>,
     event_tx: mpsc::Sender<PlatformRuntimeEvent>,
+    show_join_part: Arc<AtomicBool>,
     mut cmd_rx: mpsc::UnboundedReceiver<ShardCommand>,
     mut shutdown_rx: watch::Receiver<bool>,
 ) {
@@ -734,10 +827,28 @@ async fn run_pooled_irc_socket(
 
                     let mut ping_interval = tokio::time::interval(CLIENT_PING_INTERVAL);
                     ping_interval.tick().await;
-                    let mut tick_interval = tokio::time::interval(Duration::from_millis(200));
-                    tick_interval.tick().await;
 
                     'conn: loop {
+                        let next_deadline = compute_next_irc_deadline(
+                            authenticated,
+                            auth_deadline,
+                            !state.pending_joins.is_empty(),
+                            last_join_batch_at,
+                            join_batch_interval,
+                            &state.membership_batchers,
+                        );
+                        let deadline_sleep = async {
+                            match next_deadline {
+                                Some(deadline) => {
+                                    tokio::time::sleep_until(tokio::time::Instant::from_std(
+                                        deadline,
+                                    ))
+                                    .await;
+                                }
+                                None => std::future::pending::<()>().await,
+                            }
+                        };
+
                         tokio::select! {
                             changed = shutdown_rx.changed() => {
                                 if changed.is_err() || *shutdown_rx.borrow() {
@@ -840,7 +951,7 @@ async fn run_pooled_irc_socket(
                                 }
                                 awaiting_pong = true;
                             }
-                            _ = tick_interval.tick() => {
+                            _ = deadline_sleep => {
                                 let now = Instant::now();
                                 if !authenticated && now >= auth_deadline {
                                     warn!(shard_id, "Twitch IRC reader timed out waiting for 001 welcome");
@@ -860,15 +971,20 @@ async fn run_pooled_irc_socket(
                                 {
                                     break 'conn;
                                 }
-                                let expired_notices: Vec<crate::model::NormalizedChatMessage> = state
-                                    .membership_batchers
-                                    .iter_mut()
-                                    .flat_map(|(ch, batcher)| batcher.flush_expired(ch, now))
-                                    .collect();
-                                for notice in expired_notices {
-                                    let _ = event_tx
-                                        .send(PlatformRuntimeEvent::Notice(Box::new(notice)))
-                                        .await;
+                                if !show_join_part.load(Ordering::Relaxed) {
+                                    state.membership_batchers.clear();
+                                } else {
+                                    let expired_notices: Vec<crate::model::NormalizedChatMessage> = state
+                                        .membership_batchers
+                                        .iter_mut()
+                                        .flat_map(|(ch, batcher)| batcher.flush_expired(ch, now))
+                                        .collect();
+                                    state.membership_batchers.retain(|_, b| !b.is_empty());
+                                    for notice in expired_notices {
+                                        let _ = event_tx
+                                            .send(PlatformRuntimeEvent::Notice(Box::new(notice)))
+                                            .await;
+                                    }
                                 }
                             }
                             frame = reader.next() => {
@@ -1081,6 +1197,12 @@ async fn run_pooled_irc_socket(
                                                     }
                                                 }
                                                 "JOIN" => {
+                                                    if !show_join_part.load(Ordering::Relaxed) {
+                                                        if !state.membership_batchers.is_empty() {
+                                                            state.membership_batchers.clear();
+                                                        }
+                                                        continue;
+                                                    }
                                                     if let Some(ch_raw) = parsed.channel()
                                                         && let Some(nick) = parsed.prefix_nick()
                                                         && !nick.starts_with("justinfan")
@@ -1090,17 +1212,15 @@ async fn run_pooled_irc_socket(
                                                             let batcher = state
                                                                 .membership_batchers
                                                                 .entry(ch.clone())
-                                                                .or_insert_with(|| {
-                                                                    MembershipBatcher::new(
-                                                                        MEMBERSHIP_WINDOW,
-                                                                        MEMBERSHIP_BATCH_SIZE,
-                                                                    )
-                                                                });
+                                                                .or_insert_with(ChannelMembershipBatcher::new);
                                                             if let Some(notice) = batcher.push_join(
                                                                 &ch,
                                                                 nick.to_string(),
                                                                 Instant::now(),
                                                             ) {
+                                                                if batcher.is_empty() {
+                                                                    state.membership_batchers.remove(&ch);
+                                                                }
                                                                 let _ = event_tx
                                                                     .send(PlatformRuntimeEvent::Notice(Box::new(notice)))
                                                                     .await;
@@ -1109,6 +1229,12 @@ async fn run_pooled_irc_socket(
                                                     }
                                                 }
                                                 "PART" => {
+                                                    if !show_join_part.load(Ordering::Relaxed) {
+                                                        if !state.membership_batchers.is_empty() {
+                                                            state.membership_batchers.clear();
+                                                        }
+                                                        continue;
+                                                    }
                                                     if let Some(ch_raw) = parsed.channel()
                                                         && let Some(nick) = parsed.prefix_nick()
                                                         && !nick.starts_with("justinfan")
@@ -1118,17 +1244,15 @@ async fn run_pooled_irc_socket(
                                                             let batcher = state
                                                                 .membership_batchers
                                                                 .entry(ch.clone())
-                                                                .or_insert_with(|| {
-                                                                    MembershipBatcher::new(
-                                                                        MEMBERSHIP_WINDOW,
-                                                                        MEMBERSHIP_BATCH_SIZE,
-                                                                    )
-                                                                });
+                                                                .or_insert_with(ChannelMembershipBatcher::new);
                                                             if let Some(notice) = batcher.push_part(
                                                                 &ch,
                                                                 nick.to_string(),
                                                                 Instant::now(),
                                                             ) {
+                                                                if batcher.is_empty() {
+                                                                    state.membership_batchers.remove(&ch);
+                                                                }
                                                                 let _ = event_tx
                                                                     .send(PlatformRuntimeEvent::Notice(Box::new(notice)))
                                                                     .await;
@@ -1292,6 +1416,39 @@ async fn handle_offline_command(
             close_if_empty && state.channel_subs.is_empty()
         }
     }
+}
+
+fn compute_next_irc_deadline(
+    authenticated: bool,
+    auth_deadline: Instant,
+    has_pending_joins: bool,
+    last_join_batch_at: Option<Instant>,
+    join_batch_interval: Duration,
+    membership_batchers: &HashMap<String, ChannelMembershipBatcher>,
+) -> Option<Instant> {
+    if !authenticated {
+        return Some(auth_deadline);
+    }
+    let mut earliest: Option<Instant> = None;
+    if has_pending_joins {
+        let join_due = match last_join_batch_at {
+            Some(last) if !join_batch_interval.is_zero() => last + join_batch_interval,
+            _ => Instant::now(),
+        };
+        earliest = Some(match earliest {
+            Some(prev) => prev.min(join_due),
+            None => join_due,
+        });
+    }
+    for batcher in membership_batchers.values() {
+        if let Some(due) = batcher.next_deadline() {
+            earliest = Some(match earliest {
+                Some(prev) => prev.min(due),
+                None => due,
+            });
+        }
+    }
+    earliest
 }
 
 fn can_send_join_batch(last_sent: Option<Instant>, interval: Duration) -> bool {

@@ -13,7 +13,7 @@ use crate::ui::widgets::{hairline_h, ui_icon};
 
 const TAB_DRAG_THRESHOLD_PX: f32 = 5.0;
 
-struct TabDisplayInfo {
+pub struct TabDisplayInfo {
     id: String,
     label: String,
     active_color: Color,
@@ -46,8 +46,15 @@ pub fn render_app_header(ui: &mut Ui<'_>, runtime: &mut AppRuntime, ui_state: &m
         false
     };
 
+    let mut cache_rebuilt = false;
     let tab_infos = if show_chat_tabs {
-        collect_tab_display_infos(runtime, lang)
+        let expected_key = (runtime.tab_bar_revision, lang);
+        if ui_state.tab_display_cache_key != Some(expected_key) {
+            rebuild_tab_display_infos(runtime, lang, &mut ui_state.tab_display_cache);
+            ui_state.tab_display_cache_key = Some(expected_key);
+            cache_rebuilt = true;
+        }
+        std::mem::take(&mut ui_state.tab_display_cache)
     } else {
         Vec::new()
     };
@@ -80,14 +87,17 @@ pub fn render_app_header(ui: &mut Ui<'_>, runtime: &mut AppRuntime, ui_state: &m
     let mut open_context: Option<TabContextMenuState> = None;
     let mut start_drag: Option<(String, f32, f32)> = None;
     let mut open_add = false;
-    let mut next_row_y: HashMap<String, f32> = HashMap::with_capacity(tab_infos.len());
-    let mut next_tab_rects: HashMap<String, Rect> = HashMap::with_capacity(tab_infos.len());
 
     let dragged_tab_id = ui_state
         .tab_drag
         .as_ref()
         .filter(|d| d.active)
         .map(|d| d.tab_id.clone());
+
+    if cache_rebuilt {
+        ui_state.tab_row_y.clear();
+        ui_state.tab_rects.clear();
+    }
 
     ui.column().w_fill().bg(theme.nav_bg).children(|ui| {
         ui.flow()
@@ -206,8 +216,16 @@ pub fn render_app_header(ui: &mut Ui<'_>, runtime: &mut AppRuntime, ui_state: &m
 
                         let rect = resp.rect();
                         if rect.h > 0.0 && rect.w > 0.0 {
-                            next_row_y.insert(info.id.clone(), rect.y);
-                            next_tab_rects.insert(info.id.clone(), rect);
+                            if let Some(slot) = ui_state.tab_row_y.get_mut(&info.id) {
+                                *slot = rect.y;
+                            } else {
+                                ui_state.tab_row_y.insert(info.id.clone(), rect.y);
+                            }
+                            if let Some(slot) = ui_state.tab_rects.get_mut(&info.id) {
+                                *slot = rect;
+                            } else {
+                                ui_state.tab_rects.insert(info.id.clone(), rect);
+                            }
                         }
 
                         if resp.hovered() && dragged_tab_id.is_none() {
@@ -267,8 +285,7 @@ pub fn render_app_header(ui: &mut Ui<'_>, runtime: &mut AppRuntime, ui_state: &m
     });
 
     if show_chat_tabs {
-        ui_state.tab_row_y = next_row_y;
-        ui_state.tab_rects = next_tab_rects;
+        ui_state.tab_display_cache = tab_infos;
         render_tab_drop_indicator(ui, runtime, ui_state);
     }
 
@@ -439,9 +456,9 @@ fn render_tab_drop_indicator(ui: &mut Ui<'_>, runtime: &AppRuntime, ui_state: &U
         .rounded(1);
 }
 
-fn collect_tab_display_infos(runtime: &AppRuntime, lang: Language) -> Vec<TabDisplayInfo> {
+fn rebuild_tab_display_infos(runtime: &AppRuntime, lang: Language, out: &mut Vec<TabDisplayInfo>) {
+    out.clear();
     let theme = runtime.resolved_theme;
-    let mut out = Vec::new();
     for tab_id in runtime.all_open_tab_ids() {
         if tab_id == HOME_TAB_ID {
             out.push(TabDisplayInfo {
@@ -513,5 +530,4 @@ fn collect_tab_display_infos(runtime: &AppRuntime, lang: Language) -> Vec<TabDis
             mentions: runtime.tab_mentions.get(&tab_id).copied().unwrap_or(0),
         });
     }
-    out
 }

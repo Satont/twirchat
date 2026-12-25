@@ -47,6 +47,36 @@ impl From<accesskit_winit::Event> for Event {
     }
 }
 
+/// Tracks whether any `Event::Wake` since the last rendered frame requires redrawing windows.
+///
+/// Sticky-true: once any wake does not request skipping redraw, subsequent non-visual wakes never
+/// cancel the pending redraw until a frame is actually rendered.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct WakeRedrawState {
+    pending_wake_redraw: bool,
+}
+
+impl WakeRedrawState {
+    /// Records the outcome of an `Event::Wake` update pass and returns whether `redraw_all()`
+    /// must be called.
+    pub fn on_wake(&mut self, skip_requested: bool) -> bool {
+        if !skip_requested {
+            self.pending_wake_redraw = true;
+        }
+        self.pending_wake_redraw
+    }
+
+    /// Clears the sticky pending flag once a frame has actually been drawn.
+    pub fn on_frame_drawn(&mut self) {
+        self.pending_wake_redraw = false;
+    }
+
+    /// Returns whether a wake redraw is currently pending.
+    pub fn is_pending(&self) -> bool {
+        self.pending_wake_redraw
+    }
+}
+
 pub(super) struct Runner<A: App> {
     app: A,
     /// The main window stays first until closed.
@@ -62,6 +92,9 @@ pub(super) struct Runner<A: App> {
     handles: Vec<(Window, Arc<winit::window::Window>)>,
     /// Wakes the event loop, which runs `App::update` and draws the windows.
     waker: Waker,
+    /// Sticky wake-redraw gate so non-visual wakes skip `redraw_all()` without dropping
+    /// already-needed redraws from earlier wakes.
+    wake_redraw: WakeRedrawState,
     /// `App::update` ran at startup.
     started: bool,
     shared: Shared,
@@ -135,6 +168,7 @@ impl<A: App> Runner<A> {
             #[cfg(windows)]
             app_frames: Vec::new(),
             waker,
+            wake_redraw: WakeRedrawState::default(),
             started: false,
             shared,
             fonts,
@@ -184,7 +218,9 @@ impl<A: App> Runner<A> {
     }
 
     /// Runs `App::update`, then carries out what it asked for.
-    fn update(&mut self, event_loop: &ActiveEventLoop, reopened: bool) {
+    /// Returns `true` only if `App::update` explicitly requested skipping the wake redraw and no
+    /// structural window change occurred.
+    fn update(&mut self, event_loop: &ActiveEventLoop, reopened: bool) -> bool {
         self.hidden.clear();
         let hidden = self.views.iter().filter(|v| !v.visible).map(|v| v.key);
         self.hidden.extend(hidden);
@@ -209,12 +245,22 @@ impl<A: App> Runner<A> {
         self.app.update(&mut app);
         // Not kept past the update, where a window may close.
         self.handles.clear();
+        let structural = !requests.open.is_empty()
+            || !requests.close.is_empty()
+            || !requests.request_close.is_empty()
+            || !requests.show.is_empty()
+            || !requests.focus.is_empty()
+            || !requests.minimize.is_empty()
+            || requests.quit;
+        let skip_redraw = requests.skip_wake_redraw && !structural;
         self.apply(event_loop, requests);
         // Again after it closed windows, as after one closes from its own frame: by default this
         // is where the application quits once none is open. Only while fewer are, so it ends.
         if self.views.len() < open {
-            self.update(event_loop, false);
+            let _ = self.update(event_loop, false);
+            return false;
         }
+        skip_redraw
     }
 
     /// Where `window` is in `views`, if open.
@@ -483,6 +529,9 @@ impl<A: App> Runner<A> {
         let Some(output) = view.frame(&mut self.app, &self.shared, parent_shown, app_frame) else {
             return;
         };
+        if output.drawn {
+            self.wake_redraw.on_frame_drawn();
+        }
         let shown = !was_shown && view.shown;
         // The screens are watched once the app reads them.
         if !self.screens_watched && view.ctx.monitors.get().is_some() {
@@ -551,9 +600,10 @@ impl<A: App> Runner<A> {
             focus: Vec::new(),
             minimize: Vec::new(),
             quit: output.quit,
+            skip_wake_redraw: false,
         };
         if self.apply(event_loop, requests) {
-            self.update(event_loop, false);
+            let _ = self.update(event_loop, false);
         }
         // A first frame that resized the window shows it with the next, drawn at that size.
         if platform::DRAW_ON_CREATE
@@ -690,12 +740,16 @@ impl<A: App> ApplicationHandler<Event> for Runner<A> {
         let trace = self.shared.trace;
         match event {
             Event::Wake => {
-                self.update(event_loop, false);
-                self.redraw_all();
+                let skip = self.update(event_loop, false);
+                if self.wake_redraw.on_wake(skip) {
+                    self.redraw_all();
+                }
             }
             #[cfg(target_os = "android")]
             Event::Redraw => self.redraw_all(),
-            Event::Reopen => self.update(event_loop, true),
+            Event::Reopen => {
+                let _ = self.update(event_loop, true);
+            }
             Event::Settings => {
                 self.views.iter_mut().for_each(View::system_appearance_changed);
                 self.desktop_text_changed();
@@ -769,7 +823,7 @@ impl<A: App> ApplicationHandler<Event> for Runner<A> {
         }
         // Resumed again after a suspension on mobile: not a start.
         if !std::mem::replace(&mut self.started, true) {
-            self.update(event_loop, false);
+            let _ = self.update(event_loop, false);
         }
     }
 
@@ -802,7 +856,7 @@ impl<A: App> ApplicationHandler<Event> for Runner<A> {
             WindowEvent::CloseRequested => {
                 // Then `App::update`, which by default exits if no window is left.
                 if self.close_if_agreed(index) {
-                    self.update(event_loop, false);
+                    let _ = self.update(event_loop, false);
                 }
             }
             WindowEvent::RedrawRequested => self.redraw_frame(event_loop, index, false),

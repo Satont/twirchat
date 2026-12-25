@@ -280,10 +280,23 @@ where
     let mut last_frame = Instant::now();
     let mut refresh_at: Option<Instant> = None;
 
-    let mut tick = tokio::time::interval(Duration::from_millis(500));
-    tick.tick().await;
-
     loop {
+        let heartbeat_deadline = heartbeat_timeout.map(|hb| last_frame + hb);
+        let next_deadline = match (heartbeat_deadline, refresh_at) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (Some(a), None) => Some(a),
+            (None, Some(b)) => Some(b),
+            (None, None) => None,
+        };
+        let deadline_sleep = async {
+            match next_deadline {
+                Some(deadline) => {
+                    tokio::time::sleep_until(tokio::time::Instant::from_std(deadline)).await;
+                }
+                None => std::future::pending::<()>().await,
+            }
+        };
+
         tokio::select! {
             changed = shutdown_rx.changed() => {
                 if changed.is_err() || *shutdown_rx.borrow() {
@@ -291,10 +304,10 @@ where
                     return Ok(());
                 }
             }
-            _ = tick.tick() => {
+            _ = deadline_sleep => {
                 let now = Instant::now();
                 if let Some(hb) = heartbeat_timeout
-                    && now.duration_since(last_frame) > hb
+                    && now.duration_since(last_frame) >= hb
                 {
                     return Err(NetError::Timeout("Kick Centrifugo heartbeat timed out".to_string()));
                 }

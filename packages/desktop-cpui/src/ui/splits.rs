@@ -162,6 +162,7 @@ fn handle_active_pane_drag(ui: &mut Ui<'_>, runtime: &mut AppRuntime, ui_state: 
         {
             runtime.active_layout_mut().root = next_root;
             runtime.persist_active_layout();
+            runtime.rebuild_tab_channel_index();
             ui_state.focused_pane_id = Some(drag.source_panel_id.clone());
         }
         ui_state.pane_drag = None;
@@ -245,12 +246,10 @@ fn render_layout_node(
             ..
         } => {
             let total_flex: f32 = children.iter().map(LayoutNode::flex).sum::<f32>().max(1.0);
-            let child_flexes: Vec<f32> = children.iter().map(LayoutNode::flex).collect();
-            let split_id = id.clone();
             let dir = *direction;
             let mut split_rect = Rect::default();
 
-            ui.key(&split_id, |ui| {
+            ui.key(id.as_str(), |ui| {
                 let mut container = match dir {
                     SplitDirection::Vertical => ui.row(),
                     SplitDirection::Horizontal => ui.column(),
@@ -275,19 +274,30 @@ fn render_layout_node(
                             ch,
                         );
                         if child_rect.w > 0.0 && child_rect.h > 0.0 {
-                            ui_state
-                                .split_child_rects
-                                .insert((split_id.clone(), idx), child_rect);
+                            let rects = match ui_state.split_child_rects.get_mut(id.as_str()) {
+                                Some(v) => v,
+                                None => ui_state.split_child_rects.entry(id.clone()).or_default(),
+                            };
+                            if rects.len() <= idx {
+                                rects.resize(idx + 1, Rect::default());
+                            }
+                            rects[idx] = child_rect;
                         }
 
                         if idx + 1 < children.len() {
                             let measured_pair = ui_state
                                 .split_child_rects
-                                .get(&(split_id.clone(), idx))
-                                .zip(ui_state.split_child_rects.get(&(split_id.clone(), idx + 1)))
-                                .map(|(r0, r1)| match dir {
-                                    SplitDirection::Vertical => r0.w + r1.w,
-                                    SplitDirection::Horizontal => r0.h + r1.h,
+                                .get(id.as_str())
+                                .and_then(|rects| {
+                                    let r0 = rects.get(idx)?;
+                                    let r1 = rects.get(idx + 1)?;
+                                    if r0.w <= 0.0 || r0.h <= 0.0 || r1.w <= 0.0 || r1.h <= 0.0 {
+                                        return None;
+                                    }
+                                    Some(match dir {
+                                        SplitDirection::Vertical => r0.w + r1.w,
+                                        SplitDirection::Horizontal => r0.h + r1.h,
+                                    })
                                 })
                                 .filter(|&px| px > 10.0);
                             let pair_px = measured_pair.unwrap_or_else(|| {
@@ -299,14 +309,7 @@ fn render_layout_node(
                                 }
                             });
                             render_split_divider(
-                                ui,
-                                runtime,
-                                ui_state,
-                                &split_id,
-                                idx,
-                                dir,
-                                pair_px,
-                                &child_flexes,
+                                ui, runtime, ui_state, id, idx, dir, pair_px, children,
                             );
                         }
                     }
@@ -350,7 +353,7 @@ fn render_split_divider(
     divider_index: usize,
     direction: SplitDirection,
     pair_pixels: f32,
-    start_flexes: &[f32],
+    children: &[LayoutNode],
 ) {
     let theme = runtime.resolved_theme;
     let is_dragging = ui_state
@@ -390,7 +393,7 @@ fn render_split_divider(
                 direction,
                 last_pointer: pos,
                 pair_pixels,
-                start_flexes: start_flexes.to_vec(),
+                start_flexes: children.iter().map(LayoutNode::flex).collect(),
             });
         }
     });
@@ -439,9 +442,13 @@ fn render_panel_node(
 
         panel_rect = resp.rect();
         if panel_rect.w > 0.0 && panel_rect.h > 0.0 {
-            ui_state
-                .panel_rects
-                .insert(panel_id.to_string(), panel_rect);
+            if let Some(slot) = ui_state.panel_rects.get_mut(panel_id) {
+                *slot = panel_rect;
+            } else {
+                ui_state
+                    .panel_rects
+                    .insert(panel_id.to_string(), panel_rect);
+            }
         }
 
         if resp.pressed()

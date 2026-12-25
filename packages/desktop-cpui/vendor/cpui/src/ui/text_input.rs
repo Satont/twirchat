@@ -2,6 +2,7 @@
 
 use std::fmt::Display;
 use std::ops::Range;
+use std::time::Duration;
 
 use cpui_render::{Color, Font, Rect};
 
@@ -13,7 +14,11 @@ use crate::element::Content;
 use crate::id::Id;
 use crate::input::CursorIcon;
 use crate::input::{Key, KeySet};
+use crate::platform::Instant;
 use crate::style::{Sizing, Style};
+
+/// Pause focused caret blinking (keeping it solid visible) after 10s of inactivity.
+const CARET_BLINK_IDLE_TIMEOUT: Duration = Duration::from_secs(10);
 
 mod editor;
 
@@ -856,29 +861,68 @@ impl Widget for TextInput<'_> {
             editor.compose(&mut composed, input, &mut ctx.input_highlights[marked])
         });
         // The caret blinks while focus stays, and shows at once when it moves, the input is
-        // pressed, its text changes or a composition starts or ends.
+        // pressed, its text changes or a composition starts or ends. After 10s without
+        // keyboard, text, pointer, or focus activity, blinking pauses with the caret solid
+        // visible so an idle focused input stops waking the event loop every 530ms.
         let blinking = focused && ctx.window_focused;
         // A composition shows the caret throughout: the input method sends the frames.
         let composing = composition.is_some();
         let was_composing = !ctx.followed.preedit.is_empty();
+        let caret_idle;
         if blinking {
+            let now = ctx.now();
             // A preedit that came or went shows the caret at once, on its first and last frames.
             let composed = composing != was_composing;
-            let again = composed
+            let focus_gained = ctx
+                .followed
+                .blink_activity
+                .is_none_or(|(prev_id, _)| prev_id != id);
+            let user_activity = !ctx.input.widget_keys().is_empty()
+                || !ctx.input.widget_text().is_empty()
                 || response.pressed
+                || focus_group;
+            let again = focus_gained
+                || composed
+                || user_activity
                 || response.changed
                 || kept.is_some_and(|kept| kept != cursor);
-            match again {
-                true => ctx.restart_caret(id),
-                false => ctx.blink_caret(id),
+            if again {
+                ctx.followed.blink_activity = Some((id, now));
+                ctx.restart_caret(id);
+            } else {
+                ctx.blink_caret(id);
             }
-            if !composing && let Some(at) = ctx.caret_next() {
-                ctx.wake_at(at);
+            let last_activity = ctx
+                .followed
+                .blink_activity
+                .map_or(now, |(_, at)| at);
+            caret_idle = now.saturating_duration_since(last_activity) >= CARET_BLINK_IDLE_TIMEOUT;
+            if !composing && !caret_idle
+                && let Some(at) = ctx.caret_next()
+            {
+                if let Some(idle_at) = last_activity.checked_add(CARET_BLINK_IDLE_TIMEOUT) {
+                    if at < idle_at {
+                        ctx.wake_at(at);
+                    } else if !ctx.caret_shown() {
+                        // Wake once at the idle threshold so a hidden caret turns solid visible.
+                        ctx.wake_at(idle_at);
+                    }
+                } else {
+                    ctx.wake_at(at);
+                }
             }
         } else {
+            if ctx
+                .followed
+                .blink_activity
+                .is_some_and(|(prev_id, _)| prev_id == id)
+            {
+                ctx.followed.blink_activity = None;
+            }
             ctx.end_caret(id);
+            caret_idle = false;
         }
-        let caret_shown = blinking && (composing || ctx.caret_shown());
+        let caret_shown = blinking && (composing || caret_idle || ctx.caret_shown());
         let caret_point = editor.caret_point();
         // A growing input is as tall as its text, up to its limit, and does not scroll until then.
         let advance = editor.layout.advance;
@@ -1129,6 +1173,8 @@ pub(crate) struct Followed {
     preedit: String,
     /// Where the caret was in the text while composing.
     at: usize,
+    /// Focused input id and timestamp of last user/focus activity, for pausing caret blink.
+    blink_activity: Option<(Id, Instant)>,
 }
 
 impl Followed {

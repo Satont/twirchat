@@ -22,6 +22,8 @@ use memmap2::MmapMut;
 use wayland_backend::client::{Backend, ObjectId};
 use wayland_client::globals::{GlobalListContents, registry_queue_init};
 use wayland_client::protocol::wl_buffer::{self, WlBuffer};
+use wayland_client::protocol::wl_compositor::WlCompositor;
+use wayland_client::protocol::wl_region::WlRegion;
 use wayland_client::protocol::wl_registry::WlRegistry;
 use wayland_client::protocol::wl_shm::{self, WlShm};
 use wayland_client::protocol::wl_shm_pool::WlShmPool;
@@ -139,16 +141,26 @@ impl Drop for Slot {
     }
 }
 
+/// Cached opaque region state sent to `wl_surface.set_opaque_region`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct OpaqueState {
+    width: u32,
+    height: u32,
+    format: wl_shm::Format,
+}
+
 /// Presents opaque `Xrgb8888` or premultiplied `Argb8888` frames through `wl_shm`.
 pub(crate) struct WaylandShm {
     slots: Vec<Slot>,
     shm: WlShm,
+    compositor: Option<WlCompositor>,
     surface: WlSurface,
     queue: EventQueue<State>,
     connection: Connection,
     width: u32,
     height: u32,
     format: wl_shm::Format,
+    opaque_state: Option<OpaqueState>,
     /// Kept last so every Wayland proxy and buffer drops while the foreign `wl_display` and
     /// `wl_surface` are still alive.
     _window: Arc<Window>,
@@ -170,6 +182,7 @@ impl WaylandShm {
         let connection = Connection::from_backend(backend);
         let (globals, queue) = registry_queue_init::<State>(&connection).ok()?;
         let shm: WlShm = globals.bind(&queue.handle(), 1..=2, ()).ok()?;
+        let compositor: Option<WlCompositor> = globals.bind(&queue.handle(), 1..=6, ()).ok();
         // SAFETY: the live window's `wl_surface` pointer is valid while `self._window` is alive.
         let id =
             unsafe { ObjectId::from_ptr(WlSurface::interface(), surface.surface.as_ptr().cast()) }
@@ -178,12 +191,14 @@ impl WaylandShm {
         Some(Self {
             slots: Vec::with_capacity(2),
             shm,
+            compositor,
             surface,
             queue,
             connection,
             width: width.max(1),
             height: height.max(1),
             format: wl_shm::Format::Xrgb8888,
+            opaque_state: None,
             _window: window.clone(),
         })
     }
@@ -239,9 +254,31 @@ impl WaylandShm {
             (age > 0).then_some(age),
         );
 
+        let desired_opaque = OpaqueState {
+            width,
+            height,
+            format: self.format,
+        };
+        if self.opaque_state != Some(desired_opaque) {
+            if self.format == wl_shm::Format::Xrgb8888
+                && let Some(compositor) = &self.compositor
+            {
+                let region = compositor.create_region(&self.queue.handle(), ());
+                region.add(
+                    0,
+                    0,
+                    i32::try_from(width).unwrap_or(i32::MAX),
+                    i32::try_from(height).unwrap_or(i32::MAX),
+                );
+                self.surface.set_opaque_region(Some(&region));
+                region.destroy();
+            } else {
+                self.surface.set_opaque_region(None);
+            }
+            self.opaque_state = Some(desired_opaque);
+        }
         let slot = &self.slots[index];
         slot.busy.store(true, Ordering::Release);
-        self.surface.set_opaque_region(None);
         self.surface.attach(Some(&slot.buffer), 0, 0);
         if self.surface.version() >= 4 {
             let all = IRect::new(0, 0, width as i32, height as i32);
@@ -357,6 +394,30 @@ impl Dispatch<WlRegistry, GlobalListContents> for State {
         _: &WlRegistry,
         _: <WlRegistry as Proxy>::Event,
         _: &GlobalListContents,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<WlCompositor, ()> for State {
+    fn event(
+        _: &mut Self,
+        _: &WlCompositor,
+        _: <WlCompositor as Proxy>::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<WlRegion, ()> for State {
+    fn event(
+        _: &mut Self,
+        _: &WlRegion,
+        _: <WlRegion as Proxy>::Event,
+        _: &(),
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {

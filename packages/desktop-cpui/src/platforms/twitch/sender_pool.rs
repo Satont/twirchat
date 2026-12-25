@@ -675,10 +675,25 @@ async fn run_sender_socket(
                     let mut authenticated = false;
                     let auth_deadline = Instant::now() + auth_timeout;
                     let mut pending: VecDeque<PendingOutcome> = VecDeque::new();
-                    let mut sweep_interval = tokio::time::interval(Duration::from_millis(100));
-                    sweep_interval.tick().await;
 
                     'conn: loop {
+                        let next_deadline = if !authenticated {
+                            Some(auth_deadline)
+                        } else {
+                            pending.iter().map(|entry| entry.deadline).min()
+                        };
+                        let deadline_sleep = async {
+                            match next_deadline {
+                                Some(deadline) => {
+                                    tokio::time::sleep_until(tokio::time::Instant::from_std(
+                                        deadline,
+                                    ))
+                                    .await;
+                                }
+                                None => std::future::pending::<()>().await,
+                            }
+                        };
+
                         tokio::select! {
                             changed = shutdown_rx.changed() => {
                                 if changed.is_err() || *shutdown_rx.borrow() {
@@ -688,7 +703,7 @@ async fn run_sender_socket(
                                     return;
                                 }
                             }
-                            _ = sweep_interval.tick() => {
+                            _ = deadline_sleep => {
                                 let now = Instant::now();
                                 if !authenticated && now >= auth_deadline {
                                     warn!(login = %login, "Twitch sender timed out waiting for IRC 001 welcome");

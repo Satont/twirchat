@@ -1,6 +1,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::sync::{Arc, RwLock as StdRwLock};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex as StdMutex, RwLock as StdRwLock};
 use std::time::{Duration, Instant};
 
 use chrono::Utc;
@@ -34,11 +35,12 @@ use crate::integrations::{
     spawn_oauth_donation_connector, spawn_supervised_donation_connector, start_overlay_server,
 };
 use crate::model::{
-    Account, AppSettings, ChatBadge, ClosedTabEntry, EmoteCatalogEntry, EmoteProvider, EmoteSource,
-    IgnoreAction, IgnoreRule, IgnoreTarget, ImageUploaderProvider, Language, LayoutNode,
-    MessageKind, ModerationAction, ModerationOutcome, NormalizedChatMessage, NoticeKind,
-    PanelContent, Platform, PlatformConnectionState, RoomState, SplitDirection, StreamStatus,
-    TranslationProvider, WatchedChannel, WatchedChannelsLayout, chat_message_identity,
+    Account, AppSettings, ChatAuthor, ChatBadge, ClosedTabEntry, EmoteCatalogEntry, EmoteProvider,
+    EmoteSource, HighlightTarget, IgnoreAction, IgnoreRule, IgnoreTarget, ImageUploaderProvider,
+    Language, LayoutNode, MessageKind, ModerationAction, ModerationOutcome, NormalizedChatMessage,
+    NoticeKind, PanelContent, Platform, PlatformConnectionState, RoomState, SplitDirection,
+    StreamStatus, TimestampFormat, TranslationProvider, UsernameDisplayMode, WatchedChannel,
+    WatchedChannelsLayout, chat_message_identity,
 };
 use crate::net::auth::{
     AuthSignInEvent, DeviceCodePrompt, KickAuth, TwitchAuth, TwitchWebSession, VkPlayAuth,
@@ -61,7 +63,11 @@ use crate::store::{
     GLOBAL_TWITCH_BADGE_SCOPE, HistoryRetention, MessageBatchWriter, MessageStore, SettingsStore,
     TwitchBadgeCatalogStore, UserAliasStore, UserNotesStore, WatchedChannelStore,
 };
+use crate::theme::color::{color_to_rgba_u32, readable_color_on};
 use crate::theme::{ResolvedTheme, clamp_app_font_size, resolve_theme_from_settings};
+use crate::ui::drawers_modals::extract_image_preview_urls;
+use crate::ui::state::ActiveMainView;
+use crate::ui::widgets::{format_author_name, format_timestamp};
 
 pub const HOME_TAB_ID: &str = "home";
 pub const KEY_OBS_PROFILES: &str = "obs_remote_profiles_v1";
@@ -69,14 +75,15 @@ pub const KEY_INSTALLED_PLUGINS: &str = "installed_plugins_v1";
 pub const KEY_DONATION_SHARING: &str = "donation_sharing_v1";
 const SECRET_TWIR_UPLOAD_TOKENS: &str = "twir_upload_tokens";
 const LEGACY_SECRET_TWIR_UPLOAD_TOKENS: &str = "image-uploader:twir";
-const FLUSH_INTERVAL: Duration = Duration::from_secs(2);
 const MEMORY_TRIM_INTERVAL: Duration = Duration::from_secs(10);
+const BACKGROUND_DRAIN_INTERVAL: Duration = Duration::from_secs(2);
 const NEGATIVE_RETRY_COOLDOWN: Duration = Duration::from_secs(60);
 const MAX_RESOLVED_AVATARS: usize = 2_000;
 const MAX_AUTHOR_APPEARANCES: usize = 2_000;
 const MAX_AUTHOR_CHANNELS: usize = 2_000;
 const MAX_MENTION_LOOKUPS: usize = 1_000;
 const MAX_RECENT_DONATION_KEYS: usize = 1_000;
+const MAX_READABLE_COLOR_CACHE: usize = 1_024;
 const MAX_SIGNALS_PER_TICK: usize = 512;
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -140,6 +147,246 @@ pub struct InstalledPluginRecord {
     pub error: Option<String>,
 }
 
+/// Cached formatted display strings on each `EnrichedChatRow` so steady-state frames perform
+/// zero `chrono::Local` timezone conversions and zero `format!` allocations per visible row.
+#[derive(Debug, Default)]
+struct RowDisplayCacheInner {
+    timestamp: Option<(TimestampFormat, Arc<str>, Arc<str>)>,
+    author_label: Option<(u64, UsernameDisplayMode, Arc<str>)>,
+}
+
+#[derive(Debug, Default)]
+pub struct RowDisplayCache {
+    inner: StdMutex<RowDisplayCacheInner>,
+}
+
+impl Clone for RowDisplayCache {
+    fn clone(&self) -> Self {
+        let guard = self
+            .inner
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        Self {
+            inner: StdMutex::new(RowDisplayCacheInner {
+                timestamp: guard.timestamp.clone(),
+                author_label: guard.author_label.clone(),
+            }),
+        }
+    }
+}
+
+impl RowDisplayCache {
+    pub fn with_timestamp(timestamp_ms: i64, fmt: TimestampFormat) -> Self {
+        let plain: Arc<str> = format_timestamp(timestamp_ms, fmt).into();
+        let compact: Arc<str> = format!("{plain} ").into();
+        Self {
+            inner: StdMutex::new(RowDisplayCacheInner {
+                timestamp: Some((fmt, plain, compact)),
+                author_label: None,
+            }),
+        }
+    }
+
+    pub fn timestamp(&self, timestamp_ms: i64, fmt: TimestampFormat) -> Arc<str> {
+        let mut guard = self
+            .inner
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some((cached_fmt, plain, _)) = &guard.timestamp
+            && *cached_fmt == fmt
+        {
+            return Arc::clone(plain);
+        }
+        let plain: Arc<str> = format_timestamp(timestamp_ms, fmt).into();
+        let compact: Arc<str> = format!("{plain} ").into();
+        guard.timestamp = Some((fmt, Arc::clone(&plain), compact));
+        plain
+    }
+
+    pub fn timestamp_compact(&self, timestamp_ms: i64, fmt: TimestampFormat) -> Arc<str> {
+        let mut guard = self
+            .inner
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some((cached_fmt, _, compact)) = &guard.timestamp
+            && *cached_fmt == fmt
+        {
+            return Arc::clone(compact);
+        }
+        let plain: Arc<str> = format_timestamp(timestamp_ms, fmt).into();
+        let compact: Arc<str> = format!("{plain} ").into();
+        guard.timestamp = Some((fmt, plain, Arc::clone(&compact)));
+        compact
+    }
+
+    pub fn author_label(
+        &self,
+        author: &ChatAuthor,
+        alias_revision: u64,
+        mode: UsernameDisplayMode,
+        alias: Option<&str>,
+    ) -> Arc<str> {
+        let mut guard = self
+            .inner
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some((cached_rev, cached_mode, label)) = &guard.author_label
+            && *cached_rev == alias_revision
+            && *cached_mode == mode
+        {
+            return Arc::clone(label);
+        }
+        let label: Arc<str> = format_author_name(author, mode, alias).into();
+        guard.author_label = Some((alias_revision, mode, Arc::clone(&label)));
+        label
+    }
+}
+
+/// Bounded `(raw_color_u32, bg_color_u32) -> cpui::Color` cache avoiding repeated hex parsing and
+/// `powf(2.4)` sRGB contrast loops across every visible author and `@mention` on every frame.
+#[derive(Debug, Default)]
+pub struct ReadableColorCache {
+    entries: HashMap<(u32, u32), cpui::Color>,
+}
+
+impl ReadableColorCache {
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    pub fn clear(&mut self) {
+        self.entries.clear();
+    }
+
+    pub fn readable_color_on(&mut self, hex: &str, background: cpui::Color) -> cpui::Color {
+        let Some(raw_rgb) = parse_hex_rgb_u32(hex) else {
+            return readable_color_on(hex, background);
+        };
+        let bg_u32 = color_to_rgba_u32(background);
+        if let Some(&cached) = self.entries.get(&(raw_rgb, bg_u32)) {
+            return cached;
+        }
+        let lifted = readable_color_on(hex, background);
+        if self.entries.len() >= MAX_READABLE_COLOR_CACHE {
+            self.entries.clear();
+        }
+        self.entries.insert((raw_rgb, bg_u32), lifted);
+        lifted
+    }
+
+    pub fn resolve_author_color(
+        &mut self,
+        author: &ChatAuthor,
+        theme: &ResolvedTheme,
+    ) -> cpui::Color {
+        match author.color.as_deref().filter(|s| !s.trim().is_empty()) {
+            Some(hex) => self.readable_color_on(hex, theme.bg),
+            None => theme.text,
+        }
+    }
+}
+
+fn parse_hex_rgb_u32(input: &str) -> Option<u32> {
+    let trimmed = input.trim();
+    let hex = trimmed.strip_prefix('#').unwrap_or(trimmed).as_bytes();
+    let hex_val = |b: u8| -> Option<u32> {
+        match b {
+            b'0'..=b'9' => Some(u32::from(b - b'0')),
+            b'a'..=b'f' => Some(u32::from(b - b'a' + 10)),
+            b'A'..=b'F' => Some(u32::from(b - b'A' + 10)),
+            _ => None,
+        }
+    };
+    match hex.len() {
+        3 => {
+            let r = hex_val(hex[0])?;
+            let g = hex_val(hex[1])?;
+            let b = hex_val(hex[2])?;
+            Some(((r * 17) << 16) | ((g * 17) << 8) | (b * 17))
+        }
+        6 => {
+            let r = (hex_val(hex[0])? << 4) | hex_val(hex[1])?;
+            let g = (hex_val(hex[2])? << 4) | hex_val(hex[3])?;
+            let b = (hex_val(hex[4])? << 4) | hex_val(hex[5])?;
+            Some((r << 16) | (g << 8) | b)
+        }
+        _ => None,
+    }
+}
+
+/// Shared snapshot describing what is currently visible on screen so background Tokio tasks can
+/// skip waking the UI thread for pure background-tab messages whose tabs are already marked unread.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct VisibleWakeFilter {
+    pub main_view: ActiveMainView,
+    pub visible_channels: HashSet<(Platform, String)>,
+    pub unread_lit_tabs: HashSet<String>,
+    pub channel_to_tabs: HashMap<(Platform, String), Vec<String>>,
+    pub mention_keywords: Vec<String>,
+    pub has_global_chat_modal: bool,
+    pub has_complex_mention_rules: bool,
+}
+
+impl VisibleWakeFilter {
+    pub fn is_channel_visible(&self, platform: Platform, norm_channel: &str) -> bool {
+        if self.has_global_chat_modal {
+            return true;
+        }
+        self.visible_channels
+            .iter()
+            .any(|(p, c)| *p == platform && c == norm_channel)
+    }
+
+    pub fn should_wake_for_chat_message(&self, msg: &NormalizedChatMessage) -> bool {
+        if self.has_global_chat_modal || self.has_complex_mention_rules {
+            return true;
+        }
+        let norm_channel = msg.platform.normalize_channel_id(&msg.channel_id);
+        let key = (msg.platform, norm_channel);
+        if self.visible_channels.contains(&key) {
+            return true;
+        }
+        if let Some(tabs) = self.channel_to_tabs.get(&key) {
+            // If any tab containing this channel is NOT already lit as unread, waking will flip
+            // that tab's unread indicator from `0 -> 1` in the tab bar (when on Chat view).
+            if self.main_view == ActiveMainView::Chat
+                && tabs.iter().any(|tid| !self.unread_lit_tabs.contains(tid))
+            {
+                return true;
+            }
+        }
+        if msg.kind == MessageKind::System {
+            return false;
+        }
+        if !self.mention_keywords.is_empty() {
+            let lower = msg.text.to_lowercase();
+            if self
+                .mention_keywords
+                .iter()
+                .any(|kw| !kw.is_empty() && lower.contains(kw.as_str()))
+            {
+                return true;
+            }
+            if let Some(reply) = &msg.reply {
+                let parent_user = reply.parent_author.username.to_lowercase();
+                let parent_disp = reply.parent_author.display_name.to_lowercase();
+                if self
+                    .mention_keywords
+                    .iter()
+                    .any(|kw| !kw.is_empty() && (kw == &parent_user || kw == &parent_disp))
+                {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+}
+
 /// A single message row ready for O(1) virtualized rendering — pre-enriched and pre-tokenized
 /// ONCE at ingestion time so `ui.list` never re-tokenizes per frame.
 #[derive(Debug, Clone)]
@@ -153,6 +400,8 @@ pub struct EnrichedChatRow {
     pub translated_text: Option<String>,
     pub automod_held: Option<AutoModHeldEvent>,
     pub donation: Option<DonationChatEntry>,
+    pub preview_urls: Arc<[String]>,
+    pub display_cache: RowDisplayCache,
 }
 
 #[derive(Debug, Clone)]
@@ -342,20 +591,25 @@ pub struct AppRuntime {
     pub message_store: MessageStore,
     pub batch_writer: MessageBatchWriter,
     pub file_logger: ChatFileLogger,
-    last_flush_at: Instant,
     last_memory_trim_at: Instant,
 
     // Live UI state & preferences
     pub prefs: AllPreferences,
     pub preview_app_settings: Option<AppSettings>,
     pub resolved_theme: ResolvedTheme,
+    pub readable_color_cache: ReadableColorCache,
     pub chat_font_kind: Option<cpui::FontKind>,
     pub accounts: Vec<Account>,
     pub active_accounts: HashMap<Platform, Account>,
     pub saved_home_channels: HashMap<Platform, Vec<String>>,
     pub watched_channels: Vec<WatchedChannel>,
-    pub user_aliases: HashMap<(Platform, String), String>,
+    watched_channel_index: HashMap<String, usize>,
+    channel_to_tabs: HashMap<Platform, HashMap<String, Vec<String>>>,
+    pub user_aliases: HashMap<Platform, HashMap<String, String>>,
+    pub alias_revision: u64,
     pub tab_layouts: HashMap<String, WatchedChannelsLayout>,
+    pub tab_layout_revision: u64,
+    pub tab_bar_revision: u64,
     pub active_tab_id: String,
     pub tab_unread: HashMap<String, usize>,
     pub tab_mentions: HashMap<String, usize>,
@@ -411,6 +665,8 @@ pub struct AppRuntime {
     pub obs_connected_profile_id: Option<String>,
     pub obs_connecting: bool,
     pub obs_error: Option<String>,
+    pub obs_metering_active: bool,
+    obs_metering_atomic: Arc<AtomicBool>,
     pub obs_meters: HashMap<String, Vec<f32>>,
     pub obs_program_frame: Option<(String, cpui::Bitmap)>,
     pub obs_preview_frame: Option<(String, cpui::Bitmap)>,
@@ -441,6 +697,12 @@ pub struct AppRuntime {
     ui_tx: mpsc::UnboundedSender<RuntimeSignal>,
     ui_rx: mpsc::UnboundedReceiver<RuntimeSignal>,
     waker: Arc<CoalescedWaker>,
+    show_twitch_join_part: Arc<AtomicBool>,
+    visible_wake_filter: Arc<StdRwLock<VisibleWakeFilter>>,
+    active_main_view: ActiveMainView,
+    active_modal_channels: Vec<(Platform, String)>,
+    active_has_global_chat_modal: bool,
+    pub last_poll_visual_dirty: bool,
     requested_author_cosmetics: HashMap<Platform, HashMap<Box<str>, Option<Instant>>>,
     requested_author_avatars: HashMap<Platform, HashMap<Box<str>, Option<Instant>>>,
     requested_mention_lookups: HashMap<(Platform, String), Option<Instant>>,
@@ -535,18 +797,23 @@ impl AppRuntime {
             .collect();
         let saved_home_channels = channel_store.find_all().unwrap_or_default();
         let watched_channels = watched_store.find_all().unwrap_or_default();
-        let user_aliases: HashMap<(Platform, String), String> = alias_store
-            .find_all()
-            .unwrap_or_default()
-            .into_iter()
-            .map(|a| ((a.platform, a.platform_user_id), a.alias))
-            .collect();
+        let mut user_aliases: HashMap<Platform, HashMap<String, String>> = HashMap::new();
+        for a in alias_store.find_all().unwrap_or_default() {
+            user_aliases
+                .entry(a.platform)
+                .or_default()
+                .insert(a.platform_user_id, a.alias);
+        }
 
         let retention = HistoryRetention {
             max_messages: prefs.chat_logging.max_messages.max(100),
             max_age_days: prefs.chat_logging.max_age_days,
         };
-        let batch_writer = MessageBatchWriter::new(message_store.clone(), retention);
+        let batch_writer = MessageBatchWriter::with_db_path(
+            message_store.clone(),
+            config.db_path.clone(),
+            retention,
+        );
         let file_logger = ChatFileLogger::new();
 
         // Ensure Home layout and all persisted open tab layouts exist.
@@ -608,11 +875,14 @@ impl AppRuntime {
         let similarity =
             MessageSimilarityClassifier::new(prefs.message_similarity.clone(), &accounts);
 
+        let show_twitch_join_part =
+            Arc::new(AtomicBool::new(prefs.app_settings.show_twitch_join_part));
         let backend = BackendClient::new(&config, &db).ok();
         let coordinator = {
             let _guard = tokio_rt.enter();
             Arc::new(
                 PlatformCoordinator::new(config.clone(), db.clone(), backend.clone())?
+                    .with_show_twitch_join_part(Arc::clone(&show_twitch_join_part))
                     .with_preload_history(prefs.chat_logging.twitch_history_enabled),
             )
         };
@@ -709,18 +979,23 @@ impl AppRuntime {
             message_store,
             batch_writer,
             file_logger,
-            last_flush_at: Instant::now(),
             last_memory_trim_at: Instant::now(),
             prefs,
             preview_app_settings: None,
             resolved_theme,
+            readable_color_cache: ReadableColorCache::default(),
             chat_font_kind,
             accounts,
             active_accounts,
             saved_home_channels,
             watched_channels,
+            watched_channel_index: HashMap::new(),
+            channel_to_tabs: HashMap::new(),
             user_aliases,
+            alias_revision: 1,
             tab_layouts,
+            tab_layout_revision: 1,
+            tab_bar_revision: 1,
             active_tab_id: HOME_TAB_ID.to_string(),
             tab_unread: HashMap::new(),
             tab_mentions: HashMap::new(),
@@ -770,6 +1045,8 @@ impl AppRuntime {
             obs_connected_profile_id: None,
             obs_connecting: false,
             obs_error: None,
+            obs_metering_active: false,
+            obs_metering_atomic: Arc::new(AtomicBool::new(false)),
             obs_meters: HashMap::new(),
             obs_program_frame: None,
             obs_preview_frame: None,
@@ -798,6 +1075,12 @@ impl AppRuntime {
             ui_tx,
             ui_rx,
             waker,
+            show_twitch_join_part,
+            visible_wake_filter: Arc::new(StdRwLock::new(VisibleWakeFilter::default())),
+            active_main_view: ActiveMainView::Chat,
+            active_modal_channels: Vec::new(),
+            active_has_global_chat_modal: false,
+            last_poll_visual_dirty: false,
             requested_author_cosmetics: HashMap::new(),
             requested_author_avatars: HashMap::new(),
             requested_mention_lookups: HashMap::new(),
@@ -820,6 +1103,7 @@ impl AppRuntime {
         if runtime.prefs.chat_tabs.open_ids.is_empty() && !open_tab_ids.is_empty() {
             runtime.prefs.chat_tabs.open_ids = open_tab_ids;
         }
+        runtime.rebuild_tab_channel_index();
 
         // Seed resolved avatars & author appearances from stored accounts.
         runtime.seed_avatars_from_accounts();
@@ -842,6 +1126,265 @@ impl AppRuntime {
         self.preview_app_settings
             .as_ref()
             .unwrap_or(&self.prefs.app_settings)
+    }
+
+    pub fn sync_show_twitch_join_part_flag(&self) {
+        self.show_twitch_join_part.store(
+            self.effective_app_settings().show_twitch_join_part,
+            Ordering::Relaxed,
+        );
+    }
+
+    pub fn user_alias(&self, platform: Platform, user_id: &str) -> Option<&str> {
+        self.user_aliases
+            .get(&platform)
+            .and_then(|map| map.get(user_id))
+            .map(String::as_str)
+    }
+
+    pub fn visible_wake_filter(&self) -> Arc<StdRwLock<VisibleWakeFilter>> {
+        Arc::clone(&self.visible_wake_filter)
+    }
+
+    pub fn enqueue_signal(&self, signal: RuntimeSignal) {
+        let _ = self.ui_tx.send(signal);
+    }
+
+    pub fn set_obs_metering_active(&mut self, active: bool) {
+        if self.obs_metering_active == active {
+            return;
+        }
+        self.obs_metering_active = active;
+        self.obs_metering_atomic.store(active, Ordering::Relaxed);
+        if let Some(client) = &self.obs_client {
+            let _ = client.set_metering(active);
+        }
+        if !active {
+            self.obs_meters.clear();
+        }
+    }
+
+    pub fn sync_visible_wake_context(
+        &mut self,
+        main_view: ActiveMainView,
+        modal_channels: Vec<(Platform, String)>,
+        has_global_chat_modal: bool,
+    ) {
+        if self.active_main_view == main_view
+            && self.active_modal_channels == modal_channels
+            && self.active_has_global_chat_modal == has_global_chat_modal
+        {
+            return;
+        }
+        self.active_main_view = main_view;
+        self.active_modal_channels = modal_channels;
+        self.active_has_global_chat_modal = has_global_chat_modal;
+        self.refresh_visible_wake_filter();
+    }
+
+    pub fn rebuild_tab_channel_index(&mut self) {
+        self.watched_channel_index.clear();
+        for (idx, wc) in self.watched_channels.iter().enumerate() {
+            self.watched_channel_index.insert(wc.id.clone(), idx);
+        }
+
+        self.channel_to_tabs.clear();
+        let open_tabs = self.all_open_tab_ids();
+        let home_channels = self.collect_home_channel_keys();
+        for tab_id in &open_tabs {
+            if tab_id == HOME_TAB_ID {
+                for &(platform, ref norm) in &home_channels {
+                    let list = self
+                        .channel_to_tabs
+                        .entry(platform)
+                        .or_default()
+                        .entry(norm.clone())
+                        .or_default();
+                    if !list.iter().any(|t| t == tab_id) {
+                        list.push(tab_id.clone());
+                    }
+                }
+                if let Some(layout) = self.tab_layouts.get(tab_id) {
+                    for wid in layout.active_watched_channel_ids() {
+                        if let Some(wc) = self.watched_channel_by_id(&wid) {
+                            let norm = wc.platform.normalize_channel_id(&wc.channel_slug);
+                            let list = self
+                                .channel_to_tabs
+                                .entry(wc.platform)
+                                .or_default()
+                                .entry(norm)
+                                .or_default();
+                            if !list.iter().any(|t| t == tab_id) {
+                                list.push(tab_id.clone());
+                            }
+                        }
+                    }
+                }
+                continue;
+            }
+
+            let watched_ids: Vec<String> = self
+                .tab_layouts
+                .get(tab_id)
+                .map(|l| l.active_watched_channel_ids())
+                .unwrap_or_else(|| vec![tab_id.clone()]);
+            for wid in watched_ids {
+                if let Some(wc) = self.watched_channel_by_id(&wid) {
+                    let norm = wc.platform.normalize_channel_id(&wc.channel_slug);
+                    let list = self
+                        .channel_to_tabs
+                        .entry(wc.platform)
+                        .or_default()
+                        .entry(norm)
+                        .or_default();
+                    if !list.iter().any(|t| t == tab_id) {
+                        list.push(tab_id.clone());
+                    }
+                }
+            }
+        }
+
+        self.tab_layout_revision = self.tab_layout_revision.wrapping_add(1);
+        self.tab_bar_revision = self.tab_bar_revision.wrapping_add(1);
+        self.refresh_visible_wake_filter();
+    }
+
+    fn collect_home_channel_keys(&self) -> Vec<(Platform, String)> {
+        let mut out = Vec::new();
+        let mut seen = HashSet::new();
+        for (&platform, slugs) in &self.saved_home_channels {
+            for slug in slugs {
+                let norm = platform.normalize_channel_id(slug);
+                if !norm.is_empty() && seen.insert((platform, norm.clone())) {
+                    out.push((platform, norm));
+                }
+            }
+        }
+        for (&platform, acc) in &self.active_accounts {
+            let norm = platform.normalize_channel_id(&acc.username);
+            if !norm.is_empty() && seen.insert((platform, norm.clone())) {
+                out.push((platform, norm));
+            }
+        }
+        out
+    }
+
+    fn refresh_visible_wake_filter(&self) {
+        let mut visible_channels = HashSet::new();
+        if self.active_main_view == ActiveMainView::Chat {
+            let active_tab = self.active_tab_id.as_str();
+            if let Some(layout) = self.tab_layouts.get(active_tab) {
+                for panel in layout.collect_panels() {
+                    match panel.content {
+                        PanelContent::Main => {
+                            for key in self.collect_home_channel_keys() {
+                                visible_channels.insert(key);
+                            }
+                        }
+                        PanelContent::Watched { channel_id, .. } => {
+                            if let Some(wc) = self.watched_channel_by_id(channel_id) {
+                                let norm = wc.platform.normalize_channel_id(&wc.channel_slug);
+                                visible_channels.insert((wc.platform, norm));
+                            }
+                        }
+                        PanelContent::Feed { sources } => {
+                            for src in sources {
+                                if let Some(wc) = self.watched_channel_by_id(&src.channel_id) {
+                                    let norm = wc.platform.normalize_channel_id(&wc.channel_slug);
+                                    visible_channels.insert((wc.platform, norm));
+                                }
+                            }
+                        }
+                        PanelContent::Empty => {}
+                    }
+                }
+            } else if active_tab == HOME_TAB_ID {
+                for key in self.collect_home_channel_keys() {
+                    visible_channels.insert(key);
+                }
+            } else if let Some(wc) = self.watched_channel_by_id(active_tab) {
+                let norm = wc.platform.normalize_channel_id(&wc.channel_slug);
+                visible_channels.insert((wc.platform, norm));
+            }
+        }
+        for (platform, ch) in &self.active_modal_channels {
+            let norm = platform.normalize_channel_id(ch);
+            if !norm.is_empty() {
+                visible_channels.insert((*platform, norm));
+            }
+        }
+
+        let unread_lit_tabs: HashSet<String> = self
+            .tab_unread
+            .iter()
+            .filter(|(_, count)| **count > 0)
+            .map(|(tid, _)| tid.clone())
+            .collect();
+
+        let mut flat_channel_to_tabs: HashMap<(Platform, String), Vec<String>> = HashMap::new();
+        for (&platform, per_chan) in &self.channel_to_tabs {
+            for (norm_ch, tabs) in per_chan {
+                flat_channel_to_tabs.insert((platform, norm_ch.clone()), tabs.clone());
+            }
+        }
+
+        let mut mention_keywords: Vec<String> = Vec::new();
+        let mut push_kw = |raw: &str| {
+            let kw = raw.trim().to_lowercase();
+            if !kw.is_empty() && !mention_keywords.contains(&kw) {
+                mention_keywords.push(kw);
+            }
+        };
+        for acc in &self.accounts {
+            push_kw(&acc.username);
+            push_kw(&acc.display_name);
+        }
+        let mut has_complex_mention_rules = false;
+        for rule in &self.prefs.chat_rules.highlights {
+            if !rule.enabled || !(rule.mentions || rule.sound || rule.flash) {
+                continue;
+            }
+            if rule.regex || rule.target != HighlightTarget::Message {
+                has_complex_mention_rules = true;
+            } else {
+                push_kw(&rule.pattern);
+            }
+        }
+
+        if let Ok(mut guard) = self.visible_wake_filter.write() {
+            guard.main_view = self.active_main_view;
+            guard.visible_channels = visible_channels;
+            guard.unread_lit_tabs = unread_lit_tabs;
+            guard.channel_to_tabs = flat_channel_to_tabs;
+            guard.mention_keywords = mention_keywords;
+            guard.has_global_chat_modal = self.active_has_global_chat_modal;
+            guard.has_complex_mention_rules = has_complex_mention_rules;
+        }
+    }
+
+    fn is_buffer_key_visible(&self, buffer_key: &str) -> bool {
+        if buffer_key == HOME_TAB_ID {
+            return self.active_has_global_chat_modal
+                || (self.active_main_view == ActiveMainView::Chat
+                    && self.tab_layouts.get(&self.active_tab_id).is_some_and(|l| {
+                        l.collect_panels()
+                            .iter()
+                            .any(|p| matches!(p.content, PanelContent::Main))
+                    }));
+        }
+        if let Some((plat_str, norm_ch)) = buffer_key.split_once(':')
+            && let Ok(platform) = plat_str.parse::<Platform>()
+        {
+            return self.is_channel_currently_visible(platform, norm_ch);
+        }
+        false
+    }
+
+    fn is_channel_currently_visible(&self, platform: Platform, norm_channel: &str) -> bool {
+        self.visible_wake_filter
+            .read()
+            .ok()
+            .is_none_or(|f| f.is_channel_visible(platform, norm_channel))
     }
 
     pub fn current_twitch_client_id(&self) -> Option<String> {
@@ -1171,29 +1714,57 @@ impl AppRuntime {
             });
         }
 
-        // 1. Bridge PlatformCoordinator broadcast events -> UI channel + Waker.
+        // 1. Bridge PlatformCoordinator broadcast events -> UI channel + Waker, suppressing
+        //    immediate UI wakeups for pure background-tab messages whose tabs are already unread.
         let mut platform_rx = self.coordinator.subscribe_events();
         let tx_plat = tx.clone();
         let waker_plat = Arc::clone(&waker);
+        let wake_filter_plat = Arc::clone(&self.visible_wake_filter);
         handle.spawn(async move {
+            let mut deferred_drain_deadline: Option<tokio::time::Instant> = None;
             loop {
-                match platform_rx.recv().await {
-                    Ok(ev) => {
-                        Self::emit_signal_from_task(
-                            &tx_plat,
-                            &waker_plat,
-                            RuntimeSignal::PlatformEvent(ev),
-                        );
+                let drain_sleep = async {
+                    match deferred_drain_deadline {
+                        Some(deadline) => tokio::time::sleep_until(deadline).await,
+                        None => std::future::pending::<()>().await,
                     }
-                    Err(tokio::sync::broadcast::error::RecvError::Lagged(skipped)) => {
-                        debug!(skipped, "platform event receiver lagged");
+                };
+                tokio::select! {
+                    _ = drain_sleep => {
+                        deferred_drain_deadline = None;
+                        waker_plat.wake();
                     }
-                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                    recv = platform_rx.recv() => {
+                        match recv {
+                            Ok(ev) => {
+                                let should_wake = match &ev {
+                                    PlatformRuntimeEvent::ChatMessage(msg)
+                                    | PlatformRuntimeEvent::Notice(msg) => wake_filter_plat
+                                        .read()
+                                        .ok()
+                                        .is_none_or(|f| f.should_wake_for_chat_message(msg)),
+                                    _ => true,
+                                };
+                                let _ = tx_plat.send(RuntimeSignal::PlatformEvent(ev));
+                                if should_wake {
+                                    deferred_drain_deadline = None;
+                                    waker_plat.wake();
+                                } else if deferred_drain_deadline.is_none() {
+                                    deferred_drain_deadline =
+                                        Some(tokio::time::Instant::now() + BACKGROUND_DRAIN_INTERVAL);
+                                }
+                            }
+                            Err(tokio::sync::broadcast::error::RecvError::Lagged(skipped)) => {
+                                debug!(skipped, "platform event receiver lagged");
+                            }
+                            Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                        }
+                    }
                 }
             }
         });
 
-        // 2. Start 7TV EventAPI v3 client + bridge events.
+        // 2. Start 7TV EventAPI v3 client + bridge events (skip no-op Connected/Disconnected wakes).
         let (stv_tx, mut stv_rx) = mpsc::unbounded_channel();
         let stv_handle = {
             let _guard = handle.enter();
@@ -1208,7 +1779,19 @@ impl AppRuntime {
         let waker_stv = Arc::clone(&waker);
         handle.spawn(async move {
             while let Some(ev) = stv_rx.recv().await {
-                Self::emit_signal_from_task(&tx_stv, &waker_stv, RuntimeSignal::SevenTvEvent(ev));
+                match ev {
+                    SevenTvEventOutput::Connected { .. } | SevenTvEventOutput::Disconnected => {}
+                    SevenTvEventOutput::CatalogUpdated { .. } => {
+                        let _ = tx_stv.send(RuntimeSignal::SevenTvEvent(ev));
+                    }
+                    SevenTvEventOutput::Notice(_) => {
+                        Self::emit_signal_from_task(
+                            &tx_stv,
+                            &waker_stv,
+                            RuntimeSignal::SevenTvEvent(ev),
+                        );
+                    }
+                }
             }
         });
 
@@ -1436,17 +2019,20 @@ impl AppRuntime {
     }
 
     /// Drains pending background events and image completions without blocking the UI thread.
+    /// Returns `true` (`visual_dirty`) only when draining signals/timers actually changed
+    /// something visible on screen.
     pub fn poll(&mut self) -> bool {
         self.waker.clear_queued();
         self.image_cache.set_frame_no(self.frame_no);
         self.paint_cache.set_frame_no(self.frame_no);
-        let mut had_updates = self.image_cache.poll_completed() > 0;
+        let mut visual_dirty = self.image_cache.poll_completed() > 0;
 
         for _ in 0..MAX_SIGNALS_PER_TICK {
             match self.ui_rx.try_recv() {
                 Ok(signal) => {
-                    had_updates = true;
-                    self.handle_signal(signal);
+                    if self.handle_signal(signal) {
+                        visual_dirty = true;
+                    }
                 }
                 Err(_) => break,
             }
@@ -1457,13 +2043,7 @@ impl AppRuntime {
             && Instant::now() >= toast.expires_at
         {
             self.toast_notice = None;
-            had_updates = true;
-        }
-
-        // Periodic batched SQLite & log flush.
-        if self.last_flush_at.elapsed() >= FLUSH_INTERVAL {
-            self.flush_persistence();
-            self.last_flush_at = Instant::now();
+            visual_dirty = true;
         }
 
         // Periodic off-screen working-set trim & OS page release.
@@ -1478,30 +2058,33 @@ impl AppRuntime {
             }
         }
 
-        had_updates
+        self.last_poll_visual_dirty = visual_dirty;
+        visual_dirty
     }
 
-    /// Trims stale off-screen image/avatar/paint caches, shrinks SQLite page cache, and prompts
-    /// mimalloc to release unused segments back to the OS.
+    /// Trims stale off-screen image/avatar/paint caches, shrinking SQLite page cache and
+    /// releasing unused allocator segments ONLY when `trim_offscreen` actually freed `> 0` bytes.
     pub fn trim_offscreen_caches(&mut self) {
         self.image_cache.set_frame_no(self.frame_no);
         self.paint_cache.set_frame_no(self.frame_no);
-        self.image_cache
+        let freed_images = self
+            .image_cache
             .trim_offscreen(120, 12 * 1024 * 1024, 3 * 1024 * 1024);
-        self.paint_cache
+        let freed_paints = self
+            .paint_cache
             .trim_offscreen(self.frame_no, 120, 2 * 1024 * 1024);
-        let _ = self.db.shrink_memory();
-        crate::alloc::release_unused_memory_to_os();
+        if freed_images.saturating_add(freed_paints) > 0 {
+            let _ = self.db.shrink_memory();
+            crate::alloc::release_unused_memory_to_os();
+        }
     }
 
     pub fn flush_persistence(&mut self) {
-        if self.batch_writer.pending_len() > 0 {
-            let _ = self.batch_writer.flush(true);
-        }
+        let _ = self.batch_writer.flush_now();
         let _ = self.file_logger.flush();
     }
 
-    fn handle_signal(&mut self, signal: RuntimeSignal) {
+    fn handle_signal(&mut self, signal: RuntimeSignal) -> bool {
         match signal {
             RuntimeSignal::PlatformEvent(ev) => self.handle_platform_event(ev),
             RuntimeSignal::SevenTvEvent(ev) => self.handle_seventv_event(ev),
@@ -1517,6 +2100,7 @@ impl AppRuntime {
                         .or_default()
                         .insert(user_id.as_str().into(), None);
 
+                    let mut any_visible_changed = false;
                     // Fast author backfill: only touch buffers where this author has appeared!
                     if let Some(buf_keys) = self
                         .author_channels
@@ -1539,6 +2123,9 @@ impl AppRuntime {
                             }
                             if changed {
                                 self.bump_buffer_revision(&buf_key);
+                                if self.is_buffer_key_visible(&buf_key) {
+                                    any_visible_changed = true;
+                                }
                             }
                         }
                     }
@@ -1557,11 +2144,13 @@ impl AppRuntime {
                             appearance.avatar_url = Some(url.clone());
                         }
                     }
+                    any_visible_changed
                 } else {
                     self.requested_author_avatars
                         .entry(platform)
                         .or_default()
                         .insert(user_id.as_str().into(), Some(Instant::now()));
+                    false
                 }
             }
             RuntimeSignal::UserCosmeticsLoaded {
@@ -1578,19 +2167,25 @@ impl AppRuntime {
                     .entry(platform)
                     .or_default()
                     .insert(user_id.as_str().into(), retry_state);
+                let has_paint = cosmetics.paint.is_some();
                 let active_badges = cosmetics.badges.clone();
                 self.cosmetics
                     .set_user_cosmetics(platform, &user_id, cosmetics);
-                if self.prefs.emote_preferences.badges
-                    && !active_badges.is_empty()
-                    && let Some(buf_keys) = self
-                        .author_channels
-                        .get(&(platform, user_id.clone()))
-                        .cloned()
+                if active_badges.is_empty() && !has_paint {
+                    return false;
+                }
+                let mut any_visible_changed = false;
+                if let Some(buf_keys) = self
+                    .author_channels
+                    .get(&(platform, user_id.clone()))
+                    .cloned()
                 {
                     for buf_key in buf_keys {
                         let mut changed = false;
-                        if let Some(deque) = self.channel_messages.get_mut(&buf_key) {
+                        if self.prefs.emote_preferences.badges
+                            && !active_badges.is_empty()
+                            && let Some(deque) = self.channel_messages.get_mut(&buf_key)
+                        {
                             for row in deque.iter_mut() {
                                 if row.message.platform == platform
                                     && row.message.author.id == user_id
@@ -1619,8 +2214,14 @@ impl AppRuntime {
                         if changed {
                             self.bump_buffer_revision(&buf_key);
                         }
+                        if (changed || (has_paint && self.prefs.emote_preferences.paints))
+                            && self.is_buffer_key_visible(&buf_key)
+                        {
+                            any_visible_changed = true;
+                        }
                     }
                 }
+                any_visible_changed
             }
             RuntimeSignal::UserProviderBadgesLoaded {
                 platform,
@@ -1630,6 +2231,7 @@ impl AppRuntime {
                 let incoming = badges.clone();
                 self.cosmetics
                     .set_user_provider_badges(platform, &user_id, badges);
+                let mut any_visible_changed = false;
                 if self.prefs.emote_preferences.badges
                     && !incoming.is_empty()
                     && let Some(buf_keys) = self
@@ -1667,9 +2269,13 @@ impl AppRuntime {
                         }
                         if changed {
                             self.bump_buffer_revision(&buf_key);
+                            if self.is_buffer_key_visible(&buf_key) {
+                                any_visible_changed = true;
+                            }
                         }
                     }
                 }
+                any_visible_changed
             }
             RuntimeSignal::UserPersonalEmotesLoaded {
                 platform,
@@ -1678,6 +2284,7 @@ impl AppRuntime {
             } => {
                 self.cosmetics
                     .set_personal_emotes(platform, &user_id, emotes);
+                false
             }
             RuntimeSignal::TwitchClientIdDiscovered(client_id) => {
                 self.coordinator.set_twitch_client_id(client_id);
@@ -1779,10 +2386,9 @@ impl AppRuntime {
                         self.reload_channel_emotes(Platform::Twitch, &slug);
                     }
                 }
+                false
             }
-            RuntimeSignal::TwitchGlobalBadgesLoaded => {
-                self.backfill_twitch_badges(None);
-            }
+            RuntimeSignal::TwitchGlobalBadgesLoaded => self.backfill_twitch_badges(None) > 0,
             RuntimeSignal::TwitchChannelBadgesLoaded {
                 channel_id,
                 with_helix,
@@ -1791,7 +2397,7 @@ impl AppRuntime {
                     self.twitch_helix_loaded_channels
                         .insert(Platform::Twitch.normalize_channel_id(&channel_id));
                 }
-                self.backfill_twitch_badges(Some(&channel_id));
+                self.backfill_twitch_badges(Some(&channel_id)) > 0
             }
             RuntimeSignal::MentionUserResolved {
                 platform,
@@ -1826,17 +2432,37 @@ impl AppRuntime {
                         None,
                         avatar_url.as_deref(),
                     );
-                    let buf_keys: Vec<String> = self.channel_messages.keys().cloned().collect();
+                    let platform_prefix = format!("{}:", platform.as_str());
+                    let home_has_platform = self
+                        .collect_home_channel_keys()
+                        .iter()
+                        .any(|(p, _)| *p == platform);
+                    let buf_keys: Vec<String> = self
+                        .channel_messages
+                        .keys()
+                        .filter(|k| {
+                            k.starts_with(&platform_prefix)
+                                || (home_has_platform && k.as_str() == HOME_TAB_ID)
+                        })
+                        .cloned()
+                        .collect();
+                    let mut any_visible = false;
                     for buf_key in buf_keys {
                         self.bump_buffer_revision(&buf_key);
+                        if self.is_buffer_key_visible(&buf_key) {
+                            any_visible = true;
+                        }
                     }
+                    any_visible
                 } else {
                     self.requested_mention_lookups
                         .insert((platform, norm_query), Some(Instant::now()));
+                    false
                 }
             }
             RuntimeSignal::GlobalEmotesLoaded { provider, emotes } => {
                 self.cosmetics.set_global_emotes_shared(provider, emotes);
+                false
             }
             RuntimeSignal::ChannelEmotesLoaded {
                 platform,
@@ -1865,6 +2491,7 @@ impl AppRuntime {
                         emotes,
                     );
                 }
+                false
             }
             RuntimeSignal::FfzRoomBadgesLoaded {
                 platform,
@@ -1873,18 +2500,23 @@ impl AppRuntime {
             } => {
                 self.cosmetics
                     .set_ffz_room_badges(platform, &channel_id, room_badges);
+                false
             }
             RuntimeSignal::BotCommandsLoaded {
                 channel_key,
                 commands,
             } => {
                 self.bot_commands.insert(channel_key, commands);
+                false
             }
             RuntimeSignal::NowPlayingLoaded { channel_key, track } => {
+                let visible = self.is_buffer_key_visible(&channel_key);
                 if let Some(t) = track {
+                    let changed = self.now_playing.get(&channel_key) != Some(&t);
                     self.now_playing.insert(channel_key, t);
+                    changed && visible
                 } else {
-                    self.now_playing.remove(&channel_key);
+                    self.now_playing.remove(&channel_key).is_some() && visible
                 }
             }
             RuntimeSignal::AuthSignedIn(ev) => {
@@ -1894,6 +2526,7 @@ impl AppRuntime {
                     .push_back(UiRuntimeCallback::DeviceCodeClosed);
                 let _ = self.channel_store.save(ev.platform, &ev.channel_slug);
                 self.saved_home_channels = self.channel_store.find_all().unwrap_or_default();
+                self.rebuild_tab_channel_index();
                 if self.network_enabled {
                     let coord = Arc::clone(&self.coordinator);
                     let platform = ev.platform;
@@ -1917,11 +2550,13 @@ impl AppRuntime {
                     ),
                     false,
                 );
+                true
             }
             RuntimeSignal::DeviceCodePrompt(prompt) => {
                 self.pending_device_code = Some(prompt.clone());
                 self.pending_callbacks
                     .push_back(UiRuntimeCallback::DeviceCodeOpened(prompt));
+                true
             }
             RuntimeSignal::DeviceCodeFinished(res) => match res {
                 Ok(ev) => self.handle_signal(RuntimeSignal::AuthSignedIn(ev)),
@@ -1937,6 +2572,7 @@ impl AppRuntime {
                         ),
                         true,
                     );
+                    true
                 }
             },
             RuntimeSignal::SendFinished {
@@ -2015,6 +2651,7 @@ impl AppRuntime {
                         self.push_toast(err, true);
                     }
                 }
+                true
             }
             RuntimeSignal::ImageUploaded { pane_id, result } => {
                 let lang = self.effective_app_settings().language;
@@ -2051,6 +2688,7 @@ impl AppRuntime {
                         );
                     }
                 }
+                true
             }
             RuntimeSignal::TranslationFinished {
                 identity_key,
@@ -2070,9 +2708,14 @@ impl AppRuntime {
                             touched.push(buf_key.clone());
                         }
                     }
+                    let mut any_visible = false;
                     for k in touched {
                         self.bump_buffer_revision(&k);
+                        if self.is_buffer_key_visible(&k) {
+                            any_visible = true;
+                        }
                     }
+                    any_visible
                 }
                 Err(err) => {
                     let lang = self.effective_app_settings().language;
@@ -2083,10 +2726,12 @@ impl AppRuntime {
                         ),
                         true,
                     );
+                    true
                 }
             },
             RuntimeSignal::Notice { text, is_error } => {
                 self.push_toast(text, is_error);
+                true
             }
             RuntimeSignal::AuthLinkReady { platform, url } => {
                 let lang = self.effective_app_settings().language;
@@ -2103,15 +2748,18 @@ impl AppRuntime {
                     ),
                     false,
                 );
+                true
             }
             RuntimeSignal::StreamInfoLoaded { platform, info } => {
                 self.stream_info_cache.insert(platform, info);
+                self.active_main_view == ActiveMainView::Platforms
             }
             RuntimeSignal::StreamInfoError { platform, error } => {
                 let entry = self.stream_info_cache.entry(platform).or_default();
                 entry.loading = false;
                 entry.saving = false;
                 entry.error = Some(error);
+                self.active_main_view == ActiveMainView::Platforms
             }
             RuntimeSignal::CategorySearchResults {
                 platform,
@@ -2119,6 +2767,7 @@ impl AppRuntime {
                 items,
             } => {
                 self.stream_categories.insert(platform, (query, items));
+                self.active_main_view == ActiveMainView::Platforms
             }
             RuntimeSignal::StreamInfoSaved {
                 platform,
@@ -2157,6 +2806,7 @@ impl AppRuntime {
                         );
                     }
                 }
+                true
             }
             RuntimeSignal::TwitchPointsSessionUpdated(res) => {
                 let lang = self.effective_app_settings().language;
@@ -2200,6 +2850,7 @@ impl AppRuntime {
                         );
                     }
                 }
+                true
             }
             RuntimeSignal::TwitchWebSessionUpdated(res) => {
                 let lang = self.effective_app_settings().language;
@@ -2235,6 +2886,7 @@ impl AppRuntime {
                         );
                     }
                 }
+                true
             }
             RuntimeSignal::TwirUploaderAuthFinished(res) => {
                 let lang = self.effective_app_settings().language;
@@ -2278,18 +2930,23 @@ impl AppRuntime {
                         );
                     }
                 }
+                true
             }
             RuntimeSignal::ObsConnected {
                 profile_id,
                 client,
                 snapshot,
             } => {
+                if client.is_metering_enabled() != self.obs_metering_active {
+                    let _ = client.set_metering(self.obs_metering_active);
+                }
                 self.obs_connecting = false;
                 self.obs_error = None;
                 self.obs_client = Some(client);
                 self.obs_snapshot = Some(*snapshot);
                 self.obs_connected_profile_id = Some(profile_id);
                 self.obs_last_screenshot_poll = None;
+                self.active_main_view == ActiveMainView::ObsRemote
             }
             RuntimeSignal::ObsConnectFailed {
                 profile_id: _,
@@ -2305,13 +2962,19 @@ impl AppRuntime {
                     ),
                     true,
                 );
+                true
             }
             RuntimeSignal::ObsEvent(ev) => match ev {
                 ObsRemoteEvent::Snapshot(snap) => {
                     self.obs_snapshot = Some(*snap);
+                    self.active_main_view == ActiveMainView::ObsRemote
                 }
                 ObsRemoteEvent::VolumeMeters(meters) => {
+                    if !self.obs_metering_active {
+                        return false;
+                    }
                     self.obs_meters = meters;
+                    self.active_main_view == ActiveMainView::ObsRemote
                 }
                 ObsRemoteEvent::Disconnected(err) => {
                     self.obs_client = None;
@@ -2325,23 +2988,27 @@ impl AppRuntime {
                     if let Some(e) = err {
                         self.obs_error = Some(e);
                     }
+                    self.active_main_view == ActiveMainView::ObsRemote
                 }
             },
             RuntimeSignal::ObsScreenshotReady {
                 kind,
                 scene,
                 bitmap,
-            } => match kind {
-                ObsScreenshotKind::Program => {
-                    self.obs_program_frame = Some((scene, bitmap));
+            } => {
+                match kind {
+                    ObsScreenshotKind::Program => {
+                        self.obs_program_frame = Some((scene, bitmap));
+                    }
+                    ObsScreenshotKind::Preview => {
+                        self.obs_preview_frame = Some((scene, bitmap));
+                    }
+                    ObsScreenshotKind::Thumbnail => {
+                        self.obs_scene_thumbs.insert(scene, bitmap);
+                    }
                 }
-                ObsScreenshotKind::Preview => {
-                    self.obs_preview_frame = Some((scene, bitmap));
-                }
-                ObsScreenshotKind::Thumbnail => {
-                    self.obs_scene_thumbs.insert(scene, bitmap);
-                }
-            },
+                self.active_main_view == ActiveMainView::ObsRemote
+            }
             RuntimeSignal::DonationStatusChanged(status) => {
                 let lang = self.effective_app_settings().language;
                 let mut sync_identities = false;
@@ -2433,6 +3100,7 @@ impl AppRuntime {
                 if sync_identities {
                     self.sync_donation_share_identities();
                 }
+                true
             }
             RuntimeSignal::DonationReceived(entry) => {
                 self.donation_feed.push(entry.clone());
@@ -2440,7 +3108,7 @@ impl AppRuntime {
                     let excess = self.donation_feed.len() - 200;
                     self.donation_feed.drain(0..excess);
                 }
-                self.ingest_donation(HOME_TAB_ID, entry.clone());
+                let inserted = self.ingest_donation(HOME_TAB_ID, entry.clone());
                 if entry.provider.is_shareable()
                     && self
                         .donation_states
@@ -2453,6 +3121,7 @@ impl AppRuntime {
                         let _ = backend.share_donation(payload).await;
                     });
                 }
+                inserted && self.is_buffer_key_visible(HOME_TAB_ID)
             }
             RuntimeSignal::SharedDonationReceived { channel, entry } => {
                 let target_buf = channel_buffer_key(channel.platform, &channel.channel);
@@ -2464,7 +3133,10 @@ impl AppRuntime {
                 if !(self.is_home_channel(channel.platform, &channel.channel)
                     && self.recent_donation_keys.contains(&home_dup_key))
                 {
-                    self.ingest_donation(&target_buf, entry);
+                    self.ingest_donation(&target_buf, entry)
+                        && self.is_buffer_key_visible(&target_buf)
+                } else {
+                    false
                 }
             }
             RuntimeSignal::PluginStarted { id, result } => {
@@ -2483,6 +3155,7 @@ impl AppRuntime {
                 let _ = self
                     .settings_store
                     .save_json(KEY_INSTALLED_PLUGINS, &self.installed_plugins);
+                self.active_main_view == ActiveMainView::Settings
             }
             RuntimeSignal::PluginEvent(ev) => match ev {
                 PluginHostEvent::Fatal { plugin_id, error } => {
@@ -2494,6 +3167,7 @@ impl AppRuntime {
                         rec.status = "error".to_string();
                         rec.error = Some(error);
                     }
+                    self.active_main_view == ActiveMainView::Settings
                 }
                 PluginHostEvent::Exited { plugin_id } => {
                     if let Some(rec) = self
@@ -2504,30 +3178,37 @@ impl AppRuntime {
                     {
                         rec.status = if rec.enabled { "stopped" } else { "disabled" }.to_string();
                     }
+                    self.active_main_view == ActiveMainView::Settings
                 }
-                _ => {}
+                _ => false,
             },
             RuntimeSignal::SystemFontsLoaded(fonts) => {
                 self.system_fonts = fonts;
                 self.system_fonts_loaded = true;
+                true
             }
         }
     }
 
-    fn handle_platform_event(&mut self, event: PlatformRuntimeEvent) {
+    fn handle_platform_event(&mut self, event: PlatformRuntimeEvent) -> bool {
         match event {
             PlatformRuntimeEvent::ChatMessage(msg) | PlatformRuntimeEvent::Notice(msg) => {
-                self.ingest_message(*msg, true);
+                self.ingest_message_inner(*msg, true)
             }
             PlatformRuntimeEvent::ChatBatch(batch) => {
+                let mut any_visible = false;
                 for msg in batch {
-                    self.ingest_message(msg, false);
+                    if self.ingest_message_inner(msg, false) {
+                        any_visible = true;
+                    }
                 }
+                any_visible
             }
             PlatformRuntimeEvent::ChatEvent(ev) => {
                 if let Some(overlay) = &self.overlay_server {
                     overlay.push_event(*ev);
                 }
+                false
             }
             PlatformRuntimeEvent::RoomState {
                 platform,
@@ -2535,29 +3216,54 @@ impl AppRuntime {
                 state,
             } => {
                 let norm = platform.normalize_channel_id(&channel_id);
-                self.room_states.insert((platform, norm), state);
+                let visible = self.is_channel_currently_visible(platform, &norm);
+                let changed = self.room_states.get(&(platform, norm.clone())) != Some(&state);
+                if changed {
+                    self.room_states.insert((platform, norm), state);
+                }
+                changed && visible
             }
             PlatformRuntimeEvent::Moderation(outcome) => {
+                let norm = outcome.platform.normalize_channel_id(&outcome.channel_id);
+                let visible = self.is_channel_currently_visible(outcome.platform, &norm);
                 self.apply_moderation_outcome(outcome);
+                visible
             }
             PlatformRuntimeEvent::ConnectionState {
                 owner_id, state, ..
             } => {
-                self.connection_states.insert(owner_id, state);
+                let changed = self.connection_states.get(&owner_id) != Some(&state);
+                if changed {
+                    self.connection_states.insert(owner_id, state);
+                }
+                changed
             }
             PlatformRuntimeEvent::StreamStatuses(statuses) => {
+                let mut any_changed = false;
                 for status in statuses {
                     let norm = status.platform.normalize_channel_id(&status.channel_id);
-                    self.stream_statuses.insert((status.platform, norm), status);
+                    let key = (status.platform, norm);
+                    if self.stream_statuses.get(&key) != Some(&status) {
+                        self.stream_statuses.insert(key, status);
+                        any_changed = true;
+                    }
                 }
+                if any_changed {
+                    self.tab_bar_revision = self.tab_bar_revision.wrapping_add(1);
+                }
+                any_changed
             }
             PlatformRuntimeEvent::DeviceCode(prompt) => {
                 self.pending_device_code = Some(prompt.clone());
                 self.pending_callbacks
                     .push_back(UiRuntimeCallback::DeviceCodeOpened(prompt));
+                true
             }
             PlatformRuntimeEvent::AutoModHeld(held) => {
+                let norm = Platform::Twitch.normalize_channel_id(&held.channel_slug);
+                let visible = self.is_channel_currently_visible(Platform::Twitch, &norm);
                 self.ingest_automod_held(*held);
+                visible
             }
             PlatformRuntimeEvent::Whisper(whisper) => {
                 self.whispers.push(*whisper);
@@ -2565,11 +3271,12 @@ impl AppRuntime {
                     let excess = self.whispers.len() - 200;
                     self.whispers.drain(0..excess);
                 }
+                true
             }
         }
     }
 
-    fn handle_seventv_event(&mut self, event: SevenTvEventOutput) {
+    fn handle_seventv_event(&mut self, event: SevenTvEventOutput) -> bool {
         match event {
             SevenTvEventOutput::CatalogUpdated {
                 platform,
@@ -2582,21 +3289,26 @@ impl AppRuntime {
                     EmoteProvider::SevenTv,
                     emotes,
                 );
+                false
             }
             SevenTvEventOutput::Notice(notice) => {
                 let msg = notice.to_chat_message(
                     format!("7tv-{}", Uuid::new_v4()),
                     Utc::now().timestamp_millis(),
                 );
-                self.ingest_message(msg, false);
+                self.ingest_message_inner(msg, false)
             }
-            SevenTvEventOutput::Connected { .. } | SevenTvEventOutput::Disconnected => {}
+            SevenTvEventOutput::Connected { .. } | SevenTvEventOutput::Disconnected => false,
         }
     }
 
     /// Full ingestion pipeline: Cosmetics enrichment -> RulesEngine -> Similarity (R9K) ->
     /// Pre-tokenization ONCE -> Bounded channel & Home buffers -> Unread/Mentions -> Persistence/Overlay/Notifications.
-    pub fn ingest_message(&mut self, mut raw: NormalizedChatMessage, is_live: bool) {
+    pub fn ingest_message(&mut self, raw: NormalizedChatMessage, is_live: bool) {
+        let _ = self.ingest_message_inner(raw, is_live);
+    }
+
+    fn ingest_message_inner(&mut self, mut raw: NormalizedChatMessage, is_live: bool) -> bool {
         raw.channel_id = raw.platform.normalize_channel_id(&raw.channel_id);
 
         // Seed or hydrate author avatar URLs across SQLite history and live IRC traffic.
@@ -2698,7 +3410,7 @@ impl AppRuntime {
         // 3. R9K similarity classification.
         let similarity = self.similarity.classify_incoming(&classified_msg);
         if similarity.similar && self.prefs.message_similarity.hide_similar {
-            return;
+            return false;
         }
 
         // 4. Pre-tokenize ONCE at ingestion time (never re-tokenized per frame).
@@ -2707,6 +3419,13 @@ impl AppRuntime {
             modifiers: self.prefs.emote_preferences.modifiers,
         };
         let tokens = build_message_tokens(&classified_msg, tok_opts);
+        let preview_urls: Arc<[String]> = if classified_msg.text.contains("http") {
+            extract_image_preview_urls(&classified_msg.text).into()
+        } else {
+            Arc::from([])
+        };
+        let ts_fmt = self.effective_app_settings().timestamp_format;
+        let display_cache = RowDisplayCache::with_timestamp(classified_msg.timestamp_ms, ts_fmt);
 
         let mention_flag = row_classification.mention;
         let sound_flag = row_classification.sound;
@@ -2722,6 +3441,8 @@ impl AppRuntime {
             translated_text: None,
             automod_held: None,
             donation: None,
+            preview_urls,
+            display_cache,
         });
 
         let chan_key = channel_buffer_key(row.message.platform, &row.message.channel_id);
@@ -2737,7 +3458,7 @@ impl AppRuntime {
         };
 
         if !inserted_channel && !inserted_home {
-            return;
+            return false;
         }
 
         // Record recent author for `@mention` autocomplete and avatar lookup.
@@ -2748,9 +3469,10 @@ impl AppRuntime {
             }
         }
 
+        let mut tab_bar_visually_changed = false;
         if is_live {
             // Update tab unread / mention counters for non-active tabs.
-            self.update_tab_counters(&row);
+            tab_bar_visually_changed = self.update_tab_counters(&row);
 
             // Persist to SQLite batch writer & file logger.
             self.batch_writer.enqueue(row.message.clone());
@@ -2794,6 +3516,12 @@ impl AppRuntime {
                 });
             }
         }
+
+        let channel_visible = (inserted_channel
+            && self.is_channel_currently_visible(row.message.platform, &row.message.channel_id))
+            || (inserted_home && self.is_buffer_key_visible(HOME_TAB_ID));
+        channel_visible
+            || (tab_bar_visually_changed && self.active_main_view == ActiveMainView::Chat)
     }
 
     fn ingest_automod_held(&mut self, held: AutoModHeldEvent) {
@@ -2835,6 +3563,8 @@ impl AppRuntime {
             matched_rules: Vec::new(),
         };
         let tokens = build_message_tokens(&synthetic, TokenizeOptions::default());
+        let ts_fmt = self.effective_app_settings().timestamp_format;
+        let display_cache = RowDisplayCache::with_timestamp(synthetic.timestamp_ms, ts_fmt);
         let chan_key = channel_buffer_key(Platform::Twitch, &synthetic.channel_id);
         let row = Arc::new(EnrichedChatRow {
             row_key: self.alloc_row_key(),
@@ -2850,6 +3580,8 @@ impl AppRuntime {
             translated_text: None,
             automod_held: Some(held),
             donation: None,
+            preview_urls: Arc::from([]),
+            display_cache,
         });
         self.push_row_to_buffer(&chan_key, row, WATCHED_BUFFER_CAPACITY);
     }
@@ -2913,6 +3645,8 @@ impl AppRuntime {
         };
 
         let tokens = build_message_tokens(&synthetic, TokenizeOptions::default());
+        let ts_fmt = self.effective_app_settings().timestamp_format;
+        let display_cache = RowDisplayCache::with_timestamp(synthetic.timestamp_ms, ts_fmt);
         let row = Arc::new(EnrichedChatRow {
             row_key: self.alloc_row_key(),
             message: synthetic,
@@ -2927,6 +3661,8 @@ impl AppRuntime {
             translated_text: None,
             automod_held: None,
             donation: Some(entry),
+            preview_urls: Arc::from([]),
+            display_cache,
         });
 
         let cap = if target_buffer == HOME_TAB_ID {
@@ -3198,35 +3934,41 @@ impl AppRuntime {
                                 ),
                                 None => (None, None, None, None),
                             };
-                            Self::emit_signal_from_task(
-                                &tx,
-                                &waker,
-                                RuntimeSignal::MentionUserResolved {
-                                    platform,
-                                    query_login,
-                                    user_id,
-                                    username,
-                                    display_name,
-                                    avatar_url,
-                                },
-                            );
+                            let resolved_any = user_id.is_some()
+                                || avatar_url.as_deref().is_some_and(|s| !s.trim().is_empty());
+                            let signal = RuntimeSignal::MentionUserResolved {
+                                platform,
+                                query_login,
+                                user_id,
+                                username,
+                                display_name,
+                                avatar_url,
+                            };
+                            if resolved_any {
+                                Self::emit_signal_from_task(&tx, &waker, signal);
+                            } else {
+                                let _ = tx.send(signal);
+                            }
                         }
                         Platform::Kick => {
                             let avatar_url =
                                 resolver.resolve(Platform::Kick, &query_login, None).await;
+                            let resolved_any =
+                                avatar_url.as_deref().is_some_and(|s| !s.trim().is_empty());
                             let username = avatar_url.as_ref().map(|_| query_login.clone());
-                            Self::emit_signal_from_task(
-                                &tx,
-                                &waker,
-                                RuntimeSignal::MentionUserResolved {
-                                    platform,
-                                    query_login,
-                                    user_id: None,
-                                    username: username.clone(),
-                                    display_name: username,
-                                    avatar_url,
-                                },
-                            );
+                            let signal = RuntimeSignal::MentionUserResolved {
+                                platform,
+                                query_login,
+                                user_id: None,
+                                username: username.clone(),
+                                display_name: username,
+                                avatar_url,
+                            };
+                            if resolved_any {
+                                Self::emit_signal_from_task(&tx, &waker, signal);
+                            } else {
+                                let _ = tx.send(signal);
+                            }
                         }
                         _ => {}
                     }
@@ -3447,15 +4189,17 @@ impl AppRuntime {
                 let resolved = resolver
                     .resolve(platform, &user_id, twitch_auth.as_ref())
                     .await;
-                Self::emit_signal_from_task(
-                    &tx,
-                    &waker,
-                    RuntimeSignal::AvatarResolved {
-                        platform,
-                        user_id,
-                        url: resolved.unwrap_or_default(),
-                    },
-                );
+                let url = resolved.unwrap_or_default();
+                let signal = RuntimeSignal::AvatarResolved {
+                    platform,
+                    user_id,
+                    url: url.clone(),
+                };
+                if url.is_empty() {
+                    let _ = tx.send(signal);
+                } else {
+                    Self::emit_signal_from_task(&tx, &waker, signal);
+                }
             });
         }
 
@@ -3508,15 +4252,18 @@ impl AppRuntime {
                             }
                         });
                     let personal_set_id = cosmetics.personal_emote_set_id.clone();
-                    Self::emit_signal_from_task(
-                        &tx,
-                        &waker,
-                        RuntimeSignal::UserCosmeticsLoaded {
-                            platform,
-                            user_id: user_id.clone(),
-                            cosmetics,
-                        },
-                    );
+                    let has_visible_cosmetics =
+                        !cosmetics.badges.is_empty() || cosmetics.paint.is_some();
+                    let cos_signal = RuntimeSignal::UserCosmeticsLoaded {
+                        platform,
+                        user_id: user_id.clone(),
+                        cosmetics,
+                    };
+                    if has_visible_cosmetics {
+                        Self::emit_signal_from_task(&tx, &waker, cos_signal);
+                    } else {
+                        let _ = tx.send(cos_signal);
+                    }
                     if !provider_badges.is_empty() {
                         Self::emit_signal_from_task(
                             &tx,
@@ -3550,9 +4297,9 @@ impl AppRuntime {
         }
     }
 
-    fn update_tab_counters(&mut self, row: &EnrichedChatRow) {
+    fn update_tab_counters(&mut self, row: &EnrichedChatRow) -> bool {
         if row.message.kind == MessageKind::System {
-            return;
+            return false;
         }
         if !self.prefs.app_settings.show_twitch_join_part
             && row
@@ -3562,42 +4309,44 @@ impl AppRuntime {
                 .and_then(|m| m.twitch_notice.as_ref())
                 .is_some_and(|n| matches!(n.kind, NoticeKind::Join | NoticeKind::Part))
         {
-            return;
+            return false;
         }
-        let msg_norm = row
-            .message
-            .platform
-            .normalize_channel_id(&row.message.channel_id);
-        let matching_watched_ids: Vec<String> = self
-            .watched_channels
-            .iter()
-            .filter(|w| {
-                w.platform == row.message.platform
-                    && w.platform.normalize_channel_id(&w.channel_slug) == msg_norm
-            })
-            .map(|w| w.id.clone())
-            .collect();
+        let Some(tabs) = self
+            .channel_to_tabs
+            .get(&row.message.platform)
+            .and_then(|per_chan| per_chan.get(row.message.channel_id.as_str()))
+        else {
+            return false;
+        };
 
-        let tab_ids: Vec<String> = self.all_open_tab_ids();
-        for tab_id in tab_ids {
-            if tab_id == self.active_tab_id {
+        let mut newly_lit_tabs: Vec<String> = Vec::new();
+        let mut visual_changed = false;
+        for tab_id in tabs {
+            if tab_id == &self.active_tab_id {
                 continue;
             }
-            let belongs = if tab_id == HOME_TAB_ID {
-                self.is_home_channel(row.message.platform, &msg_norm)
-            } else if let Some(layout) = self.tab_layouts.get(&tab_id) {
-                let ids = layout.active_watched_channel_ids();
-                matching_watched_ids.iter().any(|wid| ids.contains(wid))
-            } else {
-                matching_watched_ids.contains(&tab_id)
-            };
-            if belongs {
-                *self.tab_unread.entry(tab_id.clone()).or_insert(0) += 1;
-                if row.classification.mention {
-                    *self.tab_mentions.entry(tab_id).or_insert(0) += 1;
-                }
+            let unread = self.tab_unread.entry(tab_id.clone()).or_insert(0);
+            if *unread == 0 {
+                visual_changed = true;
+                newly_lit_tabs.push(tab_id.clone());
+            }
+            *unread += 1;
+            if row.classification.mention {
+                *self.tab_mentions.entry(tab_id.clone()).or_insert(0) += 1;
+                visual_changed = true;
             }
         }
+        if !newly_lit_tabs.is_empty()
+            && let Ok(mut filter) = self.visible_wake_filter.write()
+        {
+            for tid in newly_lit_tabs {
+                filter.unread_lit_tabs.insert(tid);
+            }
+        }
+        if visual_changed {
+            self.tab_bar_revision = self.tab_bar_revision.wrapping_add(1);
+        }
+        visual_changed
     }
 
     pub fn is_home_channel(&self, platform: Platform, channel_slug: &str) -> bool {
@@ -3639,6 +4388,7 @@ impl AppRuntime {
             .collect();
         self.seed_avatars_from_accounts();
         self.rebuild_rules_engine();
+        self.rebuild_tab_channel_index();
         self.maybe_discover_twitch_client_id();
         self.sync_donation_share_identities();
         *self.last_synced_watched_ids.borrow_mut() = None;
@@ -3651,6 +4401,7 @@ impl AppRuntime {
         self.similarity
             .configure(self.prefs.message_similarity.clone(), Some(&self.accounts));
         self.rules_revision = self.rules_revision.wrapping_add(1);
+        self.refresh_visible_wake_filter();
     }
 
     pub fn twitch_auth_context(&self) -> Option<TwitchAuthContext> {
@@ -3702,7 +4453,10 @@ impl AppRuntime {
             .upsert(platform, user_id, trimmed)
             .map_err(|e| e.to_string())?;
         self.user_aliases
-            .insert((platform, user_id.to_string()), trimmed.to_string());
+            .entry(platform)
+            .or_default()
+            .insert(user_id.to_string(), trimmed.to_string());
+        self.alias_revision = self.alias_revision.wrapping_add(1);
         Ok(())
     }
 
@@ -3710,7 +4464,10 @@ impl AppRuntime {
         self.alias_store
             .remove(platform, user_id)
             .map_err(|e| e.to_string())?;
-        self.user_aliases.remove(&(platform, user_id.to_string()));
+        if let Some(per_plat) = self.user_aliases.get_mut(&platform) {
+            per_plat.remove(user_id);
+        }
+        self.alias_revision = self.alias_revision.wrapping_add(1);
         Ok(())
     }
 
@@ -3729,6 +4486,8 @@ impl AppRuntime {
                 self.active_tab_id = target.clone();
                 self.tab_unread.remove(&target);
                 self.tab_mentions.remove(&target);
+                self.tab_bar_revision = self.tab_bar_revision.wrapping_add(1);
+                self.refresh_visible_wake_filter();
                 self.sync_active_watched_connections();
             }
         }
@@ -3741,6 +4500,8 @@ impl AppRuntime {
                 self.active_tab_id = target.clone();
                 self.tab_unread.remove(&target);
                 self.tab_mentions.remove(&target);
+                self.tab_bar_revision = self.tab_bar_revision.wrapping_add(1);
+                self.refresh_visible_wake_filter();
                 self.sync_active_watched_connections();
             }
         }
@@ -3850,7 +4611,11 @@ impl AppRuntime {
     }
 
     pub fn watched_channel_by_id(&self, id: &str) -> Option<&WatchedChannel> {
-        self.watched_channels.iter().find(|w| w.id == id)
+        self.watched_channel_index
+            .get(id)
+            .and_then(|&idx| self.watched_channels.get(idx))
+            .filter(|w| w.id == id)
+            .or_else(|| self.watched_channels.iter().find(|w| w.id == id))
     }
 
     pub fn active_layout(&self) -> &WatchedChannelsLayout {
@@ -3897,6 +4662,8 @@ impl AppRuntime {
         self.active_tab_id = tab_id.to_string();
         self.tab_unread.remove(tab_id);
         self.tab_mentions.remove(tab_id);
+        self.tab_bar_revision = self.tab_bar_revision.wrapping_add(1);
+        self.refresh_visible_wake_filter();
 
         // Update tab navigation history.
         if self.tab_history_pos + 1 < self.tab_history.len() {
@@ -3950,6 +4717,7 @@ impl AppRuntime {
         if !self.watched_channels.iter().any(|w| w.id == wc.id) {
             self.watched_channels.push(wc.clone());
         }
+        self.rebuild_tab_channel_index();
 
         // Load persisted history from SQLite for this channel if buffer is empty.
         let buf_key = channel_buffer_key(wc.platform, &wc.channel_slug);
@@ -3989,9 +4757,11 @@ impl AppRuntime {
                     )
                 });
             self.tab_layouts.insert(wc.id.clone(), layout);
+            self.rebuild_tab_channel_index();
             self.select_tab(&wc.id);
         }
 
+        self.rebuild_tab_channel_index();
         self.sync_active_watched_connections();
         if self.network_enabled {
             self.load_channel_cosmetics(wc.platform, &wc.channel_slug);
@@ -4064,6 +4834,7 @@ impl AppRuntime {
         }
         self.tab_unread.remove(tab_id);
         self.tab_mentions.remove(tab_id);
+        self.rebuild_tab_channel_index();
         if self.active_tab_id == tab_id {
             let fallback = self
                 .prefs
@@ -4129,6 +4900,7 @@ impl AppRuntime {
             .metadata
             .insert(entry.id.clone(), entry.metadata);
         let _ = self.settings_store.save_chat_tabs(&self.prefs.chat_tabs);
+        self.rebuild_tab_channel_index();
         self.select_tab(&entry.id);
     }
 
@@ -4156,6 +4928,7 @@ impl AppRuntime {
         }
         self.prefs.chat_tabs.open_ids.push(new_id.clone());
         let _ = self.settings_store.save_chat_tabs(&self.prefs.chat_tabs);
+        self.rebuild_tab_channel_index();
         self.select_tab(&new_id);
     }
 
@@ -4171,6 +4944,7 @@ impl AppRuntime {
             .or_default();
         meta.locked = !meta.locked;
         let _ = self.settings_store.save_chat_tabs(&self.prefs.chat_tabs);
+        self.tab_bar_revision = self.tab_bar_revision.wrapping_add(1);
     }
 
     pub fn move_tab(&mut self, tab_id: &str, delta: isize) {
@@ -4191,6 +4965,7 @@ impl AppRuntime {
             let item = self.prefs.chat_tabs.open_ids.remove(pos);
             self.prefs.chat_tabs.open_ids.insert(target, item);
             let _ = self.settings_store.save_chat_tabs(&self.prefs.chat_tabs);
+            self.tab_bar_revision = self.tab_bar_revision.wrapping_add(1);
         }
     }
 
@@ -4215,6 +4990,7 @@ impl AppRuntime {
             (!t.is_empty()).then_some(t)
         });
         let _ = self.settings_store.save_chat_tabs(&self.prefs.chat_tabs);
+        self.tab_bar_revision = self.tab_bar_revision.wrapping_add(1);
     }
 
     // ============================================================
@@ -4233,6 +5009,7 @@ impl AppRuntime {
             .split_panel(panel_id, direction, content)
             .map_err(|e| e.to_string())?;
         self.persist_active_layout();
+        self.rebuild_tab_channel_index();
         let active_tab = self.active_tab_id.clone();
         self.lazy_load_persisted_for_tab(&active_tab);
         self.sync_active_watched_connections();
@@ -4245,6 +5022,7 @@ impl AppRuntime {
             .close_panel(panel_id)
             .map_err(|e| e.to_string())?;
         self.persist_active_layout();
+        self.rebuild_tab_channel_index();
         self.sync_active_watched_connections();
         Ok(())
     }
@@ -5075,7 +5853,10 @@ impl AppRuntime {
             self.prefs.app_settings = saved;
         }
         self.resolved_theme = resolve_theme_from_settings(&self.prefs.app_settings);
+        self.readable_color_cache.clear();
         self.theme_dirty = true;
+        self.tab_bar_revision = self.tab_bar_revision.wrapping_add(1);
+        self.sync_show_twitch_join_part_flag();
     }
 
     /// Returns whether `platform` is currently muted/disabled as a Home (`My channels`) send target.
@@ -6209,7 +6990,14 @@ impl AppRuntime {
             .map_err(|e| e.to_string())?;
 
         self.resolved_theme = resolve_theme_from_settings(&self.prefs.app_settings);
+        self.readable_color_cache.clear();
         self.theme_dirty = true;
+        self.tab_bar_revision = self.tab_bar_revision.wrapping_add(1);
+        self.sync_show_twitch_join_part_flag();
+        self.batch_writer.set_retention(HistoryRetention {
+            max_messages: self.prefs.chat_logging.max_messages.max(100),
+            max_age_days: self.prefs.chat_logging.max_age_days,
+        });
         self.cosmetics
             .set_preferences(self.prefs.emote_preferences.clone());
         self.rebuild_rules_engine();
@@ -6224,7 +7012,13 @@ impl AppRuntime {
         if let Ok(loaded) = self.settings_store.load_all() {
             self.prefs = loaded;
             self.resolved_theme = resolve_theme_from_settings(&self.prefs.app_settings);
+            self.readable_color_cache.clear();
             self.theme_dirty = true;
+            self.sync_show_twitch_join_part_flag();
+            self.batch_writer.set_retention(HistoryRetention {
+                max_messages: self.prefs.chat_logging.max_messages.max(100),
+                max_age_days: self.prefs.chat_logging.max_age_days,
+            });
             self.cosmetics
                 .set_preferences(self.prefs.emote_preferences.clone());
             self.rebuild_rules_engine();
@@ -6237,6 +7031,7 @@ impl AppRuntime {
                 self.tab_layouts.insert(tab_id, layout);
             }
         }
+        self.rebuild_tab_channel_index();
         self.sync_active_watched_connections();
     }
 
@@ -6994,6 +7789,8 @@ impl AppRuntime {
         self.disconnect_obs();
         self.obs_connecting = true;
         self.obs_error = None;
+        let include_volume_meters = self.obs_metering_active;
+        let obs_metering_atomic = Arc::clone(&self.obs_metering_atomic);
         let tx = self.ui_tx.clone();
         let waker = Arc::clone(&self.waker);
         self.tokio_rt.spawn(async move {
@@ -7002,10 +7799,15 @@ impl AppRuntime {
             let waker_ev = Arc::clone(&waker);
             tokio::spawn(async move {
                 while let Some(ev) = ev_rx.recv().await {
+                    if matches!(ev, ObsRemoteEvent::VolumeMeters(_))
+                        && !obs_metering_atomic.load(Ordering::Relaxed)
+                    {
+                        continue;
+                    }
                     Self::emit_signal_from_task(&tx_ev, &waker_ev, RuntimeSignal::ObsEvent(ev));
                 }
             });
-            match ObsRemoteClient::connect(&url, &password, true, ev_tx).await {
+            match ObsRemoteClient::connect(&url, &password, include_volume_meters, ev_tx).await {
                 Ok(client) => {
                     let client = Arc::new(client);
                     match client.refresh_snapshot().await {

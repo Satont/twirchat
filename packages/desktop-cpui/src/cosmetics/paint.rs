@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, VecDeque};
 use std::f32::consts::PI;
 use std::sync::{Mutex, OnceLock, PoisonError};
 
@@ -214,6 +214,60 @@ struct PaintCacheKey {
     scale_hundredths: u32,
 }
 
+impl PaintCacheKey {
+    fn matches(
+        &self,
+        text: &str,
+        paint_id: &str,
+        font_family: &str,
+        font_size_tenths: u32,
+        scale_hundredths: u32,
+    ) -> bool {
+        self.font_size_tenths == font_size_tenths
+            && self.scale_hundredths == scale_hundredths
+            && self.text == text
+            && self.paint_id == paint_id
+            && self.font_family.eq_ignore_ascii_case(font_family)
+    }
+}
+
+/// Zero-allocation deterministic 64-bit FNV-1a hash over borrowed paint cache key components,
+/// folding ASCII case on `font_family` in-place.
+fn compute_paint_key_hash(
+    text: &str,
+    paint_id: &str,
+    font_family: &str,
+    font_size_tenths: u32,
+    scale_hundredths: u32,
+) -> u64 {
+    const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
+    const FNV_PRIME: u64 = 0x0100_0000_01b3;
+    let mut h = FNV_OFFSET;
+    let mix = |h: &mut u64, byte: u8| {
+        *h ^= u64::from(byte);
+        *h = h.wrapping_mul(FNV_PRIME);
+    };
+    for &b in text.as_bytes() {
+        mix(&mut h, b);
+    }
+    mix(&mut h, 0xff);
+    for &b in paint_id.as_bytes() {
+        mix(&mut h, b);
+    }
+    mix(&mut h, 0xff);
+    for &b in font_family.as_bytes() {
+        mix(&mut h, b.to_ascii_lowercase());
+    }
+    mix(&mut h, 0xff);
+    for b in font_size_tenths.to_le_bytes() {
+        mix(&mut h, b);
+    }
+    for b in scale_hundredths.to_le_bytes() {
+        mix(&mut h, b);
+    }
+    h
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum PaintError {
     #[error("failed to parse embedded font: {0}")]
@@ -225,8 +279,55 @@ pub enum PaintError {
 }
 
 struct PaintCacheEntry {
+    key: PaintCacheKey,
     painted: PaintedTextBitmap,
     last_drawn_frame: u64,
+    last_used_seq: u64,
+}
+
+enum PaintBucket {
+    Single(Box<PaintCacheEntry>),
+    Multi(Vec<PaintCacheEntry>),
+}
+
+impl PaintBucket {
+    fn find_mut(
+        &mut self,
+        text: &str,
+        paint_id: &str,
+        font_family: &str,
+        font_size_tenths: u32,
+        scale_hundredths: u32,
+    ) -> Option<&mut PaintCacheEntry> {
+        match self {
+            Self::Single(entry) => entry
+                .key
+                .matches(
+                    text,
+                    paint_id,
+                    font_family,
+                    font_size_tenths,
+                    scale_hundredths,
+                )
+                .then_some(entry.as_mut()),
+            Self::Multi(list) => list.iter_mut().find(|e| {
+                e.key.matches(
+                    text,
+                    paint_id,
+                    font_family,
+                    font_size_tenths,
+                    scale_hundredths,
+                )
+            }),
+        }
+    }
+
+    fn iter(&self) -> &[PaintCacheEntry] {
+        match self {
+            Self::Single(entry) => std::slice::from_ref(entry.as_ref()),
+            Self::Multi(list) => list.as_slice(),
+        }
+    }
 }
 
 pub struct PaintCache {
@@ -234,8 +335,9 @@ pub struct PaintCache {
     max_bytes: usize,
     current_bytes: usize,
     current_frame_no: u64,
-    entries: HashMap<PaintCacheKey, PaintCacheEntry>,
-    lru: VecDeque<PaintCacheKey>,
+    use_seq: u64,
+    entry_count: usize,
+    entries: HashMap<u64, PaintBucket>,
     layer_images: HashMap<String, Bitmap>,
     layer_images_order: VecDeque<String>,
     layer_images_bytes: usize,
@@ -260,8 +362,9 @@ impl PaintCache {
             max_bytes: max_bytes.max(64 * 1024),
             current_bytes: 0,
             current_frame_no: 0,
+            use_seq: 0,
+            entry_count: 0,
             entries: HashMap::new(),
-            lru: VecDeque::new(),
             layer_images: HashMap::new(),
             layer_images_order: VecDeque::new(),
             layer_images_bytes: 0,
@@ -279,11 +382,11 @@ impl PaintCache {
     }
 
     pub fn len(&self) -> usize {
-        self.entries.len()
+        self.entry_count
     }
 
     pub fn is_empty(&self) -> bool {
-        self.entries.is_empty()
+        self.entry_count == 0
     }
 
     pub fn memory_bytes(&self) -> usize {
@@ -296,7 +399,7 @@ impl PaintCache {
 
     pub fn clear(&mut self) {
         self.entries.clear();
-        self.lru.clear();
+        self.entry_count = 0;
         self.current_bytes = 0;
     }
 
@@ -386,20 +489,31 @@ impl PaintCache {
         }
         let font_size = font_size.clamp(6.0, 128.0);
         let scale_factor = scale_factor.clamp(0.5, 4.0);
-        let key = PaintCacheKey {
-            text: trimmed.to_string(),
-            paint_id: paint.id.clone(),
-            font_family: font_family.to_ascii_lowercase(),
-            font_size_tenths: (font_size * 10.0).round() as u32,
-            scale_hundredths: (scale_factor * 100.0).round() as u32,
-        };
+        let font_size_tenths = (font_size * 10.0).round() as u32;
+        let scale_hundredths = (scale_factor * 100.0).round() as u32;
+        let hash = compute_paint_key_hash(
+            trimmed,
+            &paint.id,
+            font_family,
+            font_size_tenths,
+            scale_hundredths,
+        );
 
         let frame_no = self.current_frame_no;
-        if let Some(hit) = self.entries.get_mut(&key) {
+        let next_seq = self.use_seq.wrapping_add(1);
+        if let Some(bucket) = self.entries.get_mut(&hash)
+            && let Some(hit) = bucket.find_mut(
+                trimmed,
+                &paint.id,
+                font_family,
+                font_size_tenths,
+                scale_hundredths,
+            )
+        {
+            self.use_seq = next_seq;
             hit.last_drawn_frame = frame_no;
-            let painted = hit.painted.clone();
-            self.touch(&key);
-            return Ok(painted);
+            hit.last_used_seq = next_seq;
+            return Ok(hit.painted.clone());
         }
 
         let resolved = self.font_for_family(font_family)?;
@@ -412,7 +526,14 @@ impl PaintCache {
             scale_factor,
             &self.layer_images,
         )?;
-        self.insert(key, rendered.clone());
+        let key = PaintCacheKey {
+            text: trimmed.to_string(),
+            paint_id: paint.id.clone(),
+            font_family: font_family.to_ascii_lowercase(),
+            font_size_tenths,
+            scale_hundredths,
+        };
+        self.insert(hash, key, rendered.clone());
         Ok(rendered)
     }
 
@@ -429,66 +550,123 @@ impl PaintCache {
         if self.current_bytes <= target_bytes {
             return 0;
         }
-        let mut candidates: Vec<(u64, PaintCacheKey)> = self
-            .entries
-            .iter()
-            .filter(|(_, v)| v.last_drawn_frame.saturating_add(stale_frames) < now_frame)
-            .map(|(k, v)| (v.last_drawn_frame, k.clone()))
-            .collect();
-        candidates.sort_unstable_by_key(|(last, _)| *last);
+        let mut candidates: Vec<(u64, u64, PaintCacheKey)> = Vec::new();
+        for (&hash, bucket) in &self.entries {
+            for entry in bucket.iter() {
+                if entry.last_drawn_frame.saturating_add(stale_frames) < now_frame {
+                    candidates.push((entry.last_drawn_frame, hash, entry.key.clone()));
+                }
+            }
+        }
+        candidates.sort_unstable_by_key(|(last, _, _)| *last);
 
         let mut freed = 0usize;
-        let mut evicted_keys = HashSet::new();
-        for (_, key) in candidates {
+        for (_, hash, key) in candidates {
             if self.current_bytes <= target_bytes {
                 break;
             }
-            if let Some(evicted) = self.entries.remove(&key) {
-                let bytes = bitmap_bytes(&evicted.painted.bitmap);
-                self.current_bytes = self.current_bytes.saturating_sub(bytes);
+            if let Some(bytes) = self.remove_key(hash, &key) {
                 freed = freed.saturating_add(bytes);
-                evicted_keys.insert(key);
             }
-        }
-        if !evicted_keys.is_empty() {
-            self.lru.retain(|k| !evicted_keys.contains(k));
         }
         freed
     }
 
-    fn touch(&mut self, key: &PaintCacheKey) {
-        if let Some(pos) = self.lru.iter().position(|k| k == key) {
-            self.lru.remove(pos);
+    fn remove_key(&mut self, hash: u64, key: &PaintCacheKey) -> Option<usize> {
+        let (removed_bytes, remove_bucket) = match self.entries.get_mut(&hash)? {
+            PaintBucket::Single(entry) => {
+                if &entry.key != key {
+                    return None;
+                }
+                (bitmap_bytes(&entry.painted.bitmap), true)
+            }
+            PaintBucket::Multi(list) => {
+                let pos = list.iter().position(|e| &e.key == key)?;
+                let evicted = list.swap_remove(pos);
+                (bitmap_bytes(&evicted.painted.bitmap), list.is_empty())
+            }
+        };
+        if remove_bucket {
+            self.entries.remove(&hash);
         }
-        self.lru.push_back(key.clone());
+        self.entry_count = self.entry_count.saturating_sub(1);
+        self.current_bytes = self.current_bytes.saturating_sub(removed_bytes);
+        Some(removed_bytes)
     }
 
-    fn insert(&mut self, key: PaintCacheKey, value: PaintedTextBitmap) {
+    fn insert(&mut self, hash: u64, key: PaintCacheKey, value: PaintedTextBitmap) {
+        self.use_seq = self.use_seq.wrapping_add(1);
+        let seq = self.use_seq;
         let entry_bytes = bitmap_bytes(&value.bitmap);
         let entry = PaintCacheEntry {
+            key: key.clone(),
             painted: value,
             last_drawn_frame: self.current_frame_no,
+            last_used_seq: seq,
         };
-        if let Some(prev) = self.entries.insert(key.clone(), entry) {
-            self.current_bytes = self
-                .current_bytes
-                .saturating_sub(bitmap_bytes(&prev.painted.bitmap))
-                .saturating_add(entry_bytes);
-            self.touch(&key);
-        } else {
-            self.current_bytes = self.current_bytes.saturating_add(entry_bytes);
-            self.lru.push_back(key);
+        match self.entries.get_mut(&hash) {
+            None => {
+                self.entries
+                    .insert(hash, PaintBucket::Single(Box::new(entry)));
+                self.entry_count += 1;
+                self.current_bytes = self.current_bytes.saturating_add(entry_bytes);
+            }
+            Some(PaintBucket::Single(existing)) => {
+                if existing.key == key {
+                    let prev_bytes = bitmap_bytes(&existing.painted.bitmap);
+                    **existing = entry;
+                    self.current_bytes = self
+                        .current_bytes
+                        .saturating_sub(prev_bytes)
+                        .saturating_add(entry_bytes);
+                } else {
+                    let Some(PaintBucket::Single(first)) = self.entries.remove(&hash) else {
+                        return;
+                    };
+                    self.entries
+                        .insert(hash, PaintBucket::Multi(vec![*first, entry]));
+                    self.entry_count += 1;
+                    self.current_bytes = self.current_bytes.saturating_add(entry_bytes);
+                }
+            }
+            Some(PaintBucket::Multi(list)) => {
+                if let Some(existing) = list.iter_mut().find(|e| e.key == key) {
+                    let prev_bytes = bitmap_bytes(&existing.painted.bitmap);
+                    *existing = entry;
+                    self.current_bytes = self
+                        .current_bytes
+                        .saturating_sub(prev_bytes)
+                        .saturating_add(entry_bytes);
+                } else {
+                    list.push(entry);
+                    self.entry_count += 1;
+                    self.current_bytes = self.current_bytes.saturating_add(entry_bytes);
+                }
+            }
         }
-        while self.entries.len() > 1
-            && (self.entries.len() > self.capacity || self.current_bytes > self.max_bytes)
+
+        while self.entry_count > 1
+            && (self.entry_count > self.capacity || self.current_bytes > self.max_bytes)
         {
-            let Some(oldest) = self.lru.pop_front() else {
+            let mut victim: Option<(u64, u64, PaintCacheKey)> = None;
+            for (&h, bucket) in &self.entries {
+                for e in bucket.iter() {
+                    if h == hash && e.key == key {
+                        continue;
+                    }
+                    if victim
+                        .as_ref()
+                        .is_none_or(|(best, _, _)| e.last_used_seq < *best)
+                    {
+                        victim = Some((e.last_used_seq, h, e.key.clone()));
+                    }
+                }
+            }
+            let Some((_, vh, vkey)) = victim else {
                 break;
             };
-            if let Some(evicted) = self.entries.remove(&oldest) {
-                self.current_bytes = self
-                    .current_bytes
-                    .saturating_sub(bitmap_bytes(&evicted.painted.bitmap));
+            if self.remove_key(vh, &vkey).is_none() {
+                break;
             }
         }
     }

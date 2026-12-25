@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, RwLock as StdRwLock};
 use std::time::Duration;
 
@@ -265,6 +266,22 @@ impl PlatformCoordinator {
             pump_task: Some(pump_task),
             preload_history: true,
         })
+    }
+
+    pub fn with_show_twitch_join_part(mut self, show_join_part: Arc<AtomicBool>) -> Self {
+        self.twitch_reader_pool = self
+            .twitch_reader_pool
+            .clone()
+            .with_show_join_part(show_join_part);
+        self
+    }
+
+    pub fn set_show_twitch_join_part(&self, enabled: bool) {
+        self.twitch_reader_pool.set_show_join_part(enabled);
+    }
+
+    pub fn show_twitch_join_part_flag(&self) -> Arc<AtomicBool> {
+        self.twitch_reader_pool.show_join_part_flag()
     }
 
     pub fn with_history_client(mut self, history: TwitchHistoryClient) -> Self {

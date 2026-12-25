@@ -16,16 +16,12 @@ use crate::model::{
 };
 use crate::runtime::{AppRuntime, EnrichedChatRow};
 use crate::theme::ResolvedTheme;
-use crate::theme::color::{color_to_hex, hex_mix, parse_color, readable_color_on};
+use crate::theme::color::{color_to_hex, hex_mix, parse_color};
 use crate::ui::chat_view::selection::{
     self, HitUnit, SelectionFrameCtx, UnitId, ceil_char_boundary, floor_char_boundary,
     selected_byte_range,
 };
-use crate::ui::drawers_modals::extract_image_preview_urls;
-use crate::ui::widgets::{
-    avatar_circle, format_author_name, format_timestamp, hairline_h, platform_icon,
-    resolve_author_color, ui_icon,
-};
+use crate::ui::widgets::{avatar_circle, format_timestamp, hairline_h, platform_icon, ui_icon};
 
 pub enum RowAction {
     Reply(NormalizedChatMessage),
@@ -853,7 +849,9 @@ fn render_seventv_notice_row(
                 .items_center()
                 .children(|ui| {
                     if show_ts {
-                        let ts = format!("{} ", format_timestamp(row.message.timestamp_ms, ts_fmt));
+                        let ts = row
+                            .display_cache
+                            .timestamp_compact(row.message.timestamp_ms, ts_fmt);
                         render_selectable_text(
                             ui,
                             sel_ctx,
@@ -955,7 +953,9 @@ fn render_donation_row(
     let radius = (box_sz / 4.0).round();
     let plate = Color::hex(entry.provider.brand_plate_hex());
     let icon_sz = (box_sz * entry.provider.brand_icon_scale()).round();
-    let amount_color = readable_color_on(entry.provider.brand_accent_hex(), theme.surface);
+    let amount_color = runtime
+        .readable_color_cache
+        .readable_color_on(entry.provider.brand_accent_hex(), theme.surface);
     let amount_text = format!("donated {}", entry.amount_display());
     let meta = if show_ts {
         format!(
@@ -1105,7 +1105,9 @@ fn render_twitch_notice_row(
         ui.column().w_fill().font(chat_font).children(|ui| {
             ui.row().w_fill().py(2).px(12).items_start().children(|ui| {
                 if show_ts {
-                    let ts = format!("{} ", format_timestamp(row.message.timestamp_ms, ts_fmt));
+                    let ts = row
+                        .display_cache
+                        .timestamp_compact(row.message.timestamp_ms, ts_fmt);
                     render_selectable_text(
                         ui,
                         sel_ctx,
@@ -1216,8 +1218,9 @@ fn render_twitch_notice_row(
                     .items_start()
                     .children(|ui| {
                         if show_ts {
-                            let ts =
-                                format!("{} ", format_timestamp(row.message.timestamp_ms, ts_fmt));
+                            let ts = row
+                                .display_cache
+                                .timestamp_compact(row.message.timestamp_ms, ts_fmt);
                             ui.row().pt(2).children(|ui| {
                                 render_selectable_text(
                                     ui,
@@ -1322,7 +1325,9 @@ fn render_announcement_row(
         "orange" => Color::hex(0xFFB31A),
         _ => Color::hex(0x9146FF),
     };
-    let icon_color = readable_color_on(&color_to_hex(accent), theme.bg);
+    let icon_color = runtime
+        .readable_color_cache
+        .readable_color_on(&color_to_hex(accent), theme.bg);
     let icon_size = (raw_font_size * 0.85).round().max(12.0);
     let bg_alpha = if theme.is_light { 0.12 } else { 0.20 };
     let mut out = None;
@@ -1459,16 +1464,16 @@ fn render_standard_message_row(
         1.0
     };
 
-    let alias = if runtime.user_aliases.is_empty() {
-        None
-    } else {
-        runtime
-            .user_aliases
-            .get(&(row.message.platform, row.message.author.id.clone()))
-            .map(String::as_str)
-    };
-    let author_label = format_author_name(&row.message.author, username_mode, alias);
-    let author_color = resolve_author_color(&row.message.author, &theme);
+    let alias = runtime.user_alias(row.message.platform, &row.message.author.id);
+    let author_label = row.display_cache.author_label(
+        &row.message.author,
+        runtime.alias_revision,
+        username_mode,
+        alias,
+    );
+    let author_color = runtime
+        .readable_color_cache
+        .resolve_author_color(&row.message.author, &theme);
     let text_color = if row.message.kind == MessageKind::Action {
         author_color
     } else {
@@ -1476,7 +1481,7 @@ fn render_standard_message_row(
     };
     let user_paint = runtime
         .cosmetics
-        .get_user_paint(row.message.platform, &row.message.author.id);
+        .get_user_paint_arc(row.message.platform, &row.message.author.id);
 
     let mut action: Option<RowAction> = None;
     let mut author_consumed_secondary = false;
@@ -1493,14 +1498,10 @@ fn render_standard_message_row(
     let is_revealed = revealed_message_id == Some(row.message.id.as_str());
     let hide_thumbnails = runtime.prefs.streamer_mode.mode == StreamerMode::On
         && runtime.prefs.streamer_mode.hide_link_thumbnails;
-    let preview_urls = if show_chat_image_previews
-        && !hide_thumbnails
-        && !is_moderated
-        && row.message.text.contains("http")
-    {
-        extract_image_preview_urls(&row.message.text)
+    let preview_urls: &[String] = if show_chat_image_previews && !hide_thumbnails && !is_moderated {
+        &row.preview_urls
     } else {
-        Vec::new()
+        &[]
     };
 
     let (_, row_resp) = outer.children_with_response(|ui| {
@@ -1546,8 +1547,9 @@ fn render_standard_message_row(
                     .items_center()
                     .children(|ui| {
                         if show_ts {
-                            let ts =
-                                format!("{} ", format_timestamp(row.message.timestamp_ms, ts_fmt));
+                            let ts = row
+                                .display_cache
+                                .timestamp_compact(row.message.timestamp_ms, ts_fmt);
                             render_selectable_text(
                                 ui,
                                 sel_ctx,
@@ -1652,7 +1654,7 @@ fn render_standard_message_row(
                                     runtime,
                                     &author_label,
                                     author_color,
-                                    user_paint.as_ref(),
+                                    user_paint.as_deref(),
                                     row_idx,
                                     chat_font,
                                     raw_font_size,
@@ -1689,7 +1691,7 @@ fn render_standard_message_row(
                                 runtime,
                                 &author_label,
                                 author_color,
-                                user_paint.as_ref(),
+                                user_paint.as_deref(),
                                 row_idx,
                                 chat_font,
                                 raw_font_size,
@@ -1767,7 +1769,7 @@ fn render_standard_message_row(
                         ui,
                         runtime,
                         &theme,
-                        &preview_urls,
+                        preview_urls,
                         lang,
                         sel_ctx,
                     )
@@ -1915,7 +1917,7 @@ fn render_standard_message_row(
                                 runtime,
                                 &author_label,
                                 author_color,
-                                user_paint.as_ref(),
+                                user_paint.as_deref(),
                                 row_idx,
                                 chat_font,
                                 raw_font_size,
@@ -1935,7 +1937,9 @@ fn render_standard_message_row(
                             }
 
                             if show_ts {
-                                let ts = format_timestamp(row.message.timestamp_ms, ts_fmt);
+                                let ts = row
+                                    .display_cache
+                                    .timestamp(row.message.timestamp_ms, ts_fmt);
                                 ui.row().ml(2).children(|ui| {
                                     render_selectable_text(
                                         ui,
@@ -2007,7 +2011,7 @@ fn render_standard_message_row(
                             ui,
                             runtime,
                             &theme,
-                            &preview_urls,
+                            preview_urls,
                             lang,
                             sel_ctx,
                         )
@@ -2607,11 +2611,15 @@ fn render_author_name_widget(
 
     if let Some(p) = paint {
         let dpi_scale = ui.scale_factor();
-        let paint_font = effective_paint_font_family(runtime.effective_app_settings()).to_string();
+        let settings = runtime
+            .preview_app_settings
+            .as_ref()
+            .unwrap_or(&runtime.prefs.app_settings);
+        let paint_font = effective_paint_font_family(settings);
         if let Ok(painted) =
             runtime
                 .paint_cache
-                .get_or_render(label, p, &paint_font, raw_font_size, dpi_scale)
+                .get_or_render(label, p, paint_font, raw_font_size, dpi_scale)
         {
             let is_selected = sel_ctx.row_selected(row_idx)
                 && sel_ctx
@@ -2940,25 +2948,33 @@ fn render_mention_token(
     let mention_color = appearance
         .as_ref()
         .and_then(|a| a.color.as_deref())
-        .map(|hex| readable_color_on(hex, theme.bg))
+        .map(|hex| {
+            runtime
+                .readable_color_cache
+                .readable_color_on(hex, theme.bg)
+        })
         .unwrap_or(theme.link);
     let paint = if runtime.prefs.emote_preferences.paints {
         appearance
             .as_ref()
             .and_then(|a| a.user_id.as_deref())
             .filter(|uid| !uid.is_empty())
-            .and_then(|uid| runtime.cosmetics.get_user_paint(message.platform, uid))
+            .and_then(|uid| runtime.cosmetics.get_user_paint_arc(message.platform, uid))
     } else {
         None
     };
     let trimmed = text.trim_end();
     let trailing_ws = &text[trimmed.len()..];
-    let painted_mention = paint.as_ref().and_then(|p| {
+    let painted_mention = paint.as_deref().and_then(|p| {
         let dpi_scale = ui.scale_factor();
-        let paint_font = effective_paint_font_family(runtime.effective_app_settings()).to_string();
+        let settings = runtime
+            .preview_app_settings
+            .as_ref()
+            .unwrap_or(&runtime.prefs.app_settings);
+        let paint_font = effective_paint_font_family(settings);
         runtime
             .paint_cache
-            .get_or_render(trimmed, p, &paint_font, raw_font_size, dpi_scale)
+            .get_or_render(trimmed, p, paint_font, raw_font_size, dpi_scale)
             .ok()
     });
     let av_sz = (raw_font_size * 1.15).round().max(12.0);

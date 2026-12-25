@@ -12,7 +12,7 @@ use crate::model::{
 };
 use crate::runtime::EnrichedChatRow;
 use crate::ui::message_row::format_membership_notice_text;
-use crate::ui::widgets::{format_author_name, format_timestamp};
+use crate::ui::widgets::format_author_name;
 
 pub const SELECTION_DRAG_THRESHOLD_PX: f32 = 4.0;
 const DOUBLE_CLICK_WINDOW: Duration = Duration::from_millis(500);
@@ -93,7 +93,7 @@ pub struct SelectionRowFormat<'a> {
     pub ts_fmt: TimestampFormat,
     pub username_mode: UsernameDisplayMode,
     pub lang: Language,
-    pub user_aliases: &'a HashMap<(Platform, String), String>,
+    pub user_aliases: &'a HashMap<Platform, HashMap<String, String>>,
 }
 
 #[derive(Default)]
@@ -716,26 +716,28 @@ pub fn unit_text_for_row<'a>(
             if !fmt.show_ts {
                 return None;
             }
-            let ts = format_timestamp(row.message.timestamp_ms, fmt.ts_fmt);
-            Some(Cow::Owned(format!("{ts} ")))
+            Some(Cow::Owned(
+                row.display_cache
+                    .timestamp_compact(row.message.timestamp_ms, fmt.ts_fmt)
+                    .to_string(),
+            ))
         }
         UnitId::ModernTimestamp => {
             if !fmt.show_ts {
                 return None;
             }
-            Some(Cow::Owned(format_timestamp(
-                row.message.timestamp_ms,
-                fmt.ts_fmt,
-            )))
+            Some(Cow::Owned(
+                row.display_cache
+                    .timestamp(row.message.timestamp_ms, fmt.ts_fmt)
+                    .to_string(),
+            ))
         }
         UnitId::Author => {
-            let alias = if fmt.user_aliases.is_empty() {
-                None
-            } else {
-                fmt.user_aliases
-                    .get(&(row.message.platform, row.message.author.id.clone()))
-                    .map(String::as_str)
-            };
+            let alias = fmt
+                .user_aliases
+                .get(&row.message.platform)
+                .and_then(|per_plat| per_plat.get(row.message.author.id.as_str()))
+                .map(String::as_str);
             Some(Cow::Owned(format_author_name(
                 &row.message.author,
                 fmt.username_mode,
@@ -1518,6 +1520,7 @@ mod tests {
     use crate::model::{
         ChatAuthor, EmoteOccurrence, EmoteProvider, EmoteSource, EmoteSpan, NormalizedChatMessage,
     };
+    use crate::ui::widgets::format_timestamp;
 
     fn make_row(
         row_key: u64,
@@ -1562,6 +1565,8 @@ mod tests {
             translated_text: None,
             automod_held: None,
             donation: None,
+            preview_urls: Arc::from([]),
+            display_cache: crate::runtime::RowDisplayCache::default(),
         })
     }
 

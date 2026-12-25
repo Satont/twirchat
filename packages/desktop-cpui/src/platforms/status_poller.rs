@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::sync::{Arc, RwLock as StdRwLock};
 use std::time::Duration;
 
@@ -62,6 +63,7 @@ impl StatusPoller {
 
         self.task = Some(tokio::spawn(async move {
             let mut ticker = tokio::time::interval(poll_interval);
+            let mut last_statuses: HashMap<(Platform, String), StreamStatus> = HashMap::new();
             loop {
                 tokio::select! {
                     changed = shutdown_rx.changed() => {
@@ -75,8 +77,24 @@ impl StatusPoller {
                             continue;
                         }
                         let statuses = poll_statuses_once(&deps, &list).await;
-                        if !statuses.is_empty() {
-                            let _ = event_tx.send(PlatformRuntimeEvent::StreamStatuses(statuses)).await;
+                        if statuses.is_empty() {
+                            continue;
+                        }
+                        let mut changed_statuses = Vec::new();
+                        for status in statuses {
+                            let key = (
+                                status.platform,
+                                status.platform.normalize_channel_id(&status.channel_id),
+                            );
+                            if last_statuses.get(&key) != Some(&status) {
+                                last_statuses.insert(key, status.clone());
+                                changed_statuses.push(status);
+                            }
+                        }
+                        if !changed_statuses.is_empty() {
+                            let _ = event_tx
+                                .send(PlatformRuntimeEvent::StreamStatuses(changed_statuses))
+                                .await;
                         }
                     }
                 }

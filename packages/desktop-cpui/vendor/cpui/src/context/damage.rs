@@ -36,6 +36,9 @@ pub(super) struct Paint {
     parent: u32,
     /// Pinned to its parent, as a scrollbar is, so it does not move with scrolled content.
     pinned: bool,
+    /// For `Content::Input`: full hash excluding `caret: bool`, paired with the caret's narrow
+    /// window-space rect. When only `caret` flips between frames, we damage just that strip.
+    caret_only: Option<(u64, Rect)>,
 }
 
 /// A scroll area as drawn, to find whether only its content moved since the last frame.
@@ -234,10 +237,26 @@ impl Context {
         let n = self.paints.len().max(self.painted.len());
         for i in 0..n {
             let (now, before) = (self.paints.get(i), self.painted.get(i));
-            if let (Some(a), Some(b)) = (now, before)
-                && a.hash == b.hash
-            {
-                continue;
+            if let (Some(a), Some(b)) = (now, before) {
+                if a.hash == b.hash {
+                    continue;
+                }
+                // Caret-only blink in an otherwise unchanged text input: damage just the narrow
+                // caret strip rather than the entire input box.
+                if let (Some((ha, rect_a)), Some((hb, rect_b))) = (a.caret_only, b.caret_only)
+                    && ha == hb
+                {
+                    let rect = if rect_a == rect_b {
+                        rect_a
+                    } else {
+                        union(rect_a, rect_b)
+                    };
+                    if rect.w > 0.0 && rect.h > 0.0 {
+                        renderer.damage_next_frame(rect);
+                        area += rect.w * rect.h;
+                    }
+                    continue;
+                }
             }
             // Count an unmoved rect once.
             let moved = before.filter(|b| now.is_none_or(|a| a.ink != b.ink));
@@ -552,6 +571,7 @@ impl Context {
         // A change of the app's theme redraws everything; a scoped one counts per node.
         self.scoped_ink(i).hash(&mut h);
         let text = |r: &std::ops::Range<u32>| &self.strings[r.start as usize..r.end as usize];
+        let mut input_caret: Option<(bool, Rect)> = None;
         match &self.elements[i] {
             Content::Box => 0u8.hash(&mut h),
             Content::Rule => 10u8.hash(&mut h),
@@ -602,7 +622,7 @@ impl Context {
                 size,
                 mono,
             } => {
-                (2u8, mono, caret).hash(&mut h);
+                (2u8, mono).hash(&mut h);
                 (
                     text(t),
                     preedit.clone(),
@@ -621,6 +641,21 @@ impl Context {
                 let floats = [caret_at.0, caret_at.1, scroll.0, scroll.1, *advance, *size];
                 floats.map(f32::to_bits).hash(&mut h);
                 (placeholder, focused).hash(&mut h);
+                let inner = node.content_in(node.rect);
+                let t = self.tree.transform_of(i);
+                let caret_local = Rect::new(
+                    inner.x + caret_at.0 - 1.5,
+                    inner.y + caret_at.1 - 2.0,
+                    4.5,
+                    (*advance).max(*size * 1.5) + 4.0,
+                );
+                let caret_win = t.rect(caret_local).intersect(self.clips[i]);
+                let caret_win = if visible(caret_win) {
+                    caret_win
+                } else {
+                    Rect::new(0.0, 0.0, 0.0, 0.0)
+                };
+                input_caret = Some((*caret, caret_win));
             }
             Content::Check {
                 checked,
@@ -680,7 +715,14 @@ impl Context {
         if !t.is_identity() {
             t.scale.to_bits().hash(&mut h);
         }
-        let look = h.finish();
+        let look = match input_caret {
+            Some((caret_on, _)) => {
+                let mut hl = FxHasher(h.0);
+                caret_on.hash(&mut hl);
+                hl.finish()
+            }
+            None => h.finish(),
+        };
         let drawn = self.tree.drawn[i];
         for v in [ink.x, ink.y, ink.w, ink.h, drawn.0.0, drawn.0.1] {
             v.to_bits().hash(&mut h);
@@ -689,13 +731,22 @@ impl Context {
             [t.x, t.y].map(f32::to_bits).hash(&mut h);
         }
         drawn.1.hash(&mut h);
+        let (hash, caret_only) = match input_caret {
+            Some((caret_on, caret_rect)) => {
+                let without_caret = h.finish();
+                caret_on.hash(&mut h);
+                (h.finish(), Some((without_caret, caret_rect)))
+            }
+            None => (h.finish(), None),
+        };
         Paint {
             ink,
             drawn,
             look,
-            hash: h.finish(),
+            hash,
             parent: node.parent,
             pinned: node.pin.is_some(),
+            caret_only,
         }
     }
 
