@@ -14,6 +14,7 @@ static SHARED_NO_REDIRECT_HTTP_CLIENT: OnceLock<Client> = OnceLock::new();
 
 /// Returns the process-wide shared HTTP client with redirects enabled and bounded idle pooling.
 pub fn shared_http_client() -> Client {
+    crate::ensure_rustls_crypto_provider();
     SHARED_HTTP_CLIENT
         .get_or_init(|| {
             Client::builder()
@@ -29,6 +30,7 @@ pub fn shared_http_client() -> Client {
 
 /// Returns the process-wide shared HTTP client with automatic redirects disabled.
 pub fn shared_no_redirect_http_client() -> Client {
+    crate::ensure_rustls_crypto_provider();
     SHARED_NO_REDIRECT_HTTP_CLIENT
         .get_or_init(|| {
             Client::builder()

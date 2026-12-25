@@ -428,3 +428,83 @@ fn updater_status_transition_marks_runtime_poll_visual_dirty() {
 
     updater.shutdown();
 }
+
+#[test]
+fn rustls_crypto_provider_initializes_reqwest_and_wss_tungstenite_without_panic() {
+    // Idempotent initialization must succeed even when both `ring` (reqwest) and `aws-lc-rs`
+    // (velopack -> ureq) features are unified on `rustls 0.23`.
+    twirchat_cpui::ensure_rustls_crypto_provider();
+    twirchat_cpui::ensure_rustls_crypto_provider();
+
+    let provider = rustls::crypto::CryptoProvider::get_default()
+        .expect("process-level rustls CryptoProvider must be installed");
+    assert!(
+        !provider.cipher_suites.is_empty(),
+        "installed rustls CryptoProvider must provide cipher suites"
+    );
+
+    // Direct `rustls::ClientConfig::builder()` uses the process-level default CryptoProvider.
+    #[expect(
+        deprecated,
+        reason = "exercises the exact process-default rustls::ClientConfig::builder() path used by tokio-tungstenite"
+    )]
+    let _tls_config = rustls::ClientConfig::builder()
+        .with_root_certificates(rustls::RootCertStore::empty())
+        .with_no_client_auth();
+
+    // Real reqwest clients (both direct builder and shared desktop helper) must initialize cleanly.
+    let _direct_client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(5))
+        .build()
+        .expect("construct reqwest::Client with installed rustls CryptoProvider");
+    let _shared_client = twirchat_cpui::net::build_http_client()
+        .expect("construct shared desktop reqwest::Client with installed rustls CryptoProvider");
+
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("build tokio test runtime");
+
+    rt.block_on(async {
+        // 1. Accepting loopback TCP listener guarantees `tokio_tungstenite::connect_async`
+        //    passes TCP connect and enters `rustls::ClientConfig::builder()` + TLS handshake.
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind loopback listener");
+        let live_port = listener.local_addr().expect("listener local addr").port();
+        let accept_task = tokio::spawn(async move {
+            if let Ok((stream, _)) = listener.accept().await {
+                drop(stream);
+            }
+        });
+
+        let wss_live_url = format!("wss://127.0.0.1:{live_port}");
+        let tls_result = tokio_tungstenite::connect_async(&wss_live_url).await;
+        assert!(
+            tls_result.is_err(),
+            "TLS handshake against immediately-closed loopback TCP peer must fail cleanly"
+        );
+        accept_task.await.expect("accept task completed");
+
+        // 2. Closed loopback port must fail cleanly with a TCP I/O error rather than panicking.
+        let closed_listener = std::net::TcpListener::bind("127.0.0.1:0")
+            .expect("bind ephemeral port to reserve and close");
+        let closed_port = closed_listener
+            .local_addr()
+            .expect("closed listener addr")
+            .port();
+        drop(closed_listener);
+
+        let wss_closed_url = format!("wss://127.0.0.1:{closed_port}");
+        let refused_result = tokio_tungstenite::connect_async(&wss_closed_url).await;
+        match refused_result {
+            Err(tokio_tungstenite::tungstenite::Error::Io(err)) => {
+                assert_eq!(err.kind(), std::io::ErrorKind::ConnectionRefused);
+            }
+            Err(other) => {
+                panic!("expected TCP ConnectionRefused for closed loopback port, got: {other:?}")
+            }
+            Ok(_) => panic!("connecting to closed loopback port unexpectedly succeeded"),
+        }
+    });
+}

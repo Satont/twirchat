@@ -22,6 +22,7 @@ use twirchat_cpui::updater::{UpdateService, build_release_smoke_json, run_velopa
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     twirchat_cpui::alloc::init_allocator();
+    twirchat_cpui::ensure_rustls_crypto_provider();
     run_velopack_startup_hook();
 
     if std::env::args().any(|arg| arg == "--twirchat-release-smoke") {

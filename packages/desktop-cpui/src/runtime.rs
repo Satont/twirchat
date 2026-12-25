@@ -762,6 +762,7 @@ impl AppRuntime {
         enable_network_services: bool,
     ) -> Result<Self, Box<dyn std::error::Error>> {
         crate::alloc::init_allocator();
+        crate::ensure_rustls_crypto_provider();
 
         let tokio_rt = Arc::new(
             tokio::runtime::Builder::new_multi_thread()

@@ -445,6 +445,7 @@ pub struct BackendClient {
 
 impl BackendClient {
     pub fn new(config: &AppConfig, db: &Database) -> Result<Self, NetError> {
+        crate::ensure_rustls_crypto_provider();
         let client_secret = db.get_or_create_client_secret()?;
         Self::with_urls(
             config.endpoints.backend_url.clone(),
@@ -458,6 +459,7 @@ impl BackendClient {
         ws_url: String,
         client_secret: String,
     ) -> Result<Self, NetError> {
+        crate::ensure_rustls_crypto_provider();
         let http = build_http_client()?;
         let (outbound_tx, outbound_rx) = mpsc::channel(256);
         let (inbound_tx, _) = broadcast::channel(512);

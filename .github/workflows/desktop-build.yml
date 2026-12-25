@@ -175,6 +175,7 @@ jobs:
             cpui-cargo-${{ matrix.os }}-${{ matrix.runtime }}-
       - name: Build desktop-cpui in release mode
         env:
+          AWS_LC_SYS_PREBUILT_NASM: '1'
           RELEASE_VERSION: ${{ inputs.version }}
           TWIRCHAT_BACKEND_URL: ${{ steps.metadata.outputs.backend-url }}
           TWIRCHAT_DONATIONALERTS_CLIENT_ID: ${{ secrets.TWIRCHAT_DONATIONALERTS_CLIENT_ID }}

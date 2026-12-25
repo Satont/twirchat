@@ -45,6 +45,7 @@ pub enum UpdaterError {
 /// On Linux, `auto_apply_on_startup` is disabled so a failed AppImage update does not
 /// close the application on subsequent shortcut launches.
 pub fn run_velopack_startup_hook() {
+    crate::ensure_rustls_crypto_provider();
     VelopackApp::build()
         .set_auto_apply_on_startup(!cfg!(target_os = "linux"))
         .run();
@@ -277,6 +278,7 @@ impl Default for UpdateService {
 impl UpdateService {
     /// Creates an independent `UpdateService` instance (useful for isolated tests).
     pub fn new() -> Self {
+        crate::ensure_rustls_crypto_provider();
         Self {
             inner: Arc::new(UpdateServiceInner {
                 state: Mutex::new(UpdaterState::default()),
@@ -909,6 +911,7 @@ fn default_update_options() -> UpdateOptions {
 }
 
 fn create_default_update_manager() -> Result<UpdateManager, velopack::Error> {
+    crate::ensure_rustls_crypto_provider();
     let source = GithubSource::new(RELEASE_REPOSITORY_URL, None, false);
     UpdateManager::new(source, Some(default_update_options()), None)
 }
