@@ -467,6 +467,60 @@ impl WatchedChannelsLayout {
         out
     }
 
+    pub fn main_panel_count(&self) -> usize {
+        self.collect_panels()
+            .into_iter()
+            .filter(|panel| matches!(panel.content, PanelContent::Main))
+            .count()
+    }
+
+    pub fn contains_main_panel(&self) -> bool {
+        self.main_panel_count() > 0
+    }
+
+    pub fn is_sole_main_panel(&self, panel_id: &str) -> bool {
+        let panels = self.collect_panels();
+        let main_count = panels
+            .iter()
+            .filter(|panel| matches!(panel.content, PanelContent::Main))
+            .count();
+        main_count == 1
+            && panels
+                .iter()
+                .any(|panel| panel.id == panel_id && matches!(panel.content, PanelContent::Main))
+    }
+
+    /// Repairs a `home` ("My channels") layout that lost its `PanelContent::Main` panel.
+    /// Single-panel layouts restore the root panel in-place; split layouts prepend a
+    /// `PanelContent::Main` panel so user splits are preserved. Returns `true` if modified.
+    pub fn ensure_home_main_panel(&mut self) -> bool {
+        if self.contains_main_panel() {
+            return false;
+        }
+        match &mut self.root {
+            LayoutNode::Panel { content, .. } => {
+                *content = PanelContent::Main;
+            }
+            LayoutNode::Split { .. } => {
+                let outer_flex = self.root.flex();
+                let mut existing = std::mem::replace(
+                    &mut self.root,
+                    LayoutNode::new_panel(PanelContent::Main, TOTAL_FLEX),
+                );
+                existing.set_flex(50.0);
+                let main_panel = LayoutNode::new_panel(PanelContent::Main, 50.0);
+                self.root = LayoutNode::Split {
+                    id: Uuid::new_v4().to_string(),
+                    direction: SplitDirection::Vertical,
+                    children: vec![main_panel, existing],
+                    flex: outer_flex,
+                    min_size: None,
+                };
+            }
+        }
+        true
+    }
+
     pub fn active_watched_channel_ids(&self) -> Vec<String> {
         self.root.active_watched_channel_ids()
     }

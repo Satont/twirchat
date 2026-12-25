@@ -1063,6 +1063,19 @@ fn execute_split_action(
 
     match action {
         ActionKind::ChangeChannel => {
+            if runtime.is_protected_home_main_panel(&runtime.active_tab_id, &pid) {
+                let lang = ui_state.effective_language(&runtime.prefs.app_settings);
+                runtime.push_toast(
+                    crate::i18n::tr(
+                        lang,
+                        "My channels pane cannot be replaced. Split the pane or open a new tab instead.",
+                        "Панель «Мои каналы» нельзя заменить. Разделите панель или откройте новую вкладку.",
+                    )
+                    .to_string(),
+                    false,
+                );
+                return true;
+            }
             ui_state.open_add_channel(Some(pid), None);
             true
         }

@@ -351,7 +351,16 @@ const OVERLAY_HTML: &str = r#"<!doctype html>
   }
 
   function renderMessage(msg) {
-    if (allowedPlatforms && !allowedPlatforms.has(String(msg.platform || '').toLowerCase())) return;
+    const rawPlatform = String(msg.platform || '').toLowerCase();
+    const rawChannelId = String(msg.channelId || '');
+    const pluginPlatform = rawPlatform === 'plugin' && rawChannelId.startsWith('plugin:')
+      ? rawChannelId.split('/')[0].toLowerCase()
+      : '';
+    if (
+      allowedPlatforms &&
+      !allowedPlatforms.has(rawPlatform) &&
+      !(pluginPlatform && allowedPlatforms.has(pluginPlatform))
+    ) return;
     const row = document.createElement('div');
     row.className = 'msg';
     if (msg.id) row.dataset.msgId = String(msg.id);
@@ -360,7 +369,7 @@ const OVERLAY_HTML: &str = r#"<!doctype html>
     if (showPlatform && msg.platform) {
       const p = document.createElement('span');
       p.className = 'plat';
-      p.textContent = msg.platform;
+      p.textContent = pluginPlatform ? (pluginPlatform.split(':')[1] || msg.platform) : msg.platform;
       row.appendChild(p);
     }
     if (showAvatar && msg.author && msg.author.avatarUrl) {

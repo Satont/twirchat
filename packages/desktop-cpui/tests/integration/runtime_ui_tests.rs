@@ -1199,3 +1199,329 @@ fn home_composer_disabled_platforms_persist_via_gpuix_sqlite_key() {
     let parsed: Vec<Platform> = serde_json::from_str(&raw).expect("valid JSON array");
     assert_eq!(parsed, vec![Platform::VkPlay, Platform::Twitch]);
 }
+
+#[test]
+fn home_tab_layout_protects_and_heals_main_panel() {
+    use twirchat_cpui::model::{
+        LayoutMeta, LayoutNode, SplitDirection, WatchedChannelsLayout, WatchedPaneSource,
+    };
+    use twirchat_cpui::store::{KEY_WATCHED_TAB_LAYOUT_PREFIX, SettingsStore};
+
+    let tmp = TempDir::new().expect("tempdir");
+    let cfg = isolated_config(tmp.path());
+
+    // 1. Seed a corrupted single-panel Feed layout directly into SQLite (as could happen before).
+    {
+        let db = Database::open(&cfg.db_path).expect("open db");
+        let settings = SettingsStore::new(db);
+        let corrupted = WatchedChannelsLayout {
+            version: 2,
+            root: LayoutNode::Panel {
+                id: "corrupted-home-panel".to_string(),
+                content: PanelContent::Feed {
+                    sources: vec![
+                        WatchedPaneSource {
+                            channel_id: "ch-1".to_string(),
+                            account_id: None,
+                        },
+                        WatchedPaneSource {
+                            channel_id: "ch-2".to_string(),
+                            account_id: None,
+                        },
+                    ],
+                },
+                flex: 100.0,
+            },
+            meta: Some(LayoutMeta {
+                created_at: 1_700_000_000_000,
+                updated_at: 1_700_000_000_000,
+                migrated_from: None,
+            }),
+        };
+        // save_tab_layout must reject saving a Home layout without PanelContent::Main.
+        assert!(settings.save_tab_layout(HOME_TAB_ID, &corrupted).is_err());
+
+        // Write corrupted raw JSON directly to simulate an existing broken user profile.
+        let key = format!("{KEY_WATCHED_TAB_LAYOUT_PREFIX}{HOME_TAB_ID}");
+        let raw = serde_json::to_string(&corrupted).expect("serialize corrupted");
+        settings.set_raw(&key, &raw).expect("seed raw corrupted");
+
+        // load_tab_layout must self-heal the corrupted single-panel layout back to Main.
+        let healed = settings
+            .load_tab_layout(HOME_TAB_ID)
+            .expect("load healed home layout");
+        assert!(healed.contains_main_panel());
+        assert_eq!(healed.root.id(), "corrupted-home-panel");
+
+        // Also verify split layouts without Main are self-healed without losing split panes.
+        let corrupted_split = WatchedChannelsLayout {
+            version: 2,
+            root: LayoutNode::Split {
+                id: "split-root".to_string(),
+                direction: SplitDirection::Vertical,
+                children: vec![
+                    LayoutNode::Panel {
+                        id: "p1".to_string(),
+                        content: PanelContent::watched("ch-1", None),
+                        flex: 50.0,
+                    },
+                    LayoutNode::Panel {
+                        id: "p2".to_string(),
+                        content: PanelContent::watched("ch-2", None),
+                        flex: 50.0,
+                    },
+                ],
+                flex: 100.0,
+                min_size: None,
+            },
+            meta: None,
+        };
+        assert!(
+            settings
+                .save_tab_layout(HOME_TAB_ID, &corrupted_split)
+                .is_err()
+        );
+        let raw_split = serde_json::to_string(&corrupted_split).expect("serialize split");
+        settings
+            .set_raw(&key, &raw_split)
+            .expect("seed corrupted split");
+        let healed_split = settings
+            .load_tab_layout(HOME_TAB_ID)
+            .expect("load healed split");
+        assert!(healed_split.contains_main_panel());
+        assert_eq!(healed_split.active_watched_channel_ids().len(), 2);
+
+        // Reset back to clean single Main layout for runtime tests below.
+        let clean = WatchedChannelsLayout::default_for_tab(HOME_TAB_ID, false, 1_700_000_000_000);
+        settings
+            .save_tab_layout(HOME_TAB_ID, &clean)
+            .expect("save clean home");
+    }
+
+    // 2. Boot runtime and verify all panel mutation entry points protect the Home Main pane.
+    let mut rt = AppRuntime::new(cfg, false).expect("boot runtime");
+    assert_eq!(rt.active_tab_id, HOME_TAB_ID);
+    let home_panel_id = rt.active_layout().root.id().to_string();
+    assert!(rt.is_protected_home_main_panel(HOME_TAB_ID, &home_panel_id));
+
+    let wc1 = rt
+        .add_watched_channel(Platform::Twitch, "channel_one", false, None)
+        .expect("add watched 1");
+    let wc2 = rt
+        .add_watched_channel(Platform::Twitch, "channel_two", false, None)
+        .expect("add watched 2");
+
+    // Replacing Home Main with a Feed, Watched channel, or Plugin channel must fail.
+    let feed_content = PanelContent::Feed {
+        sources: vec![
+            WatchedPaneSource {
+                channel_id: wc1.id.clone(),
+                account_id: None,
+            },
+            WatchedPaneSource {
+                channel_id: wc2.id.clone(),
+                account_id: None,
+            },
+        ],
+    };
+    assert!(
+        rt.replace_pane_content(&home_panel_id, feed_content.clone())
+            .is_err()
+    );
+    assert!(
+        rt.add_watched_channel(Platform::Twitch, "other", false, Some(&home_panel_id))
+            .is_err()
+    );
+    assert!(
+        rt.add_plugin_watched_channel(
+            "plugin:streamx:chat",
+            "StreamX",
+            "satont",
+            false,
+            Some(&home_panel_id),
+        )
+        .is_err()
+    );
+    assert!(rt.active_layout().contains_main_panel());
+
+    // Splitting Home with a watched pane is allowed, and Main still cannot be closed or replaced,
+    // whereas the secondary split pane CAN be turned into a Feed and closed.
+    let split_panel_id = rt
+        .split_pane(
+            &home_panel_id,
+            SplitDirection::Vertical,
+            PanelContent::watched(wc1.id.clone(), None),
+        )
+        .expect("split home");
+    assert!(rt.is_protected_home_main_panel(HOME_TAB_ID, &home_panel_id));
+    assert!(!rt.is_protected_home_main_panel(HOME_TAB_ID, &split_panel_id));
+    assert!(rt.close_pane(&home_panel_id).is_err());
+    assert!(
+        rt.replace_pane_content(&home_panel_id, PanelContent::watched(wc2.id.clone(), None))
+            .is_err()
+    );
+
+    rt.replace_pane_content(&split_panel_id, feed_content)
+        .expect("replace secondary split pane with feed");
+    rt.close_pane(&split_panel_id)
+        .expect("close secondary split pane");
+    assert_eq!(rt.active_layout().root.panel_count(), 1);
+    assert!(rt.active_layout().contains_main_panel());
+}
+
+#[test]
+fn home_plugin_channels_persist_mirror_messages_and_move_from_tab() {
+    use twirchat_cpui::store::{KEY_HOME_PLUGIN_CHANNELS, SettingsStore, WatchedChannelStore};
+    use twirchat_cpui::ui::pane_header::format_header_channel_names;
+
+    let tmp = TempDir::new().expect("tempdir");
+    let cfg = isolated_config(tmp.path());
+
+    // 1. Seed Twitch account + legacy GPUIX `gpuix_ui_chat.homePluginChannels` entry for StreamX.
+    let seeded_streamx_id = {
+        let db = Database::open(&cfg.db_path).expect("open db");
+        let acc_store = AccountStore::new(db.clone());
+        let watched_store = WatchedChannelStore::new(db.clone());
+        let settings = SettingsStore::new(db);
+        acc_store
+            .upsert(&AccountUpsert {
+                id: "acc-tw-home".to_string(),
+                platform: Platform::Twitch,
+                platform_user_id: "100".to_string(),
+                username: "satont".to_string(),
+                display_name: "Satont".to_string(),
+                avatar_url: None,
+                access_token: "tok".to_string(),
+                refresh_token: None,
+                expires_at: None,
+                scopes: vec!["chat:write".to_string()],
+            })
+            .expect("upsert twitch account");
+        let streamx = watched_store
+            .upsert_plugin_channel("plugin:streamx:chat", "satont", "StreamX")
+            .expect("upsert streamx watched");
+        settings
+            .set_raw(
+                KEY_HOME_PLUGIN_CHANNELS,
+                &serde_json::to_string(&vec![streamx.id.clone()]).expect("json"),
+            )
+            .expect("seed legacy homePluginChannels");
+        streamx.id
+    };
+
+    // 2. Boot runtime: StreamX is recognized as a Home channel and displayed in the Home header.
+    let mut rt = AppRuntime::new(cfg.clone(), false).expect("boot runtime");
+    assert!(rt.is_home_plugin_channel(&seeded_streamx_id));
+    assert!(rt.is_home_channel(Platform::Plugin, "plugin:streamx:chat/satont"));
+    assert_eq!(
+        format_header_channel_names(&rt.home_header_channels()),
+        "Satont, satont (StreamX)"
+    );
+
+    // Ingest a newer Twitch message, then an older backfilled StreamX message, then a live one:
+    // Home timeline must stay strictly chronological.
+    let tw_msg = sample_message(
+        "tw-1",
+        Platform::Twitch,
+        "satont",
+        "u-tw",
+        "viewer1",
+        "hello twitch",
+        1_700_000_002_000,
+    );
+    rt.ingest_message(tw_msg, true);
+
+    let sx_old = sample_message(
+        "sx-old",
+        Platform::Plugin,
+        "plugin:streamx:chat/satont",
+        "u-sx-old",
+        "streamx_old",
+        "backfill msg",
+        1_700_000_001_000,
+    );
+    rt.ingest_message(sx_old, false);
+
+    let sx_live = sample_message(
+        "sx-live",
+        Platform::Plugin,
+        "plugin:streamx:chat/satont",
+        "u-sx-live",
+        "streamx_live",
+        "live msg",
+        1_700_000_003_000,
+    );
+    rt.ingest_message(sx_live, true);
+
+    let home_ids: Vec<&str> = rt
+        .channel_messages
+        .get(HOME_TAB_ID)
+        .expect("home buffer")
+        .iter()
+        .map(|r| r.message.id.as_str())
+        .collect();
+    assert_eq!(home_ids, vec!["sx-old", "tw-1", "sx-live"]);
+
+    // 3. Remove StreamX from Home: persisted list updates and StreamX rows leave Home buffer.
+    rt.remove_home_plugin_channel(&seeded_streamx_id)
+        .expect("remove streamx from home");
+    assert!(!rt.is_home_plugin_channel(&seeded_streamx_id));
+    assert!(!rt.is_home_channel(Platform::Plugin, "plugin:streamx:chat/satont"));
+    let remaining_ids: Vec<&str> = rt
+        .channel_messages
+        .get(HOME_TAB_ID)
+        .expect("home buffer")
+        .iter()
+        .map(|r| r.message.id.as_str())
+        .collect();
+    assert_eq!(remaining_ids, vec!["tw-1"]);
+
+    // 4. Open another StreamX channel in its own tab, lock it (move rejected), then unlock & move.
+    let sx2 = rt
+        .add_plugin_watched_channel("plugin:streamx:chat", "StreamX", "le-xot", true, None)
+        .expect("add le-xot streamx tab");
+    assert_eq!(rt.active_tab_id, sx2.id);
+    let sx2_panel_id = rt.active_layout().root.id().to_string();
+
+    let sx2_msg = sample_message(
+        "sx2-1",
+        Platform::Plugin,
+        "plugin:streamx:chat/le-xot",
+        "u-sx2",
+        "guest",
+        "from le-xot",
+        1_700_000_004_000,
+    );
+    rt.ingest_message(sx2_msg, true);
+
+    rt.toggle_lock_tab(&sx2.id);
+    assert!(
+        rt.move_plugin_channel_to_home(&sx2.id, &sx2.id, &sx2_panel_id)
+            .is_err()
+    );
+    rt.toggle_lock_tab(&sx2.id);
+
+    rt.move_plugin_channel_to_home(&sx2.id, &sx2.id, &sx2_panel_id)
+        .expect("move le-xot to home");
+    assert_eq!(rt.active_tab_id, HOME_TAB_ID);
+    assert!(!rt.prefs.chat_tabs.open_ids.contains(&sx2.id));
+    assert!(rt.is_home_plugin_channel(&sx2.id));
+    let home_ids_after: Vec<&str> = rt
+        .channel_messages
+        .get(HOME_TAB_ID)
+        .expect("home buffer")
+        .iter()
+        .map(|r| r.message.id.as_str())
+        .collect();
+    assert_eq!(home_ids_after, vec!["tw-1", "sx2-1"]);
+    drop(rt);
+
+    // 5. Reload runtime from SQLite and confirm persistence.
+    let rt2 = AppRuntime::new(cfg, false).expect("reboot runtime");
+    assert!(!rt2.is_home_plugin_channel(&seeded_streamx_id));
+    assert!(rt2.is_home_plugin_channel(&sx2.id));
+    assert_eq!(
+        format_header_channel_names(&rt2.home_header_channels()),
+        "Satont, le-xot (StreamX)"
+    );
+}
