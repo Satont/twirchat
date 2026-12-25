@@ -522,8 +522,10 @@ pub struct Context {
     pub(crate) maximize_window: Option<bool>,
     /// Where the window is on the screen; see [`Self::set_window_position`].
     pub(crate) window_position: Option<(f32, f32)>,
-    /// See [`Self::set_window_maximized`] and [`Self::set_window_focused`].
+    /// See [`Self::set_window_maximized`], [`Self::set_window_fullscreen`], and
+    /// [`Self::set_window_focused`].
     pub(crate) window_maximized: bool,
+    pub(crate) window_fullscreen: bool,
     pub(crate) window_focused: bool,
     /// Whether the last frame read the position, so that a move is worth a frame.
     pub(crate) position_read: std::cell::Cell<bool>,
@@ -938,6 +940,7 @@ impl Context {
             maximize_window: None,
             window_position: None,
             window_maximized: false,
+            window_fullscreen: false,
             window_focused: true,
             position_read: std::cell::Cell::new(false),
             native: None,

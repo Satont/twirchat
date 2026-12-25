@@ -10,6 +10,9 @@ use crate::theme::color::parse_color;
 use crate::ui::nav::render_app_navigation;
 use crate::ui::state::{ActiveMainView, ModalKind, TabContextMenuState, TabDragState, UiState};
 use crate::ui::widgets::{hairline_h, ui_icon};
+use crate::ui::window_chrome::{
+    WindowControlRects, is_windows_custom_chrome_active, render_windows_header_controls,
+};
 
 const TAB_DRAG_THRESHOLD_PX: f32 = 5.0;
 
@@ -99,187 +102,205 @@ pub fn render_app_header(ui: &mut Ui<'_>, runtime: &mut AppRuntime, ui_state: &m
         ui_state.tab_rects.clear();
     }
 
-    ui.column().w_fill().bg(theme.nav_bg).children(|ui| {
-        ui.flow()
-            .w_fill()
-            .pt(6)
-            .pl(8)
-            .pr(8)
-            .gap_x(2)
-            .gap_y(2)
-            .items_center()
-            .children(|ui| {
-                render_app_navigation(ui, runtime, ui_state);
+    let windows_chrome = is_windows_custom_chrome_active(ui, ui_state);
 
-                if !show_chat_tabs {
-                    return;
-                }
+    let mut header_col = ui.column().w_fill().bg(theme.nav_bg);
+    if windows_chrome {
+        header_col = header_col.drag_window();
+    }
 
-                for info in &tab_infos {
-                    let is_active =
-                        ui_state.main_view == ActiveMainView::Chat && info.id == active_tab_id;
-                    let is_dragged = dragged_tab_id.as_deref() == Some(info.id.as_str());
-                    let (pt, pb, px) = if compact { (3, 4, 6) } else { (5, 6, 9) };
-                    let should_extend = has_multi_row
-                        && ui_state
-                            .tab_row_y
-                            .get(&info.id)
-                            .is_some_and(|&y| y + 1.0 < max_y);
+    header_col.children(|ui| {
+        ui.row().w_fill().items_start().children(|ui| {
+            ui.flow()
+                .w_fill()
+                .pt(6)
+                .pl(8)
+                .pr(if windows_chrome { 0 } else { 8 })
+                .gap_x(2)
+                .gap_y(2)
+                .items_center()
+                .children(|ui| {
+                    render_app_navigation(ui, runtime, ui_state);
 
-                    let bg = if is_active {
-                        theme.active_tab_background.unwrap_or(theme.accent.tint10)
-                    } else {
-                        theme
-                            .tab_background
-                            .unwrap_or(Color::hex(0x000000).alpha(0.0))
-                    };
-                    let hover_bg = if is_active { bg } else { theme.fill_hover };
+                    if !show_chat_tabs {
+                        return;
+                    }
 
-                    let label_color = if is_active {
-                        info.active_color
-                    } else if info.unread > 0 {
-                        theme.text
-                    } else {
-                        theme.text2
-                    };
+                    for info in &tab_infos {
+                        let is_active =
+                            ui_state.main_view == ActiveMainView::Chat && info.id == active_tab_id;
+                        let is_dragged = dragged_tab_id.as_deref() == Some(info.id.as_str());
+                        let (pt, pb, px) = if compact { (3, 4, 6) } else { (5, 6, 9) };
+                        let should_extend = has_multi_row
+                            && ui_state
+                                .tab_row_y
+                                .get(&info.id)
+                                .is_some_and(|&y| y + 1.0 < max_y);
 
-                    let icon_cache = &mut runtime.icon_cache;
-                    ui.key(&info.id, |ui| {
-                        let mut tab_stack =
-                            ui.stack().rounded_t(6).bg(bg).hover(|s| s.bg(hover_bg));
-                        if should_extend {
-                            tab_stack = tab_stack.w_fill();
-                        }
-                        if is_dragged {
-                            tab_stack = tab_stack.opacity(0.55);
-                        }
-                        let (_, resp) = tab_stack.children_with_response(|ui| {
-                            let mut inner_row = ui.row().pt(pt).pb(pb).px(px).gap(5).items_center();
+                        let bg = if is_active {
+                            theme.active_tab_background.unwrap_or(theme.accent.tint10)
+                        } else {
+                            theme
+                                .tab_background
+                                .unwrap_or(Color::hex(0x000000).alpha(0.0))
+                        };
+                        let hover_bg = if is_active { bg } else { theme.fill_hover };
+
+                        let label_color = if is_active {
+                            info.active_color
+                        } else if info.unread > 0 {
+                            theme.text
+                        } else {
+                            theme.text2
+                        };
+
+                        let icon_cache = &mut runtime.icon_cache;
+                        ui.key(&info.id, |ui| {
+                            let mut tab_stack =
+                                ui.stack().rounded_t(6).bg(bg).hover(|s| s.bg(hover_bg));
                             if should_extend {
-                                inner_row = inner_row.w_fill();
+                                tab_stack = tab_stack.w_fill();
                             }
-                            inner_row.children(|ui| {
-                                if info.is_home {
-                                    ui_icon(ui, icon_cache, UiIcon::Home, 13.0, label_color);
+                            if is_dragged {
+                                tab_stack = tab_stack.opacity(0.55);
+                            }
+                            let (_, resp) = tab_stack.children_with_response(|ui| {
+                                let mut inner_row =
+                                    ui.row().pt(pt).pb(pb).px(px).gap(5).items_center();
+                                if should_extend {
+                                    inner_row = inner_row.w_fill();
                                 }
-                                ui.text(&info.label)
-                                    .text_size(12)
-                                    .font_medium()
-                                    .line_height(19)
-                                    .text_color(label_color);
-                                if info.is_locked {
-                                    ui_icon(ui, icon_cache, UiIcon::Lock, 10.0, theme.text2);
+                                inner_row.children(|ui| {
+                                    if info.is_home {
+                                        ui_icon(ui, icon_cache, UiIcon::Home, 13.0, label_color);
+                                    }
+                                    ui.text(&info.label)
+                                        .text_size(12)
+                                        .font_medium()
+                                        .line_height(19)
+                                        .text_color(label_color);
+                                    if info.is_locked {
+                                        ui_icon(ui, icon_cache, UiIcon::Lock, 10.0, theme.text2);
+                                    }
+                                });
+
+                                // Active 2px bottom indicator bar
+                                if is_active {
+                                    ui.row()
+                                        .absolute()
+                                        .inset_x(0)
+                                        .bottom(0)
+                                        .h(2)
+                                        .bg(info.active_color);
+                                }
+
+                                // 5x5 live dot at top-left
+                                if info.is_live {
+                                    ui.row()
+                                        .absolute()
+                                        .top(3)
+                                        .left(2)
+                                        .size(5, 5)
+                                        .rounded_full()
+                                        .bg(info.active_color);
+                                }
+
+                                // Mention count pill at top-right
+                                if info.mentions > 0 {
+                                    ui.row()
+                                        .absolute()
+                                        .top(0)
+                                        .right(2)
+                                        .h(10)
+                                        .px(3)
+                                        .rounded(5)
+                                        .bg(theme.accent.tint20)
+                                        .center()
+                                        .children(|ui| {
+                                            ui.text(info.mentions.to_string())
+                                                .text_size(8)
+                                                .font_semibold()
+                                                .line_height(10)
+                                                .text_color(theme.link);
+                                        });
                                 }
                             });
 
-                            // Active 2px bottom indicator bar
-                            if is_active {
-                                ui.row()
-                                    .absolute()
-                                    .inset_x(0)
-                                    .bottom(0)
-                                    .h(2)
-                                    .bg(info.active_color);
+                            let rect = resp.rect();
+                            if rect.h > 0.0 && rect.w > 0.0 {
+                                if let Some(slot) = ui_state.tab_row_y.get_mut(&info.id) {
+                                    *slot = rect.y;
+                                } else {
+                                    ui_state.tab_row_y.insert(info.id.clone(), rect.y);
+                                }
+                                if let Some(slot) = ui_state.tab_rects.get_mut(&info.id) {
+                                    *slot = rect;
+                                } else {
+                                    ui_state.tab_rects.insert(info.id.clone(), rect);
+                                }
                             }
 
-                            // 5x5 live dot at top-left
-                            if info.is_live {
-                                ui.row()
-                                    .absolute()
-                                    .top(3)
-                                    .left(2)
-                                    .size(5, 5)
-                                    .rounded_full()
-                                    .bg(info.active_color);
+                            if resp.hovered() && dragged_tab_id.is_none() {
+                                ui.set_cursor(CursorIcon::Pointer);
                             }
-
-                            // Mention count pill at top-right
-                            if info.mentions > 0 {
-                                ui.row()
-                                    .absolute()
-                                    .top(0)
-                                    .right(2)
-                                    .h(10)
-                                    .px(3)
-                                    .rounded(5)
-                                    .bg(theme.accent.tint20)
-                                    .center()
-                                    .children(|ui| {
-                                        ui.text(info.mentions.to_string())
-                                            .text_size(8)
-                                            .font_semibold()
-                                            .line_height(10)
-                                            .text_color(theme.link);
-                                    });
+                            if resp.pressed()
+                                && !info.is_home
+                                && !info.is_locked
+                                && ui_state.tab_drag.is_none()
+                                && let Some((px, py)) = ui.input().pointer
+                            {
+                                start_drag = Some((info.id.clone(), px, py));
+                            }
+                            if resp.clicked() && !suppress_tab_click {
+                                select_tab = Some(info.id.clone());
+                            }
+                            if resp.middle_clicked() && !info.is_home {
+                                if info.is_locked {
+                                    locked_close_toast = true;
+                                } else {
+                                    confirm_close_tab = Some(info.id.clone());
+                                }
+                            }
+                            if resp.secondary_clicked() && !info.is_home {
+                                open_context = Some(TabContextMenuState {
+                                    tab_id: info.id.clone(),
+                                    anchor_x: rect.x,
+                                    anchor_y: rect.y + rect.h + 4.0,
+                                });
                             }
                         });
+                    }
 
-                        let rect = resp.rect();
-                        if rect.h > 0.0 && rect.w > 0.0 {
-                            if let Some(slot) = ui_state.tab_row_y.get_mut(&info.id) {
-                                *slot = rect.y;
-                            } else {
-                                ui_state.tab_row_y.insert(info.id.clone(), rect.y);
-                            }
-                            if let Some(slot) = ui_state.tab_rects.get_mut(&info.id) {
-                                *slot = rect;
-                            } else {
-                                ui_state.tab_rects.insert(info.id.clone(), rect);
-                            }
-                        }
+                    // `+` Add Channel button
+                    let (_, add_resp) = ui
+                        .row()
+                        .p(6)
+                        .rounded(4)
+                        .center()
+                        .hover(|s| s.bg(theme.fill_hover))
+                        .children_with_response(|ui| {
+                            ui_icon(ui, &mut runtime.icon_cache, UiIcon::Plus, 14.0, theme.text2);
+                        });
+                    if add_resp.hovered() {
+                        ui.set_cursor(CursorIcon::Pointer);
+                    }
+                    ui.tooltip(
+                        &add_resp,
+                        tr(lang, "Add channel (Ctrl+T)", "Добавить канал (Ctrl+T)"),
+                    );
+                    if add_resp.clicked() {
+                        open_add = true;
+                    }
+                });
 
-                        if resp.hovered() && dragged_tab_id.is_none() {
-                            ui.set_cursor(CursorIcon::Pointer);
-                        }
-                        if resp.pressed()
-                            && !info.is_home
-                            && !info.is_locked
-                            && ui_state.tab_drag.is_none()
-                            && let Some((px, py)) = ui.input().pointer
-                        {
-                            start_drag = Some((info.id.clone(), px, py));
-                        }
-                        if resp.clicked() && !suppress_tab_click {
-                            select_tab = Some(info.id.clone());
-                        }
-                        if resp.middle_clicked() && !info.is_home {
-                            if info.is_locked {
-                                locked_close_toast = true;
-                            } else {
-                                confirm_close_tab = Some(info.id.clone());
-                            }
-                        }
-                        if resp.secondary_clicked() && !info.is_home {
-                            open_context = Some(TabContextMenuState {
-                                tab_id: info.id.clone(),
-                                anchor_x: rect.x,
-                                anchor_y: rect.y + rect.h + 4.0,
-                            });
-                        }
-                    });
-                }
-
-                // `+` Add Channel button
-                let (_, add_resp) = ui
-                    .row()
-                    .p(6)
-                    .rounded(4)
-                    .center()
-                    .hover(|s| s.bg(theme.fill_hover))
-                    .children_with_response(|ui| {
-                        ui_icon(ui, &mut runtime.icon_cache, UiIcon::Plus, 14.0, theme.text2);
-                    });
-                if add_resp.hovered() {
-                    ui.set_cursor(CursorIcon::Pointer);
-                }
-                ui.tooltip(
-                    &add_resp,
-                    tr(lang, "Add channel (Ctrl+T)", "Добавить канал (Ctrl+T)"),
-                );
-                if add_resp.clicked() {
-                    open_add = true;
-                }
-            });
+            if windows_chrome {
+                ui_state.window_control_rects =
+                    render_windows_header_controls(ui, runtime, ui_state);
+            } else {
+                ui_state.window_control_rects = WindowControlRects::default();
+                ui_state.window_control_hovered = [false; 3];
+            }
+        });
 
         hairline_h(ui, theme.border);
     });

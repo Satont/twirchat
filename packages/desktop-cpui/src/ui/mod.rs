@@ -17,6 +17,7 @@ pub mod state;
 pub mod tab_bar;
 pub mod user_card;
 pub mod widgets;
+pub mod window_chrome;
 
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
@@ -47,6 +48,7 @@ use crate::ui::splits::render_watched_splits;
 use crate::ui::state::{ActiveMainView, ModalKind, PaneFilteredCache, UiState};
 use crate::ui::tab_bar::render_app_header;
 use crate::ui::widgets::hairline_h;
+use crate::ui::window_chrome::uses_frameless_windows_titlebar;
 
 pub const DEFAULT_MAIN_WINDOW_SIZE: (f32, f32) = (1280.0, 800.0);
 
@@ -69,6 +71,7 @@ pub fn build_main_window_options(
         .size(w, h)
         .min_size(320, 240)
         .resizable(true)
+        .decorations(!uses_frameless_windows_titlebar())
         .app_id("dev.twirchat.app")
         .transparent(runtime.resolved_theme.window_background.is_some())
         .appearance(if is_light {
