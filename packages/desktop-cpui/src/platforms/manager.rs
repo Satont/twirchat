@@ -1,0 +1,972 @@
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::Arc;
+use std::time::Duration;
+
+use tokio::sync::{Mutex, RwLock, Semaphore, broadcast, mpsc, watch};
+use tokio::task::JoinHandle;
+use tracing::{debug, info};
+
+use crate::config::AppConfig;
+use crate::model::{
+    Account, ModerationAction, NormalizedChatMessage, Platform, PlatformConnectionState,
+    WatchedChannel, chat_message_identity,
+};
+use crate::net::auth::{KickAuth, YouTubeAuth};
+use crate::net::backend_ws::BackendClient;
+use crate::net::error::NetError;
+use crate::platforms::events::PlatformRuntimeEvent;
+use crate::platforms::kick::{KickAdapter, KickAdapterConfig, KickApiClient, KickChannelResolver};
+use crate::platforms::status_poller::{StatusPoller, StatusPollerDeps};
+use crate::platforms::twitch::{
+    CommandExecutionResult, TwitchBadgeCatalog, TwitchCommandDispatcher, TwitchHelixClient,
+    TwitchHelixCredentials, TwitchHistoryClient, TwitchHistoryQuery, TwitchIrcAuth,
+    TwitchIrcReader, TwitchIrcReaderConfig, TwitchSendOutcome, TwitchSenderPool,
+};
+use crate::platforms::vkplay::{VkPlayAdapter, VkPlayAdapterConfig};
+use crate::platforms::youtube::{YouTubeAdapter, YouTubeAdapterConfig};
+use crate::store::{AccountStore, Database, WatchedChannelStore};
+
+pub const HOME_BUFFER_CAPACITY: usize = 500;
+pub const WATCHED_BUFFER_CAPACITY: usize = 200;
+const MAX_CONCURRENT_ACTIVATIONS: usize = 4;
+
+/// Bounded ring buffer with identity-based deduplication.
+#[derive(Debug, Clone)]
+pub struct MessageRingBuffer {
+    capacity: usize,
+    items: VecDeque<NormalizedChatMessage>,
+    identities: HashSet<String>,
+}
+
+impl MessageRingBuffer {
+    pub fn new(capacity: usize) -> Self {
+        let cap = capacity.max(1);
+        Self {
+            capacity: cap,
+            items: VecDeque::with_capacity(cap),
+            identities: HashSet::with_capacity(cap),
+        }
+    }
+
+    pub fn push(&mut self, message: NormalizedChatMessage) -> bool {
+        let key = chat_message_identity(message.platform, &message.channel_id, &message.id);
+        if !self.identities.insert(key) {
+            return false;
+        }
+        while self.items.len() >= self.capacity {
+            if let Some(evicted) = self.items.pop_front() {
+                let evicted_key =
+                    chat_message_identity(evicted.platform, &evicted.channel_id, &evicted.id);
+                self.identities.remove(&evicted_key);
+            }
+        }
+        self.items.push_back(message);
+        true
+    }
+
+    pub fn prepend_history(&mut self, history: Vec<NormalizedChatMessage>) {
+        if history.is_empty() {
+            return;
+        }
+        let existing: Vec<NormalizedChatMessage> = self.items.drain(..).collect();
+        self.identities.clear();
+        for msg in history {
+            self.push(msg);
+        }
+        for msg in existing {
+            self.push(msg);
+        }
+    }
+
+    pub fn snapshot(&self) -> Vec<NormalizedChatMessage> {
+        self.items.iter().cloned().collect()
+    }
+
+    pub fn len(&self) -> usize {
+        self.items.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.items.is_empty()
+    }
+}
+
+enum ActiveAdapter {
+    Twitch(TwitchIrcReader),
+    Kick(KickAdapter),
+    YouTube(YouTubeAdapter),
+    VkPlay(VkPlayAdapter),
+}
+
+impl ActiveAdapter {
+    fn stop_now(&self) {
+        match self {
+            ActiveAdapter::Twitch(a) => a.stop_now(),
+            ActiveAdapter::Kick(a) => a.stop_now(),
+            ActiveAdapter::YouTube(a) => a.stop_now(),
+            ActiveAdapter::VkPlay(a) => a.stop_now(),
+        }
+    }
+
+    async fn disconnect(self) {
+        match self {
+            ActiveAdapter::Twitch(a) => a.disconnect().await,
+            ActiveAdapter::Kick(a) => a.disconnect().await,
+            ActiveAdapter::YouTube(a) => a.disconnect().await,
+            ActiveAdapter::VkPlay(a) => a.disconnect().await,
+        }
+    }
+}
+
+struct ActiveWatchedEntry {
+    channel: WatchedChannel,
+    adapter: ActiveAdapter,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SendChatOutcome {
+    TwitchSent(TwitchSendOutcome),
+    TwitchCommandHandled(String),
+    KickSent { message_id: Option<String> },
+    YouTubeSent { message_id: String },
+    VkPlaySent,
+}
+
+/// Unified Home aggregator (500-msg buffer) + WatchedChannelManager (lazy activation,
+/// 200-msg buffers, history preload, per-pane -> per-watched -> default sender routing).
+pub struct PlatformCoordinator {
+    config: AppConfig,
+    accounts: AccountStore,
+    watched_store: WatchedChannelStore,
+    badges: TwitchBadgeCatalog,
+    backend: Option<BackendClient>,
+    twitch_sender_pool: TwitchSenderPool,
+    twitch_history: TwitchHistoryClient,
+    twitch_helix: TwitchHelixClient,
+    twitch_commands: TwitchCommandDispatcher,
+    kick_resolver: KickChannelResolver,
+    kick_api: KickApiClient,
+    youtube_auth: Option<YouTubeAuth>,
+    status_poller: Arc<Mutex<StatusPoller>>,
+    home_adapters: Arc<Mutex<HashMap<Platform, (String, ActiveAdapter)>>>,
+    home_buffer: Arc<RwLock<MessageRingBuffer>>,
+    watched_active: Arc<Mutex<HashMap<String, ActiveWatchedEntry>>>,
+    watched_buffers: Arc<RwLock<HashMap<String, MessageRingBuffer>>>,
+    connection_states: Arc<RwLock<HashMap<String, PlatformConnectionState>>>,
+    internal_tx: mpsc::Sender<PlatformRuntimeEvent>,
+    broadcast_tx: broadcast::Sender<PlatformRuntimeEvent>,
+    pump_shutdown: watch::Sender<bool>,
+    pump_task: Option<JoinHandle<()>>,
+    preload_history: bool,
+}
+
+impl PlatformCoordinator {
+    pub fn new(
+        config: AppConfig,
+        db: Database,
+        backend: Option<BackendClient>,
+    ) -> Result<Self, NetError> {
+        let accounts = AccountStore::new(db.clone());
+        let watched_store = WatchedChannelStore::new(db.clone());
+        let badges = TwitchBadgeCatalog::new();
+        let twitch_sender_pool =
+            TwitchSenderPool::new(config.endpoints.twitch_irc_ws_url.clone(), accounts.clone());
+        let twitch_history = TwitchHistoryClient::new(backend.clone(), badges.clone())?;
+        let twitch_helix = TwitchHelixClient::new(config.endpoints.twitch_helix_url.clone())?;
+        let twitch_commands = TwitchCommandDispatcher::new(twitch_helix.clone());
+        let kick_resolver =
+            KickChannelResolver::new(config.endpoints.kick_api_url.clone(), backend.clone())?;
+        let kick_auth = match &backend {
+            Some(b) => KickAuth::new(&config, db.clone(), b.clone()).ok(),
+            None => None,
+        };
+        let kick_api = KickApiClient::new(
+            config.endpoints.kick_public_api_url.clone(),
+            accounts.clone(),
+            kick_auth,
+        )?;
+        let youtube_auth = YouTubeAuth::new(&config, db).ok();
+
+        let status_poller = StatusPoller::new(StatusPollerDeps {
+            backend: backend.clone(),
+            helix: twitch_helix.clone(),
+            kick_resolver: kick_resolver.clone(),
+            accounts: accounts.clone(),
+            twitch_client_id: config.oauth_clients.twitch_client_id.clone(),
+        });
+
+        let (internal_tx, internal_rx) = mpsc::channel(1024);
+        let (broadcast_tx, _) = broadcast::channel(1024);
+        let (pump_shutdown, pump_shutdown_rx) = watch::channel(false);
+
+        let home_buffer = Arc::new(RwLock::new(MessageRingBuffer::new(HOME_BUFFER_CAPACITY)));
+        let watched_buffers = Arc::new(RwLock::new(HashMap::new()));
+        let connection_states = Arc::new(RwLock::new(HashMap::new()));
+
+        let pump_task = tokio::spawn(run_event_pump(
+            internal_rx,
+            broadcast_tx.clone(),
+            home_buffer.clone(),
+            watched_buffers.clone(),
+            connection_states.clone(),
+            pump_shutdown_rx,
+        ));
+
+        Ok(Self {
+            config,
+            accounts,
+            watched_store,
+            badges,
+            backend,
+            twitch_sender_pool,
+            twitch_history,
+            twitch_helix,
+            twitch_commands,
+            kick_resolver,
+            kick_api,
+            youtube_auth,
+            status_poller: Arc::new(Mutex::new(status_poller)),
+            home_adapters: Arc::new(Mutex::new(HashMap::new())),
+            home_buffer,
+            watched_active: Arc::new(Mutex::new(HashMap::new())),
+            watched_buffers,
+            connection_states,
+            internal_tx,
+            broadcast_tx,
+            pump_shutdown,
+            pump_task: Some(pump_task),
+            preload_history: true,
+        })
+    }
+
+    pub fn with_history_client(mut self, history: TwitchHistoryClient) -> Self {
+        self.twitch_history = history;
+        self
+    }
+
+    pub fn with_preload_history(mut self, enabled: bool) -> Self {
+        self.preload_history = enabled;
+        self
+    }
+
+    pub fn with_sender_outcome_timeout(mut self, timeout: Duration) -> Self {
+        self.twitch_sender_pool = self
+            .twitch_sender_pool
+            .clone()
+            .with_outcome_timeout(timeout);
+        self
+    }
+
+    pub fn subscribe_events(&self) -> broadcast::Receiver<PlatformRuntimeEvent> {
+        self.broadcast_tx.subscribe()
+    }
+
+    pub fn badges(&self) -> &TwitchBadgeCatalog {
+        &self.badges
+    }
+
+    pub fn sender_pool(&self) -> &TwitchSenderPool {
+        &self.twitch_sender_pool
+    }
+
+    pub fn helix(&self) -> &TwitchHelixClient {
+        &self.twitch_helix
+    }
+
+    pub fn kick_api(&self) -> &KickApiClient {
+        &self.kick_api
+    }
+
+    pub fn history_client(&self) -> &TwitchHistoryClient {
+        &self.twitch_history
+    }
+
+    pub async fn start_status_poller(&self, interval: Duration) {
+        self.status_poller
+            .lock()
+            .await
+            .start(interval, self.internal_tx.clone());
+    }
+
+    // ============================================================
+    // Home Aggregator (500-msg ring buffer)
+    // ============================================================
+
+    pub async fn connect_home_channel(
+        &self,
+        platform: Platform,
+        channel_slug: &str,
+    ) -> Result<(), NetError> {
+        let norm_slug = platform.normalize_channel_slug(channel_slug);
+        let owner_id = format!("home:{}", platform.as_str());
+        let account = self.accounts.find_by_platform(platform)?;
+        let adapter = self.spawn_adapter(platform, &owner_id, &norm_slug, account.as_ref())?;
+
+        if let Some((_, old)) = self
+            .home_adapters
+            .lock()
+            .await
+            .insert(platform, (norm_slug, adapter))
+        {
+            old.disconnect().await;
+        }
+        Ok(())
+    }
+
+    pub async fn disconnect_home_channel(&self, platform: Platform) {
+        if let Some((_, old)) = self.home_adapters.lock().await.remove(&platform) {
+            old.disconnect().await;
+        }
+    }
+
+    pub async fn home_messages(&self) -> Vec<NormalizedChatMessage> {
+        self.home_buffer.read().await.snapshot()
+    }
+
+    // ============================================================
+    // WatchedChannelManager (lazy activation + 200-msg buffers)
+    // ============================================================
+
+    /// Synchronizes active watched channel connections to match the currently open tab/split IDs.
+    /// Channels no longer referenced disconnect cleanly; newly referenced channels activate lazily
+    /// (up to 4 concurrently) and preload recent Twitch history.
+    pub async fn set_active_watched_channels(
+        &self,
+        active_ids: &[String],
+    ) -> Result<Vec<String>, NetError> {
+        let wanted: HashSet<String> = active_ids.iter().cloned().collect();
+
+        // 1. Disconnect channels no longer referenced.
+        let to_disconnect: Vec<(String, ActiveWatchedEntry)> = {
+            let mut active = self.watched_active.lock().await;
+            let remove_keys: Vec<String> = active
+                .keys()
+                .filter(|id| !wanted.contains(*id))
+                .cloned()
+                .collect();
+            let mut removed = Vec::with_capacity(remove_keys.len());
+            for key in remove_keys {
+                if let Some(entry) = active.remove(&key) {
+                    removed.push((key, entry));
+                }
+            }
+            removed
+        };
+
+        for (id, entry) in to_disconnect {
+            if entry.channel.platform == Platform::Twitch
+                && let Ok(Some(sender)) =
+                    self.resolve_sender_account(Platform::Twitch, None, Some(&id))
+            {
+                self.twitch_sender_pool
+                    .release_channel(&sender.id, &entry.channel.channel_slug)
+                    .await;
+            }
+            entry.adapter.disconnect().await;
+        }
+
+        // 2. Identify newly requested channels not yet active.
+        let missing_ids: Vec<String> = {
+            let active = self.watched_active.lock().await;
+            wanted
+                .into_iter()
+                .filter(|id| !active.contains_key(id))
+                .collect()
+        };
+
+        let sem = Arc::new(Semaphore::new(MAX_CONCURRENT_ACTIVATIONS));
+        let mut newly_activated = Vec::new();
+
+        for wid in missing_ids {
+            let Some(channel) = self.watched_store.find_by_id(&wid)? else {
+                continue;
+            };
+            let _permit = sem.acquire().await.map_err(|_| NetError::Cancelled)?;
+
+            let buf_key = watched_buffer_key(channel.platform, &channel.channel_slug);
+            self.watched_buffers
+                .write()
+                .await
+                .entry(buf_key.clone())
+                .or_insert_with(|| MessageRingBuffer::new(WATCHED_BUFFER_CAPACITY));
+
+            let sender_account =
+                self.resolve_sender_account(channel.platform, None, Some(&channel.id))?;
+            let adapter = self.spawn_adapter(
+                channel.platform,
+                &channel.id,
+                &channel.channel_slug,
+                sender_account.as_ref(),
+            )?;
+
+            if channel.platform == Platform::Twitch
+                && let Some(acc) = &sender_account
+            {
+                let _ = self
+                    .twitch_sender_pool
+                    .retain_channel(&acc.id, &channel.channel_slug)
+                    .await;
+            }
+
+            if self.preload_history && channel.platform == Platform::Twitch {
+                let history_client = self.twitch_history.clone();
+                let slug = channel.channel_slug.clone();
+                let buffers = self.watched_buffers.clone();
+                let event_tx = self.internal_tx.clone();
+                tokio::spawn(async move {
+                    let query = TwitchHistoryQuery {
+                        channel: slug.clone(),
+                        limit: WATCHED_BUFFER_CAPACITY,
+                        ..TwitchHistoryQuery::default()
+                    };
+                    match history_client.fetch(&query).await {
+                        Ok(msgs) if !msgs.is_empty() => {
+                            if let Some(buf) = buffers.write().await.get_mut(&buf_key) {
+                                buf.prepend_history(msgs.clone());
+                            }
+                            let _ = event_tx.send(PlatformRuntimeEvent::ChatBatch(msgs)).await;
+                        }
+                        Ok(_) => {}
+                        Err(err) => {
+                            debug!(channel = %slug, error = %err, "recent history preload skipped");
+                        }
+                    }
+                });
+            }
+
+            self.watched_active.lock().await.insert(
+                channel.id.clone(),
+                ActiveWatchedEntry {
+                    channel: channel.clone(),
+                    adapter,
+                },
+            );
+            newly_activated.push(channel.id);
+        }
+
+        info!(
+            count = newly_activated.len(),
+            "synchronized active watched channels"
+        );
+        Ok(newly_activated)
+    }
+
+    pub async fn active_watched_channel_ids(&self) -> Vec<String> {
+        self.watched_active.lock().await.keys().cloned().collect()
+    }
+
+    pub async fn watched_messages(
+        &self,
+        platform: Platform,
+        channel_slug: &str,
+    ) -> Vec<NormalizedChatMessage> {
+        let key = watched_buffer_key(platform, channel_slug);
+        self.watched_buffers
+            .read()
+            .await
+            .get(&key)
+            .map(MessageRingBuffer::snapshot)
+            .unwrap_or_default()
+    }
+
+    pub async fn connection_state(&self, owner_id: &str) -> Option<PlatformConnectionState> {
+        self.connection_states.read().await.get(owner_id).cloned()
+    }
+
+    // ============================================================
+    // Per-pane -> per-watched-channel -> platform-default sender routing
+    // ============================================================
+
+    pub fn resolve_sender_account(
+        &self,
+        platform: Platform,
+        pane_account_id: Option<&str>,
+        watched_channel_id: Option<&str>,
+    ) -> Result<Option<Account>, NetError> {
+        // 1. Per-pane override
+        if let Some(pid) = pane_account_id.filter(|s| !s.is_empty()) {
+            let found = self.accounts.find_by_id(pid)?;
+            match found {
+                Some(acc) if acc.platform == platform => return Ok(Some(acc)),
+                _ => {
+                    return Err(NetError::AuthRequired(format!(
+                        "pane account '{pid}' not found for platform {platform}"
+                    )));
+                }
+            }
+        }
+
+        // 2. Per-watched-channel override
+        if let Some(wid) = watched_channel_id.filter(|s| !s.is_empty())
+            && let Some(watched) = self.watched_store.find_by_id(wid)?
+            && let Some(watched_acc_id) = watched.account_id.as_deref().filter(|s| !s.is_empty())
+            && let Some(acc) = self.accounts.find_by_id(watched_acc_id)?
+            && acc.platform == platform
+        {
+            return Ok(Some(acc));
+        }
+
+        // 3. Platform default active account (None when anonymous)
+        Ok(self.accounts.find_by_platform(platform)?)
+    }
+
+    /// Sends a message or executes a Twitch slash command using `pane -> watched -> default` routing.
+    pub async fn send_message(
+        &self,
+        platform: Platform,
+        channel_slug: &str,
+        text: &str,
+        reply_to_message_id: Option<&str>,
+        pane_account_id: Option<&str>,
+        watched_channel_id: Option<&str>,
+    ) -> Result<SendChatOutcome, NetError> {
+        let sender = self
+            .resolve_sender_account(platform, pane_account_id, watched_channel_id)?
+            .ok_or_else(|| {
+                NetError::AuthRequired(format!(
+                    "sign in to {} before sending messages",
+                    platform.display_name()
+                ))
+            })?;
+
+        match platform {
+            Platform::Twitch => {
+                let norm_channel = Platform::Twitch.normalize_channel_id(channel_slug);
+                // Dispatch slash commands through Helix when starting with `/`.
+                if text.trim_start().starts_with('/') {
+                    if let Some(client_id) = self.config.oauth_clients.twitch_client_id.clone()
+                        && let Some(tokens) = self.accounts.get_tokens(&sender.id)?
+                    {
+                        let creds = TwitchHelixCredentials {
+                            access_token: tokens.access_token,
+                            client_id,
+                            user_id: sender.platform_user_id.clone(),
+                        };
+                        let broadcaster_id = self
+                            .twitch_helix
+                            .resolve_user_id(&creds, &norm_channel)
+                            .await?;
+                        match self
+                            .twitch_commands
+                            .execute(&creds, &broadcaster_id, text)
+                            .await?
+                        {
+                            CommandExecutionResult::Handled { feedback } => {
+                                return Ok(SendChatOutcome::TwitchCommandHandled(feedback));
+                            }
+                            CommandExecutionResult::PassThrough {
+                                text: pass_text,
+                                is_action,
+                            } => {
+                                let outcome = self
+                                    .twitch_sender_pool
+                                    .send_message(
+                                        &sender.id,
+                                        &norm_channel,
+                                        &pass_text,
+                                        reply_to_message_id,
+                                        is_action,
+                                    )
+                                    .await?;
+                                return Ok(SendChatOutcome::TwitchSent(outcome));
+                            }
+                        }
+                    } else if let Some(action_text) = text.trim().strip_prefix("/me ") {
+                        let outcome = self
+                            .twitch_sender_pool
+                            .send_message(
+                                &sender.id,
+                                &norm_channel,
+                                action_text.trim(),
+                                reply_to_message_id,
+                                true,
+                            )
+                            .await?;
+                        return Ok(SendChatOutcome::TwitchSent(outcome));
+                    }
+                }
+
+                let outcome = self
+                    .twitch_sender_pool
+                    .send_message(&sender.id, &norm_channel, text, reply_to_message_id, false)
+                    .await?;
+                Ok(SendChatOutcome::TwitchSent(outcome))
+            }
+            Platform::Kick => {
+                let norm_slug = Platform::Kick.normalize_channel_id(channel_slug);
+                let broadcaster_id = self
+                    .resolve_kick_broadcaster_id(&norm_slug, watched_channel_id)
+                    .await?;
+                let receipt = self
+                    .kick_api
+                    .send_message(&sender.id, broadcaster_id, text, reply_to_message_id)
+                    .await?;
+                Ok(SendChatOutcome::KickSent {
+                    message_id: receipt.message_id,
+                })
+            }
+            Platform::YouTube => {
+                let active = self.watched_active.lock().await;
+                if let Some(wid) = watched_channel_id
+                    && let Some(ActiveWatchedEntry {
+                        adapter: ActiveAdapter::YouTube(yt),
+                        ..
+                    }) = active.get(wid)
+                {
+                    let msg_id = yt.send_message(&sender.id, text).await?;
+                    return Ok(SendChatOutcome::YouTubeSent { message_id: msg_id });
+                }
+                drop(active);
+
+                let home = self.home_adapters.lock().await;
+                if let Some((_, ActiveAdapter::YouTube(yt))) = home.get(&Platform::YouTube) {
+                    let msg_id = yt.send_message(&sender.id, text).await?;
+                    return Ok(SendChatOutcome::YouTubeSent { message_id: msg_id });
+                }
+                Err(NetError::NotFound(
+                    "no active YouTube chat session for sending".to_string(),
+                ))
+            }
+            Platform::VkPlay => {
+                let active = self.watched_active.lock().await;
+                if let Some(wid) = watched_channel_id
+                    && let Some(ActiveWatchedEntry {
+                        adapter: ActiveAdapter::VkPlay(vk),
+                        ..
+                    }) = active.get(wid)
+                {
+                    vk.send_message(&sender.id, text).await?;
+                    return Ok(SendChatOutcome::VkPlaySent);
+                }
+                drop(active);
+
+                let home = self.home_adapters.lock().await;
+                if let Some((_, ActiveAdapter::VkPlay(vk))) = home.get(&Platform::VkPlay) {
+                    vk.send_message(&sender.id, text).await?;
+                    return Ok(SendChatOutcome::VkPlaySent);
+                }
+                Err(NetError::NotFound(
+                    "no active VK Play Live chat session for sending".to_string(),
+                ))
+            }
+        }
+    }
+
+    /// Executes a moderation action (delete, timeout, ban) on Twitch or Kick.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn moderate(
+        &self,
+        platform: Platform,
+        channel_slug: &str,
+        action: ModerationAction,
+        target_user_id: Option<&str>,
+        message_id: Option<&str>,
+        duration_seconds: Option<u32>,
+        reason: Option<&str>,
+        pane_account_id: Option<&str>,
+        watched_channel_id: Option<&str>,
+    ) -> Result<(), NetError> {
+        let sender = self
+            .resolve_sender_account(platform, pane_account_id, watched_channel_id)?
+            .ok_or_else(|| {
+                NetError::AuthRequired(format!(
+                    "sign in to {} before moderating",
+                    platform.display_name()
+                ))
+            })?;
+
+        match platform {
+            Platform::Twitch => {
+                let client_id = self
+                    .config
+                    .oauth_clients
+                    .twitch_client_id
+                    .clone()
+                    .ok_or_else(|| NetError::OAuth("missing Twitch client_id".to_string()))?;
+                let tokens = self
+                    .accounts
+                    .get_tokens(&sender.id)?
+                    .ok_or_else(|| NetError::AuthRequired("missing Twitch tokens".to_string()))?;
+                let creds = TwitchHelixCredentials {
+                    access_token: tokens.access_token,
+                    client_id,
+                    user_id: sender.platform_user_id,
+                };
+                let broadcaster_id = self
+                    .twitch_helix
+                    .resolve_user_id(&creds, channel_slug)
+                    .await?;
+                match action {
+                    ModerationAction::DeleteMessage => {
+                        let mid = message_id.ok_or_else(|| {
+                            NetError::InvalidArgument("message_id required for delete".to_string())
+                        })?;
+                        self.twitch_helix
+                            .delete_message(&creds, &broadcaster_id, mid)
+                            .await
+                    }
+                    ModerationAction::Timeout => {
+                        let uid = target_user_id.ok_or_else(|| {
+                            NetError::InvalidArgument(
+                                "target_user_id required for timeout".to_string(),
+                            )
+                        })?;
+                        self.twitch_helix
+                            .timeout_user(
+                                &creds,
+                                &broadcaster_id,
+                                uid,
+                                duration_seconds.unwrap_or(600),
+                                reason,
+                            )
+                            .await
+                    }
+                    ModerationAction::Ban => {
+                        let uid = target_user_id.ok_or_else(|| {
+                            NetError::InvalidArgument("target_user_id required for ban".to_string())
+                        })?;
+                        self.twitch_helix
+                            .ban_user(&creds, &broadcaster_id, uid, reason)
+                            .await
+                    }
+                }
+            }
+            Platform::Kick => {
+                let norm_slug = Platform::Kick.normalize_channel_id(channel_slug);
+                let broadcaster_id = self
+                    .resolve_kick_broadcaster_id(&norm_slug, watched_channel_id)
+                    .await?;
+                match action {
+                    ModerationAction::DeleteMessage => {
+                        let mid = message_id.ok_or_else(|| {
+                            NetError::InvalidArgument("message_id required for delete".to_string())
+                        })?;
+                        self.kick_api.delete_message(&sender.id, mid).await
+                    }
+                    ModerationAction::Timeout => {
+                        let uid: u64 =
+                            target_user_id.and_then(|s| s.parse().ok()).ok_or_else(|| {
+                                NetError::InvalidArgument(
+                                    "numeric target_user_id required for Kick timeout".to_string(),
+                                )
+                            })?;
+                        let mins = duration_seconds.unwrap_or(600).div_ceil(60).max(1);
+                        self.kick_api
+                            .ban_or_timeout_user(
+                                &sender.id,
+                                broadcaster_id,
+                                uid,
+                                Some(mins),
+                                reason,
+                            )
+                            .await
+                    }
+                    ModerationAction::Ban => {
+                        let uid: u64 =
+                            target_user_id.and_then(|s| s.parse().ok()).ok_or_else(|| {
+                                NetError::InvalidArgument(
+                                    "numeric target_user_id required for Kick ban".to_string(),
+                                )
+                            })?;
+                        self.kick_api
+                            .ban_or_timeout_user(&sender.id, broadcaster_id, uid, None, reason)
+                            .await
+                    }
+                }
+            }
+            _ => Err(NetError::InvalidArgument(format!(
+                "moderation is not supported on {platform}"
+            ))),
+        }
+    }
+
+    pub async fn shutdown(mut self) {
+        self.status_poller.lock().await.stop().await;
+        let home_list: Vec<ActiveAdapter> = self
+            .home_adapters
+            .lock()
+            .await
+            .drain()
+            .map(|(_, (_, a))| a)
+            .collect();
+        for adapter in home_list {
+            adapter.disconnect().await;
+        }
+        let watched_list: Vec<ActiveAdapter> = self
+            .watched_active
+            .lock()
+            .await
+            .drain()
+            .map(|(_, e)| e.adapter)
+            .collect();
+        for adapter in watched_list {
+            adapter.disconnect().await;
+        }
+        self.twitch_sender_pool.shutdown_all().await;
+        let _ = self.pump_shutdown.send(true);
+        if let Some(task) = self.pump_task.take() {
+            let _ = task.await;
+        }
+    }
+
+    async fn resolve_kick_broadcaster_id(
+        &self,
+        slug: &str,
+        watched_channel_id: Option<&str>,
+    ) -> Result<u64, NetError> {
+        if let Some(wid) = watched_channel_id {
+            let active = self.watched_active.lock().await;
+            if let Some(ActiveWatchedEntry {
+                adapter: ActiveAdapter::Kick(ka),
+                ..
+            }) = active.get(wid)
+                && let Some(bid) = ka.broadcaster_user_id().await
+            {
+                return Ok(bid);
+            }
+        }
+        let resolved = self.kick_resolver.resolve(slug).await?;
+        Ok(resolved.broadcaster_user_id)
+    }
+
+    fn spawn_adapter(
+        &self,
+        platform: Platform,
+        owner_id: &str,
+        channel_slug: &str,
+        account: Option<&Account>,
+    ) -> Result<ActiveAdapter, NetError> {
+        match platform {
+            Platform::Twitch => {
+                let auth = account.and_then(|acc| {
+                    self.accounts
+                        .get_tokens(&acc.id)
+                        .ok()
+                        .flatten()
+                        .map(|tok| TwitchIrcAuth {
+                            login: acc.username.clone(),
+                            access_token: tok.access_token,
+                        })
+                });
+                let reader = TwitchIrcReader::spawn(
+                    TwitchIrcReaderConfig {
+                        owner_id: owner_id.to_string(),
+                        channel_slug: channel_slug.to_string(),
+                        ws_url: self.config.endpoints.twitch_irc_ws_url.clone(),
+                        auth,
+                        request_membership: true,
+                        reconnect_delay: Duration::from_secs(5),
+                    },
+                    self.badges.clone(),
+                    self.internal_tx.clone(),
+                );
+                Ok(ActiveAdapter::Twitch(reader))
+            }
+            Platform::Kick => {
+                let adapter = KickAdapter::spawn(
+                    KickAdapterConfig {
+                        owner_id: owner_id.to_string(),
+                        channel_slug: channel_slug.to_string(),
+                        realtime_url: self.config.endpoints.kick_realtime_url.clone(),
+                        authenticated: account.is_some(),
+                    },
+                    self.kick_resolver.clone(),
+                    self.internal_tx.clone(),
+                );
+                Ok(ActiveAdapter::Kick(adapter))
+            }
+            Platform::YouTube => {
+                let adapter = YouTubeAdapter::spawn(
+                    YouTubeAdapterConfig::new(
+                        owner_id.to_string(),
+                        channel_slug.to_string(),
+                        account.map(|a| a.id.clone()),
+                    ),
+                    self.accounts.clone(),
+                    self.youtube_auth.clone(),
+                    self.backend.clone(),
+                    self.internal_tx.clone(),
+                )?;
+                Ok(ActiveAdapter::YouTube(adapter))
+            }
+            Platform::VkPlay => {
+                let adapter = VkPlayAdapter::spawn(
+                    VkPlayAdapterConfig::new(
+                        owner_id.to_string(),
+                        channel_slug.to_string(),
+                        account.map(|a| a.id.clone()),
+                    ),
+                    self.accounts.clone(),
+                    self.internal_tx.clone(),
+                )?;
+                Ok(ActiveAdapter::VkPlay(adapter))
+            }
+        }
+    }
+}
+
+impl Drop for PlatformCoordinator {
+    fn drop(&mut self) {
+        let _ = self.pump_shutdown.send(true);
+        if let Ok(home) = self.home_adapters.try_lock() {
+            for (_, (_, adapter)) in home.iter() {
+                adapter.stop_now();
+            }
+        }
+        if let Ok(watched) = self.watched_active.try_lock() {
+            for (_, entry) in watched.iter() {
+                entry.adapter.stop_now();
+            }
+        }
+    }
+}
+
+fn watched_buffer_key(platform: Platform, channel_slug: &str) -> String {
+    format!(
+        "{}:{}",
+        platform.as_str(),
+        platform.normalize_channel_id(channel_slug)
+    )
+}
+
+async fn run_event_pump(
+    mut rx: mpsc::Receiver<PlatformRuntimeEvent>,
+    broadcast_tx: broadcast::Sender<PlatformRuntimeEvent>,
+    home_buffer: Arc<RwLock<MessageRingBuffer>>,
+    watched_buffers: Arc<RwLock<HashMap<String, MessageRingBuffer>>>,
+    connection_states: Arc<RwLock<HashMap<String, PlatformConnectionState>>>,
+    mut shutdown_rx: watch::Receiver<bool>,
+) {
+    loop {
+        tokio::select! {
+            changed = shutdown_rx.changed() => {
+                if changed.is_err() || *shutdown_rx.borrow() {
+                    break;
+                }
+            }
+            event = rx.recv() => {
+                let Some(ev) = event else {
+                    break;
+                };
+                match &ev {
+                    PlatformRuntimeEvent::ChatMessage(msg) | PlatformRuntimeEvent::Notice(msg) => {
+                        home_buffer.write().await.push((**msg).clone());
+                        let key = watched_buffer_key(msg.platform, &msg.channel_id);
+                        let mut map = watched_buffers.write().await;
+                        if let Some(buf) = map.get_mut(&key) {
+                            buf.push((**msg).clone());
+                        }
+                    }
+                    PlatformRuntimeEvent::ConnectionState { owner_id, state, .. } => {
+                        connection_states
+                            .write()
+                            .await
+                            .insert(owner_id.clone(), state.clone());
+                    }
+                    _ => {}
+                }
+                let _ = broadcast_tx.send(ev);
+            }
+        }
+    }
+}
