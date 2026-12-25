@@ -238,6 +238,7 @@ fn embedded_kick_role_badge_uri(badge_type: &str) -> Option<&'static str> {
 
 pub fn normalize_kick_chat_message(
     msg: &KickChatMessagePayload,
+    channel_slug: Option<&str>,
     broadcaster_user_id: Option<u64>,
     subscriber_badges: &[KickSubscriberBadge],
 ) -> NormalizedChatMessage {
@@ -253,11 +254,16 @@ pub fn normalize_kick_chat_message(
         None
     };
 
+    let channel_id = channel_slug
+        .map(|slug| Platform::Kick.normalize_channel_id(slug))
+        .filter(|slug| !slug.is_empty())
+        .unwrap_or_else(|| broadcaster_user_id.unwrap_or(msg.chatroom_id).to_string());
+
     NormalizedChatMessage {
         id: msg.id.clone(),
         local_twitch_echo_id: None,
         platform: Platform::Kick,
-        channel_id: broadcaster_user_id.unwrap_or(msg.chatroom_id).to_string(),
+        channel_id,
         author: ChatAuthor {
             id: msg.sender.id.to_string(),
             username: Some(msg.sender.username.clone()),
@@ -317,7 +323,10 @@ fn parse_kick_reply_metadata(raw: Option<&serde_json::Value>) -> Option<ReplyRef
     })
 }
 
-pub fn normalize_kick_follow(payload: &KickFollowPayload) -> NormalizedEvent {
+pub fn normalize_kick_follow(
+    payload: &KickFollowPayload,
+    channel_slug: Option<&str>,
+) -> NormalizedEvent {
     let timestamp_ms = DateTime::parse_from_rfc3339(&payload.followed_at)
         .map(|dt| dt.timestamp_millis())
         .unwrap_or_else(|_| now_unix_ms());
@@ -326,6 +335,12 @@ pub fn normalize_kick_follow(payload: &KickFollowPayload) -> NormalizedEvent {
         "channelId".to_string(),
         serde_json::json!(payload.channel_id),
     );
+    if let Some(norm_slug) = channel_slug
+        .map(|slug| Platform::Kick.normalize_channel_id(slug))
+        .filter(|slug| !slug.is_empty())
+    {
+        data.insert("channelSlug".to_string(), serde_json::json!(norm_slug));
+    }
     NormalizedEvent {
         id: format!("kick:follow:{}:{}", payload.user_id, payload.followed_at),
         platform: Platform::Kick,
@@ -344,7 +359,10 @@ pub fn normalize_kick_follow(payload: &KickFollowPayload) -> NormalizedEvent {
     }
 }
 
-pub fn normalize_kick_subscription(payload: &KickSubscriptionPayload) -> NormalizedEvent {
+pub fn normalize_kick_subscription(
+    payload: &KickSubscriptionPayload,
+    channel_slug: Option<&str>,
+) -> NormalizedEvent {
     let timestamp_ms = DateTime::parse_from_rfc3339(&payload.created_at)
         .map(|dt| dt.timestamp_millis())
         .unwrap_or_else(|_| now_unix_ms());
@@ -354,6 +372,12 @@ pub fn normalize_kick_subscription(payload: &KickSubscriptionPayload) -> Normali
         "channelId".to_string(),
         serde_json::json!(payload.channel_id),
     );
+    if let Some(norm_slug) = channel_slug
+        .map(|slug| Platform::Kick.normalize_channel_id(slug))
+        .filter(|slug| !slug.is_empty())
+    {
+        data.insert("channelSlug".to_string(), serde_json::json!(norm_slug));
+    }
     if let Some(d) = payload.duration {
         data.insert("duration".to_string(), serde_json::json!(d));
     }

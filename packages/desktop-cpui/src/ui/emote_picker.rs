@@ -5,7 +5,7 @@ use crate::cosmetics::EmotePickerSectionKind;
 use crate::model::{EmoteProvider, Platform};
 use crate::runtime::AppRuntime;
 use crate::ui::state::UiState;
-use crate::ui::widgets::{hairline_h, ui_icon};
+use crate::ui::widgets::{clicked_outside_rects, hairline_h, ui_icon};
 
 /// Renders the GPUIX `EmotePicker` popup anchored 8px above the top of the composer
 /// (`Side::Top, Align::End`, 8px right margin, matching `ref-paused-reply-picker.png`).
@@ -232,7 +232,7 @@ pub fn render_emote_picker(
             });
         });
 
-    if ui.input().pressed && !card_resp.hovered() && !toggle_button.hovered() {
+    if clicked_outside_rects(ui, &[card_resp.rect(), toggle_button.rect()]) {
         close_picker = true;
     }
 

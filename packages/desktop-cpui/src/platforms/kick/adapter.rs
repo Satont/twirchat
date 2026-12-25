@@ -122,6 +122,7 @@ async fn run_kick_adapter(
                 let slug_conn = slug.clone();
 
                 let tx_events = event_tx.clone();
+                let slug_events = slug.clone();
                 let session_res = run_kick_centrifugo_session(
                     &config.realtime_url,
                     channel_info.chatroom_id,
@@ -148,6 +149,7 @@ async fn run_kick_adapter(
                             {
                                 let msg = normalize_kick_chat_message(
                                     &parsed,
+                                    Some(&slug_events),
                                     Some(broadcaster_id),
                                     &sub_badges,
                                 );
@@ -158,7 +160,7 @@ async fn run_kick_adapter(
                         r"App\Events\FollowersUpdated" => {
                             if let Ok(parsed) = serde_json::from_value::<KickFollowPayload>(ev.data)
                             {
-                                let norm = normalize_kick_follow(&parsed);
+                                let norm = normalize_kick_follow(&parsed, Some(&slug_events));
                                 let _ = tx_events
                                     .try_send(PlatformRuntimeEvent::ChatEvent(Box::new(norm)));
                             }
@@ -167,7 +169,7 @@ async fn run_kick_adapter(
                             if let Ok(parsed) =
                                 serde_json::from_value::<KickSubscriptionPayload>(ev.data)
                             {
-                                let norm = normalize_kick_subscription(&parsed);
+                                let norm = normalize_kick_subscription(&parsed, Some(&slug_events));
                                 let _ = tx_events
                                     .try_send(PlatformRuntimeEvent::ChatEvent(Box::new(norm)));
                             }

@@ -354,7 +354,7 @@ pub fn render_obs_remote_view(ui: &mut Ui<'_>, runtime: &mut AppRuntime, obs_ui:
         // 2. Scrollable Body
         ui.scroll()
             .fill()
-            .scrollbar(Scrollbar::Hover)
+            .scrollbar(Scrollbar::Auto)
             .children(|ui| {
                 ui.column().w_fill().p(16).gap(18).children(|ui| {
                     if profiles.is_empty() {
@@ -1110,7 +1110,7 @@ fn render_scenes_and_sources_column(
                     ui.scroll()
                         .w_fill()
                         .max_h(230)
-                        .scrollbar(Scrollbar::Hover)
+                        .scrollbar(Scrollbar::Auto)
                         .children(|ui| {
                             ui.column().w_fill().gap(4).children(|ui| {
                                 for sc in &visible_scenes {
@@ -1246,7 +1246,7 @@ fn render_scenes_and_sources_column(
                             ui.scroll()
                                 .w_fill()
                                 .max_h(220)
-                                .scrollbar(Scrollbar::Hover)
+                                .scrollbar(Scrollbar::Auto)
                                 .children(|ui| {
                                     ui.column().w_fill().gap(3).children(|ui| {
                                         render_scene_items_tree(ui, theme, &sc.items, 0, actions);

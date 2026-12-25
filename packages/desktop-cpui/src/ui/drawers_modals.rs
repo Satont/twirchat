@@ -24,9 +24,9 @@ use crate::theme::color::readable_color_on;
 use crate::ui::state::{ActiveMainView, ModalKind, ReplyTarget, UiState};
 use crate::ui::user_card::UserCardUiState;
 use crate::ui::widgets::{
-    ActionButtonVariant, action_button, avatar_circle, form_input, format_timestamp,
-    format_viewer_count, hairline_h, icon_button, modal_backdrop_and_card, platform_icon,
-    toggle_group, ui_icon,
+    ActionButtonVariant, action_button, avatar_circle, clicked_outside_rects, form_input,
+    format_reply_preview_snippet, format_timestamp, format_viewer_count, hairline_h, icon_button,
+    modal_backdrop_and_card, platform_icon, toggle_group, ui_icon,
 };
 
 // ============================================================
@@ -2774,7 +2774,7 @@ pub fn render_twitch_activities_panel(
                             });
                         });
                 });
-            if ui.input().pressed && !card_resp.hovered() {
+            if clicked_outside_rects(ui, &[card_resp.rect()]) {
                 dismissed = true;
             }
         });
@@ -4638,7 +4638,7 @@ pub fn render_rewards_popup(
             }
         });
 
-    if ui.input().pressed && !pop_resp.hovered() && !anchor.hovered() {
+    if clicked_outside_rects(ui, &[pop_resp.rect(), anchor.rect()]) {
         close = true;
     }
     if close {
@@ -4826,7 +4826,7 @@ pub fn render_chat_thread_drawer(
         pane.reply_target = Some(ReplyTarget {
             message_id: target.root_message_id,
             author_name: target.parent_author_name,
-            text_preview: target.parent_text_preview,
+            text_preview: format_reply_preview_snippet(&target.parent_text_preview),
         });
         pane.focus_composer_next = true;
         pane.open_thread = None;

@@ -7,8 +7,8 @@ use crate::assets::UiIcon;
 use crate::model::{Account, Platform, PlatformConnectionState, PlatformStatus};
 use crate::runtime::{AppRuntime, StreamEditorInfo};
 use crate::ui::widgets::{
-    ActionButtonVariant, action_button, avatar_circle, form_input, format_viewer_count, hairline_h,
-    icon_button, menu_item_row, ui_icon,
+    ActionButtonVariant, action_button, avatar_circle, clicked_outside_rects, form_input,
+    format_viewer_count, hairline_h, icon_button, menu_item_row, ui_icon,
 };
 
 /// Canonical GPUIX platform card order (`['twitch', 'youtube', 'vkplay', 'kick']`).
@@ -1157,7 +1157,7 @@ fn render_add_account_dropdown(
             }
         });
 
-    if ui.input().pressed && !resp.hovered() {
+    if clicked_outside_rects(ui, &[resp.rect()]) {
         close = true;
     }
     if close {
@@ -1219,7 +1219,7 @@ fn render_saved_account_menu(
             }
         });
 
-    if ui.input().pressed && !resp.hovered() {
+    if clicked_outside_rects(ui, &[resp.rect()]) {
         close = true;
     }
     if close {

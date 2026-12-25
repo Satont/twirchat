@@ -12,8 +12,8 @@ use crate::ui::drawers_modals::{
 use crate::ui::state::{ModalKind, ReplyTarget, UiState};
 use crate::ui::user_card::render_user_card_dialog;
 use crate::ui::widgets::{
-    ActionButtonVariant, action_button, color_picker_widget, form_input, hairline_h, menu_item_row,
-    modal_backdrop_and_card,
+    ActionButtonVariant, action_button, clicked_outside_rects, color_picker_widget, form_input,
+    format_reply_preview_snippet, hairline_h, menu_item_row, modal_backdrop_and_card,
 };
 
 const TAB_COLOR_PRESETS: &[&str] = &[
@@ -161,7 +161,7 @@ pub fn render_message_actions_menu(
                 });
         });
 
-    if ui.input().pressed && !menu_resp.hovered() {
+    if clicked_outside_rects(ui, &[menu_resp.rect()]) {
         close = true;
     }
 
@@ -179,7 +179,7 @@ pub fn render_message_actions_menu(
                 pane.reply_target = Some(ReplyTarget {
                     message_id: msg.id,
                     author_name: msg.author.display_name,
-                    text_preview: msg.text.chars().take(120).collect(),
+                    text_preview: format_reply_preview_snippet(&msg.text),
                 });
                 pane.focus_composer_next = true;
             }
@@ -419,7 +419,7 @@ pub fn render_tab_context_menu(ui: &mut Ui<'_>, runtime: &mut AppRuntime, ui_sta
             }
         });
 
-    if ui.input().pressed && !resp.hovered() {
+    if clicked_outside_rects(ui, &[resp.rect()]) {
         close = true;
     }
 

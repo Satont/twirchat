@@ -7,7 +7,8 @@ use crate::model::{
 use crate::runtime::{AppRuntime, HOME_TAB_ID, channel_buffer_key};
 use crate::ui::state::{ActiveMainView, ModalKind, UiState};
 use crate::ui::widgets::{
-    avatar_circle, format_viewer_count, hairline_h, header_icon_button, menu_item_row, ui_icon,
+    avatar_circle, clicked_outside_rects, format_viewer_count, hairline_h, header_icon_button,
+    menu_item_row, ui_icon,
 };
 
 /// Resolves the primary watched channel and buffer key for a panel.
@@ -1025,7 +1026,7 @@ fn render_pane_more_menu(
             }
         });
 
-    if ui.input().pressed && !menu_resp.hovered() && !anchor.hovered() {
+    if clicked_outside_rects(ui, &[menu_resp.rect(), anchor.rect()]) {
         close_menu = true;
     }
 

@@ -56,7 +56,7 @@ pub fn render_chat_appearance_modal(
             ui.scroll()
                 .w_fill()
                 .max_h(640)
-                .scrollbar(Scrollbar::Hover)
+                .scrollbar(Scrollbar::Auto)
                 .children(|ui| {
                     ui.column().w_fill().p(20).gap(16).children(|ui| {
                         // Top interactive live chat preview card
@@ -991,7 +991,7 @@ pub fn render_font_picker_modal(
                     .children(|ui| {
                         ui.list(entries.len())
                             .estimated_row_height(38)
-                            .scrollbar(Scrollbar::Hover)
+                            .scrollbar(Scrollbar::Auto)
                             .fill()
                             .show(|ui, idx| {
                                 let entry = &entries[idx];

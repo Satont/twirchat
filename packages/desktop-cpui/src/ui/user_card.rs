@@ -20,8 +20,8 @@ use crate::theme::color::{color_to_hex, parse_color, readable_color_on};
 use crate::ui::drawers_modals::WhisperTarget;
 use crate::ui::state::{ModalKind, UiState};
 use crate::ui::widgets::{
-    ActionButtonVariant, action_button, avatar_circle, format_timestamp, format_viewer_count,
-    hairline_h, icon_button, platform_icon, ui_icon,
+    ActionButtonVariant, action_button, avatar_circle, clicked_outside_rects, format_timestamp,
+    format_viewer_count, hairline_h, icon_button, platform_icon, ui_icon,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -774,7 +774,7 @@ pub fn render_user_card_dialog(
                         });
                 });
 
-            if !pinned && ui.input().pressed && !card_resp.hovered() {
+            if !pinned && clicked_outside_rects(ui, &[card_resp.rect()]) {
                 dismissed = true;
             }
         });

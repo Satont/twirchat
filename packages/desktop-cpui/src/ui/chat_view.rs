@@ -1,5 +1,4 @@
 use cpui::{CursorIcon, Scrollbar, Style, Ui};
-use unicode_segmentation::UnicodeSegmentation;
 
 use crate::assets::UiIcon;
 use crate::domain::{FilterContext, SearchDetails};
@@ -11,7 +10,7 @@ use crate::ui::drawers_modals::{
 use crate::ui::message_row::{RowAction, render_message_row};
 use crate::ui::pane_header::resolve_panel_channel;
 use crate::ui::state::{ActiveMainView, MessageMenuTarget, ModalKind, ReplyTarget, UiState};
-use crate::ui::widgets::ui_icon;
+use crate::ui::widgets::{format_reply_preview_snippet, ui_icon};
 
 /// Renders the virtualized chat message feed, empty state, and floating Paused / Resume pill.
 pub fn render_chat_view(
@@ -305,7 +304,7 @@ pub fn render_chat_view(
                 pane.reply_target = Some(ReplyTarget {
                     message_id: msg.id.clone(),
                     author_name: msg.author.display_name.clone(),
-                    text_preview: msg.text.graphemes(true).take(80).collect(),
+                    text_preview: format_reply_preview_snippet(&msg.text),
                 });
                 pane.focus_composer_next = true;
             }

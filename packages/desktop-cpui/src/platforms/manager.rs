@@ -826,11 +826,12 @@ impl PlatformCoordinator {
         }
     }
 
-    async fn resolve_kick_broadcaster_id(
+    pub async fn resolve_kick_broadcaster_id(
         &self,
         slug: &str,
         watched_channel_id: Option<&str>,
     ) -> Result<u64, NetError> {
+        let norm_slug = Platform::Kick.normalize_channel_id(slug);
         if let Some(wid) = watched_channel_id {
             let active = self.watched_active.lock().await;
             if let Some(ActiveWatchedEntry {
@@ -842,7 +843,28 @@ impl PlatformCoordinator {
                 return Ok(bid);
             }
         }
-        let resolved = self.kick_resolver.resolve(slug).await?;
+        {
+            let active = self.watched_active.lock().await;
+            for entry in active.values() {
+                if entry.channel.platform == Platform::Kick
+                    && Platform::Kick.normalize_channel_id(&entry.channel.channel_slug) == norm_slug
+                    && let ActiveAdapter::Kick(ka) = &entry.adapter
+                    && let Some(bid) = ka.broadcaster_user_id().await
+                {
+                    return Ok(bid);
+                }
+            }
+        }
+        {
+            let home = self.home_adapters.lock().await;
+            if let Some((home_slug, ActiveAdapter::Kick(ka))) = home.get(&Platform::Kick)
+                && Platform::Kick.normalize_channel_id(home_slug) == norm_slug
+                && let Some(bid) = ka.broadcaster_user_id().await
+            {
+                return Ok(bid);
+            }
+        }
+        let resolved = self.kick_resolver.resolve(&norm_slug).await?;
         Ok(resolved.broadcaster_user_id)
     }
 

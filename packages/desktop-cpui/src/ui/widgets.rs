@@ -1,5 +1,6 @@
 use chrono::{Local, TimeZone, Utc};
-use cpui::{Color, CursorIcon, Key, Place, Response, Ui};
+use cpui::{Color, CursorIcon, Key, Place, Rect, Response, Ui};
+use unicode_segmentation::UnicodeSegmentation;
 
 use crate::assets::{IconCache, UiIcon};
 use crate::cosmetics::ImageCache;
@@ -434,6 +435,23 @@ pub fn color_picker_widget(
     changed
 }
 
+/// Returns `true` when the primary mouse button was pressed outside every rect in `rects`.
+///
+/// Use this instead of `ui.input().pressed && !resp.hovered()` for `ui.overlay` / `ui.overlay_for`
+/// popups, because CPUI's `Mode::Overlay` does not propagate child widget hover into the overlay's
+/// `Response::hovered()`.
+pub fn clicked_outside_rects(ui: &Ui<'_>, rects: &[Rect]) -> bool {
+    if !ui.input().pressed {
+        return false;
+    }
+    if rects.first().is_some_and(|r| r.w <= 0.0 || r.h <= 0.0) {
+        return false;
+    }
+    ui.input()
+        .pointer
+        .is_some_and(|(px, py)| !rects.iter().any(|r| r.contains(px, py)))
+}
+
 /// Modal dialog wrapper with `rgba(0,0,0,0.6)` dimming scrim, centered `#211f28` `rounded(14)` card,
 /// `#34323f` border, and Escape / backdrop-click dismissal. Returns `true` if dismissed.
 pub fn modal_backdrop_and_card(
@@ -495,7 +513,7 @@ pub fn modal_backdrop_and_card(
                     hairline_h(ui, theme.border);
                     body(ui, icon_cache);
                 });
-            if ui.input().pressed && !card_resp.hovered() {
+            if clicked_outside_rects(ui, &[card_resp.rect()]) {
                 dismissed = true;
             }
         });
@@ -605,6 +623,18 @@ fn fallback_avatar_color(name: &str) -> Color {
         hash = hash.wrapping_mul(31).wrapping_add(usize::from(b));
     }
     Color::hex(PALETTE[hash % PALETTE.len()])
+}
+
+/// Formats a reply preview snippet, truncating messages longer than 80 graphemes to 80 graphemes
+/// followed by `"..."` (matching GPUIX's reply preview bar).
+pub fn format_reply_preview_snippet(text: &str) -> String {
+    let mut graphemes = text.graphemes(true);
+    let head: String = graphemes.by_ref().take(80).collect();
+    if graphemes.next().is_some() {
+        format!("{head}...")
+    } else {
+        head
+    }
 }
 
 /// Formats a viewer count identically to GPUIX (`14.3K`, `1.2M`, or raw integer).

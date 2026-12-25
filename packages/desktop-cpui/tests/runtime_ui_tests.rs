@@ -13,7 +13,9 @@ use twirchat_cpui::model::{
 use twirchat_cpui::runtime::{AppRuntime, HOME_TAB_ID, channel_buffer_key};
 use twirchat_cpui::store::{AccountStore, Database, MessageStore};
 use twirchat_cpui::ui::autocomplete::build_autocomplete_suggestions;
-use twirchat_cpui::ui::widgets::{format_author_name, format_timestamp, format_viewer_count};
+use twirchat_cpui::ui::widgets::{
+    format_author_name, format_reply_preview_snippet, format_timestamp, format_viewer_count,
+};
 
 fn isolated_config(dir: &Path) -> AppConfig {
     let db_path = dir.join("db.sqlite").to_string_lossy().to_string();
@@ -390,5 +392,20 @@ fn autocomplete_favorites_local_commands_and_formatters_work() {
     assert_eq!(
         format_author_name(&author, UsernameDisplayMode::Localized, Some("CustomAlias")),
         "CustomAlias"
+    );
+
+    // Reply preview snippet truncation (>80 graphemes adds "...")
+    assert_eq!(format_reply_preview_snippet("short reply"), "short reply");
+    let exact_80 = "a".repeat(80);
+    assert_eq!(format_reply_preview_snippet(&exact_80), exact_80);
+    let long_85 = "b".repeat(85);
+    assert_eq!(
+        format_reply_preview_snippet(&long_85),
+        format!("{}...", "b".repeat(80))
+    );
+    let emoji_82 = "👩‍💻".repeat(82);
+    assert_eq!(
+        format_reply_preview_snippet(&emoji_82),
+        format!("{}...", "👩‍💻".repeat(80))
     );
 }

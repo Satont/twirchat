@@ -968,7 +968,8 @@ async fn kick_centrifugo_v2_handshake_ping_pong_emotes_and_api_loopback() {
     }
     let msg = received_msg.expect("Kick ChatMessageEvent received via Centrifugo v2");
     assert_eq!(msg.id, "kmsg-1");
-    assert_eq!(msg.channel_id, "7001");
+    assert_eq!(msg.channel_id, "xqc");
+    assert_eq!(adapter.broadcaster_user_id().await, Some(7001));
     assert_eq!(msg.text, "🔥 hi PeepoClap!");
     assert_eq!(msg.emotes[0].id, "37232");
     assert_eq!(msg.reply.as_ref().unwrap().parent_message_id, "orig-1");
@@ -1039,6 +1040,220 @@ async fn kick_centrifugo_v2_handshake_ping_pong_emotes_and_api_loopback() {
         months: 1,
         image_url: String::new(),
     };
+}
+
+#[test]
+fn kick_live_centrifugo_messages_route_to_watched_channel_and_home_in_app_runtime() {
+    use twirchat_cpui::runtime::{AppRuntime, HOME_TAB_ID, channel_buffer_key};
+    use twirchat_cpui::store::ChannelStore;
+
+    let (addr_tx, addr_rx) = std::sync::mpsc::channel();
+    let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel::<()>();
+
+    let server_thread = std::thread::spawn(move || {
+        let srv_rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("server tokio rt");
+        srv_rt.block_on(async move {
+            let ws_addr_slot: Arc<Mutex<Option<std::net::SocketAddr>>> = Arc::new(Mutex::new(None));
+            let ws_addr_read = ws_addr_slot.clone();
+
+            let app = Router::new()
+                .route(
+                    "/api/v2/channels/{slug}",
+                    get(|AxumPath(slug): AxumPath<String>| async move {
+                        Json(serde_json::json!({
+                            "user_id": 9001,
+                            "chatroom": { "id": 9901 },
+                            "user": { "profile_pic": "https://kick.example/kick_tv.png" },
+                            "subscriber_badges": [],
+                            "livestream": {
+                                "is_live": true,
+                                "session_title": format!("Live Kick {slug}"),
+                                "viewer_count": 1337,
+                                "categories": [{ "id": 15, "name": "Just Chatting" }]
+                            }
+                        }))
+                    }),
+                )
+                .route(
+                    "/realtime/connection",
+                    post(move || {
+                        let slot = ws_addr_read.clone();
+                        async move {
+                            let addr = slot.lock().await.expect("addr set");
+                            Json(serde_json::json!({
+                                "data": {
+                                    "mode": "websocket",
+                                    "connections": [{
+                                        "provider": "centrifugo",
+                                        "credentials": { "url": format!("ws://{addr}/centrifugo") }
+                                    }]
+                                }
+                            }))
+                        }
+                    }),
+                )
+                .route(
+                    "/realtime/auth/connection",
+                    post(|| async {
+                        Json(serde_json::json!({ "data": { "token": "jwt-kick-live" } }))
+                    }),
+                )
+                .route(
+                    "/centrifugo",
+                    get(|ws: WebSocketUpgrade| async move {
+                        ws.on_upgrade(|mut socket: WebSocket| async move {
+                            while let Some(Ok(AxumWsMessage::Text(txt))) = socket.recv().await {
+                                let val: serde_json::Value =
+                                    serde_json::from_str(&txt).expect("valid centrifugo json");
+                                if val.get("id").and_then(|v| v.as_u64()) == Some(1) {
+                                    let _ = socket
+                                        .send(AxumWsMessage::Text(
+                                            r#"{"id":1,"connect":{"ping":25,"expires":true,"ttl":300}}"#
+                                                .into(),
+                                        ))
+                                        .await;
+                                } else if val.get("id").and_then(|v| v.as_u64()) == Some(2) {
+                                    let _ = socket
+                                        .send(AxumWsMessage::Text(
+                                            r#"{"id":2,"subscribe":{}}"#.into(),
+                                        ))
+                                        .await;
+                                    let push = serde_json::json!({
+                                        "push": {
+                                            "channel": "chatrooms.9901.v2",
+                                            "pub": {
+                                                "data": {
+                                                    "event": r"App\Events\ChatMessageEvent",
+                                                    "data": {
+                                                        "id": "kick-live-msg-1",
+                                                        "chatroom_id": 9901,
+                                                        "content": "live from kick [emote:37232:PeepoClap]",
+                                                        "type": "message",
+                                                        "created_at": "2026-01-01T12:34:56Z",
+                                                        "sender": {
+                                                            "id": 444,
+                                                            "username": "kick_viewer",
+                                                            "slug": "kick_viewer",
+                                                            "identity": {
+                                                                "color": "#53FC18",
+                                                                "badges": []
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    });
+                                    let _ = socket
+                                        .send(AxumWsMessage::Text(push.to_string().into()))
+                                        .await;
+                                }
+                            }
+                        })
+                    }),
+                );
+
+            let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+            let addr = listener.local_addr().expect("local_addr");
+            *ws_addr_slot.lock().await = Some(addr);
+            addr_tx.send(addr).expect("send addr");
+            let _ = axum::serve(listener, app)
+                .with_graceful_shutdown(async {
+                    let _ = shutdown_rx.await;
+                })
+                .await;
+        });
+    });
+
+    let addr = addr_rx.recv().expect("receive loopback addr");
+    let tmp = tempfile::TempDir::new().expect("tempdir");
+    let db_path = tmp.path().join("db.sqlite").to_string_lossy().to_string();
+    let kick_api = format!("http://{addr}");
+    let kick_rt = format!("http://{addr}/realtime");
+
+    // Pre-seed `kick_tv` as a saved home channel so Home mirroring is verified too.
+    {
+        let db = Database::open(Path::new(&db_path)).expect("open db");
+        let channels = ChannelStore::new(db);
+        channels
+            .save(Platform::Kick, "kick_tv")
+            .expect("save home kick_tv");
+    }
+
+    let cfg = AppConfig::from_lookup(
+        |k| match k {
+            "DB_PATH" => Some(db_path.clone()),
+            "TWIRCHAT_KICK_API_URL" => Some(kick_api.clone()),
+            "TWIRCHAT_KICK_REALTIME_URL" => Some(kick_rt.clone()),
+            _ => None,
+        },
+        tmp.path(),
+    );
+
+    let mut rt = AppRuntime::new(cfg, true).expect("init AppRuntime");
+    let watched = rt
+        .add_watched_channel(Platform::Kick, "kick_tv", true, None)
+        .expect("add watched kick_tv");
+    assert_eq!(watched.channel_slug, "kick_tv");
+
+    let chan_key = channel_buffer_key(Platform::Kick, "kick_tv");
+    let deadline = Instant::now() + Duration::from_secs(6);
+    while Instant::now() < deadline {
+        rt.poll();
+        let has_watched = rt
+            .channel_messages
+            .get(&chan_key)
+            .is_some_and(|rows| rows.iter().any(|r| r.message.id == "kick-live-msg-1"));
+        let has_home = rt
+            .channel_messages
+            .get(HOME_TAB_ID)
+            .is_some_and(|rows| rows.iter().any(|r| r.message.id == "kick-live-msg-1"));
+        if has_watched && has_home {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+
+    let watched_rows = rt
+        .channel_messages
+        .get(&chan_key)
+        .expect("kick:kick_tv buffer must receive live Centrifugo message");
+    let live_row = watched_rows
+        .iter()
+        .find(|r| r.message.id == "kick-live-msg-1")
+        .expect("kick-live-msg-1 present in watched kick_tv buffer");
+    assert_eq!(live_row.message.platform, Platform::Kick);
+    assert_eq!(live_row.message.channel_id, "kick_tv");
+    assert_eq!(live_row.message.author.display_name, "kick_viewer");
+    assert_eq!(live_row.message.text, "live from kick PeepoClap");
+    assert_eq!(live_row.message.emotes.len(), 1);
+    assert_eq!(live_row.message.emotes[0].name, "PeepoClap");
+
+    let home_rows = rt
+        .channel_messages
+        .get(HOME_TAB_ID)
+        .expect("Home buffer must mirror saved kick_tv channel");
+    assert!(
+        home_rows.iter().any(|r| r.message.id == "kick-live-msg-1"),
+        "kick-live-msg-1 present in Home feed"
+    );
+
+    // Broadcaster numeric ID remains cached/resolvable for Kick API calls & 7TV lookups.
+    let resolved_bid = rt
+        .tokio_rt
+        .block_on(
+            rt.coordinator
+                .resolve_kick_broadcaster_id("kick_tv", Some(&watched.id)),
+        )
+        .expect("resolve broadcaster_user_id");
+    assert_eq!(resolved_bid, 9001);
+
+    drop(rt);
+    let _ = shutdown_tx.send(());
+    let _ = server_thread.join();
 }
 
 // ============================================================

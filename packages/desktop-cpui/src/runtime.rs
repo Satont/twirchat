@@ -2696,6 +2696,10 @@ impl AppRuntime {
                 {
                     broadcaster_id = Some(u.id);
                 }
+            } else if platform == Platform::Kick
+                && let Ok(bid) = coord.resolve_kick_broadcaster_id(&norm, None).await
+            {
+                broadcaster_id = Some(bid.to_string());
             }
 
             let lookup_id = broadcaster_id.as_deref().unwrap_or(&norm);

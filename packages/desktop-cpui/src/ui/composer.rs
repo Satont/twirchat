@@ -16,7 +16,8 @@ use crate::ui::emote_picker::render_emote_picker;
 use crate::ui::pane_header::resolve_panel_channel;
 use crate::ui::state::{ModalKind, UiState};
 use crate::ui::widgets::{
-    avatar_circle, hairline_h, hairline_v, menu_item_row, platform_icon, ui_icon,
+    avatar_circle, clicked_outside_rects, hairline_h, hairline_v, menu_item_row, platform_icon,
+    ui_icon,
 };
 
 /// Renders the pane's `ChatInput` composer, optional Reply Preview bar, left `ChatAccountControl`
@@ -785,7 +786,7 @@ fn render_sender_account_popover(
             }
         });
 
-    if ui.input().pressed && !pop_resp.hovered() && !anchor.hovered() {
+    if clicked_outside_rects(ui, &[pop_resp.rect(), anchor.rect()]) {
         close = true;
     }
 
