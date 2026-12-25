@@ -48,7 +48,7 @@ jobs:
             exit 0
           fi
 
-          if grep -Eq '^(packages/desktop-cpui/|packages/desktop/|packages/shared/|\.github/workflows/desktop-build\.yml|\.github/workflows/quality\.yml|\.github/scripts/|package\.json|bun\.lock|bunfig\.toml|tsconfig|\.oxlintrc|\.oxfmtrc)' /tmp/changed-files.txt; then
+          if grep -Eq '^(packages/desktop-cpui/|packages/shared/|scripts/qa/|\.github/workflows/desktop-build\.yml|\.github/workflows/quality\.yml|\.github/scripts/|package\.json|bun\.lock|bunfig\.toml|tsconfig|\.oxlintrc|\.oxfmtrc)' /tmp/changed-files.txt; then
             echo "desktop=true" >> "$GITHUB_OUTPUT"
           else
             echo "desktop=false" >> "$GITHUB_OUTPUT"

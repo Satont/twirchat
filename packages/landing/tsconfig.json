@@ -6,10 +6,7 @@
     "paths": {
       "@/*": ["./src/*"],
       "@ui/*": ["./src/components/ui/*"],
-      "@gpuix/react": ["./src/lib/gpuix-web/gpuix-react-shim.tsx"],
-      "@gpuix/*": ["../desktop/src/gpuix/*"],
-      "@views/*": ["../desktop/src/views/*"],
-      "@desktop/*": ["../desktop/src/*"]
+      "@gpuix/react": ["./src/lib/gpuix-web/gpuix-react-shim.tsx"]
     }
   },
   "include": [".astro/types.d.ts", "src/**/*", "astro.config.mjs"],

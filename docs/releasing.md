@@ -96,7 +96,7 @@ backend executable is built via `bun run build` and written to `packages/backend
    belong to `main`, runs validation, and determines the release scope by comparing the tagged
    commit against the latest published desktop GitHub Release:
    - **Full release** (default whenever anything outside the backend/deploy allowlist changed,
-     including `packages/desktop-cpui`, `packages/desktop`, `packages/shared`, lockfiles, or release
+     including `packages/desktop-cpui`, `packages/shared`, lockfiles, or release
      tooling): builds all desktop and backend artifacts, publishes the GitHub Release, and deploys
      the backend.
    - **Backend-only release** (automatic when every changed file since the latest desktop GitHub

@@ -9,9 +9,6 @@ out
 .output/
 dist
 target/
-!packages/desktop/dist/
-!packages/desktop/dist/main/
-!packages/desktop/dist/main/.gitkeep
 *.tgz
 
 # code coverage

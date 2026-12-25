@@ -9,15 +9,12 @@ WORKDIR /app
 COPY package.json bun.lock ./
 COPY packages/backend/package.json ./packages/backend/
 COPY packages/shared/package.json ./packages/shared/
-COPY packages/desktop/package.json ./packages/desktop/
 COPY packages/landing/package.json ./packages/landing/
 
 RUN bun install --frozen-lockfile --ignore-scripts --filter '@twirchat/landing'
 
 COPY tsconfig.json ./
 COPY packages/shared ./packages/shared
-COPY packages/desktop/tsconfig.json packages/desktop/tsconfig.gpuix.json ./packages/desktop/
-COPY packages/desktop/src ./packages/desktop/src
 COPY packages/landing ./packages/landing
 
 WORKDIR /app/packages/landing

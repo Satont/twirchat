@@ -5,7 +5,7 @@
 
 set -e
 
-ASSETS_DIR="packages/desktop/assets"
+ASSETS_DIR="packages/desktop-cpui/assets"
 SVG_SOURCE="$ASSETS_DIR/icon.svg"
 
 if [ ! -f "$SVG_SOURCE" ]; then

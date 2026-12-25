@@ -22,14 +22,10 @@
 - [typescript-best-practices](.agents/skills/typescript-best-practices/SKILL.md) — any `.ts`
   or `.tsx` change: type discipline, boundary parsing, API shape.
 - [react-best-practices](.agents/skills/react-best-practices/SKILL.md) — React components,
-  hooks, subscriptions, derived state, and rendering performance. GPUIX is not a browser:
-  DOM, storage, SSR, RSC, and Next.js examples from upstream do not apply.
-- [vue3-typescript-best-practices](.agents/skills/vue3-typescript-best-practices/SKILL.md) —
-  the OBS overlay in `packages/desktop/src/views/overlay`.
-- [gpui](.agents/skills/gpui/SKILL.md),
-  [rust-best-practices](.agents/skills/rust-best-practices/SKILL.md), and
-  [rust-async-patterns](.agents/skills/rust-async-patterns/SKILL.md) — Rust/GPUI work,
-  including the native parity track.
+  hooks, subscriptions, derived state, and rendering performance in `packages/landing`.
+- [rust-best-practices](.agents/skills/rust-best-practices/SKILL.md) and
+  [rust-async-patterns](.agents/skills/rust-async-patterns/SKILL.md) — Rust work in
+  `packages/desktop-cpui`.
 - [7tv-events-api](.agents/skills/7tv-events-api/SKILL.md) — 7TV EventAPI v3 WebSocket/SSE
   integration, subscriptions, and payload handling.
 - [type discipline](.agents/skills/principle-type-system-discipline/SKILL.md),
@@ -50,15 +46,14 @@
 
 ## Agent GUI testing
 
-- Run native GUI tests only through `bun run qa:gui` or `bun run qa:native` from `packages/desktop`.
+- Run native GUI tests only through `bun run qa:gui` from the repository root.
 - The launcher creates a private virtual X11 display inside bwrap, with isolated runtime,
   profile, network and device access. A failed isolation check must abort the test.
-- Never launch the app or a native renderer directly for agent testing. `focus: false` and
-  `GPUIX_BACKGROUND=1` do not protect the user's Linux desktop.
+- Never launch the app or a native renderer directly for agent testing.
 - Never create test windows on the user's Hyprland workspaces, switch their workspace,
   modify their compositor rules/outputs, or forward their display sockets into tests.
 - Keep screenshots and GUI automation inside the isolated launcher. Do not capture the host desktop.
-- Example: `bun run qa:gui --timeout 30 -- bun src/gpuix/main.tsx`.
+- Example: `bun run qa:gui --timeout 30 -- packages/desktop-cpui/target/release/twirchat-cpui`.
 
 ## Current feature scope
 
@@ -76,24 +71,8 @@
   Do not declare a desktop change complete while a confirmed performance regression remains
   unexplained. Fix the regression or document a concrete measured tradeoff and call it out.
 - Before changing message ingestion, stores/subscriptions, classification/filtering, rendering,
-  native layout or caches, preserve a baseline. After the change run the full default matrix:
-  `bun run --cwd packages/desktop bench:chat`. Also repeat the target workload at least three
-  times with fresh output directories:
-  `bun run --cwd packages/desktop bench:chat --scenario c50-r5000-p4 --mode production --duration 30`.
-  Target: 50 channels, four panes, 5000 total messages/s, 200 retained messages per channel.
-- Reuse completed measurements when a later narrow fix does not affect the measured workload.
-  Preserve their exact source provenance and run focused functional/GUI checks for that fix.
-  Do not repeat the full load matrix just because an unrelated file or cold event path changed.
-- Compare identical modes, timings, workloads, window sizes and retention. Record source/native
-  provenance, actual processed rate, CPU, RSS median/peak, JS heap and event-loop lag. Report
-  medians and ranges for repeated runs. A repeated regression above 5% in CPU or RSS requires
-  investigation before completion; repeat the baseline when host variation makes it inconclusive.
-  At this target, preserve at least 99% of the offered rate. The coupled generator is not proof
-  of maximum sustainable external throughput.
-- Production and development results are separate. Verify the loaded React/JSX/reconciler mode;
-  do not present disabling development instrumentation as an algorithmic improvement.
-  `start` must explicitly use production; `dev` keeps HMR/debug checks. Keep the latest evidence
-  and comparisons in `docs/benchmarks/` (current target report: `2026-11-03-interactions/report.md`).
+  native layout or caches in `packages/desktop-cpui`, preserve a baseline and verify CPU, RSS,
+  and throughput under load. Keep historical and new evidence in `docs/benchmarks/`.
 - Freeze sources and native artifacts for each measured run. Do not run builds, tests, profilers
   or other application instances concurrently with resource measurements. Keep all native GUI
   activity inside the isolated launcher described above.
@@ -102,22 +81,17 @@
   Any workload or execution-mode experiment must be labeled separately.
 - Hot work must scale with the arriving batch or changed rows. Reuse identity indexes and
   policy results; avoid scanning all retained messages/channels, recreating callbacks/objects,
-  or rebuilding completion/filter data when the feature is inactive. Preserve immutable
-  snapshots and correct behavior when branching from an older snapshot.
+  or rebuilding completion/filter data when the feature is inactive.
 - Bound caches, queues and native bookkeeping by explicit limits or live identities. Remove
-  retired entries and dispose subscriptions/timers/gestures on close, unmount and HMR. A bounded
-  Map is insufficient if its eviction path repeatedly scans deleted entries.
-- Never block an input/drag callback on fresh-layout queries, synchronous native request/reply,
-  network, storage or file I/O. Use painted geometry snapshots and transient drag state;
-  persist layout only for an accepted drop. Coalesce motion updates and skip unchanged targets.
-  Escape, release outside the target, focus loss and cancellation must leave the next gesture usable.
-  `project-quality/no-blocking-native-geometry` rejects fresh `getElementBounds` references in
-  GPUIX application code; those queries remain available only to automation outside the UI.
+  retired entries and dispose subscriptions/timers/gestures on close and unmount.
+- Never block an input/drag callback on synchronous network, storage or file I/O. Coalesce
+  motion updates and skip unchanged targets. Escape, release outside the target, focus loss
+  and cancellation must leave the next gesture usable.
 - For interaction-only fixes, test actual native keyboard/pointer input at small and normal window
   sizes, including long lists, rapid repeated input, cancelled drags and live chat traffic.
   Verify selected items remain visible, popups stay clipped/in bounds, chat continues updating,
-  and no input callback stalls. If the fix touches a hot path listed above, the benchmark gate
-  also applies. Preserve useful measured evidence rather than relying on visual smoothness alone.
+  and no input callback stalls. Preserve useful measured evidence rather than relying on visual
+  smoothness alone.
 
 ## TypeScript and React quality
 
@@ -294,12 +268,11 @@ For more information, read the Bun API docs in `node_modules/bun-types/docs/**.m
 ## Project: TwirChat
 
 - [Architecture map](docs/architecture.md) — package boundaries, runtime topology, state ownership, and constraints.
-- [Desktop guide](packages/desktop/AGENTS.md) and [GPUIX notes](packages/desktop/src/gpuix/README.md) — UI/runtime seam, native reentrancy, HMR, and interaction rules.
 - [Backend guide](packages/backend/AGENTS.md) and [self-hosting docs](packages/backend/README.md) — hosted HTTP/WebSocket runtime and PostgreSQL.
-- [Shared package guide](packages/shared/AGENTS.md) — contracts consumed by desktop and backend.
-- [Release guide](docs/releasing.md) — desktop packaging, native build, and backend deployment.
+- [Landing guide](packages/landing/AGENTS.md) — Astro + React landing page.
+- [Shared package guide](packages/shared/AGENTS.md) — contracts consumed by backend, landing, and desktop wire protocol.
+- [Release guide](docs/releasing.md) — desktop packaging, native Rust CPUI build, and backend deployment.
 
 Run workspace scripts from their package or with `bun run --cwd <package> <script>`.
-The workspace package manifests define the actual build and test commands. Build the pinned
-desktop runtime with `bun run --cwd packages/desktop build:native` before running local tests
-that exercise the isolated native launcher.
+Build and test the native Rust desktop client with
+`cargo test --manifest-path packages/desktop-cpui/Cargo.toml --locked`.

@@ -13,13 +13,12 @@ The release pipeline is fully automated via GitHub Actions and triggers on:
 
 ### Desktop Application
 
-- **Linux**: x64 AppImage (Velopack)
-- **Windows**: x64 Setup `.exe` (Velopack)
-- **macOS**: Apple Silicon `.pkg` containing `TwirChat.app` (Velopack; `bun --compile` cannot
-  produce universal binaries, so the `osx` feed is arm64-only)
+- **Linux**: x64 AppImage (Velopack, `linux-x64`)
+- **Windows**: x64 Setup `.exe` (Velopack, `win-x64`)
+- **macOS**: Apple Silicon (`osx-arm64`) and Intel (`osx-x64`) `.pkg` containing `TwirChat.app`
 
-Velopack also publishes platform feeds named `releases.linux.json`, `releases.win.json`, and
-`releases.osx.json` to the GitHub Release.
+Velopack also publishes architecture-specific feeds named `releases.linux-x64.json`,
+`releases.win-x64.json`, `releases.osx-arm64.json`, and `releases.osx-x64.json` to the GitHub Release.
 
 ### Backend
 
@@ -36,9 +35,9 @@ Velopack also publishes platform feeds named `releases.linux.json`, `releases.wi
 
 ### Environment Configuration
 
-Production desktop builds bake `BACKEND_URL` into the binary via `bun build --compile --define`
-(from the `BACKEND_URL` GitHub Actions variable/secret); the backend Docker image is configured
-through its own environment.
+Production desktop builds bake `RELEASE_VERSION` and `TWIRCHAT_BACKEND_URL` into the Rust binary
+at compile time (from the `BACKEND_URL` GitHub Actions variable); the backend Docker image is
+configured through its own environment.
 
 ## How to Create a Release
 
@@ -53,10 +52,10 @@ git push origin v1.0.0
 The workflow will automatically:
 
 1. Generate changelog from commits
-2. Build the Bun/GPUIX desktop app (`bun build --compile`) for Linux, Windows, and macOS
-3. Create the GitHub Release for backend and release metadata
-4. Publish Velopack packages for each desktop channel (`linux`, `win`, `osx`)
-5. Build backend binary and Docker image
+2. Build the native Rust CPUI desktop app (`packages/desktop-cpui`) for Linux, Windows, and macOS
+3. Create the GitHub Release with release metadata and `SHA256SUMS`
+4. Publish Velopack packages for each desktop channel (`linux-x64`, `win-x64`, `osx-arm64`, `osx-x64`)
+5. Build backend and landing Docker images
 
 ### Method 2: Manual Trigger
 
@@ -126,24 +125,20 @@ configuration, backups, upgrades, and rollback.
 
 ## Local Build
 
-### Desktop (Bun + GPUIX)
+### Desktop (Rust CPUI)
 
 ```bash
-cd packages/desktop
-
 # Development
-bun run dev
+cargo run --manifest-path packages/desktop-cpui/Cargo.toml
 
-# Production binary (VERSION/BACKEND_URL baked via --define)
-bun run build:overlay
-bun build --compile src/gpuix/main.tsx --outfile dist/twirchat \
-  --define '__APP_VERSION__="dev"' \
-  --define '__BACKEND_URL__="http://127.0.0.1:3000"'
+# Production binary
+RELEASE_VERSION=0.0.1-local \
+TWIRCHAT_BACKEND_URL=https://chat.twir.app \
+cargo build --release --manifest-path packages/desktop-cpui/Cargo.toml --locked
 ```
 
-The compiled binary embeds the app code and native modules; the OBS overlay assets
-(`dist/overlay`) and fonts (`public/fonts`) are served from disk and must be shipped next to
-the executable (the release workflow does this).
+The compiled native binary (`packages/desktop-cpui/target/release/twirchat-cpui`) embeds all
+fonts, icons, and runtime assets directly into a single self-contained executable.
 
 ### Backend
 
@@ -165,16 +160,16 @@ docker build -f packages/backend/Dockerfile -t twirchat-backend .
 
 The desktop application uses Velopack for distribution and automatic updates:
 
-- **Self-contained**: desktop artifacts are the compiled Bun binary plus on-disk assets
-  (`overlay/`, `fonts/`), wrapped into a `TwirChat.app` bundle on macOS, before `vpk pack`.
+- **Self-contained**: desktop artifacts are a single compiled Rust binary, wrapped into a
+  `TwirChat.app` bundle on macOS, before `vpk pack`.
 - **Automatic checks**: packaged builds initialize Velopack at startup and check for updates on
   startup and periodically while automatic update checks are enabled.
 - **In-app flow**: available updates appear as an in-app toast; users can download the update and
   restart to apply it through Velopack.
 - **Stable only**: only stable version tags (`vX.Y.Z`) trigger a full Velopack release. Prerelease,
   beta, nightly, and unprefixed semver tags are rejected by the release contract.
-- **Platform feeds**: stable updates are provided through `releases.linux.json`,
-  `releases.win.json`, and `releases.osx.json`.
+- **Platform feeds**: stable updates are provided through `releases.linux-x64.json`,
+  `releases.win-x64.json`, `releases.osx-arm64.json`, and `releases.osx-x64.json`.
 - **No signing**: current releases are unsigned and do not include Apple notarization or Windows code
   signing.
 

@@ -7,12 +7,10 @@ bun run --cwd packages/shared gen:youtube
 bun run --cwd packages/shared check:youtube
 bun run --cwd packages/shared typecheck
 bun run --cwd packages/shared test
-bun test packages/desktop/tests/youtube-grpc.test.ts
 ```
 
-The desktop `gen` command uses the same entry point. Buf 1.75.0 is a shared development
-dependency. Generated files remain regular TypeScript and participate in the project's
-lint and type checks.
+Buf 1.75.0 is a shared development dependency. Generated files remain regular TypeScript and
+participate in the project's lint and type checks.
 
 `source.ts` pins ts-proto 2.18.3's npm archive and its SHA-512 integrity from `bun.lock`,
 plus the SHA-256 of `ts-proto.patch`. Preparation downloads and verifies the pristine

@@ -1,1 +1,0 @@
-export { ChannelPointsControl } from './ChannelPointsControl'

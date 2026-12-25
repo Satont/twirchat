@@ -9,7 +9,7 @@ import { execSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-const ASSETS_DIR = join(import.meta.dir, '..', 'packages', 'desktop', 'assets')
+const ASSETS_DIR = join(import.meta.dir, '..', 'packages', 'desktop-cpui', 'assets')
 const SVG_SOURCE = join(ASSETS_DIR, 'icon.svg')
 
 // Icon sizes for each platform

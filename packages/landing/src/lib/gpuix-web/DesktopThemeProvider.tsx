@@ -1,5 +1,7 @@
-import { ThemeContext, darkTheme, type Theme } from '@twirchat/desktop/preview'
 import type { ReactNode } from 'react'
+
+import { darkTheme, type Theme } from './preview/theme'
+import { ThemeContext } from './preview/theme/context'
 
 interface DesktopThemeProviderProps {
   theme?: Theme
