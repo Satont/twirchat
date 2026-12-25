@@ -50,6 +50,12 @@ SOURCE_DATE_EPOCH=1700000000 bash "$package_linux" \
   "$fixture_bin" "$repo_root/packages/desktop-cpui/assets" 1.0.0 "$linux_out"
 test -s "$linux_out/dev.twirchat.app-linux-x64-Portable.tar.gz"
 test -s "$linux_out/dev.twirchat.app-linux-x64.pkg.tar.zst"
+test -s "$linux_out/PKGBUILD"
+bash -n "$linux_out/PKGBUILD"
+portable_sha256="$(sha256sum -- "$linux_out/dev.twirchat.app-linux-x64-Portable.tar.gz" | awk '{print $1}')"
+grep -Fxq 'pkgname=twirchat' "$linux_out/PKGBUILD"
+grep -Fxq 'pkgver=1.0.0' "$linux_out/PKGBUILD"
+grep -Fxq "sha256sums=('${portable_sha256}')" "$linux_out/PKGBUILD"
 
 portable_extract="$directory/portable-extract"
 mkdir -p "$portable_extract"
@@ -74,7 +80,23 @@ if command -v pacman > /dev/null; then
   pacman -Qpi "$linux_out/dev.twirchat.app-linux-x64.pkg.tar.zst" > /dev/null
   pacman -Qpl "$linux_out/dev.twirchat.app-linux-x64.pkg.tar.zst" | grep -Fxq 'twirchat /usr/bin/twirchat'
 fi
-echo 'Linux portable tarball and Arch pacman package build and validate cleanly.'
+if command -v makepkg > /dev/null && [[ "$EUID" -ne 0 ]]; then
+  pkgbuild_test="$directory/pkgbuild-build"
+  mkdir -p "$pkgbuild_test"
+  cp "$linux_out/PKGBUILD" "$pkgbuild_test/PKGBUILD"
+  cp "$linux_out/dev.twirchat.app-linux-x64-Portable.tar.gz" "$pkgbuild_test/twirchat-1.0.0.tar.gz"
+  (
+    cd "$pkgbuild_test"
+    makepkg --printsrcinfo > "$pkgbuild_test/.SRCINFO"
+    makepkg --nodeps --clean > /dev/null 2>&1
+  )
+  built_pkg="$(find "$pkgbuild_test" -maxdepth 1 -name 'twirchat-1.0.0-1-x86_64.pkg.tar*' -print -quit)"
+  test -s "$built_pkg"
+  pacman -Qpi "$built_pkg" > /dev/null
+  pacman -Qpl "$built_pkg" | grep -Fxq 'twirchat /usr/bin/twirchat'
+  pacman -Qpl "$built_pkg" | grep -Fxq 'twirchat /usr/share/applications/dev.twirchat.app.desktop'
+fi
+echo 'Linux portable tarball, Arch PKGBUILD, and Arch pacman package build and validate cleanly.'
 
 assemble="$script_dir/assemble-release-assets.sh"
 input="$directory/artifacts"
@@ -87,6 +109,7 @@ for runtime in linux-x64 win-x64 osx-arm64; do
 done
 cp "$linux_out/dev.twirchat.app-linux-x64-Portable.tar.gz" "$input/desktop-linux-x64/"
 cp "$linux_out/dev.twirchat.app-linux-x64.pkg.tar.zst" "$input/desktop-linux-x64/"
+cp "$linux_out/PKGBUILD" "$input/desktop-linux-x64/"
 
 bash "$assemble" "$input" "$directory/assembled" 1.0.0
 (cd "$directory/assembled" && sha256sum --check --status SHA256SUMS)
@@ -109,6 +132,9 @@ cp "$linux_out/dev.twirchat.app-linux-x64.pkg.tar.zst" "$input/desktop-linux-x64
 rm "$input/desktop-linux-x64/dev.twirchat.app-linux-x64-Portable.tar.gz"
 expect_assembly_rejection missing-portable-tarball
 cp "$linux_out/dev.twirchat.app-linux-x64-Portable.tar.gz" "$input/desktop-linux-x64/"
+rm "$input/desktop-linux-x64/PKGBUILD"
+expect_assembly_rejection missing-pkgbuild
+cp "$linux_out/PKGBUILD" "$input/desktop-linux-x64/"
 printf 'unexpected checksum file\n' > "$input/desktop-linux-x64/SHA256SUMS"
 expect_assembly_rejection supplied-checksums
 rm "$input/desktop-linux-x64/SHA256SUMS"
@@ -124,6 +150,7 @@ for installer in \
   dev.twirchat.app-osx-arm64-Setup.pkg \
   dev.twirchat.app-linux-x64.AppImage \
   dev.twirchat.app-linux-x64.pkg.tar.zst \
+  PKGBUILD \
   dev.twirchat.app-linux-x64-Portable.tar.gz; do
   printf 'fixture installer\n' > "$downloads/$installer"
 done
@@ -138,6 +165,7 @@ diff -u - "$directory/downloads.md" <<'EXPECTED'
 | macOS (Apple Silicon) | [Installer (.pkg)](https://github.example.com/example/twirchat/releases/download/v1.0.0/dev.twirchat.app-osx-arm64-Setup.pkg) |
 | Linux (x64) | [AppImage](https://github.example.com/example/twirchat/releases/download/v1.0.0/dev.twirchat.app-linux-x64.AppImage) |
 | Linux (Arch x86_64) | [Pacman package (.pkg.tar.zst)](https://github.example.com/example/twirchat/releases/download/v1.0.0/dev.twirchat.app-linux-x64.pkg.tar.zst) |
+| Linux (Arch PKGBUILD) | [PKGBUILD](https://github.example.com/example/twirchat/releases/download/v1.0.0/PKGBUILD) |
 | Linux (x64 Portable) | [Tarball (.tar.gz)](https://github.example.com/example/twirchat/releases/download/v1.0.0/dev.twirchat.app-linux-x64-Portable.tar.gz) |
 EXPECTED
 rm "$downloads/dev.twirchat.app-linux-x64.pkg.tar.zst"

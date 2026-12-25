@@ -28,12 +28,13 @@ Windows additionally verifies `VersionInfo.FileDescription == 'TwirChat'` and re
 `--twirchat-release-smoke` probe against the `twirchat.exe` packaged inside the generated full
 `.nupkg` alongside checking `dev.twirchat.app-win-x64-Setup.exe` and `releases.win-x64.json`.
 Linux additionally enforces a `GLIBC <= 2.35` baseline via `objdump -T`, builds and smoke-tests the
-portable `.tar.gz` and Arch `.pkg.tar.zst` archives (`package-linux-archives.sh`), launches the
-packaged `.AppImage` (`APPIMAGE_EXTRACT_AND_RUN=1`) inside the isolated virtual X11 display (`qa:gui` with
-`Xvfb` and `bwrap`) requiring a painted frame and initialized SQLite profile database, and extracts
-the AppImage squashfs to verify `usr/bin/UpdateNix --help` and external `UpdateNix` + `sq.version`
-staging and atomic update/restart outside the AppImage mount (`qa-linux-update.ts`). Screenshots
-and logs are retained as the `distribution-qa-linux-x64` artifact.
+portable `.tar.gz`, Arch `PKGBUILD`, and Arch `.pkg.tar.zst` archives (`package-linux-archives.sh`),
+launches the packaged `.AppImage` (`APPIMAGE_EXTRACT_AND_RUN=1`) inside the isolated virtual X11
+display (`qa:gui` with `Xvfb` and `bwrap`) requiring a painted frame and initialized SQLite profile
+database, and extracts the AppImage squashfs to verify `usr/bin/UpdateNix --help` and external
+`UpdateNix` + `sq.version` staging and atomic update/restart outside the AppImage mount
+(`qa-linux-update.ts`). Screenshots and logs are retained as the `distribution-qa-linux-x64`
+artifact.
 
 | Desktop target      | Native build runner | Installer/update channel |
 | ------------------- | ------------------- | ------------------------ |
@@ -147,9 +148,10 @@ runtime or external `.node` native addons):
   - Self-updating `dev.twirchat.app-linux-x64.AppImage` (`--mainExe twirchat`). During self-update,
     `UpdateNix` and `sq.version` are staged outside the mounted AppImage squashfs so the updater can
     replace the AppImage atomically and restart the updated binary cleanly.
-  - Arch Linux `dev.twirchat.app-linux-x64.pkg.tar.zst` (`pacman`) and portable
-    `dev.twirchat.app-linux-x64-Portable.tar.gz` archives. These non-AppImage builds do not run
-    in-app Velopack self-updates; see the [Arch Linux install and update guide](arch-linux.md).
+  - Arch Linux `PKGBUILD` (`makepkg -si`), prebuilt `dev.twirchat.app-linux-x64.pkg.tar.zst`
+    (`pacman`), and portable `dev.twirchat.app-linux-x64-Portable.tar.gz` archives. These
+    non-AppImage builds do not run in-app Velopack self-updates; see the
+    [Arch Linux install and update guide](arch-linux.md).
 - **Windows (`win-x64`)**: Velopack `dev.twirchat.app-win-x64-Setup.exe` (`--mainExe twirchat.exe`)
   and portable archive.
 - **macOS (`osx-arm64`)**: `dev.twirchat.app-osx-arm64-Setup.pkg` containing `TwirChat.app`

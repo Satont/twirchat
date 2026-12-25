@@ -13,7 +13,7 @@ The release pipeline is fully automated via GitHub Actions and triggers on:
 
 ### Desktop Application
 
-- **Linux**: x64 AppImage (Velopack, `linux-x64`), Arch Linux `.pkg.tar.zst`, and portable `.tar.gz`
+- **Linux**: x64 AppImage (Velopack, `linux-x64`), Arch Linux `.pkg.tar.zst` and `PKGBUILD`, and portable `.tar.gz`
 - **Windows**: x64 Setup `.exe` (Velopack, `win-x64`)
 - **macOS**: Apple Silicon (`osx-arm64`) `.pkg` containing `TwirChat.app`
 
@@ -54,7 +54,7 @@ The workflow will automatically:
 1. Generate changelog from commits
 2. Build the native Rust CPUI desktop app (`packages/desktop-cpui`) for Linux, Windows, and macOS
 3. Create the GitHub Release with release metadata and `SHA256SUMS`
-4. Publish Velopack packages for each desktop channel (`linux-x64`, `win-x64`, `osx-arm64`) plus Linux `.pkg.tar.zst` and `.tar.gz` archives
+4. Publish Velopack packages for each desktop channel (`linux-x64`, `win-x64`, `osx-arm64`) plus Linux `.pkg.tar.zst`, `PKGBUILD`, and `.tar.gz` archives
 5. Build backend and landing Docker images
 
 ### Method 2: Manual Trigger

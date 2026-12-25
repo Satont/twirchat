@@ -16,7 +16,7 @@ if ! [[ "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-
   exit 1
 fi
 
-for dependency in bsdtar gzip install tar zstd; do
+for dependency in bsdtar gzip install sha256sum tar zstd; do
   if ! command -v "$dependency" > /dev/null; then
     echo "Missing required packaging tool: $dependency" >&2
     exit 1
@@ -28,7 +28,8 @@ work_dir="$(mktemp -d)"
 trap 'rm -rf "$work_dir"' EXIT
 
 build_date="${SOURCE_DATE_EPOCH:-$(date +%s)}"
-pkgver="${version//-/_}-1"
+pkgver_base="${version//-/_}"
+pkgver="${pkgver_base}-1"
 
 write_desktop_entry() {
   local destination="$1"
@@ -60,8 +61,52 @@ find "$work_dir/portable" -exec touch -h -d "@$build_date" {} +
 portable_archive="$output_dir/dev.twirchat.app-linux-x64-Portable.tar.gz"
 tar --sort=name --owner=0 --group=0 --numeric-owner \
   -czf "$portable_archive" -C "$work_dir/portable" twirchat
+portable_sha256="$(sha256sum -- "$portable_archive" | awk '{print $1}')"
 
-# 2. Arch Linux x86_64 pacman package (.pkg.tar.zst)
+# 2. Arch Linux PKGBUILD (builds from the versioned portable tarball)
+pkgbuild_file="$output_dir/PKGBUILD"
+cat > "$pkgbuild_file" <<EOF
+# Maintainer: TwirChat <https://github.com/Satont/twirchat>
+pkgname=twirchat
+pkgver=${pkgver_base}
+pkgrel=1
+pkgdesc='Multi-platform desktop chat client for Twitch, YouTube, Kick, and VK Play Live'
+arch=('x86_64')
+url='https://github.com/Satont/twirchat'
+license=('LicenseRef-TwirChat')
+depends=(
+  'glibc'
+  'gcc-libs'
+  'fontconfig'
+  'hicolor-icon-theme'
+  'libxkbcommon'
+  'libxkbcommon-x11'
+  'wayland'
+  'libxcb'
+)
+optdepends=(
+  'xdg-utils: open links in the default browser'
+  'libnotify: desktop notifications'
+  'libcanberra: notification sound effects'
+  'pipewire-audio: notification sound playback'
+)
+conflicts=('twirchat-bin' 'twirchat-git')
+options=('!strip' '!debug')
+source=("twirchat-\${pkgver}.tar.gz::https://github.com/Satont/twirchat/releases/download/v${version}/dev.twirchat.app-linux-x64-Portable.tar.gz")
+sha256sums=('${portable_sha256}')
+
+package() {
+  cd "\${srcdir}/twirchat"
+  install -Dm755 twirchat "\${pkgdir}/usr/bin/twirchat"
+  install -Dm644 dev.twirchat.app.desktop "\${pkgdir}/usr/share/applications/dev.twirchat.app.desktop"
+  sed -i 's|^Exec=twirchat |Exec=/usr/bin/twirchat |' "\${pkgdir}/usr/share/applications/dev.twirchat.app.desktop"
+  install -Dm644 icon.png "\${pkgdir}/usr/share/icons/hicolor/256x256/apps/dev.twirchat.app.png"
+  install -Dm644 icon.svg "\${pkgdir}/usr/share/icons/hicolor/scalable/apps/dev.twirchat.app.svg"
+}
+EOF
+chmod 644 "$pkgbuild_file"
+
+# 3. Arch Linux x86_64 pacman package (.pkg.tar.zst)
 arch_root="$work_dir/arch"
 install -Dm755 "$binary_path" "$arch_root/usr/bin/twirchat"
 mkdir -p "$arch_root/usr/share/applications"
@@ -132,4 +177,5 @@ arch_archive="$output_dir/dev.twirchat.app-linux-x64.pkg.tar.zst"
 )
 
 test -s "$portable_archive"
+test -s "$pkgbuild_file"
 test -s "$arch_archive"

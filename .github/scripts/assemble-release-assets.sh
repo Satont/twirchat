@@ -26,6 +26,7 @@ for runtime in linux-x64 win-x64 osx-arm64; do
 done
 test -s "$output/dev.twirchat.app-linux-x64-Portable.tar.gz"
 test -s "$output/dev.twirchat.app-linux-x64.pkg.tar.zst"
+test -s "$output/PKGBUILD"
 bash "$(dirname "$0")/verify-release-assets.sh" "$output" "$version"
 checksums="$(mktemp)"
 (cd "$output" && sha256sum -- *) > "$checksums"

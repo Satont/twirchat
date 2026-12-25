@@ -172,8 +172,8 @@ checksum with its entry before running it.
 On Linux, run `sha256sum --check --ignore-missing SHA256SUMS` in the download directory. The
 [Linux install script](scripts/install-linux.sh) checks the AppImage and adds a launcher to your
 application menu. On Arch Linux (or if you prefer not to use AppImage), see the
-[Arch Linux install and update guide](docs/arch-linux.md) or run the
-[Arch install script](scripts/install-arch.sh).
+[Arch Linux install and update guide](docs/arch-linux.md) for `PKGBUILD` (`makepkg -si`),
+`.pkg.tar.zst`, and portable `.tar.gz` instructions.
 
 Packaged Velopack builds (AppImage, Windows `.exe`, macOS `.pkg`) can download updates in the app
 and apply them on restart. Keep the Linux AppImage in a writable directory for updates. Arch
