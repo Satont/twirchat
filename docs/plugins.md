@@ -15,8 +15,9 @@ Keep the [`plugins/streamx`](../plugins/streamx) directory together and install 
 channel**, select **StreamX**, and enter the channel name, for example `le-xot`.
 
 In the StreamX pane, choose **Move to My channels** to put its messages in the same timeline
-as your connected accounts. The choice is saved. Use the close button on the StreamX source
-chip in the **My channels** header to remove it from the combined feed.
+as your connected accounts, or add a StreamX channel directly from the **My channels** pane
+menu (`⋯`) or **Add channel**. The choice is saved. Use the **My channels** pane menu (`⋯`)
+to remove a StreamX source from the combined feed.
 
 Live messages from StreamX sources in **My channels** also appear in the OBS chat overlay.
 To show only StreamX, add `platforms=plugin:streamx:chat` to the overlay URL. Update StreamX

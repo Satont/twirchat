@@ -71,8 +71,9 @@ use crate::platforms::status_poller::DEFAULT_STATUS_POLL_INTERVAL;
 use crate::platforms::twitch::{TwitchEventSubClient, TwitchHelixCredentials, TwitchSendOutcome};
 use crate::store::{
     AccountStore, AllPreferences, ChannelStore, ChatFileLogger, ChatHistoryQuery, Database,
-    GLOBAL_TWITCH_BADGE_SCOPE, HistoryRetention, MessageBatchWriter, MessageStore, SettingsStore,
-    TwitchBadgeCatalogStore, UserAliasStore, UserNotesStore, WatchedChannelStore,
+    GLOBAL_TWITCH_BADGE_SCOPE, HistoryRetention, MAX_HOME_PLUGIN_CHANNELS, MessageBatchWriter,
+    MessageStore, SettingsStore, TwitchBadgeCatalogStore, UserAliasStore, UserNotesStore,
+    WatchedChannelStore,
 };
 use crate::theme::color::{color_to_rgba_u32, readable_color_on};
 use crate::theme::{ResolvedTheme, clamp_app_font_size, resolve_theme_from_settings};
@@ -1485,7 +1486,7 @@ impl AppRuntime {
                 if let Some(layout) = self.tab_layouts.get(tab_id) {
                     for wid in layout.active_watched_channel_ids() {
                         if let Some(wc) = self.watched_channel_by_id(&wid) {
-                            let norm = wc.platform.normalize_channel_id(&wc.channel_slug);
+                            let norm = wc.platform.normalize_channel_id(&wc.buffer_channel_id());
                             let list = self
                                 .channel_to_tabs
                                 .entry(wc.platform)
@@ -1508,7 +1509,7 @@ impl AppRuntime {
                 .unwrap_or_else(|| vec![tab_id.clone()]);
             for wid in watched_ids {
                 if let Some(wc) = self.watched_channel_by_id(&wid) {
-                    let norm = wc.platform.normalize_channel_id(&wc.channel_slug);
+                    let norm = wc.platform.normalize_channel_id(&wc.buffer_channel_id());
                     let list = self
                         .channel_to_tabs
                         .entry(wc.platform)
@@ -1544,6 +1545,16 @@ impl AppRuntime {
                 out.push((platform, norm));
             }
         }
+        for wid in &self.prefs.home_plugin_channels {
+            if let Some(wc) = self.watched_channel_by_id(wid)
+                && wc.is_plugin_transport()
+            {
+                let norm = wc.buffer_channel_id().into_owned();
+                if !norm.is_empty() && seen.insert((Platform::Plugin, norm.clone())) {
+                    out.push((Platform::Plugin, norm));
+                }
+            }
+        }
         out
     }
 
@@ -1561,14 +1572,16 @@ impl AppRuntime {
                         }
                         PanelContent::Watched { channel_id, .. } => {
                             if let Some(wc) = self.watched_channel_by_id(channel_id) {
-                                let norm = wc.platform.normalize_channel_id(&wc.channel_slug);
+                                let norm =
+                                    wc.platform.normalize_channel_id(&wc.buffer_channel_id());
                                 visible_channels.insert((wc.platform, norm));
                             }
                         }
                         PanelContent::Feed { sources } => {
                             for src in sources {
                                 if let Some(wc) = self.watched_channel_by_id(&src.channel_id) {
-                                    let norm = wc.platform.normalize_channel_id(&wc.channel_slug);
+                                    let norm =
+                                        wc.platform.normalize_channel_id(&wc.buffer_channel_id());
                                     visible_channels.insert((wc.platform, norm));
                                 }
                             }
@@ -1581,7 +1594,7 @@ impl AppRuntime {
                     visible_channels.insert(key);
                 }
             } else if let Some(wc) = self.watched_channel_by_id(active_tab) {
-                let norm = wc.platform.normalize_channel_id(&wc.channel_slug);
+                let norm = wc.platform.normalize_channel_id(&wc.buffer_channel_id());
                 visible_channels.insert((wc.platform, norm));
             }
         }
@@ -1721,6 +1734,22 @@ impl AppRuntime {
                     out.push((platform, slug.trim().to_string(), norm));
                 }
             }
+        }
+        for wc in self.home_plugin_channels() {
+            let norm = wc.buffer_channel_id().into_owned();
+            if norm.is_empty() || !seen.insert((Platform::Plugin, norm.clone())) {
+                continue;
+            }
+            let base = if wc.display_name.trim().is_empty() {
+                wc.channel_slug.trim()
+            } else {
+                wc.display_name.trim()
+            };
+            let display = match wc.transport_name.as_deref().map(str::trim) {
+                Some(tname) if !tname.is_empty() => format!("{base} ({tname})"),
+                _ => base.to_string(),
+            };
+            out.push((Platform::Plugin, display, norm));
         }
         out
     }
@@ -2113,6 +2142,21 @@ impl AppRuntime {
         for tab_id in self.all_open_tab_ids() {
             if tab_id != self.active_tab_id {
                 collect_tab(&tab_id);
+            }
+        }
+        if self
+            .tab_layouts
+            .get(HOME_TAB_ID)
+            .is_none_or(WatchedChannelsLayout::contains_main_panel)
+        {
+            for wid in &self.prefs.home_plugin_channels {
+                if self
+                    .watched_channel_by_id(wid)
+                    .is_some_and(WatchedChannel::is_plugin_transport)
+                    && seen.insert(wid.clone())
+                {
+                    ordered.push(wid.clone());
+                }
             }
         }
         ordered
@@ -5279,7 +5323,16 @@ impl AppRuntime {
         }
         let new_author = (!row.message.author.id.is_empty())
             .then(|| (row.message.platform, row.message.author.id.clone()));
-        deque.push_back(row);
+        if buffer_key == HOME_TAB_ID
+            && deque
+                .back()
+                .is_some_and(|last| row.message.timestamp_ms < last.message.timestamp_ms)
+        {
+            let pos = deque.partition_point(|r| r.message.timestamp_ms <= row.message.timestamp_ms);
+            deque.insert(pos, row);
+        } else {
+            deque.push_back(row);
+        }
 
         // Remove `buffer_key` from evicted authors if they no longer appear in `deque`.
         for (ev_platform, ev_uid) in evicted_authors {
@@ -5552,6 +5605,13 @@ impl AppRuntime {
     }
 
     pub fn is_home_channel(&self, platform: Platform, channel_slug: &str) -> bool {
+        if platform == Platform::Plugin {
+            return self.prefs.home_plugin_channels.iter().any(|wid| {
+                self.watched_channel_by_id(wid).is_some_and(|wc| {
+                    wc.is_plugin_transport() && wc.buffer_channel_id() == channel_slug
+                })
+            });
+        }
         let norm = platform.normalize_channel_id(channel_slug);
         if self.saved_home_channels.get(&platform).is_some_and(|list| {
             list.iter()
@@ -5917,6 +5977,11 @@ impl AppRuntime {
         open_new_tab: bool,
         target_panel_id: Option<&str>,
     ) -> Result<WatchedChannel, String> {
+        if let Some(panel_id) = target_panel_id
+            && self.is_protected_home_main_panel(&self.active_tab_id, panel_id)
+        {
+            return Err(self.protected_home_main_error());
+        }
         let slug = platform.normalize_channel_slug(raw_slug);
         if slug.is_empty() {
             return Err("Channel name cannot be empty".to_string());
@@ -5957,10 +6022,7 @@ impl AppRuntime {
 
         if let Some(panel_id) = target_panel_id {
             let content = PanelContent::watched(wc.id.clone(), wc.account_id.clone());
-            self.active_layout_mut()
-                .root
-                .replace_panel(panel_id, content);
-            self.persist_active_layout();
+            self.replace_pane_content(panel_id, content)?;
         } else if open_new_tab {
             if !self.prefs.chat_tabs.open_ids.contains(&wc.id) {
                 self.prefs.chat_tabs.open_ids.push(wc.id.clone());
@@ -6079,7 +6141,7 @@ impl AppRuntime {
             let Some(wc) = self.watched_channel_by_id(&wid).cloned() else {
                 continue;
             };
-            if self.is_home_channel(wc.platform, &wc.channel_slug) {
+            if self.is_home_channel(wc.platform, &wc.buffer_channel_id()) {
                 continue;
             }
             let norm = wc.platform.normalize_channel_id(&wc.buffer_channel_id());
@@ -6237,7 +6299,53 @@ impl AppRuntime {
         Ok(new_id)
     }
 
+    pub fn is_protected_home_main_panel(&self, tab_id: &str, panel_id: &str) -> bool {
+        tab_id == HOME_TAB_ID
+            && self
+                .tab_layouts
+                .get(tab_id)
+                .is_some_and(|layout| layout.is_sole_main_panel(panel_id))
+    }
+
+    fn protected_home_main_error(&self) -> String {
+        let lang = self.effective_app_settings().language;
+        tr(
+            lang,
+            "My channels pane cannot be replaced or closed. Split the pane or open a new tab instead.",
+            "Панель «Мои каналы» нельзя заменить или закрыть. Разделите панель или откройте новую вкладку.",
+        )
+        .to_string()
+    }
+
+    pub fn replace_pane_content(
+        &mut self,
+        panel_id: &str,
+        content: PanelContent,
+    ) -> Result<(), String> {
+        if !matches!(content, PanelContent::Main)
+            && self.is_protected_home_main_panel(&self.active_tab_id, panel_id)
+        {
+            return Err(self.protected_home_main_error());
+        }
+        let replaced = self
+            .active_layout_mut()
+            .root
+            .replace_panel(panel_id, content);
+        if !replaced {
+            return Err(format!("Panel not found: {panel_id}"));
+        }
+        self.persist_active_layout();
+        self.rebuild_tab_channel_index();
+        let active_tab = self.active_tab_id.clone();
+        self.lazy_load_persisted_for_tab(&active_tab);
+        self.sync_active_watched_connections();
+        Ok(())
+    }
+
     pub fn close_pane(&mut self, panel_id: &str) -> Result<(), String> {
+        if self.is_protected_home_main_panel(&self.active_tab_id, panel_id) {
+            return Err(self.protected_home_main_error());
+        }
         self.active_layout_mut()
             .root
             .close_panel(panel_id)
@@ -9299,6 +9407,11 @@ impl AppRuntime {
         open_new_tab: bool,
         target_panel_id: Option<&str>,
     ) -> Result<WatchedChannel, String> {
+        if let Some(panel_id) = target_panel_id
+            && self.is_protected_home_main_panel(&self.active_tab_id, panel_id)
+        {
+            return Err(self.protected_home_main_error());
+        }
         let slug = raw_slug.trim().to_string();
         if slug.is_empty() {
             return Err("Channel name cannot be empty".to_string());
@@ -9317,10 +9430,7 @@ impl AppRuntime {
 
         if let Some(panel_id) = target_panel_id {
             let content = PanelContent::watched(wc.id.clone(), None);
-            self.active_layout_mut()
-                .root
-                .replace_panel(panel_id, content);
-            self.persist_active_layout();
+            self.replace_pane_content(panel_id, content)?;
         } else if open_new_tab {
             if !self.prefs.chat_tabs.open_ids.contains(&wc.id) {
                 self.prefs.chat_tabs.open_ids.push(wc.id.clone());
@@ -9345,6 +9455,175 @@ impl AppRuntime {
         self.sync_active_watched_connections();
         self.sync_active_plugin_transport_connections_now();
         Ok(wc)
+    }
+
+    pub fn home_plugin_channels(&self) -> Vec<WatchedChannel> {
+        self.prefs
+            .home_plugin_channels
+            .iter()
+            .filter_map(|wid| self.watched_channel_by_id(wid).cloned())
+            .filter(WatchedChannel::is_plugin_transport)
+            .collect()
+    }
+
+    pub fn is_home_plugin_channel(&self, watched_channel_id: &str) -> bool {
+        self.prefs
+            .home_plugin_channels
+            .iter()
+            .any(|id| id == watched_channel_id)
+    }
+
+    pub fn add_home_plugin_channel(&mut self, watched_channel_id: &str) -> Result<(), String> {
+        let lang = self.effective_app_settings().language;
+        let wc = self
+            .watched_channel_by_id(watched_channel_id)
+            .filter(|w| w.is_plugin_transport())
+            .cloned()
+            .ok_or_else(|| {
+                tr(
+                    lang,
+                    "Plugin channel was not found.",
+                    "Канал плагина не найден.",
+                )
+                .to_string()
+            })?;
+
+        if !self.is_home_plugin_channel(&wc.id) {
+            if self.prefs.home_plugin_channels.len() >= MAX_HOME_PLUGIN_CHANNELS {
+                return Err(tr(
+                    lang,
+                    "Maximum number of plugin sources in My channels reached.",
+                    "Достигнут лимит источников плагинов в «Моих каналах».",
+                )
+                .to_string());
+            }
+            let mut next = self.prefs.home_plugin_channels.clone();
+            next.push(wc.id.clone());
+            self.settings_store
+                .save_home_plugin_channels(&next)
+                .map_err(|e| e.to_string())?;
+            self.prefs.home_plugin_channels = next;
+        }
+
+        // Mirror any already buffered messages from this plugin channel into the Home timeline.
+        let buf_key = channel_buffer_key(wc.platform, &wc.buffer_channel_id());
+        let existing_rows: Vec<Arc<EnrichedChatRow>> = self
+            .channel_messages
+            .get(&buf_key)
+            .map(|d| d.iter().cloned().collect())
+            .unwrap_or_default();
+        for row in existing_rows {
+            self.push_row_to_buffer(HOME_TAB_ID, row, HOME_BUFFER_CAPACITY);
+        }
+
+        self.rebuild_tab_channel_index();
+        self.sync_active_watched_connections();
+        self.sync_active_plugin_transport_connections_now();
+        Ok(())
+    }
+
+    pub fn remove_home_plugin_channel(&mut self, watched_channel_id: &str) -> Result<(), String> {
+        let Some(pos) = self
+            .prefs
+            .home_plugin_channels
+            .iter()
+            .position(|id| id == watched_channel_id)
+        else {
+            return Ok(());
+        };
+        let removed_channel_id = self
+            .watched_channel_by_id(watched_channel_id)
+            .map(|wc| wc.buffer_channel_id().into_owned());
+
+        let mut next = self.prefs.home_plugin_channels.clone();
+        next.remove(pos);
+        self.settings_store
+            .save_home_plugin_channels(&next)
+            .map_err(|e| e.to_string())?;
+        self.prefs.home_plugin_channels = next;
+
+        if let Some(ref target_ch) = removed_channel_id
+            && let Some(deque) = self.channel_messages.get_mut(HOME_TAB_ID)
+        {
+            let before = deque.len();
+            let mut removed_identities = Vec::new();
+            deque.retain(|row| {
+                let drop_row = row.message.platform == Platform::Plugin
+                    && row.message.channel_id == *target_ch;
+                if drop_row {
+                    removed_identities.push(chat_message_identity(
+                        row.message.platform,
+                        &row.message.channel_id,
+                        &row.message.id,
+                    ));
+                }
+                !drop_row
+            });
+            if deque.len() != before {
+                if let Some(identities) = self.channel_identities.get_mut(HOME_TAB_ID) {
+                    for ident in removed_identities {
+                        identities.remove(&ident);
+                    }
+                }
+                self.bump_buffer_revision(HOME_TAB_ID);
+            }
+        }
+
+        self.rebuild_tab_channel_index();
+        self.sync_active_watched_connections();
+        self.sync_active_plugin_transport_connections_now();
+        Ok(())
+    }
+
+    pub fn move_plugin_channel_to_home(
+        &mut self,
+        watched_channel_id: &str,
+        source_tab_id: &str,
+        source_panel_id: &str,
+    ) -> Result<(), String> {
+        let lang = self.effective_app_settings().language;
+        let panel_count = self
+            .tab_layouts
+            .get(source_tab_id)
+            .map_or(1, |layout| layout.root.panel_count());
+        if source_tab_id != HOME_TAB_ID
+            && panel_count == 1
+            && self
+                .prefs
+                .chat_tabs
+                .metadata
+                .get(source_tab_id)
+                .is_some_and(|meta| meta.locked)
+        {
+            return Err(tr(
+                lang,
+                "Unlock the tab before moving it to My channels.",
+                "Снимите блокировку вкладки перед перемещением в «Мои каналы».",
+            )
+            .to_string());
+        }
+
+        self.add_home_plugin_channel(watched_channel_id)?;
+
+        let panel_matches = self.tab_layouts.get(source_tab_id).is_some_and(|layout| {
+            matches!(
+                layout.root.find_node(source_panel_id),
+                Some(LayoutNode::Panel {
+                    content: PanelContent::Watched { channel_id, .. },
+                    ..
+                }) if channel_id == watched_channel_id
+            )
+        });
+        if panel_matches {
+            if panel_count > 1 && self.active_tab_id == source_tab_id {
+                let _ = self.close_pane(source_panel_id);
+            } else if source_tab_id != HOME_TAB_ID {
+                self.close_tab(source_tab_id);
+            }
+        }
+
+        self.select_tab(HOME_TAB_ID);
+        Ok(())
     }
 
     fn sync_active_plugin_transport_connections_now(&mut self) {

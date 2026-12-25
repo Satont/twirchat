@@ -251,6 +251,7 @@ pub struct UiState {
     // Modal form state
     pub add_channel_platform: Platform,
     pub add_channel_plugin_transport: Option<(String, String)>,
+    pub add_channel_to_home: bool,
     pub add_channel_input: String,
     pub add_channel_error: Option<String>,
     pub tab_rename_title: String,
@@ -299,6 +300,7 @@ impl Default for UiState {
             window_control_rects: WindowControlRects::default(),
             add_channel_platform: Platform::Twitch,
             add_channel_plugin_transport: None,
+            add_channel_to_home: false,
             add_channel_input: String::new(),
             add_channel_error: None,
             tab_rename_title: String::new(),
@@ -342,6 +344,7 @@ impl UiState {
         split_direction: Option<SplitDirection>,
     ) {
         self.add_channel_plugin_transport = None;
+        self.add_channel_to_home = false;
         if self.add_channel_platform == Platform::Plugin {
             self.add_channel_platform = Platform::Twitch;
         }
@@ -350,6 +353,22 @@ impl UiState {
         self.modal = ModalKind::AddChannel {
             target_panel_id,
             split_direction,
+        };
+    }
+
+    pub fn open_add_home_plugin_channel(
+        &mut self,
+        plugin_platform: String,
+        transport_name: String,
+    ) {
+        self.add_channel_platform = Platform::Plugin;
+        self.add_channel_plugin_transport = Some((plugin_platform, transport_name));
+        self.add_channel_to_home = true;
+        self.add_channel_input.clear();
+        self.add_channel_error = None;
+        self.modal = ModalKind::AddChannel {
+            target_panel_id: None,
+            split_direction: None,
         };
     }
 
