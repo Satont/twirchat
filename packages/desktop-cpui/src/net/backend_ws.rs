@@ -1,15 +1,17 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use futures_util::{SinkExt, StreamExt};
+use rand::Rng;
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use tokio::sync::{Mutex, RwLock, broadcast, mpsc, watch};
 use tokio_tungstenite::connect_async;
-use tokio_tungstenite::tungstenite::Message as WsMessage;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+use tokio_tungstenite::tungstenite::error::ProtocolError;
 use tokio_tungstenite::tungstenite::http::HeaderValue;
+use tokio_tungstenite::tungstenite::{Error as WsError, Message as WsMessage};
 use tracing::{debug, info, warn};
 
 use super::error::NetError;
@@ -20,7 +22,9 @@ use crate::store::Database;
 
 const INITIAL_RECONNECT_DELAY: Duration = Duration::from_secs(3);
 const MAX_RECONNECT_DELAY: Duration = Duration::from_secs(30);
-const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(30);
+const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(20);
+const HEALTHY_UPTIME_FOR_BACKOFF_RESET: Duration = Duration::from_secs(15);
+const RECONNECT_JITTER_FRACTION: f64 = 0.20;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -499,7 +503,8 @@ impl BackendClient {
         self.inbound_tx.subscribe()
     }
 
-    /// Starts the persistent WebSocket background task with 30s ping/pong and 3s..30s backoff.
+    /// Starts the persistent WebSocket background task with 20s ping/pong liveness and 3s..30s
+    /// jittered backoff.
     pub async fn start_ws(&self) {
         let mut shutdown_slot = self.shutdown_tx.lock().await;
         if shutdown_slot.is_some() {
@@ -532,7 +537,9 @@ impl BackendClient {
                     Ok(req) => match connect_async(req).await {
                         Ok((ws_stream, _)) => {
                             info!(url = %ws_url, "connected to TwirChat backend WebSocket");
-                            backoff = INITIAL_RECONNECT_DELAY;
+                            let connected_at = Instant::now();
+                            let mut received_pong = false;
+                            let mut awaiting_pong = false;
                             let _ = connected_tx.send(true);
                             let (mut writer, mut reader) = ws_stream.split();
 
@@ -585,11 +592,16 @@ impl BackendClient {
                                         }
                                     }
                                     _ = ping_interval.tick() => {
-                                        if let Ok(text) = serde_json::to_string(&DesktopToBackendMessage::Ping)
-                                            && writer.send(WsMessage::Text(text.into())).await.is_err()
+                                        if awaiting_pong {
+                                            debug!(url = %ws_url, "backend WebSocket heartbeat timeout; reconnecting");
+                                            break;
+                                        }
+                                        if writer.send(WsMessage::Text(r#"{"type":"ping"}"#.into())).await.is_err()
+                                            || writer.send(WsMessage::Ping(Default::default())).await.is_err()
                                         {
                                             break;
                                         }
+                                        awaiting_pong = true;
                                     }
                                     outbound = outbound_rx.recv() => {
                                         let Some(msg) = outbound else {
@@ -608,6 +620,10 @@ impl BackendClient {
                                             Some(Ok(WsMessage::Text(text))) => {
                                                 match serde_json::from_str::<BackendToDesktopMessage>(&text) {
                                                     Ok(parsed) => {
+                                                        awaiting_pong = false;
+                                                        if matches!(parsed, BackendToDesktopMessage::Pong) {
+                                                            received_pong = true;
+                                                        }
                                                         let _ = inbound_tx.send(parsed);
                                                     }
                                                     Err(err) => {
@@ -615,12 +631,23 @@ impl BackendClient {
                                                     }
                                                 }
                                             }
-                                            Some(Ok(WsMessage::Ping(payload))) => {
-                                                let _ = writer.send(WsMessage::Pong(payload)).await;
+                                            Some(Ok(WsMessage::Ping(_))) => {
+                                                awaiting_pong = false;
+                                                // tokio-tungstenite queues Pong automatically on Ping read;
+                                                // flushing delivers it without emitting a duplicate Pong.
+                                                let _ = writer.flush().await;
+                                            }
+                                            Some(Ok(WsMessage::Pong(_))) => {
+                                                awaiting_pong = false;
+                                                received_pong = true;
                                             }
                                             Some(Ok(WsMessage::Close(_))) | None => break,
                                             Some(Err(err)) => {
-                                                warn!(error = %err, "backend WebSocket read error");
+                                                if is_routine_backend_ws_eof(&err) {
+                                                    debug!(error = %err, "backend WebSocket closed by peer/proxy");
+                                                } else {
+                                                    warn!(error = %err, "backend WebSocket read error");
+                                                }
                                                 break;
                                             }
                                             _ => {}
@@ -629,6 +656,11 @@ impl BackendClient {
                                 }
                             }
                             let _ = connected_tx.send(false);
+                            if received_pong
+                                || connected_at.elapsed() >= HEALTHY_UPTIME_FOR_BACKOFF_RESET
+                            {
+                                backoff = INITIAL_RECONNECT_DELAY;
+                            }
                         }
                         Err(err) => {
                             debug!(error = %err, url = %ws_url, "backend WebSocket unreachable; will retry");
@@ -641,13 +673,14 @@ impl BackendClient {
                     }
                 }
 
+                let sleep_dur = jittered_backoff(backoff, RECONNECT_JITTER_FRACTION);
                 tokio::select! {
                     changed = stop_rx.changed() => {
                         if changed.is_err() || *stop_rx.borrow() {
                             break;
                         }
                     }
-                    _ = tokio::time::sleep(backoff) => {
+                    _ = tokio::time::sleep(sleep_dur) => {
                         backoff = (backoff * 2).min(MAX_RECONNECT_DELAY);
                     }
                 }
@@ -1120,4 +1153,23 @@ fn build_ws_request(
         .map_err(|e| NetError::InvalidArgument(format!("invalid client secret header: {e}")))?;
     req.headers_mut().insert(DESKTOP_CLIENT_SECRET_HEADER, val);
     Ok(req)
+}
+
+fn jittered_backoff(base: Duration, fraction: f64) -> Duration {
+    let low = (1.0 - fraction).max(0.0);
+    let high = 1.0 + fraction;
+    let factor: f64 = rand::thread_rng().gen_range(low..=high);
+    Duration::from_secs_f64((base.as_secs_f64() * factor).max(0.05))
+}
+
+fn is_routine_backend_ws_eof(err: &WsError) -> bool {
+    match err {
+        WsError::Protocol(ProtocolError::ResetWithoutClosingHandshake) => true,
+        WsError::Io(io_err) => {
+            io_err.kind() == std::io::ErrorKind::UnexpectedEof
+                || io_err.to_string().contains("close_notify")
+        }
+        WsError::Tls(tls_err) => tls_err.to_string().contains("close_notify"),
+        _ => false,
+    }
 }

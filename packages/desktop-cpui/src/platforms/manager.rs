@@ -23,7 +23,8 @@ use crate::platforms::status_poller::{StatusPoller, StatusPollerDeps};
 use crate::platforms::twitch::{
     CommandExecutionResult, TwitchBadgeCatalog, TwitchCommandDispatcher, TwitchHelixClient,
     TwitchHelixCredentials, TwitchHistoryClient, TwitchHistoryQuery, TwitchIrcAuth,
-    TwitchIrcReader, TwitchIrcReaderConfig, TwitchSendOutcome, TwitchSenderPool,
+    TwitchIrcReaderPool, TwitchIrcReaderPoolConfig, TwitchIrcSubscription, TwitchSendOutcome,
+    TwitchSenderPool,
 };
 use crate::platforms::vkplay::{VkPlayAdapter, VkPlayAdapterConfig};
 use crate::platforms::youtube::{YouTubeAdapter, YouTubeAdapterConfig};
@@ -95,7 +96,7 @@ impl MessageRingBuffer {
 }
 
 enum ActiveAdapter {
-    Twitch(TwitchIrcReader),
+    Twitch(TwitchIrcSubscription),
     Kick(KickAdapter),
     YouTube(YouTubeAdapter),
     VkPlay(VkPlayAdapter),
@@ -146,6 +147,7 @@ pub struct PlatformCoordinator {
     watched_store: WatchedChannelStore,
     badges: TwitchBadgeCatalog,
     backend: Option<BackendClient>,
+    twitch_reader_pool: TwitchIrcReaderPool,
     twitch_sender_pool: TwitchSenderPool,
     twitch_history: TwitchHistoryClient,
     twitch_helix: TwitchHelixClient,
@@ -217,6 +219,14 @@ impl PlatformCoordinator {
         let (broadcast_tx, _) = broadcast::channel(1024);
         let (pump_shutdown, pump_shutdown_rx) = watch::channel(false);
 
+        let twitch_reader_pool = TwitchIrcReaderPool::new(
+            TwitchIrcReaderPoolConfig::new(config.endpoints.twitch_irc_ws_url.clone()),
+            badges.clone(),
+            Some(accounts.clone()),
+            twitch_auth.clone(),
+            internal_tx.clone(),
+        );
+
         let connection_states = Arc::new(RwLock::new(HashMap::new()));
 
         let pump_task = tokio::spawn(run_event_pump(
@@ -235,6 +245,7 @@ impl PlatformCoordinator {
             watched_store,
             badges,
             backend,
+            twitch_reader_pool,
             twitch_sender_pool,
             twitch_history,
             twitch_helix,
@@ -284,6 +295,10 @@ impl PlatformCoordinator {
 
     pub fn sender_pool(&self) -> &TwitchSenderPool {
         &self.twitch_sender_pool
+    }
+
+    pub fn twitch_reader_pool(&self) -> &TwitchIrcReaderPool {
+        &self.twitch_reader_pool
     }
 
     pub fn helix(&self) -> &TwitchHelixClient {
@@ -454,6 +469,7 @@ impl PlatformCoordinator {
             removed
         };
 
+        let removed_count = to_disconnect.len();
         for (id, entry) in to_disconnect {
             if entry.channel.platform == Platform::Twitch
                 && let Ok(Some(sender)) =
@@ -541,10 +557,15 @@ impl PlatformCoordinator {
             }
         }
 
-        info!(
-            count = newly_activated.len(),
-            "synchronized active watched channels"
-        );
+        if !newly_activated.is_empty() || removed_count > 0 {
+            let total_active = self.watched_active.lock().await.len();
+            info!(
+                active = total_active,
+                added = newly_activated.len(),
+                removed = removed_count,
+                "synchronized active watched channels"
+            );
+        }
         Ok(newly_activated)
     }
 
@@ -895,6 +916,7 @@ impl PlatformCoordinator {
         for adapter in watched_list {
             adapter.disconnect().await;
         }
+        self.twitch_reader_pool.shutdown_all().await;
         self.twitch_sender_pool.shutdown_all().await;
         let _ = self.pump_shutdown.send(true);
         if let Some(task) = self.pump_task.take() {
@@ -964,21 +986,12 @@ impl PlatformCoordinator {
                             access_token: tok.access_token,
                         })
                 });
-                let reader = TwitchIrcReader::spawn_with_auth(
-                    TwitchIrcReaderConfig {
-                        owner_id: owner_id.to_string(),
-                        channel_slug: channel_slug.to_string(),
-                        ws_url: self.config.endpoints.twitch_irc_ws_url.clone(),
-                        auth,
-                        request_membership: true,
-                        reconnect_delay: Duration::from_secs(5),
-                    },
-                    self.badges.clone(),
-                    Some(self.accounts.clone()),
-                    self.twitch_auth.clone(),
-                    self.internal_tx.clone(),
+                let sub = self.twitch_reader_pool.subscribe(
+                    owner_id.to_string(),
+                    channel_slug.to_string(),
+                    auth,
                 );
-                Ok(ActiveAdapter::Twitch(reader))
+                Ok(ActiveAdapter::Twitch(sub))
             }
             Platform::Kick => {
                 let adapter = KickAdapter::spawn(
@@ -1036,6 +1049,7 @@ impl Drop for PlatformCoordinator {
                 entry.adapter.stop_now();
             }
         }
+        self.twitch_reader_pool.stop_all_now();
     }
 }
 

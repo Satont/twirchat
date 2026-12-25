@@ -1,3 +1,4 @@
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, RwLock as StdRwLock};
 use std::time::{Duration, Instant};
@@ -446,6 +447,8 @@ pub struct AppRuntime {
     loaded_emote_channels: HashSet<(Platform, String)>,
     twitch_helix_loaded_channels: HashSet<String>,
     channel_cosmetics_sem: Arc<Semaphore>,
+    last_synced_watched_ids: RefCell<Option<HashSet<String>>>,
+    watched_sync_dispatch_count: Cell<u64>,
 
     // Ephemeral UI bridge state
     next_row_key: u64,
@@ -801,6 +804,8 @@ impl AppRuntime {
             loaded_emote_channels: HashSet::new(),
             twitch_helix_loaded_channels: HashSet::new(),
             channel_cosmetics_sem: Arc::new(Semaphore::new(4)),
+            last_synced_watched_ids: RefCell::new(None),
+            watched_sync_dispatch_count: Cell::new(0),
             next_row_key: 1,
             pending_callbacks: VecDeque::new(),
             toast_notice: None,
@@ -3636,6 +3641,7 @@ impl AppRuntime {
         self.rebuild_rules_engine();
         self.maybe_discover_twitch_client_id();
         self.sync_donation_share_identities();
+        *self.last_synced_watched_ids.borrow_mut() = None;
     }
 
     pub fn rebuild_rules_engine(&mut self) {
@@ -4273,12 +4279,26 @@ impl AppRuntime {
         self.persist_active_layout();
     }
 
+    pub fn watched_sync_dispatch_count(&self) -> u64 {
+        self.watched_sync_dispatch_count.get()
+    }
+
     pub fn sync_active_watched_connections(&self) {
         if !self.network_enabled {
             return;
         }
         // Preserve priority order (active tab's watched channels first) instead of unordered HashSet.
         let ids = self.open_watched_channel_ids();
+        let current_set: HashSet<String> = ids.iter().cloned().collect();
+        {
+            let mut last_synced = self.last_synced_watched_ids.borrow_mut();
+            if last_synced.as_ref() == Some(&current_set) {
+                return;
+            }
+            *last_synced = Some(current_set);
+        }
+        self.watched_sync_dispatch_count
+            .set(self.watched_sync_dispatch_count.get() + 1);
         let mut seen_watches = HashSet::new();
         let mut donation_watches = Vec::new();
         for wid in &ids {

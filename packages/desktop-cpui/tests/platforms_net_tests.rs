@@ -36,9 +36,9 @@ use twirchat_cpui::platforms::twitch::{
     CommandExecutionResult, HistoryProviderKind, MembershipBatcher, TwitchBadgeCatalog,
     TwitchCommandDispatcher, TwitchEventSubClient, TwitchGqlClient, TwitchHelixClient,
     TwitchHelixCredentials, TwitchHistoryClient, TwitchHistoryProvider, TwitchHistoryQuery,
-    TwitchIrcReader, TwitchIrcReaderConfig, TwitchSendLimiter, TwitchSendOutcome, TwitchSenderPool,
-    apply_roomstate, normalize_clearchat, normalize_clearmsg, normalize_privmsg,
-    normalize_usernotice, parse_irc_line,
+    TwitchIrcReader, TwitchIrcReaderConfig, TwitchIrcReaderPool, TwitchIrcReaderPoolConfig,
+    TwitchSendLimiter, TwitchSendOutcome, TwitchSenderPool, apply_roomstate, normalize_clearchat,
+    normalize_clearmsg, normalize_privmsg, normalize_usernotice, parse_irc_line,
 };
 use twirchat_cpui::platforms::vkplay::{VkPlayAdapter, VkPlayAdapterConfig};
 use twirchat_cpui::platforms::youtube::{
@@ -3068,4 +3068,274 @@ fn app_runtime_home_target_alignment_font_clamp_and_local_echo_upgrade() {
     let home_rows = rt.channel_messages.get(HOME_TAB_ID).unwrap();
     assert_eq!(home_rows.len(), 1);
     assert_eq!(home_rows[0].message.id, "twitch-real-msg-999");
+}
+
+#[tokio::test]
+async fn twitch_irc_reader_pool_multiplexes_channels_respects_welcome_barrier_and_parts_on_close() {
+    use std::sync::atomic::AtomicBool;
+
+    let ws_connections = Arc::new(AtomicUsize::new(0));
+    let join_before_welcome = Arc::new(AtomicBool::new(false));
+    let seen_lines: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+
+    let ws_conns_c = Arc::clone(&ws_connections);
+    let join_before_c = Arc::clone(&join_before_welcome);
+    let seen_c = Arc::clone(&seen_lines);
+
+    let app = Router::new().route(
+        "/irc",
+        get(move |ws: WebSocketUpgrade| {
+            let ws_conns = Arc::clone(&ws_conns_c);
+            let join_before = Arc::clone(&join_before_c);
+            let log = Arc::clone(&seen_c);
+            async move {
+                ws.on_upgrade(move |mut socket: WebSocket| async move {
+                    ws_conns.fetch_add(1, Ordering::SeqCst);
+                    let mut sent_welcome = false;
+                    while let Some(Ok(msg)) = socket.recv().await {
+                        let AxumWsMessage::Text(text) = msg else {
+                            continue;
+                        };
+                        for line in text.split("\r\n").filter(|l| !l.is_empty()) {
+                            log.lock().await.push(line.to_string());
+                            if let Some(nick) = line.strip_prefix("NICK ") {
+                                // Delay 001 slightly so any client sending JOIN eagerly trips the barrier check.
+                                tokio::time::sleep(Duration::from_millis(60)).await;
+                                sent_welcome = true;
+                                let _ = socket
+                                    .send(AxumWsMessage::Text(
+                                        format!(":tmi.twitch.tv 001 {nick} :Welcome, GLHF!\r\n")
+                                            .into(),
+                                    ))
+                                    .await;
+                            } else if let Some(rest) = line.strip_prefix("JOIN ") {
+                                if !sent_welcome {
+                                    join_before.store(true, Ordering::SeqCst);
+                                }
+                                for raw_ch in rest.split(',') {
+                                    let ch = raw_ch.trim().trim_start_matches('#');
+                                    match ch {
+                                        "chan_a" => {
+                                            let _ = socket
+                                                .send(AxumWsMessage::Text(
+                                                    "@slow=3;subs-only=0 :tmi.twitch.tv ROOMSTATE #chan_a\r\n\
+                                                     @id=msg-a1;tmi-sent-ts=1730000020000;user-id=101;display-name=AlphaUser \
+                                                     :alphauser!alphauser@alphauser.tmi.twitch.tv PRIVMSG #chan_a :hello alpha\r\n"
+                                                        .into(),
+                                                ))
+                                                .await;
+                                        }
+                                        "chan_b" => {
+                                            let _ = socket
+                                                .send(AxumWsMessage::Text(
+                                                    "@slow=7;subs-only=0 :tmi.twitch.tv ROOMSTATE #chan_b\r\n\
+                                                     @id=msg-b1;tmi-sent-ts=1730000021000;user-id=102;display-name=BetaUser \
+                                                     :betauser!betauser@betauser.tmi.twitch.tv PRIVMSG #chan_b :hello beta\r\n"
+                                                        .into(),
+                                                ))
+                                                .await;
+                                        }
+                                        _ => {}
+                                    }
+                                }
+                            }
+                        }
+                    }
+                })
+            }
+        }),
+    );
+
+    let addr = spawn_axum(app).await;
+    let ws_url = format!("ws://{addr}/irc");
+
+    let (ev_tx, mut ev_rx) = mpsc::channel(128);
+    let pool = TwitchIrcReaderPool::new(
+        TwitchIrcReaderPoolConfig::new(ws_url),
+        TwitchBadgeCatalog::new(),
+        None,
+        None,
+        ev_tx,
+    );
+
+    // Subscribe two distinct channels + a second subscriber (Home) on #chan_a over ONE socket.
+    let sub_a = pool.subscribe("owner_a".to_string(), "chan_a".to_string(), None);
+    let sub_b = pool.subscribe("owner_b".to_string(), "chan_b".to_string(), None);
+    let sub_a_home = pool.subscribe("home:twitch".to_string(), "chan_a".to_string(), None);
+
+    assert_eq!(pool.active_socket_count(), 1);
+    assert_eq!(pool.subscribed_channel_count(), 2);
+
+    let mut got_a_msg = false;
+    let mut got_b_msg = false;
+    let mut got_a_rs = false;
+    let mut got_b_rs = false;
+    let mut connected_owners = std::collections::HashSet::new();
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline
+        && !(got_a_msg && got_b_msg && got_a_rs && got_b_rs && connected_owners.len() == 3)
+    {
+        if let Ok(Some(ev)) = tokio::time::timeout(Duration::from_millis(400), ev_rx.recv()).await {
+            match ev {
+                PlatformRuntimeEvent::ChatMessage(m)
+                    if m.channel_id == "chan_a" && m.id == "msg-a1" =>
+                {
+                    assert_eq!(m.text, "hello alpha");
+                    got_a_msg = true;
+                }
+                PlatformRuntimeEvent::ChatMessage(m)
+                    if m.channel_id == "chan_b" && m.id == "msg-b1" =>
+                {
+                    assert_eq!(m.text, "hello beta");
+                    got_b_msg = true;
+                }
+                PlatformRuntimeEvent::RoomState {
+                    channel_id, state, ..
+                } if channel_id == "chan_a" && state.slow_seconds == 3 => {
+                    got_a_rs = true;
+                }
+                PlatformRuntimeEvent::RoomState {
+                    channel_id, state, ..
+                } if channel_id == "chan_b" && state.slow_seconds == 7 => {
+                    got_b_rs = true;
+                }
+                PlatformRuntimeEvent::ConnectionState {
+                    owner_id, state, ..
+                } if state.status == PlatformStatus::Connected => {
+                    connected_owners.insert(owner_id);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    assert!(
+        !join_before_welcome.load(Ordering::SeqCst),
+        "reader pool must wait for IRC 001 Welcome before sending JOIN"
+    );
+    assert_eq!(
+        ws_connections.load(Ordering::SeqCst),
+        1,
+        "all channels for the same identity must multiplex onto a single WebSocket"
+    );
+    assert!(got_a_msg, "expected routed PRIVMSG for #chan_a");
+    assert!(got_b_msg, "expected routed PRIVMSG for #chan_b");
+    assert!(got_a_rs, "expected routed ROOMSTATE for #chan_a");
+    assert!(got_b_rs, "expected routed ROOMSTATE for #chan_b");
+    assert!(connected_owners.contains("owner_a"));
+    assert!(connected_owners.contains("owner_b"));
+    assert!(connected_owners.contains("home:twitch"));
+
+    // Closing the duplicate Home subscriber on #chan_a must NOT send PART #chan_a while owner_a stays open.
+    sub_a_home.disconnect().await;
+    tokio::time::sleep(Duration::from_millis(60)).await;
+    assert!(
+        !seen_lines.lock().await.iter().any(|l| l == "PART #chan_a"),
+        "PART #chan_a must not be sent while another subscriber remains on #chan_a"
+    );
+
+    // Closing sub_b must send PART #chan_b on the shared socket without disconnecting #chan_a.
+    sub_b.disconnect().await;
+    let mut saw_part_b = false;
+    for _ in 0..30 {
+        if seen_lines.lock().await.iter().any(|l| l == "PART #chan_b") {
+            saw_part_b = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert!(saw_part_b, "expected PART #chan_b after closing #chan_b");
+    assert_eq!(pool.active_socket_count(), 1);
+    assert_eq!(ws_connections.load(Ordering::SeqCst), 1);
+
+    // Closing the final subscriber sends PART #chan_a and tears down the socket cleanly.
+    sub_a.disconnect().await;
+    let mut saw_part_a = false;
+    for _ in 0..30 {
+        if seen_lines.lock().await.iter().any(|l| l == "PART #chan_a") {
+            saw_part_a = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert!(
+        saw_part_a,
+        "expected PART #chan_a after final subscriber closed"
+    );
+    assert_eq!(pool.active_socket_count(), 0);
+    assert_eq!(ws_connections.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn app_runtime_sync_active_watched_connections_memoizes_tab_switches() {
+    use twirchat_cpui::runtime::{AppRuntime, HOME_TAB_ID};
+
+    let tmp = tempfile::TempDir::new().unwrap();
+    let db_path = tmp.path().join("db.sqlite");
+    let db_str = db_path.to_string_lossy().to_string();
+    // Point all endpoints at closed loopback ports so no real network traffic ever leaves localhost.
+    let cfg = AppConfig::from_lookup(
+        |k| match k {
+            "DB_PATH" => Some(db_str.clone()),
+            "TWIRCHAT_BACKEND_URL" => Some("http://127.0.0.1:1".to_string()),
+            "TWIRCHAT_BACKEND_WS_URL" => Some("ws://127.0.0.1:1/ws".to_string()),
+            "TWIRCHAT_TWITCH_IRC_WS_URL" => Some("ws://127.0.0.1:1/irc".to_string()),
+            "TWIRCHAT_TWITCH_HELIX_URL" => Some("http://127.0.0.1:1/helix".to_string()),
+            "TWIRCHAT_KICK_API_URL" => Some("http://127.0.0.1:1".to_string()),
+            "TWIRCHAT_SEVENTV_API_URL" => Some("http://127.0.0.1:1".to_string()),
+            "TWIRCHAT_BTTV_API_URL" => Some("http://127.0.0.1:1".to_string()),
+            "TWIRCHAT_FFZ_API_URL" => Some("http://127.0.0.1:1".to_string()),
+            _ => None,
+        },
+        tmp.path(),
+    );
+
+    let mut rt = AppRuntime::new(cfg, false).unwrap();
+    rt.prefs.chat_logging.twitch_history_enabled = false;
+    rt.network_enabled = true;
+
+    assert_eq!(rt.watched_sync_dispatch_count(), 0);
+
+    // Adding first watched channel opens tab + calls select_tab + sync_active_watched_connections:
+    // memoization must coalesce the duplicate call into a single sync dispatch!
+    let wc_a = rt
+        .add_watched_channel(Platform::Twitch, "chan_a", true, None)
+        .unwrap();
+    assert_eq!(
+        rt.watched_sync_dispatch_count(),
+        1,
+        "add_watched_channel should dispatch sync exactly once"
+    );
+
+    // Adding second watched channel changes the open set -> dispatches once more.
+    let wc_b = rt
+        .add_watched_channel(Platform::Twitch, "chan_b", true, None)
+        .unwrap();
+    assert_eq!(rt.watched_sync_dispatch_count(), 2);
+
+    // Switching tabs back and forth does NOT change the set of open watched channels -> 0 extra dispatches!
+    rt.select_tab(HOME_TAB_ID);
+    rt.select_tab(&wc_a.id);
+    rt.select_tab(&wc_b.id);
+    rt.tab_history_back();
+    rt.tab_history_back();
+    rt.tab_history_forward();
+    rt.sync_active_watched_connections();
+    assert_eq!(
+        rt.watched_sync_dispatch_count(),
+        2,
+        "tab switches and history navigation must not re-dispatch watched sync"
+    );
+
+    // Closing a watched tab changes the open set -> dispatches once to PART the closed channel.
+    rt.close_tab(&wc_b.id);
+    assert_eq!(rt.watched_sync_dispatch_count(), 3);
+
+    // Reloading accounts invalidates the memoized set so the next sync re-runs cleanly.
+    rt.reload_accounts();
+    rt.sync_active_watched_connections();
+    assert_eq!(rt.watched_sync_dispatch_count(), 4);
+    rt.sync_active_watched_connections();
+    assert_eq!(rt.watched_sync_dispatch_count(), 4);
 }

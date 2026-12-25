@@ -225,6 +225,8 @@ pub(super) struct View {
     wheel_ended: Option<Instant>,
     /// Whether the window is minimized. Keep the layout and scroll positions until it returns.
     minimized: bool,
+    /// Whether the system reported the window as fully occluded.
+    occluded: bool,
     /// The scale changed and no frame was drawn since.
     rescaled: bool,
     /// Android: last IME state change and last inset read.
@@ -335,6 +337,7 @@ impl View {
             lifted: false,
             wheel_ended: None,
             minimized: false,
+            occluded: false,
             rescaled: false,
             touched: false,
             attention: Asked::default(),
@@ -582,7 +585,7 @@ impl View {
         let surface = surface.as_mut()?;
         #[cfg(windows)]
         surface.native.clock.clear_frame();
-        if self.minimized || !self.visible {
+        if self.minimized || !self.visible || self.occluded {
             return None;
         }
         if startup {
@@ -843,6 +846,7 @@ impl View {
     /// Makes a hidden window draw again, from scratch, to show with its next frame.
     pub(super) fn unhide(&mut self) {
         self.visible = true;
+        self.occluded = false;
         if let Some(surface) = &mut self.surface {
             surface.renderer.set_occluded(false);
             surface.renderer.invalidate();
@@ -1487,7 +1491,11 @@ impl View {
                 }
             }
             WindowEvent::Occluded(occluded) => {
+                self.occluded = occluded;
                 if let Some(surface) = &mut self.surface {
+                    if occluded {
+                        surface.native.set_animating(false);
+                    }
                     surface.renderer.set_occluded(occluded || !self.visible);
                 }
                 if !occluded {
@@ -1580,8 +1588,8 @@ impl View {
                 at(time);
             }
         }
-        // A hidden window draws nothing, so it needs no timer for it.
-        if !self.visible {
+        // A hidden, occluded, or minimized window draws nothing, so it needs no timer for it.
+        if !self.visible || self.occluded || self.minimized {
             return wake;
         }
         // The Android IME delivers text from the UI thread.

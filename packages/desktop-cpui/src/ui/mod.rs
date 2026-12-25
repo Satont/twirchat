@@ -45,7 +45,6 @@ pub struct TwirChatApp {
     pub runtime: AppRuntime,
     pub ui_state: UiState,
     waker_bound: bool,
-    last_unfocused_anim_at: Option<Instant>,
     applied_app_font_size: u16,
     applied_language: Language,
     applied_font_tuple: (String, String, Option<String>),
@@ -72,7 +71,6 @@ impl TwirChatApp {
             runtime,
             ui_state,
             waker_bound: false,
-            last_unfocused_anim_at: None,
             applied_app_font_size,
             applied_language,
             applied_font_tuple,
@@ -337,26 +335,12 @@ impl cpui::App for TwirChatApp {
         self.sync_text_antialias(ui);
 
         // Advance only visible animated emotes (4-frame visibility window, 90-frame hibernation).
-        // When the window is unfocused, throttle animation advancement to 100ms so background CPU
-        // stays near-zero.
+        // Painted frames run at full speed even when unfocused (e.g. tiled/multi-monitor);
+        // truly hidden/occluded windows stop painting in cpui and sleep at 0% CPU.
         let now = Instant::now();
-        let should_advance_anims = if self.runtime.window_focused {
-            self.last_unfocused_anim_at = None;
-            true
-        } else {
-            let due = self
-                .last_unfocused_anim_at
-                .is_none_or(|t| now.saturating_duration_since(t) >= Duration::from_millis(100));
-            if due {
-                self.last_unfocused_anim_at = Some(now);
-            }
-            due
-        };
-        if should_advance_anims {
-            self.runtime
-                .image_cache
-                .advance_animations(now, self.runtime.frame_no);
-        }
+        self.runtime
+            .image_cache
+            .advance_animations(now, self.runtime.frame_no);
 
         self.handle_global_shortcuts(ui);
 
@@ -474,18 +458,14 @@ impl cpui::App for TwirChatApp {
 
         // 7. Optimal frame pacing: schedule next repaint ONLY for visible animated emotes or toast
         //    expiry so an idle window with no visible animations uses 0% CPU.
-        //    Clamp focused repaints to 16ms (60 FPS max) and unfocused animations to 100ms.
+        //    Clamp repaints to 16ms (60 FPS max) regardless of focus; truly occluded/off-workspace
+        //    windows stop painting at the compositor/cpui layer.
         let after_now = Instant::now();
-        let min_anim_delay = if self.runtime.window_focused {
-            Duration::from_millis(16)
-        } else {
-            Duration::from_millis(100)
-        };
         let mut next_delay = self
             .runtime
             .image_cache
             .next_due_repaint_delay(after_now, self.runtime.frame_no)
-            .map(|d| d.max(min_anim_delay));
+            .map(|d| d.max(Duration::from_millis(16)));
         if let Some(toast) = &self.runtime.toast_notice {
             let rem = toast.expires_at.saturating_duration_since(after_now);
             next_delay = Some(match next_delay {
