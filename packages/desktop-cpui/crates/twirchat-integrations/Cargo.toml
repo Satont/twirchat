@@ -1,0 +1,50 @@
+[package]
+name = "twirchat-integrations"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[features]
+default = []
+plugins-js = [
+  "dep:rquickjs",
+  "dep:oxc_allocator",
+  "dep:oxc_codegen",
+  "dep:oxc_parser",
+  "dep:oxc_semantic",
+  "dep:oxc_span",
+  "dep:oxc_transformer",
+]
+
+[dependencies]
+axum.workspace = true
+base64.workspace = true
+chrono.workspace = true
+cpui.workspace = true
+dirs.workspace = true
+futures-util.workspace = true
+image.workspace = true
+oxc_allocator = { workspace = true, optional = true }
+oxc_codegen = { workspace = true, optional = true }
+oxc_parser = { workspace = true, optional = true }
+oxc_semantic = { workspace = true, optional = true }
+oxc_span = { workspace = true, optional = true }
+oxc_transformer = { workspace = true, optional = true }
+rand.workspace = true
+regex.workspace = true
+reqwest.workspace = true
+rquickjs = { workspace = true, optional = true }
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-tungstenite.workspace = true
+tracing.workspace = true
+tray-icon.workspace = true
+twirchat-core.workspace = true
+twirchat-net.workspace = true
+twirchat-store.workspace = true
+url.workspace = true
+urlencoding.workspace = true
+uuid.workspace = true

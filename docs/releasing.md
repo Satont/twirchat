@@ -53,6 +53,40 @@ Resource benchmarks are a separate acceptance workflow described in
 [the benchmark guide](benchmarks/README.md). They are not run automatically as part of release
 packaging, and release builds do not replace measured performance evidence.
 
+## Fast local dev builds
+
+`packages/desktop-cpui/Cargo.toml` configures `[profile.dev]` with `debug = "line-tables-only"` and
+disables debuginfo for third-party dependencies and build scripts (`[profile.dev.package."*"]` and
+`[profile.dev.build-override]`) to reduce RAM usage, disk footprint, and link times while keeping
+file/line backtraces intact.
+
+For faster iteration and lower memory usage on modest machines, heavy optional subsystems are gated
+behind default-enabled Cargo features (`updater`, `plugins-js`, `mimalloc`):
+
+```bash
+# Lite dev build: skips Velopack/aws-lc-sys, QuickJS + 20 Oxc crates, and C mimalloc.
+bun run dev:desktop:lite
+
+# Low-memory dev build: lite feature set capped to 2 parallel rustc jobs to avoid OOM on 8 GB RAM.
+bun run dev:desktop:lowmem
+
+# Re-enable embedded JS/TS plugins only when working on plugins:
+cargo run --manifest-path packages/desktop-cpui/Cargo.toml --no-default-features --features plugins-js
+
+# Run tests with the same lite feature set (single consolidated integration test binary):
+cargo test --manifest-path packages/desktop-cpui/Cargo.toml --no-default-features --locked
+```
+
+Additional local speedups (configured in your user `~/.cargo/config.toml`):
+
+- **`sccache`**: set `RUSTC_WRAPPER=sccache` to reuse compiled dependency `.rlib` artifacts across
+  branches and clean builds (or point it at a shared read-only S3/R2 bucket with
+  `SCCACHE_S3_NO_CREDENTIALS=true`).
+- **Fast linker**: use `mold` or `wild` on Linux (`RUSTFLAGS="-C link-arg=-fuse-ld=mold"` with
+  `clang`) or `lld-link` on Windows instead of MSVC `link.exe`.
+- **Cranelift backend (nightly)**: `rustup component add rustc-codegen-cranelift-preview --toolchain nightly`
+  and `CARGO_PROFILE_DEV_CODEGEN_BACKEND=cranelift cargo +nightly run -Z codegen-backend ...`.
+
 ## Create a release
 
 For a local native desktop source build, compile `packages/desktop-cpui` with Cargo:

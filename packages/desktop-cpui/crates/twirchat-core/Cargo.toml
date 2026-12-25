@@ -1,0 +1,27 @@
+[package]
+name = "twirchat-core"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[features]
+default = []
+mimalloc = ["dep:libmimalloc-sys"]
+
+[dependencies]
+base64.workspace = true
+chrono.workspace = true
+cpui.workspace = true
+dirs.workspace = true
+image.workspace = true
+libmimalloc-sys = { workspace = true, optional = true }
+regex.workspace = true
+resvg.workspace = true
+rustls.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tiny-skia.workspace = true
+unicode-segmentation.workspace = true
+url.workspace = true
+uuid.workspace = true

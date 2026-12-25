@@ -1,0 +1,24 @@
+[package]
+name = "twirchat-ui-panels"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+chrono.workspace = true
+cpui.workspace = true
+dirs.workspace = true
+image.workspace = true
+regex.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+twirchat-core.workspace = true
+twirchat-cosmetics.workspace = true
+twirchat-integrations.workspace = true
+twirchat-net.workspace = true
+twirchat-runtime.workspace = true
+twirchat-store.workspace = true
+unicode-segmentation.workspace = true
+url.workspace = true
+urlencoding.workspace = true
+uuid.workspace = true

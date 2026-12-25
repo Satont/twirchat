@@ -1,19 +1,30 @@
-[package]
-name = "twirchat-cpui"
+[workspace]
+resolver = "3"
+members = [
+  "crates/twirchat-core",
+  "crates/twirchat-store",
+  "crates/twirchat-net",
+  "crates/twirchat-platforms",
+  "crates/twirchat-cosmetics",
+  "crates/twirchat-integrations",
+  "crates/twirchat-runtime",
+  "crates/twirchat-ui-panels",
+]
+
+[workspace.package]
 version = "0.1.0"
 edition = "2024"
-description = "TwirChat native desktop chat client built on CPUI"
-publish = false
 
-[lib]
-name = "twirchat_cpui"
-path = "src/lib.rs"
+[workspace.dependencies]
+twirchat-core = { path = "crates/twirchat-core" }
+twirchat-store = { path = "crates/twirchat-store" }
+twirchat-net = { path = "crates/twirchat-net" }
+twirchat-platforms = { path = "crates/twirchat-platforms" }
+twirchat-cosmetics = { path = "crates/twirchat-cosmetics" }
+twirchat-integrations = { path = "crates/twirchat-integrations" }
+twirchat-runtime = { path = "crates/twirchat-runtime" }
+twirchat-ui-panels = { path = "crates/twirchat-ui-panels" }
 
-[[bin]]
-name = "twirchat-cpui"
-path = "src/main.rs"
-
-[dependencies]
 cpui = { version = "0.4.3", features = ["jpeg", "webp"] }
 mimalloc = { version = "0.1", default-features = false, features = ["no_thp", "extended"] }
 libmimalloc-sys = { version = "0.1", default-features = false, features = ["no_thp", "extended"] }
@@ -71,15 +82,82 @@ oxc_parser = "0.146"
 oxc_semantic = "0.146"
 oxc_span = "0.146"
 oxc_transformer = "0.146"
-
-[target.'cfg(unix)'.dependencies]
 libc = "0.2"
+tempfile = "3"
+
+[package]
+name = "twirchat-cpui"
+version.workspace = true
+edition.workspace = true
+description = "TwirChat native desktop chat client built on CPUI"
+publish = false
+
+[lib]
+name = "twirchat_cpui"
+path = "src/lib.rs"
+
+[[bin]]
+name = "twirchat-cpui"
+path = "src/main.rs"
+
+[features]
+default = ["updater", "plugins-js", "mimalloc"]
+updater = ["dep:velopack", "twirchat-net/updater"]
+plugins-js = ["twirchat-integrations/plugins-js"]
+mimalloc = ["dep:mimalloc", "twirchat-core/mimalloc"]
+
+[dependencies]
+twirchat-core.workspace = true
+twirchat-store.workspace = true
+twirchat-net.workspace = true
+twirchat-platforms.workspace = true
+twirchat-cosmetics.workspace = true
+twirchat-integrations.workspace = true
+twirchat-runtime.workspace = true
+twirchat-ui-panels.workspace = true
+
+cpui.workspace = true
+mimalloc = { workspace = true, optional = true }
+velopack = { workspace = true, optional = true }
+tokio.workspace = true
+reqwest.workspace = true
+rustls.workspace = true
+tokio-tungstenite.workspace = true
+futures-util.workspace = true
+axum.workspace = true
+rusqlite.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+base64.workspace = true
+uuid.workspace = true
+regex.workspace = true
+unicode-segmentation.workspace = true
+image.workspace = true
+chrono.workspace = true
+dirs.workspace = true
+url.workspace = true
+urlencoding.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
 
 [build-dependencies]
 winresource = "0.1"
 
 [dev-dependencies]
-tempfile = "3"
+ab_glyph.workspace = true
+image-webp.workspace = true
+tempfile.workspace = true
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+opt-level = 0
+
+[profile.dev.build-override]
+debug = false
 
 [profile.release]
 opt-level = "s"

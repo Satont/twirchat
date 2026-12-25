@@ -1,0 +1,20 @@
+const WATCHED_ENV_VARS: &[&str] = &[
+    "RELEASE_VERSION",
+    "TWIRCHAT_BACKEND_URL",
+    "CHATRIX_BACKEND_URL",
+    "TWIRCHAT_TWITCH_CLIENT_ID",
+    "TWIRCHAT_KICK_CLIENT_ID",
+    "TWIRCHAT_VK_CLIENT_ID",
+    "TWIRCHAT_VKPLAY_CLIENT_ID",
+    "TWIRCHAT_YOUTUBE_CLIENT_ID",
+    "TWIRCHAT_YOUTUBE_CLIENT_SECRET",
+    "TWIRCHAT_DONATIONALERTS_CLIENT_ID",
+    "TWIRCHAT_DONATEX_CLIENT_ID",
+    "APPIMAGE",
+];
+
+fn main() {
+    for var in WATCHED_ENV_VARS {
+        println!("cargo:rerun-if-env-changed={var}");
+    }
+}

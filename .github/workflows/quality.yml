@@ -100,11 +100,11 @@ jobs:
             cpui-quality-ubuntu-24.04-${{ steps.rust.outputs.version }}-
             cpui-quality-ubuntu-24.04-
       - name: Check Rust formatting
-        run: cargo fmt --manifest-path packages/desktop-cpui/Cargo.toml --check
+        run: cargo fmt --manifest-path packages/desktop-cpui/Cargo.toml --all --check
       - name: Run Clippy lints
-        run: cargo clippy --manifest-path packages/desktop-cpui/Cargo.toml --all-targets -- -D warnings
+        run: cargo clippy --manifest-path packages/desktop-cpui/Cargo.toml --workspace --all-targets -- -D warnings
       - name: Run Rust unit and integration tests
-        run: cargo test --manifest-path packages/desktop-cpui/Cargo.toml --locked
+        run: cargo test --manifest-path packages/desktop-cpui/Cargo.toml --workspace --locked
 
   desktop:
     needs: changes

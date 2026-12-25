@@ -12,6 +12,8 @@
   },
   "scripts": {
     "dev:desktop": "cargo run --manifest-path packages/desktop-cpui/Cargo.toml",
+    "dev:desktop:lite": "cargo run --manifest-path packages/desktop-cpui/Cargo.toml --no-default-features",
+    "dev:desktop:lowmem": "cargo run --manifest-path packages/desktop-cpui/Cargo.toml --no-default-features -j 2",
     "dev:backend": "bun run --cwd packages/backend dev",
     "dev": "bun run --workspaces --if-present dev",
     "qa:gui": "bun scripts/qa/qa-gui.ts",
