@@ -340,6 +340,7 @@ pub struct SettingsUiState {
 
     // Plugins & Donations sub-state
     pub plugin_source_input: String,
+    pub plugin_last_clear_nonce: u64,
     pub donation_key_inputs: HashMap<DonationProvider, String>,
 
     // Overlay sub-state
@@ -394,6 +395,7 @@ impl Default for SettingsUiState {
             custom_player_args_buf: String::new(),
             streamlink_args_buf: "best".to_string(),
             plugin_source_input: String::new(),
+            plugin_last_clear_nonce: 0,
             donation_key_inputs: HashMap::new(),
             overlay_port_buf: "45820".to_string(),
             recording_legacy_hotkey: None,

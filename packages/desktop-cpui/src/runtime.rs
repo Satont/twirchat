@@ -27,19 +27,25 @@ use crate::integrations::{
     DonationCredential, DonationEndpoints, DonationProvider, DonationStatus,
     DonationSupervisorConfig, ImageUploadResult, ImageUploaderClient, ImageUploaderError,
     NotificationContext, NotificationDispatcher, ObsRemoteClient, ObsRemoteEvent,
-    ObsRemoteSnapshot, OverlayServerHandle, PluginHost, PluginHostEvent, PluginManifest,
-    TranslationClient, TranslationRequest, TranslationResult, TwirNowPlayingTrack,
-    TwirUploadTokens, delete_donation_credential, detect_raster_image, load_donation_sharing,
+    ObsRemoteSnapshot, OverlayServerHandle, PluginChannel, PluginCommandInput, PluginHost,
+    PluginHostAction, PluginHostEvent, PluginManifest, PluginRegistration, PluginTransportMessage,
+    REMOTE_UPDATE_INTERVAL, ScannedPlugin, TranslationClient, TranslationRequest,
+    TranslationResult, TwirNowPlayingTrack, TwirUploadTokens, build_plugin_http_client,
+    compare_semver, delete_donation_credential, detect_raster_image, download_remote_plugin,
+    install_local_plugin_package, install_remote_plugin_package, load_donation_sharing,
     load_saved_donation_credential, open_external_url, play_notification_sound,
-    revoke_donatex_token, save_donation_credential, save_donation_sharing,
-    spawn_oauth_donation_connector, spawn_supervised_donation_connector, start_overlay_server,
+    read_remote_plugin_manifest, remote_manifest_url, remove_plugin_package, revoke_donatex_token,
+    save_donation_credential, save_donation_sharing, scan_installed_plugins,
+    spawn_oauth_donation_connector, spawn_supervised_donation_connector,
+    stage_remote_plugin_update, start_overlay_server, write_plugin_enabled_marker,
 };
 use crate::model::{
-    Account, AppSettings, ChatAuthor, ChatBadge, ClosedTabEntry, EmoteCatalogEntry, EmoteProvider,
-    EmoteSource, HighlightTarget, IgnoreAction, IgnoreRule, IgnoreTarget, ImageUploaderProvider,
-    Language, LayoutNode, MessageKind, ModerationAction, ModerationOutcome, NormalizedChatMessage,
-    NoticeKind, PanelContent, Platform, PlatformConnectionState, RoomState, SplitDirection,
-    StreamStatus, TimestampFormat, TranslationProvider, UsernameDisplayMode, WatchedChannel,
+    Account, AppSettings, ChatAuthor, ChatBadge, ClosedTabEntry, ConnectionMode, EmoteCatalogEntry,
+    EmoteOccurrence, EmoteProvider, EmoteSource, EmoteSpan, HighlightTarget, IgnoreAction,
+    IgnoreRule, IgnoreTarget, ImageUploaderProvider, Language, LayoutNode, MessageKind,
+    ModerationAction, ModerationOutcome, NormalizedChatMessage, NoticeKind, PanelContent, Platform,
+    PlatformConnectionState, PlatformStatus, RoomState, SplitDirection, StreamStatus,
+    TimestampFormat, TranslationProvider, UsernameDisplayMode, WatchedChannel,
     WatchedChannelsLayout, chat_message_identity,
 };
 use crate::net::auth::{
@@ -166,6 +172,13 @@ pub struct DonationConnectionState {
     pub error: Option<String>,
 }
 
+const PLUGIN_EV_MESSAGE: u8 = 1 << 0;
+const PLUGIN_EV_CHANNEL_STATUS: u8 = 1 << 1;
+const PLUGIN_EV_CHAT_EVENT: u8 = 1 << 2;
+const PLUGIN_EV_ROOM_STATE: u8 = 1 << 3;
+const PLUGIN_EV_MODERATION: u8 = 1 << 4;
+const PLUGIN_EV_CHAT_CLEARED: u8 = 1 << 5;
+
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InstalledPluginRecord {
@@ -178,6 +191,34 @@ pub struct InstalledPluginRecord {
     pub status: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub update_error: Option<String>,
+}
+
+impl InstalledPluginRecord {
+    fn from_scanned(s: ScannedPlugin) -> Self {
+        Self {
+            id: s.id,
+            name: s.name,
+            version: s.version,
+            source: s.package_dir.to_string_lossy().into_owned(),
+            enabled: s.enabled,
+            status: s.status,
+            error: s.error,
+            source_url: s.source_url,
+            update_error: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+struct ActivePluginTransportConn {
+    plugin_id: String,
+    plugin_platform: String,
+    channel_slug: String,
+    connection_id: Option<u64>,
 }
 
 /// Cached formatted display strings on each `EnrichedChatRow` so steady-state frames perform
@@ -581,8 +622,33 @@ pub enum RuntimeSignal {
         channel: DonationShareChannel,
         entry: DonationChatEntry,
     },
+    PluginInstallFinished {
+        result: Result<InstalledPluginRecord, String>,
+    },
+    PluginUpdateFinished {
+        id: String,
+        manual: bool,
+        result: Result<Option<(InstalledPluginRecord, Option<PluginRegistration>)>, String>,
+    },
     PluginStarted {
         id: String,
+        result: Result<PluginRegistration, String>,
+    },
+    PluginTransportConnected {
+        watched_channel_id: String,
+        plugin_id: String,
+        result: Result<u64, String>,
+    },
+    PluginAddSystemMessage {
+        channel: PluginChannel,
+        text: String,
+    },
+    PluginSendMessage {
+        channel: PluginChannel,
+        text: String,
+    },
+    PluginCommandFinished {
+        command: String,
         result: Result<(), String>,
     },
     PluginEvent(PluginHostEvent),
@@ -720,6 +786,14 @@ pub struct AppRuntime {
     pub twitch_web_session: Option<TwitchWebSession>,
     pub twir_upload_connected: bool,
     pub installed_plugins: Vec<InstalledPluginRecord>,
+    pub plugin_registrations: HashMap<String, PluginRegistration>,
+    pub plugin_install_in_flight: bool,
+    pub plugin_updating_id: Option<String>,
+    pub plugin_clear_input_nonce: u64,
+    plugin_subscribed_events: u8,
+    plugin_channels_snapshot: Arc<StdRwLock<Vec<PluginChannel>>>,
+    active_plugin_transports: HashMap<String, ActivePluginTransportConn>,
+    plugin_conn_index: HashMap<(String, u64), String>,
     pub system_fonts: Vec<String>,
     pub system_fonts_loaded: bool,
     pub pending_copy_text: Option<String>,
@@ -839,7 +913,10 @@ impl AppRuntime {
             .map(|a| (a.platform, a))
             .collect();
         let saved_home_channels = channel_store.find_all().unwrap_or_default();
-        let watched_channels = watched_store.find_all().unwrap_or_default();
+        let mut watched_channels = watched_store.find_all().unwrap_or_default();
+        if let Ok(plugin_watched) = watched_store.find_all_plugin_channels() {
+            watched_channels.extend(plugin_watched);
+        }
         let mut user_aliases: HashMap<Platform, HashMap<String, String>> = HashMap::new();
         for a in alias_store.find_all().unwrap_or_default() {
             user_aliases
@@ -958,9 +1035,28 @@ impl AppRuntime {
         let obs_profiles: Vec<ObsConnectionProfile> = settings_store
             .load_json_or_default(KEY_OBS_PROFILES)
             .unwrap_or_default();
-        let installed_plugins: Vec<InstalledPluginRecord> = settings_store
+        let saved_plugins: Vec<InstalledPluginRecord> = settings_store
             .load_json_or_default(KEY_INSTALLED_PLUGINS)
             .unwrap_or_default();
+        let mut installed_plugins: Vec<InstalledPluginRecord> =
+            scan_installed_plugins(&config.plugins_dir)
+                .into_iter()
+                .map(InstalledPluginRecord::from_scanned)
+                .collect();
+        let scanned_ids: HashSet<String> = installed_plugins.iter().map(|p| p.id.clone()).collect();
+        for mut legacy in saved_plugins {
+            if scanned_ids.contains(&legacy.id) {
+                continue;
+            }
+            let src_path = std::path::PathBuf::from(&legacy.source);
+            if src_path.join("manifest.json").is_file() {
+                if legacy.status == "running" || legacy.status == "starting" {
+                    legacy.status = "disabled".to_string();
+                }
+                installed_plugins.push(legacy);
+            }
+        }
+        installed_plugins.sort_by(|a, b| a.id.cmp(&b.id));
         let mut donation_states = HashMap::new();
         for provider in DonationProvider::ALL {
             donation_states.insert(
@@ -995,10 +1091,41 @@ impl AppRuntime {
             })
             .is_some();
 
+        let plugin_channels_snapshot = Arc::new(StdRwLock::new(Self::build_plugin_channel_list(
+            &active_accounts,
+            &watched_channels,
+        )));
         let (plugin_ev_tx, mut plugin_ev_rx) = mpsc::unbounded_channel();
+        let channels_for_host = Arc::clone(&plugin_channels_snapshot);
+        let tx_host_action = ui_tx.clone();
+        let waker_host_action = Arc::clone(&waker);
         let plugin_host = Arc::new(PluginHost::new(
             plugin_ev_tx,
-            Arc::new(|_plugin_id, _action| Ok(None)),
+            Arc::new(move |_plugin_id, action| match action {
+                PluginHostAction::GetChannels => {
+                    let list = channels_for_host
+                        .read()
+                        .map(|g| g.clone())
+                        .unwrap_or_default();
+                    Ok(Some(list))
+                }
+                PluginHostAction::AddSystemMessage { channel, text } => {
+                    Self::emit_signal_from_task(
+                        &tx_host_action,
+                        &waker_host_action,
+                        RuntimeSignal::PluginAddSystemMessage { channel, text },
+                    );
+                    Ok(None)
+                }
+                PluginHostAction::SendMessage { channel, text } => {
+                    Self::emit_signal_from_task(
+                        &tx_host_action,
+                        &waker_host_action,
+                        RuntimeSignal::PluginSendMessage { channel, text },
+                    );
+                    Ok(None)
+                }
+            }),
         ));
         let tx_plug = ui_tx.clone();
         let waker_plug = Arc::clone(&waker);
@@ -1124,6 +1251,14 @@ impl AppRuntime {
             twitch_web_session,
             twir_upload_connected,
             installed_plugins,
+            plugin_registrations: HashMap::new(),
+            plugin_install_in_flight: false,
+            plugin_updating_id: None,
+            plugin_clear_input_nonce: 0,
+            plugin_subscribed_events: 0,
+            plugin_channels_snapshot,
+            active_plugin_transports: HashMap::new(),
+            plugin_conn_index: HashMap::new(),
             system_fonts: Vec::new(),
             system_fonts_loaded: false,
             pending_copy_text: None,
@@ -1917,8 +2052,9 @@ impl AppRuntime {
             let Some(wc) = self.watched_channel_by_id(&wid).cloned() else {
                 continue;
             };
-            let buf_key = channel_buffer_key(wc.platform, &wc.channel_slug);
-            if !self.channel_messages.contains_key(&buf_key) {
+            let buf_channel = wc.buffer_channel_id();
+            let buf_key = channel_buffer_key(wc.platform, &buf_channel);
+            if !self.channel_messages.contains_key(&buf_key) && !wc.is_plugin_transport() {
                 let query = ChatHistoryQuery {
                     platform: Some(wc.platform),
                     channel_id: Some(wc.channel_slug.clone()),
@@ -1931,7 +2067,7 @@ impl AppRuntime {
                     }
                 }
             }
-            if self.network_enabled {
+            if self.network_enabled && !wc.is_plugin_transport() {
                 self.load_channel_cosmetics(wc.platform, &wc.channel_slug);
             }
         }
@@ -2339,6 +2475,65 @@ impl AppRuntime {
         }
         for (platform, slug) in channels_to_load {
             self.load_channel_cosmetics(platform, &slug);
+        }
+
+        // 9. Auto-start enabled plugins and schedule remote plugin update checks.
+        let enabled_plugin_ids: Vec<String> = self
+            .installed_plugins
+            .iter()
+            .filter(|p| p.enabled && p.status != "incompatible" && p.status != "error")
+            .map(|p| p.id.clone())
+            .collect();
+        for id in enabled_plugin_ids {
+            self.start_installed_plugin(&id);
+        }
+
+        let remote_plugins: Vec<(String, String, String, bool)> = self
+            .installed_plugins
+            .iter()
+            .filter_map(|p| {
+                p.source_url
+                    .clone()
+                    .map(|url| (p.id.clone(), p.version.clone(), url, p.enabled))
+            })
+            .collect();
+        if !remote_plugins.is_empty()
+            && let Some(host) = self.plugin_host.clone()
+        {
+            let plugins_dir = self.config.plugins_dir.clone();
+            let tx_upd = self.ui_tx.clone();
+            let waker_upd = Arc::clone(&self.waker);
+            handle.spawn(async move {
+                tokio::time::sleep(Duration::from_secs(5)).await;
+                let mut current = remote_plugins;
+                loop {
+                    for entry in &mut current {
+                        let (id, version, source_url, enabled) = entry.clone();
+                        let res = Self::run_remote_plugin_update_check(
+                            plugins_dir.clone(),
+                            Arc::clone(&host),
+                            id.clone(),
+                            version,
+                            source_url,
+                            enabled,
+                        )
+                        .await;
+                        if let Ok(Some((ref rec, _))) = res {
+                            entry.1 = rec.version.clone();
+                        }
+                        Self::emit_signal_from_task(
+                            &tx_upd,
+                            &waker_upd,
+                            RuntimeSignal::PluginUpdateFinished {
+                                id,
+                                manual: false,
+                                result: res,
+                            },
+                        );
+                    }
+                    tokio::time::sleep(REMOTE_UPDATE_INTERVAL).await;
+                }
+            });
         }
     }
 
@@ -3530,23 +3725,182 @@ impl AppRuntime {
                     false
                 }
             }
+            RuntimeSignal::PluginInstallFinished { result } => {
+                self.plugin_install_in_flight = false;
+                let lang = self.effective_app_settings().language;
+                match result {
+                    Ok(record) => {
+                        let name = record.name.clone();
+                        let version = record.version.clone();
+                        if let Some(existing) = self
+                            .installed_plugins
+                            .iter_mut()
+                            .find(|p| p.id == record.id)
+                        {
+                            *existing = record;
+                        } else {
+                            self.installed_plugins.push(record);
+                            self.installed_plugins.sort_by(|a, b| a.id.cmp(&b.id));
+                        }
+                        let _ = self
+                            .settings_store
+                            .save_json(KEY_INSTALLED_PLUGINS, &self.installed_plugins);
+                        self.plugin_clear_input_nonce =
+                            self.plugin_clear_input_nonce.wrapping_add(1);
+                        self.push_toast(
+                            format!(
+                                "{} {} v{}. {}",
+                                tr(lang, "Installed plugin", "Установлен плагин"),
+                                name,
+                                version,
+                                tr(
+                                    lang,
+                                    "Click Enable to start it.",
+                                    "Нажмите «Включить», чтобы запустить его.",
+                                ),
+                            ),
+                            false,
+                        );
+                    }
+                    Err(err) => {
+                        self.push_toast(format!("Plugin install failed: {err}"), true);
+                    }
+                }
+                true
+            }
+            RuntimeSignal::PluginUpdateFinished { id, manual, result } => {
+                if self.plugin_updating_id.as_deref() == Some(id.as_str()) {
+                    self.plugin_updating_id = None;
+                }
+                let lang = self.effective_app_settings().language;
+                match result {
+                    Ok(Some((updated, maybe_reg))) => {
+                        let name = updated.name.clone();
+                        let version = updated.version.clone();
+                        if let Some(rec) = self.installed_plugins.iter_mut().find(|p| p.id == id) {
+                            *rec = updated;
+                        }
+                        if let Some(reg) = maybe_reg {
+                            self.plugin_registrations.insert(id.clone(), reg);
+                            self.recompute_plugin_subscribed_events();
+                            self.sync_active_plugin_transport_connections_now();
+                        }
+                        let _ = self
+                            .settings_store
+                            .save_json(KEY_INSTALLED_PLUGINS, &self.installed_plugins);
+                        self.push_toast(
+                            format!(
+                                "{} {} v{}",
+                                tr(lang, "Updated plugin", "Обновлён плагин"),
+                                name,
+                                version,
+                            ),
+                            false,
+                        );
+                    }
+                    Ok(None) => {
+                        if let Some(rec) = self.installed_plugins.iter_mut().find(|p| p.id == id) {
+                            rec.update_error = None;
+                        }
+                        if manual {
+                            let name = self
+                                .installed_plugins
+                                .iter()
+                                .find(|p| p.id == id)
+                                .map(|p| p.name.clone())
+                                .unwrap_or(id);
+                            self.push_toast(
+                                format!(
+                                    "{}: {}",
+                                    name,
+                                    tr(lang, "already up to date", "установлена последняя версия",),
+                                ),
+                                false,
+                            );
+                        }
+                    }
+                    Err(err) => {
+                        if let Some(rec) = self.installed_plugins.iter_mut().find(|p| p.id == id) {
+                            rec.update_error = Some(err.clone());
+                        }
+                        if manual {
+                            self.push_toast(format!("Plugin update failed: {err}"), true);
+                        }
+                    }
+                }
+                self.active_main_view == ActiveMainView::Settings
+            }
             RuntimeSignal::PluginStarted { id, result } => {
                 if let Some(rec) = self.installed_plugins.iter_mut().find(|p| p.id == id) {
                     match result {
-                        Ok(()) => {
+                        Ok(registration) => {
                             rec.status = "running".to_string();
                             rec.error = None;
+                            self.plugin_registrations.insert(id.clone(), registration);
+                            self.recompute_plugin_subscribed_events();
+                            self.sync_active_plugin_transport_connections_now();
                         }
                         Err(err) => {
                             rec.status = "error".to_string();
                             rec.error = Some(err);
+                            self.plugin_registrations.remove(&id);
+                            self.recompute_plugin_subscribed_events();
                         }
                     }
                 }
                 let _ = self
                     .settings_store
                     .save_json(KEY_INSTALLED_PLUGINS, &self.installed_plugins);
-                self.active_main_view == ActiveMainView::Settings
+                true
+            }
+            RuntimeSignal::PluginTransportConnected {
+                watched_channel_id,
+                plugin_id,
+                result,
+            } => {
+                match result {
+                    Ok(conn_id) => {
+                        if let Some(entry) =
+                            self.active_plugin_transports.get_mut(&watched_channel_id)
+                        {
+                            entry.connection_id = Some(conn_id);
+                            self.plugin_conn_index
+                                .insert((plugin_id, conn_id), watched_channel_id.clone());
+                        } else if let Some(host) = self.plugin_host.clone() {
+                            self.tokio_rt.spawn(async move {
+                                let _ = host.disconnect_transport(&plugin_id, conn_id).await;
+                            });
+                        }
+                    }
+                    Err(err) => {
+                        self.active_plugin_transports.remove(&watched_channel_id);
+                        self.connection_states.insert(
+                            watched_channel_id,
+                            PlatformConnectionState {
+                                platform: Platform::Plugin,
+                                status: PlatformStatus::Error,
+                                error: Some(err),
+                                mode: ConnectionMode::Anonymous,
+                                channel_login: None,
+                                channel_id: None,
+                            },
+                        );
+                    }
+                }
+                true
+            }
+            RuntimeSignal::PluginAddSystemMessage { channel, text } => {
+                self.ingest_plugin_system_message(&channel, &text)
+            }
+            RuntimeSignal::PluginSendMessage { channel, text } => {
+                self.dispatch_plugin_host_send(&channel, &text);
+                false
+            }
+            RuntimeSignal::PluginCommandFinished { command, result } => {
+                if let Err(err) = result {
+                    self.push_toast(format!("/{command}: {err}"), true);
+                }
+                true
             }
             RuntimeSignal::PluginEvent(ev) => match ev {
                 PluginHostEvent::Fatal { plugin_id, error } => {
@@ -3558,7 +3912,8 @@ impl AppRuntime {
                         rec.status = "error".to_string();
                         rec.error = Some(error);
                     }
-                    self.active_main_view == ActiveMainView::Settings
+                    self.teardown_plugin_runtime_state(&plugin_id);
+                    true
                 }
                 PluginHostEvent::Exited { plugin_id } => {
                     if let Some(rec) = self
@@ -3569,9 +3924,19 @@ impl AppRuntime {
                     {
                         rec.status = if rec.enabled { "stopped" } else { "disabled" }.to_string();
                     }
-                    self.active_main_view == ActiveMainView::Settings
+                    self.teardown_plugin_runtime_state(&plugin_id);
+                    true
                 }
-                _ => false,
+                PluginHostEvent::TransportMessage {
+                    plugin_id,
+                    connection_id,
+                    message,
+                } => self.ingest_plugin_transport_message(&plugin_id, connection_id, message),
+                PluginHostEvent::TransportStatus {
+                    plugin_id,
+                    connection_id,
+                    status,
+                } => self.apply_plugin_transport_status(&plugin_id, connection_id, status),
             },
             RuntimeSignal::SystemFontsLoaded(fonts) => {
                 self.system_fonts = fonts;
@@ -3889,6 +4254,37 @@ impl AppRuntime {
             // Broadcast to OBS browser overlay.
             if let Some(overlay) = &self.overlay_server {
                 overlay.push_message(row.message.clone());
+            }
+
+            // Forward live non-local-system messages to subscribed plugins (zero-cost when inactive).
+            if (self.plugin_subscribed_events & PLUGIN_EV_MESSAGE) != 0
+                && row.message.kind != MessageKind::System
+                && let Some(host) = self.plugin_host.clone()
+            {
+                let payload = serde_json::json!({
+                    "channel": {
+                        "platform": row.message.platform.as_str(),
+                        "id": row.message.channel_id,
+                        "name": row.message.channel_id,
+                    },
+                    "id": row.message.id,
+                    "author": {
+                        "id": row.message.author.id,
+                        "name": row.message.author.display_name,
+                        "username": row.message.author.username,
+                        "color": row.message.author.color,
+                    },
+                    "text": row.message.text,
+                    "timestamp": row.message.timestamp_ms,
+                    "type": match row.message.kind {
+                        MessageKind::Action => "action",
+                        MessageKind::System => "system",
+                        MessageKind::Message => "message",
+                    },
+                });
+                self.tokio_rt.spawn(async move {
+                    host.emit_event("message", payload).await;
+                });
             }
 
             // Dispatch desktop/sound notification if highlight/mention triggered.
@@ -5125,10 +5521,12 @@ impl AppRuntime {
         if !self.watched_channels.iter().any(|w| w.id == wc.id) {
             self.watched_channels.push(wc.clone());
         }
+        self.refresh_plugin_channels_snapshot();
         self.rebuild_tab_channel_index();
 
         // Load persisted history from SQLite for this channel if buffer is empty.
-        let buf_key = channel_buffer_key(wc.platform, &wc.channel_slug);
+        let buf_channel = wc.buffer_channel_id();
+        let buf_key = channel_buffer_key(wc.platform, &buf_channel);
         if !self.channel_messages.contains_key(&buf_key) {
             let query = ChatHistoryQuery {
                 platform: Some(wc.platform),
@@ -5270,7 +5668,7 @@ impl AppRuntime {
             if self.is_home_channel(wc.platform, &wc.channel_slug) {
                 continue;
             }
-            let norm = wc.platform.normalize_channel_id(&wc.channel_slug);
+            let norm = wc.platform.normalize_channel_id(&wc.buffer_channel_id());
             let buf_key = channel_buffer_key(wc.platform, &norm);
             self.channel_messages.remove(&buf_key);
             self.channel_identities.remove(&buf_key);
@@ -5470,7 +5868,7 @@ impl AppRuntime {
         self.watched_sync_dispatch_count.get()
     }
 
-    pub fn sync_active_watched_connections(&self) {
+    pub fn sync_active_watched_connections(&mut self) {
         if !self.network_enabled {
             return;
         }
@@ -5486,25 +5884,33 @@ impl AppRuntime {
         }
         self.watched_sync_dispatch_count
             .set(self.watched_sync_dispatch_count.get() + 1);
+        let mut builtin_ids = Vec::new();
+        let mut plugin_ids = Vec::new();
         let mut seen_watches = HashSet::new();
         let mut donation_watches = Vec::new();
         for wid in &ids {
-            if let Some(wc) = self.watched_channel_by_id(wid)
-                && matches!(wc.platform, Platform::Twitch | Platform::Kick)
-            {
-                let channel = wc.platform.normalize_channel_id(&wc.channel_slug);
-                if !channel.is_empty() && seen_watches.insert((wc.platform, channel.clone())) {
-                    donation_watches.push(DonationShareChannel {
-                        platform: wc.platform,
-                        channel,
-                    });
+            if let Some(wc) = self.watched_channel_by_id(wid) {
+                if wc.is_plugin_transport() {
+                    plugin_ids.push(wid.clone());
+                } else {
+                    builtin_ids.push(wid.clone());
+                }
+                if matches!(wc.platform, Platform::Twitch | Platform::Kick) {
+                    let channel = wc.platform.normalize_channel_id(&wc.channel_slug);
+                    if !channel.is_empty() && seen_watches.insert((wc.platform, channel.clone())) {
+                        donation_watches.push(DonationShareChannel {
+                            platform: wc.platform,
+                            channel,
+                        });
+                    }
                 }
             }
         }
+        self.sync_active_plugin_transport_connections(&plugin_ids);
         let coord = Arc::clone(&self.coordinator);
         let backend = self.backend.clone();
         self.tokio_rt.spawn(async move {
-            let _ = coord.set_active_watched_channels(&ids).await;
+            let _ = coord.set_active_watched_channels(&builtin_ids).await;
             if let Some(backend) = backend {
                 let _ = backend.set_donation_watches(donation_watches).await;
             }
@@ -6478,6 +6884,7 @@ impl AppRuntime {
                     }
                 });
             }
+            Platform::Plugin => {}
         }
     }
 
@@ -6717,6 +7124,7 @@ impl AppRuntime {
                     }
                 });
             }
+            Platform::Plugin => {}
         }
     }
 
@@ -7439,8 +7847,12 @@ impl AppRuntime {
                 .set_preferences(self.prefs.emote_preferences.clone());
             self.rebuild_rules_engine();
         }
-        if let Ok(watched) = self.watched_store.find_all() {
+        if let Ok(mut watched) = self.watched_store.find_all() {
+            if let Ok(plugin_watched) = self.watched_store.find_all_plugin_channels() {
+                watched.extend(plugin_watched);
+            }
             self.watched_channels = watched;
+            self.refresh_plugin_channels_snapshot();
         }
         for tab_id in self.prefs.chat_tabs.open_ids.clone() {
             if let Ok(layout) = self.settings_store.load_tab_layout(&tab_id) {
@@ -7973,53 +8385,815 @@ impl AppRuntime {
 
     // ── Plugins ─────────────────────────────────────────────────────────────
 
+    fn build_plugin_channel_list(
+        active_accounts: &HashMap<Platform, Account>,
+        watched_channels: &[WatchedChannel],
+    ) -> Vec<PluginChannel> {
+        let mut out = Vec::new();
+        for (&platform, acc) in active_accounts {
+            if !acc.username.is_empty() {
+                out.push(PluginChannel {
+                    platform: platform.as_str().to_string(),
+                    id: platform.normalize_channel_id(&acc.username),
+                    name: acc.display_name.clone(),
+                    watched_channel_id: None,
+                });
+            }
+        }
+        for wc in watched_channels {
+            let platform = wc
+                .plugin_platform
+                .clone()
+                .unwrap_or_else(|| wc.platform.as_str().to_string());
+            out.push(PluginChannel {
+                platform,
+                id: wc.channel_slug.clone(),
+                name: wc.display_name.clone(),
+                watched_channel_id: Some(wc.id.clone()),
+            });
+        }
+        out
+    }
+
+    fn refresh_plugin_channels_snapshot(&self) {
+        if let Ok(mut guard) = self.plugin_channels_snapshot.write() {
+            *guard = Self::build_plugin_channel_list(&self.active_accounts, &self.watched_channels);
+        }
+    }
+
+    fn recompute_plugin_subscribed_events(&mut self) {
+        let mut mask = 0u8;
+        for reg in self.plugin_registrations.values() {
+            for ev in &reg.events {
+                match ev.as_str() {
+                    "message" => mask |= PLUGIN_EV_MESSAGE,
+                    "channelStatus" => mask |= PLUGIN_EV_CHANNEL_STATUS,
+                    "chatEvent" => mask |= PLUGIN_EV_CHAT_EVENT,
+                    "roomState" => mask |= PLUGIN_EV_ROOM_STATE,
+                    "moderation" => mask |= PLUGIN_EV_MODERATION,
+                    "chatCleared" => mask |= PLUGIN_EV_CHAT_CLEARED,
+                    _ => {}
+                }
+            }
+        }
+        self.plugin_subscribed_events = mask;
+    }
+
+    fn teardown_plugin_runtime_state(&mut self, plugin_id: &str) {
+        self.plugin_registrations.remove(plugin_id);
+        self.recompute_plugin_subscribed_events();
+        let dropped: Vec<String> = self
+            .active_plugin_transports
+            .iter()
+            .filter(|(_, c)| c.plugin_id == plugin_id)
+            .map(|(wid, _)| wid.clone())
+            .collect();
+        for wid in dropped {
+            if let Some(conn) = self.active_plugin_transports.remove(&wid)
+                && let Some(cid) = conn.connection_id
+            {
+                self.plugin_conn_index.remove(&(conn.plugin_id, cid));
+            }
+            self.connection_states.insert(
+                wid,
+                PlatformConnectionState {
+                    platform: Platform::Plugin,
+                    status: PlatformStatus::Disconnected,
+                    error: None,
+                    mode: ConnectionMode::Anonymous,
+                    channel_login: None,
+                    channel_id: None,
+                },
+            );
+        }
+    }
+
+    /// Returns all currently registered transports across running plugins as
+    /// `(plugin_platform, plugin_id, display_name, can_send)`.
+    pub fn available_plugin_transports(&self) -> Vec<(String, String, String, bool)> {
+        let mut out = Vec::new();
+        for (plugin_id, reg) in &self.plugin_registrations {
+            for t in &reg.transports {
+                out.push((
+                    format!("plugin:{plugin_id}:{}", t.id),
+                    plugin_id.clone(),
+                    t.name.clone(),
+                    t.can_send,
+                ));
+            }
+        }
+        out.sort_by(|a, b| a.2.cmp(&b.2).then_with(|| a.0.cmp(&b.0)));
+        out
+    }
+
+    pub fn plugin_transport_can_send(&self, plugin_platform: &str) -> bool {
+        let Some((plugin_id, transport_id)) = Self::parse_plugin_platform(plugin_platform) else {
+            return false;
+        };
+        self.plugin_registrations
+            .get(plugin_id)
+            .and_then(|reg| reg.transports.iter().find(|t| t.id == transport_id))
+            .is_some_and(|t| t.can_send)
+    }
+
+    fn parse_plugin_platform(plugin_platform: &str) -> Option<(&str, &str)> {
+        let rest = plugin_platform.strip_prefix("plugin:")?;
+        let (plugin_id, transport_id) = rest.split_once(':')?;
+        if plugin_id.is_empty() || transport_id.is_empty() {
+            return None;
+        }
+        Some((plugin_id, transport_id))
+    }
+
+    pub fn add_plugin_watched_channel(
+        &mut self,
+        plugin_platform: &str,
+        transport_name: &str,
+        raw_slug: &str,
+        open_new_tab: bool,
+        target_panel_id: Option<&str>,
+    ) -> Result<WatchedChannel, String> {
+        let slug = raw_slug.trim().to_string();
+        if slug.is_empty() {
+            return Err("Channel name cannot be empty".to_string());
+        }
+        let wc = self
+            .watched_store
+            .upsert_plugin_channel(plugin_platform, &slug, transport_name)
+            .map_err(|e| e.to_string())?;
+        if let Some(existing) = self.watched_channels.iter_mut().find(|w| w.id == wc.id) {
+            *existing = wc.clone();
+        } else {
+            self.watched_channels.push(wc.clone());
+        }
+        self.refresh_plugin_channels_snapshot();
+        self.rebuild_tab_channel_index();
+
+        if let Some(panel_id) = target_panel_id {
+            let content = PanelContent::watched(wc.id.clone(), None);
+            self.active_layout_mut()
+                .root
+                .replace_panel(panel_id, content);
+            self.persist_active_layout();
+        } else if open_new_tab {
+            if !self.prefs.chat_tabs.open_ids.contains(&wc.id) {
+                self.prefs.chat_tabs.open_ids.push(wc.id.clone());
+                let _ = self.settings_store.save_chat_tabs(&self.prefs.chat_tabs);
+            }
+            let layout = self
+                .settings_store
+                .load_tab_layout(&wc.id)
+                .unwrap_or_else(|_| {
+                    WatchedChannelsLayout::default_for_tab(
+                        &wc.id,
+                        true,
+                        Utc::now().timestamp_millis(),
+                    )
+                });
+            self.tab_layouts.insert(wc.id.clone(), layout);
+            self.rebuild_tab_channel_index();
+            self.select_tab(&wc.id);
+        }
+
+        self.rebuild_tab_channel_index();
+        self.sync_active_watched_connections();
+        self.sync_active_plugin_transport_connections_now();
+        Ok(wc)
+    }
+
+    fn sync_active_plugin_transport_connections_now(&mut self) {
+        let plugin_ids: Vec<String> = self
+            .open_watched_channel_ids()
+            .into_iter()
+            .filter(|wid| {
+                self.watched_channel_by_id(wid)
+                    .is_some_and(WatchedChannel::is_plugin_transport)
+            })
+            .collect();
+        self.sync_active_plugin_transport_connections(&plugin_ids);
+    }
+
+    fn sync_active_plugin_transport_connections(&mut self, desired_ids: &[String]) {
+        let Some(host) = self.plugin_host.clone() else {
+            return;
+        };
+        let desired_set: HashSet<&str> = desired_ids.iter().map(String::as_str).collect();
+
+        let to_disconnect: Vec<String> = self
+            .active_plugin_transports
+            .keys()
+            .filter(|wid| !desired_set.contains(wid.as_str()))
+            .cloned()
+            .collect();
+        for wid in to_disconnect {
+            if let Some(conn) = self.active_plugin_transports.remove(&wid)
+                && let Some(conn_id) = conn.connection_id
+            {
+                self.plugin_conn_index
+                    .remove(&(conn.plugin_id.clone(), conn_id));
+                let host_dc = Arc::clone(&host);
+                let plugin_id = conn.plugin_id;
+                self.tokio_rt.spawn(async move {
+                    let _ = host_dc.disconnect_transport(&plugin_id, conn_id).await;
+                });
+            }
+        }
+
+        for wid in desired_ids {
+            if self.active_plugin_transports.contains_key(wid) {
+                continue;
+            }
+            let Some(wc) = self.watched_channel_by_id(wid).cloned() else {
+                continue;
+            };
+            let Some(ref pp) = wc.plugin_platform else {
+                continue;
+            };
+            let Some((plugin_id, transport_id)) = Self::parse_plugin_platform(pp) else {
+                continue;
+            };
+            let transport_registered = self
+                .plugin_registrations
+                .get(plugin_id)
+                .is_some_and(|reg| reg.transports.iter().any(|t| t.id == transport_id));
+            if !transport_registered {
+                continue;
+            }
+
+            let conn = ActivePluginTransportConn {
+                plugin_id: plugin_id.to_string(),
+                plugin_platform: pp.clone(),
+                channel_slug: wc.channel_slug.clone(),
+                connection_id: None,
+            };
+            self.active_plugin_transports.insert(wid.clone(), conn);
+            self.connection_states.insert(
+                wid.clone(),
+                PlatformConnectionState {
+                    platform: Platform::Plugin,
+                    status: PlatformStatus::Connecting,
+                    error: None,
+                    mode: ConnectionMode::Anonymous,
+                    channel_login: Some(wc.channel_slug.clone()),
+                    channel_id: Some(wc.channel_slug.clone()),
+                },
+            );
+
+            let host_conn = Arc::clone(&host);
+            let tx = self.ui_tx.clone();
+            let waker = Arc::clone(&self.waker);
+            let wid_owned = wid.clone();
+            let plugin_id_owned = plugin_id.to_string();
+            let transport_id_owned = transport_id.to_string();
+            let slug = wc.channel_slug.clone();
+            self.tokio_rt.spawn(async move {
+                let res = host_conn
+                    .connect_transport(&plugin_id_owned, &transport_id_owned, &slug)
+                    .await
+                    .map_err(|e| e.to_string());
+                Self::emit_signal_from_task(
+                    &tx,
+                    &waker,
+                    RuntimeSignal::PluginTransportConnected {
+                        watched_channel_id: wid_owned,
+                        plugin_id: plugin_id_owned,
+                        result: res,
+                    },
+                );
+            });
+        }
+    }
+
+    pub fn send_plugin_transport_message(
+        &mut self,
+        pane_id: String,
+        watched_channel_id: &str,
+        text: String,
+        keep_input: bool,
+    ) {
+        let Some(host) = self.plugin_host.clone() else {
+            return;
+        };
+        let Some(conn) = self.active_plugin_transports.get(watched_channel_id) else {
+            self.push_toast("Plugin channel is not connected".to_string(), true);
+            return;
+        };
+        let Some(conn_id) = conn.connection_id else {
+            self.push_toast("Plugin channel is still connecting".to_string(), true);
+            return;
+        };
+        let plugin_id = conn.plugin_id.clone();
+        let tx = self.ui_tx.clone();
+        let waker = Arc::clone(&self.waker);
+        let submitted = text.clone();
+        self.tokio_rt.spawn(async move {
+            let res = host
+                .send_transport_message(&plugin_id, conn_id, &text)
+                .await
+                .map(|()| SendChatOutcome::VkPlaySent)
+                .map_err(|e| e.to_string());
+            Self::emit_signal_from_task(
+                &tx,
+                &waker,
+                RuntimeSignal::SendFinished {
+                    pane_id,
+                    submitted,
+                    keep_input,
+                    result: res,
+                    local_echo: None,
+                },
+            );
+        });
+    }
+
+    fn utf16_inclusive_to_char_span(
+        text: &str,
+        start_u16: usize,
+        end_u16: usize,
+    ) -> Option<EmoteSpan> {
+        if start_u16 > end_u16 {
+            return None;
+        }
+        let mut u16_pos = 0usize;
+        let mut start_char = None;
+        let mut end_char = None;
+        for (char_idx, ch) in text.chars().enumerate() {
+            let len16 = ch.len_utf16();
+            let ch_end_u16 = u16_pos + len16 - 1;
+            if start_char.is_none() && start_u16 >= u16_pos && start_u16 <= ch_end_u16 {
+                start_char = Some(char_idx);
+            }
+            if end_u16 >= u16_pos && end_u16 <= ch_end_u16 {
+                end_char = Some(char_idx);
+                break;
+            }
+            u16_pos += len16;
+        }
+        match (start_char, end_char) {
+            (Some(s), Some(e)) if s <= e => Some(EmoteSpan { start: s, end: e }),
+            _ => None,
+        }
+    }
+
+    fn ingest_plugin_transport_message(
+        &mut self,
+        plugin_id: &str,
+        connection_id: u64,
+        msg: PluginTransportMessage,
+    ) -> bool {
+        let Some(wid) = self
+            .plugin_conn_index
+            .get(&(plugin_id.to_string(), connection_id))
+            .cloned()
+        else {
+            return false;
+        };
+        let Some(conn) = self.active_plugin_transports.get(&wid) else {
+            return false;
+        };
+        let author_id = msg
+            .author
+            .get("id")
+            .and_then(|v| v.as_str())
+            .unwrap_or("remote")
+            .to_string();
+        let author_name = msg
+            .author
+            .get("name")
+            .and_then(|v| v.as_str())
+            .unwrap_or("Unknown")
+            .to_string();
+        let author_username = msg
+            .author
+            .get("username")
+            .and_then(|v| v.as_str())
+            .map(str::to_string);
+        let author_color = msg
+            .author
+            .get("color")
+            .and_then(|v| v.as_str())
+            .map(str::to_string);
+
+        let mut emotes = Vec::new();
+        if let Some(raw_emotes) = msg.emotes {
+            for item in raw_emotes {
+                let Some(id) = item.get("id").and_then(|v| v.as_str()) else {
+                    continue;
+                };
+                let Some(name) = item.get("name").and_then(|v| v.as_str()) else {
+                    continue;
+                };
+                let Some(image_url) = item.get("imageUrl").and_then(|v| v.as_str()) else {
+                    continue;
+                };
+                let Some(raw_positions) = item.get("positions").and_then(|v| v.as_array()) else {
+                    continue;
+                };
+                let mut positions = Vec::new();
+                for pos in raw_positions {
+                    let Some(s) = pos.get("start").and_then(|v| v.as_u64()) else {
+                        continue;
+                    };
+                    let Some(e) = pos.get("end").and_then(|v| v.as_u64()) else {
+                        continue;
+                    };
+                    if let Some(span) =
+                        Self::utf16_inclusive_to_char_span(&msg.text, s as usize, e as usize)
+                    {
+                        positions.push(span);
+                    }
+                }
+                if positions.is_empty() {
+                    continue;
+                }
+                let aspect_ratio = item
+                    .get("aspectRatio")
+                    .and_then(|v| v.as_f64())
+                    .map(|v| v as f32);
+                emotes.push(EmoteOccurrence {
+                    id: id.to_string(),
+                    name: name.to_string(),
+                    image_url: image_url.to_string(),
+                    scale_urls: None,
+                    positions,
+                    aspect_ratio,
+                    source: Some(EmoteSource::Channel),
+                    provider: None,
+                    animated: None,
+                    zero_width: None,
+                    modifier: None,
+                });
+            }
+        }
+
+        let normalized = NormalizedChatMessage {
+            id: format!(
+                "plugin:{}:{}:{}",
+                conn.plugin_platform, conn.channel_slug, msg.id
+            ),
+            local_twitch_echo_id: None,
+            platform: Platform::Plugin,
+            channel_id: format!("{}/{}", conn.plugin_platform, conn.channel_slug),
+            author: ChatAuthor {
+                id: author_id,
+                username: author_username,
+                display_name: author_name,
+                color: author_color,
+                avatar_url: None,
+                badges: Vec::new(),
+            },
+            text: msg.text,
+            emotes,
+            timestamp_ms: msg.timestamp.unwrap_or_else(now_unix_ms),
+            kind: MessageKind::Message,
+            metadata: None,
+            reply: None,
+            delivery: None,
+        };
+
+        let is_live = !msg.historical.unwrap_or(false);
+        self.ingest_message_inner(normalized, is_live)
+    }
+
+    fn apply_plugin_transport_status(
+        &mut self,
+        plugin_id: &str,
+        connection_id: u64,
+        status: crate::integrations::PluginTransportStatus,
+    ) -> bool {
+        let Some(wid) = self
+            .plugin_conn_index
+            .get(&(plugin_id.to_string(), connection_id))
+            .cloned()
+        else {
+            return false;
+        };
+        let mapped = match status.status.as_str() {
+            "connected" => PlatformStatus::Connected,
+            "connecting" => PlatformStatus::Connecting,
+            "error" => PlatformStatus::Error,
+            _ => PlatformStatus::Disconnected,
+        };
+        let slug = self
+            .active_plugin_transports
+            .get(&wid)
+            .map(|c| c.channel_slug.clone());
+        let state = PlatformConnectionState {
+            platform: Platform::Plugin,
+            status: mapped,
+            error: status.error,
+            mode: ConnectionMode::Anonymous,
+            channel_login: slug.clone(),
+            channel_id: slug,
+        };
+        let changed = self.connection_states.get(&wid) != Some(&state);
+        if changed {
+            self.connection_states.insert(wid, state);
+        }
+        changed
+    }
+
+    fn ingest_plugin_system_message(&mut self, channel: &PluginChannel, text: &str) -> bool {
+        let (platform, channel_id) = if channel.platform.starts_with("plugin:") {
+            (
+                Platform::Plugin,
+                format!("{}/{}", channel.platform, channel.id),
+            )
+        } else {
+            let Ok(plat) = channel.platform.parse::<Platform>() else {
+                return false;
+            };
+            (plat, plat.normalize_channel_id(&channel.id))
+        };
+        let synthetic = NormalizedChatMessage {
+            id: format!("plugin-sys-{}", Uuid::new_v4()),
+            local_twitch_echo_id: None,
+            platform,
+            channel_id,
+            author: ChatAuthor {
+                id: "system".to_string(),
+                username: None,
+                display_name: String::new(),
+                color: None,
+                avatar_url: None,
+                badges: Vec::new(),
+            },
+            text: text.to_string(),
+            emotes: Vec::new(),
+            timestamp_ms: now_unix_ms(),
+            kind: MessageKind::System,
+            metadata: None,
+            reply: None,
+            delivery: None,
+        };
+        // Local system messages stay out of the plugin event stream and live overlay.
+        self.ingest_message_inner(synthetic, false)
+    }
+
+    fn dispatch_plugin_host_send(&mut self, channel: &PluginChannel, text: &str) {
+        if channel.platform.starts_with("plugin:") {
+            if let Some(wid) = channel.watched_channel_id.as_deref() {
+                self.send_plugin_transport_message(String::new(), wid, text.to_string(), true);
+            }
+            return;
+        }
+        let Ok(platform) = channel.platform.parse::<Platform>() else {
+            return;
+        };
+        let coord = Arc::clone(&self.coordinator);
+        let slug = platform.normalize_channel_id(&channel.id);
+        let watched_id = channel.watched_channel_id.clone();
+        let msg = text.to_string();
+        self.tokio_rt.spawn(async move {
+            let _ = coord
+                .send_message(platform, &slug, &msg, None, None, watched_id.as_deref())
+                .await;
+        });
+    }
+
+    pub fn has_plugin_command(&self, command_name: &str) -> bool {
+        self.plugin_registrations.values().any(|reg| {
+            reg.commands
+                .iter()
+                .any(|c| c.eq_ignore_ascii_case(command_name))
+        })
+    }
+
+    pub fn invoke_plugin_command(
+        &mut self,
+        command_name: &str,
+        text: String,
+        args: Vec<String>,
+        channel: Option<PluginChannel>,
+    ) {
+        let Some(host) = self.plugin_host.clone() else {
+            return;
+        };
+        let cmd = command_name.to_string();
+        let tx = self.ui_tx.clone();
+        let waker = Arc::clone(&self.waker);
+        self.tokio_rt.spawn(async move {
+            let res = host
+                .invoke_command(
+                    &cmd,
+                    PluginCommandInput {
+                        text,
+                        args,
+                        channel,
+                    },
+                )
+                .await
+                .map(|_| ())
+                .map_err(|e| e.to_string());
+            Self::emit_signal_from_task(
+                &tx,
+                &waker,
+                RuntimeSignal::PluginCommandFinished {
+                    command: cmd,
+                    result: res,
+                },
+            );
+        });
+    }
+
     pub fn install_plugin_from_source(&mut self, source_input: &str) {
         let trimmed = source_input.trim();
         if trimmed.is_empty() {
             self.push_toast(
-                "Enter a local plugin directory or manifest.json path".to_string(),
+                "Enter a local plugin path or HTTPS manifest.json URL".to_string(),
                 true,
             );
             return;
         }
-        let raw_path = std::path::PathBuf::from(trimmed);
-        let dir = if raw_path.is_file() {
-            raw_path
-                .parent()
-                .map(std::path::Path::to_path_buf)
-                .unwrap_or(raw_path)
-        } else {
-            raw_path
-        };
-        let manifest = match PluginManifest::load_from_dir(&dir) {
-            Ok(m) => m,
-            Err(err) => {
-                self.push_toast(format!("Plugin install failed: {err}"), true);
-                return;
-            }
-        };
-        let record = InstalledPluginRecord {
-            id: manifest.id.clone(),
-            name: manifest.name.clone(),
-            version: manifest.version.clone(),
-            source: dir.to_string_lossy().into_owned(),
-            enabled: true,
-            status: "starting".to_string(),
-            error: None,
-        };
-        if let Some(existing) = self
-            .installed_plugins
-            .iter_mut()
-            .find(|p| p.id == record.id)
-        {
-            *existing = record.clone();
-        } else {
-            self.installed_plugins.push(record.clone());
+        if self.plugin_install_in_flight {
+            self.push_toast(
+                "A plugin installation is already in progress".to_string(),
+                true,
+            );
+            return;
         }
-        let _ = self
-            .settings_store
-            .save_json(KEY_INSTALLED_PLUGINS, &self.installed_plugins);
-        self.start_installed_plugin(&record.id);
+        self.plugin_install_in_flight = true;
+
+        let plugins_dir = self.config.plugins_dir.clone();
+        let existing_ids: HashSet<String> = self
+            .installed_plugins
+            .iter()
+            .map(|p| p.id.clone())
+            .collect();
+        let input = trimmed.to_string();
+        let network_enabled = self.network_enabled;
+        let tx = self.ui_tx.clone();
+        let waker = Arc::clone(&self.waker);
+
+        self.tokio_rt.spawn(async move {
+            let result = match remote_manifest_url(&input) {
+                Ok(Some(remote_url)) => {
+                    if !network_enabled {
+                        Err("Network access is disabled in this session.".to_string())
+                    } else {
+                        match build_plugin_http_client() {
+                            Ok(client) => {
+                                match read_remote_plugin_manifest(&client, &remote_url).await {
+                                    Ok(checked) => match download_remote_plugin(&client, &checked)
+                                        .await
+                                    {
+                                        Ok(download) => tokio::task::spawn_blocking(move || {
+                                            install_remote_plugin_package(
+                                                &plugins_dir,
+                                                &download,
+                                                &existing_ids,
+                                            )
+                                        })
+                                        .await
+                                        .map_err(|e| format!("install task failed: {e}"))
+                                        .and_then(|r| r.map_err(|e| e.to_string()))
+                                        .map(InstalledPluginRecord::from_scanned),
+                                        Err(err) => Err(err.to_string()),
+                                    },
+                                    Err(err) => Err(err.to_string()),
+                                }
+                            }
+                            Err(err) => Err(err.to_string()),
+                        }
+                    }
+                }
+                Ok(None) => tokio::task::spawn_blocking(move || {
+                    install_local_plugin_package(&plugins_dir, &input, &existing_ids)
+                })
+                .await
+                .map_err(|e| format!("install task failed: {e}"))
+                .and_then(|r| r.map_err(|e| e.to_string()))
+                .map(InstalledPluginRecord::from_scanned),
+                Err(err) => Err(err.to_string()),
+            };
+
+            Self::emit_signal_from_task(
+                &tx,
+                &waker,
+                RuntimeSignal::PluginInstallFinished { result },
+            );
+        });
+    }
+
+    async fn run_remote_plugin_update_check(
+        plugins_dir: std::path::PathBuf,
+        host: Arc<PluginHost>,
+        plugin_id: String,
+        current_version: String,
+        source_url: String,
+        enabled: bool,
+    ) -> Result<Option<(InstalledPluginRecord, Option<PluginRegistration>)>, String> {
+        let client = build_plugin_http_client().map_err(|e| e.to_string())?;
+        let checked = read_remote_plugin_manifest(&client, &source_url)
+            .await
+            .map_err(|e| e.to_string())?;
+        if checked.manifest.id != plugin_id {
+            return Err("Remote manifest belongs to a different plugin.".to_string());
+        }
+        if compare_semver(&current_version, &checked.manifest.version) != std::cmp::Ordering::Less {
+            return Ok(None);
+        }
+        let download = download_remote_plugin(&client, &checked)
+            .await
+            .map_err(|e| e.to_string())?;
+        let plugins_dir_stage = plugins_dir.clone();
+        let pid_stage = plugin_id.clone();
+        let url_stage = source_url.clone();
+        let dl_manifest = download.manifest.clone();
+        let staged = tokio::task::spawn_blocking(move || {
+            stage_remote_plugin_update(&plugins_dir_stage, &pid_stage, &url_stage, &download)
+        })
+        .await
+        .map_err(|e| format!("update stage task failed: {e}"))?
+        .map_err(|e| e.to_string())?;
+
+        if enabled {
+            let _ = host.stop_plugin(&plugin_id).await;
+            let start_res = host
+                .start_ts_plugin(
+                    &plugins_dir,
+                    &staged.scanned.package_dir,
+                    dl_manifest,
+                    crate::config::app_version(),
+                )
+                .await;
+            match start_res {
+                Ok(reg) => {
+                    let committed = staged.commit().map_err(|e| e.to_string())?;
+                    let mut rec = InstalledPluginRecord::from_scanned(committed);
+                    rec.status = "running".to_string();
+                    Ok(Some((rec, Some(reg))))
+                }
+                Err(err) => {
+                    staged.discard();
+                    // Best-effort restore of previous installed release.
+                    let prev_list = scan_installed_plugins(&plugins_dir);
+                    if let Some(prev) = prev_list.into_iter().find(|p| p.id == plugin_id)
+                        && let Ok(prev_manifest) = PluginManifest::load_from_dir(&prev.package_dir)
+                    {
+                        let _ = host
+                            .start_ts_plugin(
+                                &plugins_dir,
+                                &prev.package_dir,
+                                prev_manifest,
+                                crate::config::app_version(),
+                            )
+                            .await;
+                    }
+                    Err(err.to_string())
+                }
+            }
+        } else {
+            let committed = staged.commit().map_err(|e| e.to_string())?;
+            Ok(Some((InstalledPluginRecord::from_scanned(committed), None)))
+        }
+    }
+
+    pub fn check_plugin_update(&mut self, plugin_id: &str) {
+        if !self.network_enabled {
+            self.push_toast("Network access is disabled.".to_string(), true);
+            return;
+        }
+        if self.plugin_updating_id.is_some() {
+            return;
+        }
+        let Some(rec) = self.installed_plugins.iter().find(|p| p.id == plugin_id) else {
+            return;
+        };
+        let Some(source_url) = rec.source_url.clone() else {
+            return;
+        };
+        let Some(host) = self.plugin_host.clone() else {
+            return;
+        };
+        let id = rec.id.clone();
+        let version = rec.version.clone();
+        let enabled = rec.enabled;
+        self.plugin_updating_id = Some(id.clone());
+
+        let plugins_dir = self.config.plugins_dir.clone();
+        let tx = self.ui_tx.clone();
+        let waker = Arc::clone(&self.waker);
+        self.tokio_rt.spawn(async move {
+            let res = Self::run_remote_plugin_update_check(
+                plugins_dir,
+                host,
+                id.clone(),
+                version,
+                source_url,
+                enabled,
+            )
+            .await;
+            Self::emit_signal_from_task(
+                &tx,
+                &waker,
+                RuntimeSignal::PluginUpdateFinished {
+                    id,
+                    manual: true,
+                    result: res,
+                },
+            );
+        });
     }
 
     pub fn start_installed_plugin(&mut self, plugin_id: &str) {
@@ -8030,11 +9204,16 @@ impl AppRuntime {
         else {
             return;
         };
+        if rec.status == "incompatible" {
+            return;
+        }
         rec.enabled = true;
         rec.status = "starting".to_string();
         rec.error = None;
         let dir = std::path::PathBuf::from(&rec.source);
         let id = rec.id.clone();
+        let plugins_dir = self.config.plugins_dir.clone();
+        let _ = write_plugin_enabled_marker(&plugins_dir, &id, true);
         let _ = self
             .settings_store
             .save_json(KEY_INSTALLED_PLUGINS, &self.installed_plugins);
@@ -8046,14 +9225,10 @@ impl AppRuntime {
         let waker = Arc::clone(&self.waker);
         self.tokio_rt.spawn(async move {
             let res = match PluginManifest::load_from_dir(&dir) {
-                Ok(manifest) => {
-                    let entry = dir.join(&manifest.entry);
-                    let args = vec!["run".to_string(), entry.to_string_lossy().into_owned()];
-                    host.start_plugin(manifest, "bun", &args, Some(&dir))
-                        .await
-                        .map(|_| ())
-                        .map_err(|e| e.to_string())
-                }
+                Ok(manifest) => host
+                    .start_ts_plugin(&plugins_dir, &dir, manifest, crate::config::app_version())
+                    .await
+                    .map_err(|e| e.to_string()),
                 Err(err) => Err(err.to_string()),
             };
             Self::emit_signal_from_task(
@@ -8077,12 +9252,16 @@ impl AppRuntime {
                 .find(|p| p.id == plugin_id)
             {
                 rec.enabled = false;
-                rec.status = "disabled".to_string();
-                rec.error = None;
+                if rec.status != "incompatible" {
+                    rec.status = "disabled".to_string();
+                    rec.error = None;
+                }
             }
+            let _ = write_plugin_enabled_marker(&self.config.plugins_dir, plugin_id, false);
             let _ = self
                 .settings_store
                 .save_json(KEY_INSTALLED_PLUGINS, &self.installed_plugins);
+            self.teardown_plugin_runtime_state(plugin_id);
             if let Some(host) = self.plugin_host.clone() {
                 let id = plugin_id.to_string();
                 self.tokio_rt.spawn(async move {
@@ -8095,11 +9274,19 @@ impl AppRuntime {
     }
 
     pub fn remove_plugin(&mut self, plugin_id: &str) {
+        self.teardown_plugin_runtime_state(plugin_id);
+        let plugins_dir = self.config.plugins_dir.clone();
+        let id_owned = plugin_id.to_string();
         if let Some(host) = self.plugin_host.clone() {
-            let id = plugin_id.to_string();
             self.tokio_rt.spawn(async move {
-                let _ = host.stop_plugin(&id).await;
+                let _ = host.stop_plugin(&id_owned).await;
+                let _ = tokio::task::spawn_blocking(move || {
+                    remove_plugin_package(&plugins_dir, &id_owned)
+                })
+                .await;
             });
+        } else {
+            let _ = remove_plugin_package(&plugins_dir, plugin_id);
         }
         self.installed_plugins.retain(|p| p.id != plugin_id);
         let _ = self
@@ -8718,7 +9905,7 @@ async fn poll_now_playing_targets(
                         None
                     }
                 }
-                Platform::VkPlay => None,
+                Platform::VkPlay | Platform::Plugin => None,
             };
             if let Some(id) = pid {
                 resolved_pairs.push((cand.platform, id));

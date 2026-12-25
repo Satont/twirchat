@@ -239,12 +239,17 @@ pub type HostActionHandler = Arc<
 type PendingMap = Arc<Mutex<HashMap<u64, oneshot::Sender<Result<Value, String>>>>>;
 type ReadySlot = Arc<Mutex<Option<oneshot::Sender<Result<PluginRegistration, String>>>>>;
 
+enum PluginBackend {
+    Subprocess(Arc<Mutex<Option<Child>>>),
+    EmbeddedJs(Arc<Mutex<Option<super::plugin_js::EmbeddedJsHandle>>>),
+}
+
 struct RunningPlugin {
     manifest: PluginManifest,
     registration: PluginRegistration,
     stdin_tx: mpsc::UnboundedSender<String>,
     pending: PendingMap,
-    child: Arc<Mutex<Option<Child>>>,
+    backend: PluginBackend,
 }
 
 /// Subprocess JSON-RPC 2.0 stdio plugin host matching `docs/plugins.md`.
@@ -300,7 +305,7 @@ impl PluginHost {
         cmd.args(args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null());
+            .stderr(Stdio::piped());
         if let Some(dir) = working_dir {
             cmd.current_dir(dir);
         }
@@ -316,6 +321,35 @@ impl PluginHost {
             .stdout
             .take()
             .ok_or_else(|| PluginError::Spawn("missing child stdout".to_string()))?;
+        let stderr = child.stderr.take();
+
+        let stderr_buf = Arc::new(Mutex::new(String::new()));
+        if let Some(stderr_pipe) = stderr {
+            let stderr_bg = Arc::clone(&stderr_buf);
+            tokio::spawn(async move {
+                const MAX_STDERR_BYTES: usize = 4096;
+                let mut lines = BufReader::new(stderr_pipe).lines();
+                while let Ok(Some(line)) = lines.next_line().await {
+                    let mut guard = stderr_bg.lock().await;
+                    if guard.len() >= MAX_STDERR_BYTES {
+                        continue;
+                    }
+                    if !guard.is_empty() {
+                        guard.push('\n');
+                    }
+                    let remaining = MAX_STDERR_BYTES.saturating_sub(guard.len());
+                    if line.len() <= remaining {
+                        guard.push_str(&line);
+                    } else {
+                        let mut end = remaining;
+                        while end > 0 && !line.is_char_boundary(end) {
+                            end -= 1;
+                        }
+                        guard.push_str(&line[..end]);
+                    }
+                }
+            });
+        }
 
         let (stdin_tx, mut stdin_rx) = mpsc::unbounded_channel::<String>();
         tokio::spawn(async move {
@@ -342,6 +376,7 @@ impl PluginHost {
         let child_arc = Arc::new(Mutex::new(Some(child)));
         let child_bg = Arc::clone(&child_arc);
         let plugins_bg = Arc::clone(&self.plugins);
+        let stderr_for_exit = Arc::clone(&stderr_buf);
 
         tokio::spawn(async move {
             let mut reader = BufReader::new(stdout).lines();
@@ -381,7 +416,15 @@ impl PluginHost {
             }
 
             if let Some(tx) = ready_slot.lock().await.take() {
-                let _ = tx.send(Err("plugin exited before ready".to_string()));
+                // Give stderr reader a brief tick to drain final lines from an immediate crash.
+                tokio::time::sleep(Duration::from_millis(25)).await;
+                let stderr_text = stderr_for_exit.lock().await.trim().to_string();
+                let msg = if stderr_text.is_empty() {
+                    "plugin exited before ready".to_string()
+                } else {
+                    format!("plugin exited before ready: {stderr_text}")
+                };
+                let _ = tx.send(Err(msg));
             }
             for (_, tx) in pending_bg.lock().await.drain() {
                 let _ = tx.send(Err("plugin process exited".to_string()));
@@ -437,7 +480,145 @@ impl PluginHost {
                 registration: registration.clone(),
                 stdin_tx,
                 pending,
-                child: child_arc,
+                backend: PluginBackend::Subprocess(child_arc),
+            },
+        );
+        Ok(registration)
+    }
+
+    /// Starts a TwirChat v1 JavaScript/TypeScript plugin inside an isolated embedded QuickJS-NG
+    /// runtime with Oxc TypeScript stripping (no external Bun/Node runtime required).
+    pub async fn start_ts_plugin(
+        &self,
+        _plugins_dir: &Path,
+        package_dir: &Path,
+        manifest: PluginManifest,
+        app_version: &str,
+    ) -> Result<PluginRegistration, PluginError> {
+        manifest.validate()?;
+        {
+            let guard = self.plugins.lock().await;
+            if guard.len() >= MAX_PLUGINS {
+                return Err(PluginError::TooManyPlugins);
+            }
+            if guard.contains_key(&manifest.id) {
+                return Err(PluginError::AlreadyRunning(manifest.id.clone()));
+            }
+        }
+
+        let (inbound_tx, inbound_rx) = mpsc::unbounded_channel::<String>();
+        let (outbound_tx, mut outbound_rx) = mpsc::unbounded_channel::<String>();
+
+        let handle = super::plugin_js::spawn_embedded_js_plugin(
+            manifest.id.clone(),
+            package_dir.to_path_buf(),
+            manifest.entry.clone(),
+            app_version.to_string(),
+            inbound_rx,
+            outbound_tx,
+        )?;
+        let handle_arc = Arc::new(Mutex::new(Some(handle)));
+
+        let pending: PendingMap = Arc::new(Mutex::new(HashMap::new()));
+        let (ready_tx, ready_rx) = oneshot::channel::<Result<PluginRegistration, String>>();
+        let ready_slot = Arc::new(Mutex::new(Some(ready_tx)));
+
+        let plugin_id = manifest.id.clone();
+        let pending_bg = Arc::clone(&pending);
+        let inbound_tx_bg = inbound_tx.clone();
+        let event_tx_bg = self.event_tx.clone();
+        let host_handler_bg = Arc::clone(&self.host_handler);
+        let plugins_bg = Arc::clone(&self.plugins);
+
+        tokio::spawn(async move {
+            while let Some(line) = outbound_rx.recv().await {
+                let trimmed = line.trim();
+                if trimmed.is_empty() {
+                    continue;
+                }
+                let Ok(val) = serde_json::from_str::<Value>(trimmed) else {
+                    continue;
+                };
+                if val.get("jsonrpc").and_then(Value::as_str) == Some("2.0") {
+                    handle_jsonrpc_message(
+                        &plugin_id,
+                        &val,
+                        &ready_slot,
+                        &pending_bg,
+                        &inbound_tx_bg,
+                        &event_tx_bg,
+                        &host_handler_bg,
+                    )
+                    .await;
+                } else {
+                    handle_native_envelope(
+                        &plugin_id,
+                        &val,
+                        &ready_slot,
+                        &pending_bg,
+                        &inbound_tx_bg,
+                        &event_tx_bg,
+                        &host_handler_bg,
+                    )
+                    .await;
+                }
+            }
+
+            if let Some(tx) = ready_slot.lock().await.take() {
+                let _ = tx.send(Err("plugin exited before ready".to_string()));
+            }
+            for (_, tx) in pending_bg.lock().await.drain() {
+                let _ = tx.send(Err("plugin runtime exited".to_string()));
+            }
+            plugins_bg.lock().await.remove(&plugin_id);
+            let _ = event_tx_bg.send(PluginHostEvent::Exited { plugin_id });
+        });
+
+        let registration = match tokio::time::timeout(PLUGIN_REQUEST_TIMEOUT, ready_rx).await {
+            Ok(Ok(Ok(reg))) => reg,
+            Ok(Ok(Err(err))) => {
+                stop_embedded_handle(&handle_arc).await;
+                return Err(PluginError::Remote(err));
+            }
+            Ok(Err(_)) => {
+                stop_embedded_handle(&handle_arc).await;
+                return Err(PluginError::Protocol(
+                    "plugin closed before ready".to_string(),
+                ));
+            }
+            Err(_) => {
+                stop_embedded_handle(&handle_arc).await;
+                return Err(PluginError::Timeout);
+            }
+        };
+
+        // Check command uniqueness across enabled plugins.
+        {
+            let guard = self.plugins.lock().await;
+            for existing in guard.values() {
+                for cmd_name in &registration.commands {
+                    if existing
+                        .registration
+                        .commands
+                        .iter()
+                        .any(|c| c.eq_ignore_ascii_case(cmd_name))
+                    {
+                        stop_embedded_handle(&handle_arc).await;
+                        return Err(PluginError::DuplicateCommand(cmd_name.clone()));
+                    }
+                }
+            }
+        }
+
+        let mut guard = self.plugins.lock().await;
+        guard.insert(
+            manifest.id.clone(),
+            RunningPlugin {
+                manifest,
+                registration: registration.clone(),
+                stdin_tx: inbound_tx,
+                pending,
+                backend: PluginBackend::EmbeddedJs(handle_arc),
             },
         );
         Ok(registration)
@@ -574,14 +755,33 @@ impl PluginHost {
         let _ = running.stdin_tx.send(stop_msg.to_string());
         drop(running.stdin_tx);
 
-        let mut child_guard = running.child.lock().await;
-        if let Some(mut child) = child_guard.take()
-            && tokio::time::timeout(PLUGIN_STOP_GRACE, child.wait())
-                .await
-                .is_err()
-        {
-            let _ = child.kill().await;
-            let _ = child.wait().await;
+        match running.backend {
+            PluginBackend::Subprocess(child_arc) => {
+                let mut child_guard = child_arc.lock().await;
+                if let Some(mut child) = child_guard.take()
+                    && tokio::time::timeout(PLUGIN_STOP_GRACE, child.wait())
+                        .await
+                        .is_err()
+                {
+                    let _ = child.kill().await;
+                    let _ = child.wait().await;
+                }
+            }
+            PluginBackend::EmbeddedJs(handle_arc) => {
+                let deadline = tokio::time::Instant::now() + PLUGIN_STOP_GRACE;
+                loop {
+                    let finished = handle_arc
+                        .lock()
+                        .await
+                        .as_ref()
+                        .is_none_or(super::plugin_js::EmbeddedJsHandle::is_finished);
+                    if finished || tokio::time::Instant::now() >= deadline {
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(15)).await;
+                }
+                stop_embedded_handle(&handle_arc).await;
+            }
         }
         Ok(())
     }
@@ -638,6 +838,15 @@ async fn kill_child(child_arc: &Arc<Mutex<Option<Child>>>) {
     if let Some(mut child) = child_arc.lock().await.take() {
         let _ = child.kill().await;
         let _ = child.wait().await;
+    }
+}
+
+async fn stop_embedded_handle(handle_arc: &Arc<Mutex<Option<super::plugin_js::EmbeddedJsHandle>>>) {
+    if let Some(mut handle) = handle_arc.lock().await.take() {
+        let _ = tokio::task::spawn_blocking(move || {
+            handle.force_stop();
+        })
+        .await;
     }
 }
 

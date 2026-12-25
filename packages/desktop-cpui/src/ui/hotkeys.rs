@@ -1281,7 +1281,7 @@ fn execute_split_action(
         }
         ActionKind::SetChannelNotification => {
             if let Some(wc) = &watched_ch {
-                let key = channel_buffer_key(wc.platform, &wc.channel_slug);
+                let key = channel_buffer_key(wc.platform, &wc.buffer_channel_id());
                 let muted = &mut runtime.prefs.notifications.muted_channels;
                 let currently_muted = muted.iter().any(|m| m.eq_ignore_ascii_case(&key));
                 let next_enabled = match arg0.to_ascii_lowercase().as_str() {

@@ -61,6 +61,7 @@ impl PlatformColors {
             Platform::YouTube => self.youtube,
             Platform::Kick => self.kick,
             Platform::VkPlay => self.vkplay,
+            Platform::Plugin => self.fallback,
         }
     }
 }

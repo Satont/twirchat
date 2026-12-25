@@ -1872,6 +1872,7 @@ pub fn render_commands_category(
                                     Some(Platform::Kick) => 2,
                                     Some(Platform::YouTube) => 3,
                                     Some(Platform::VkPlay) => 4,
+                                    Some(Platform::Plugin) => 0,
                                 };
                                 if toggle_group(
                                     ui,
@@ -2141,8 +2142,17 @@ pub fn render_plugins_category(
             d.app_settings.language
         });
     let plugins = runtime.installed_plugins.clone();
+    if settings_ui.plugin_last_clear_nonce != runtime.plugin_clear_input_nonce {
+        settings_ui.plugin_source_input.clear();
+        settings_ui.plugin_last_clear_nonce = runtime.plugin_clear_input_nonce;
+    }
+
+    let install_busy = runtime.plugin_install_in_flight;
+    let updating_id = runtime.plugin_updating_id.clone();
+    let registrations = runtime.plugin_registrations.clone();
     let mut toggle_id: Option<String> = None;
     let mut retry_id: Option<String> = None;
+    let mut update_id: Option<String> = None;
     let mut remove_id: Option<String> = None;
     let mut install_src: Option<String> = None;
 
@@ -2159,8 +2169,8 @@ pub fn render_plugins_category(
         |ui, _| {
             ui.text(tr(
                 lang,
-                "Install a local TwirChat JSON-RPC 2.0 plugin by directory or manifest.json path.",
-                "Установите локальный JSON-RPC 2.0 плагин TwirChat по пути к папке или manifest.json.",
+                "Install a TwirChat plugin from a local manifest.json/directory path or an HTTPS/GitHub manifest URL. Newly installed plugins start disabled until you enable them.",
+                "Установите плагин TwirChat по локальному пути (папка или manifest.json) или HTTPS/GitHub-ссылке на manifest.json. Установленные плагины сначала отключены — включите их вручную.",
             ))
             .text_size(12)
             .text_color(theme.text2);
@@ -2171,17 +2181,24 @@ pub fn render_plugins_category(
                         ui,
                         &theme,
                         &mut settings_ui.plugin_source_input,
-                        "/path/to/plugin/manifest.json",
+                        "https://github.com/.../manifest.json",
                     );
-                    if r.submitted() && !settings_ui.plugin_source_input.trim().is_empty() {
+                    if r.submitted()
+                        && !install_busy
+                        && !settings_ui.plugin_source_input.trim().is_empty()
+                    {
                         install_src = Some(settings_ui.plugin_source_input.clone());
                     }
                 });
-                let disabled = settings_ui.plugin_source_input.trim().is_empty();
+                let disabled = install_busy || settings_ui.plugin_source_input.trim().is_empty();
                 if action_button(
                     ui,
                     &theme,
-                    tr(lang, "Install", "Установить"),
+                    if install_busy {
+                        tr(lang, "Installing...", "Установка...")
+                    } else {
+                        tr(lang, "Install", "Установить")
+                    },
                     ActionButtonVariant::Accent,
                     disabled,
                 )
@@ -2200,6 +2217,22 @@ pub fn render_plugins_category(
                     .text_color(theme.text2);
             } else {
                 for p in &plugins {
+                    let is_updating = updating_id.as_deref() == Some(p.id.as_str());
+                    let status_label = match p.status.as_str() {
+                        "running" => tr(lang, "running", "работает"),
+                        "starting" => tr(lang, "starting", "запуск"),
+                        "disabled" => tr(lang, "disabled", "отключён"),
+                        "incompatible" => tr(lang, "incompatible", "несовместим"),
+                        "error" => tr(lang, "error", "ошибка"),
+                        "stopped" => tr(lang, "stopped", "остановлен"),
+                        other => other,
+                    };
+                    let display_source = p
+                        .source_url
+                        .as_deref()
+                        .map(|u| u.split(['?', '#']).next().unwrap_or(u))
+                        .unwrap_or(p.source.as_str());
+                    let reg = registrations.get(&p.id);
                     ui.column()
                         .w_fill()
                         .p(10)
@@ -2219,45 +2252,83 @@ pub fn render_plugins_category(
                                                 .text_size(13)
                                                 .font_semibold()
                                                 .text_color(theme.text);
-                                            ui.text(format!("v{}", p.version))
-                                                .text_size(11)
-                                                .text_color(theme.text2);
+                                            if !p.version.is_empty() {
+                                                ui.text(format!("v{}", p.version))
+                                                    .text_size(11)
+                                                    .text_color(theme.text2);
+                                            }
                                             ui.row()
                                                 .px(6)
                                                 .py(1)
                                                 .rounded(999)
                                                 .bg(theme.fill)
                                                 .children(|ui| {
-                                                    ui.text(&p.status)
+                                                    ui.text(status_label)
                                                         .text_size(10)
                                                         .font_bold()
                                                         .text_color(if p.status == "running" {
                                                             theme.success_text
-                                                        } else if p.status == "error" {
+                                                        } else if p.status == "error"
+                                                            || p.status == "incompatible"
+                                                        {
                                                             theme.danger_text
                                                         } else {
                                                             theme.text2
                                                         });
                                                 });
                                         });
-                                        ui.text(&p.source)
+                                        ui.text(display_source)
                                             .text_size(11)
                                             .text_color(theme.text2)
                                             .truncate();
+                                        if let Some(reg) = reg {
+                                            let mut caps = Vec::new();
+                                            if !reg.transports.is_empty() {
+                                                let names: Vec<&str> = reg
+                                                    .transports
+                                                    .iter()
+                                                    .map(|t| t.name.as_str())
+                                                    .collect();
+                                                caps.push(format!(
+                                                    "{}: {}",
+                                                    tr(lang, "Transports", "Транспорты"),
+                                                    names.join(", ")
+                                                ));
+                                            }
+                                            if !reg.commands.is_empty() {
+                                                let cmds: Vec<String> = reg
+                                                    .commands
+                                                    .iter()
+                                                    .map(|c| format!("/{c}"))
+                                                    .collect();
+                                                caps.push(format!(
+                                                    "{}: {}",
+                                                    tr(lang, "Commands", "Команды"),
+                                                    cmds.join(", ")
+                                                ));
+                                            }
+                                            if !caps.is_empty() {
+                                                ui.text(caps.join(" · "))
+                                                    .text_size(11)
+                                                    .text_color(theme.text2);
+                                            }
+                                        }
                                     });
                                     ui.row().gap(6).children(|ui| {
-                                        if action_button(
-                                            ui,
-                                            &theme,
-                                            if p.enabled {
-                                                tr(lang, "Disable", "Отключить")
-                                            } else {
-                                                tr(lang, "Enable", "Включить")
-                                            },
-                                            ActionButtonVariant::Default,
-                                            false,
-                                        )
-                                        .clicked()
+                                        if (p.status != "incompatible" || p.enabled)
+                                            && action_button(
+                                                ui,
+                                                &theme,
+                                                if p.enabled {
+                                                    tr(lang, "Disable", "Отключить")
+                                                } else {
+                                                    tr(lang, "Enable", "Включить")
+                                                },
+                                                ActionButtonVariant::Default,
+                                                is_updating,
+                                            )
+                                            .clicked()
+                                            && !is_updating
                                         {
                                             toggle_id = Some(p.id.clone());
                                         }
@@ -2267,20 +2338,43 @@ pub fn render_plugins_category(
                                                 &theme,
                                                 tr(lang, "Retry", "Повторить"),
                                                 ActionButtonVariant::Accent,
-                                                false,
+                                                is_updating,
                                             )
                                             .clicked()
+                                            && !is_updating
                                         {
                                             retry_id = Some(p.id.clone());
+                                        }
+                                        if p.source_url.is_some()
+                                            && action_button(
+                                                ui,
+                                                &theme,
+                                                if is_updating {
+                                                    tr(lang, "Checking...", "Проверка...")
+                                                } else {
+                                                    tr(
+                                                        lang,
+                                                        "Check for update",
+                                                        "Проверить обновление",
+                                                    )
+                                                },
+                                                ActionButtonVariant::Default,
+                                                updating_id.is_some(),
+                                            )
+                                            .clicked()
+                                            && updating_id.is_none()
+                                        {
+                                            update_id = Some(p.id.clone());
                                         }
                                         if action_button(
                                             ui,
                                             &theme,
                                             tr(lang, "Remove", "Удалить"),
                                             ActionButtonVariant::Danger,
-                                            false,
+                                            is_updating,
                                         )
                                         .clicked()
+                                            && !is_updating
                                         {
                                             remove_id = Some(p.id.clone());
                                         }
@@ -2288,6 +2382,14 @@ pub fn render_plugins_category(
                                 });
                             if let Some(err) = &p.error {
                                 ui.text(err).text_size(11).text_color(theme.danger_text);
+                            }
+                            if let Some(err) = &p.update_error {
+                                ui.text(format!(
+                                    "{}: {err}",
+                                    tr(lang, "Update failed", "Ошибка обновления")
+                                ))
+                                .text_size(11)
+                                .text_color(theme.danger_text);
                             }
                         });
                 }
@@ -2297,13 +2399,15 @@ pub fn render_plugins_category(
 
     if let Some(src) = install_src {
         runtime.install_plugin_from_source(&src);
-        settings_ui.plugin_source_input.clear();
     }
     if let Some(id) = toggle_id {
         runtime.toggle_plugin_enabled(&id);
     }
     if let Some(id) = retry_id {
         runtime.start_installed_plugin(&id);
+    }
+    if let Some(id) = update_id {
+        runtime.check_plugin_update(&id);
     }
     if let Some(id) = remove_id {
         runtime.remove_plugin(&id);

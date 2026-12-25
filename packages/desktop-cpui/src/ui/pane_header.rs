@@ -273,7 +273,7 @@ pub fn resolve_panel_channel(
             account_id,
         } => {
             if let Some(wc) = runtime.watched_channel_by_id(channel_id).cloned() {
-                let key = channel_buffer_key(wc.platform, &wc.channel_slug);
+                let key = channel_buffer_key(wc.platform, &wc.buffer_channel_id());
                 (Some(wc), Some(key), account_id.clone())
             } else {
                 (None, None, account_id.clone())
@@ -285,7 +285,7 @@ pub fn resolve_panel_channel(
                 .and_then(|s| runtime.watched_channel_by_id(&s.channel_id).cloned());
             let key = first_wc
                 .as_ref()
-                .map(|wc| channel_buffer_key(wc.platform, &wc.channel_slug));
+                .map(|wc| channel_buffer_key(wc.platform, &wc.buffer_channel_id()));
             (first_wc, key, None)
         }
         PanelContent::Empty => (None, None, None),

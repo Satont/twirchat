@@ -2511,6 +2511,7 @@ fn badge_provider_label(badge_type: &str, platform: Platform) -> &'static str {
             Platform::Kick => "Kick",
             Platform::YouTube => "YouTube",
             Platform::VkPlay => "VK Play",
+            Platform::Plugin => "Plugin",
         },
     }
 }

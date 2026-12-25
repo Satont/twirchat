@@ -134,6 +134,7 @@ pub fn channel_stream_url(platform: Platform, channel_slug: &str) -> String {
             }
         }
         Platform::VkPlay => format!("https://live.vkvideo.ru/{clean}"),
+        Platform::Plugin => String::new(),
     }
 }
 

@@ -260,6 +260,7 @@ pub fn render_add_channel_modal(
     let mut submit = false;
     let mut cancel = false;
     let mut open_feed_modal = false;
+    let plugin_transports = runtime.available_plugin_transports();
 
     let dismissed = modal_backdrop_and_card(
         ui,
@@ -285,7 +286,8 @@ pub fn render_add_channel_modal(
                         Platform::VkPlay,
                         Platform::Kick,
                     ] {
-                        let active = ui_state.add_channel_platform == plat;
+                        let active = ui_state.add_channel_plugin_transport.is_none()
+                            && ui_state.add_channel_platform == plat;
                         let pc = theme.platform_colors.for_platform(plat);
                         let bg = if active { pc.alpha(0.16) } else { theme.fill };
                         let border = if active {
@@ -318,43 +320,117 @@ pub fn render_add_channel_modal(
                         ui.tooltip(&r, plat.display_name());
                         if r.clicked() {
                             ui_state.add_channel_platform = plat;
+                            ui_state.add_channel_plugin_transport = None;
                             ui_state.add_channel_error = None;
                         }
                     }
                 });
 
+                // Plugin transport selector chips (when enabled plugins register transports, e.g. StreamX)
+                if !plugin_transports.is_empty() {
+                    ui.row().w_fill().gap(6).children(|ui| {
+                        for (plugin_platform, _plugin_id, transport_name, _can_send) in
+                            &plugin_transports
+                        {
+                            let active = ui_state
+                                .add_channel_plugin_transport
+                                .as_ref()
+                                .is_some_and(|(pp, _)| pp == plugin_platform);
+                            let bg = if active {
+                                theme.accent.tint15
+                            } else {
+                                theme.fill
+                            };
+                            let border = if active {
+                                theme.accent.tint45
+                            } else {
+                                theme.hairline
+                            };
+                            let (_, r) = ui
+                                .row()
+                                .py(5)
+                                .px(10)
+                                .rounded(8)
+                                .bg(bg)
+                                .border(1, border)
+                                .items_center()
+                                .gap(6)
+                                .hover(|s| {
+                                    s.bg(if active {
+                                        theme.accent.tint25
+                                    } else {
+                                        theme.fill_hover
+                                    })
+                                })
+                                .children_with_response(|ui| {
+                                    ui.text(transport_name)
+                                        .text_size(12)
+                                        .font_medium()
+                                        .text_color(if active {
+                                            theme.accent.light
+                                        } else {
+                                            theme.text
+                                        });
+                                });
+                            if r.hovered() {
+                                ui.set_cursor(CursorIcon::Pointer);
+                            }
+                            if r.clicked() {
+                                ui_state.add_channel_platform = Platform::Plugin;
+                                ui_state.add_channel_plugin_transport =
+                                    Some((plugin_platform.clone(), transport_name.clone()));
+                                ui_state.add_channel_error = None;
+                            }
+                        }
+                    });
+                }
+
                 // Input + Add button frame
                 ui.row().w_fill().gap(8).items_center().children(|ui| {
-                    let placeholder = match ui_state.add_channel_platform {
-                        Platform::Twitch => tr(
-                            lang,
-                            "Channel login or twitch.tv/...",
-                            "Логин канала или twitch.tv/...",
-                        ),
-                        Platform::Kick => tr(
-                            lang,
-                            "Channel slug or kick.com/...",
-                            "Имя канала или kick.com/...",
-                        ),
-                        Platform::YouTube => tr(
-                            lang,
-                            "@handle, channel ID, or youtube.com/...",
-                            "@хэндл, ID канала или youtube.com/...",
-                        ),
-                        Platform::VkPlay => tr(
-                            lang,
-                            "Channel slug or live.vkvideo.ru/...",
-                            "Имя канала или live.vkvideo.ru/...",
-                        ),
+                    let placeholder = if let Some((_, ref tname)) =
+                        ui_state.add_channel_plugin_transport
+                    {
+                        format!("{tname} {}", tr(lang, "channel name", "имя канала"))
+                    } else {
+                        match ui_state.add_channel_platform {
+                            Platform::Twitch => tr(
+                                lang,
+                                "Channel login or twitch.tv/...",
+                                "Логин канала или twitch.tv/...",
+                            )
+                            .to_string(),
+                            Platform::Kick => tr(
+                                lang,
+                                "Channel slug or kick.com/...",
+                                "Имя канала или kick.com/...",
+                            )
+                            .to_string(),
+                            Platform::YouTube => tr(
+                                lang,
+                                "@handle, channel ID, or youtube.com/...",
+                                "@хэндл, ID канала или youtube.com/...",
+                            )
+                            .to_string(),
+                            Platform::VkPlay => tr(
+                                lang,
+                                "Channel slug or live.vkvideo.ru/...",
+                                "Имя канала или live.vkvideo.ru/...",
+                            )
+                            .to_string(),
+                            Platform::Plugin => {
+                                tr(lang, "Plugin channel name", "Имя канала плагина").to_string()
+                            }
+                        }
                     };
                     let input_resp = form_input_autofocus(
                         ui,
                         &theme,
                         &mut ui_state.add_channel_input,
-                        placeholder,
+                        &placeholder,
                         &mut ui_state.focus_modal_input_next,
                     );
                     if input_resp.changed()
+                        && ui_state.add_channel_plugin_transport.is_none()
                         && let Some((detected_plat, slug)) =
                             parse_channel_url(&ui_state.add_channel_input)
                     {
@@ -444,35 +520,91 @@ pub fn render_add_channel_modal(
     }
 
     if submit {
-        // One final URL detection check before opening (in case pasted & submitted in same frame).
-        if let Some((detected_plat, slug)) = parse_channel_url(&ui_state.add_channel_input) {
-            ui_state.add_channel_platform = detected_plat;
-            ui_state.add_channel_input = slug;
-        }
-        let plat = ui_state.add_channel_platform;
-        let slug = ui_state.add_channel_input.trim().to_string();
-        match (target_panel_id, split_direction) {
-            (Some(pid), Some(dir)) => match runtime.add_watched_channel(plat, &slug, false, None) {
-                Ok(wc) => {
-                    let _ =
-                        runtime.split_pane(&pid, dir, PanelContent::watched(wc.id, wc.account_id));
-                    ui_state.modal = ModalKind::None;
+        if let Some((plugin_platform, transport_name)) =
+            ui_state.add_channel_plugin_transport.clone()
+        {
+            let slug = ui_state.add_channel_input.trim().to_string();
+            match (target_panel_id, split_direction) {
+                (Some(pid), Some(dir)) => {
+                    match runtime.add_plugin_watched_channel(
+                        &plugin_platform,
+                        &transport_name,
+                        &slug,
+                        false,
+                        None,
+                    ) {
+                        Ok(wc) => {
+                            let _ =
+                                runtime.split_pane(&pid, dir, PanelContent::watched(wc.id, None));
+                            ui_state.modal = ModalKind::None;
+                        }
+                        Err(err) => ui_state.add_channel_error = Some(err),
+                    }
                 }
-                Err(err) => ui_state.add_channel_error = Some(err),
-            },
-            (Some(pid), None) => {
-                match runtime.add_watched_channel(plat, &slug, false, Some(&pid)) {
-                    Ok(_) => ui_state.modal = ModalKind::None,
-                    Err(err) => ui_state.add_channel_error = Some(err),
+                (Some(pid), None) => {
+                    match runtime.add_plugin_watched_channel(
+                        &plugin_platform,
+                        &transport_name,
+                        &slug,
+                        false,
+                        Some(&pid),
+                    ) {
+                        Ok(_) => ui_state.modal = ModalKind::None,
+                        Err(err) => ui_state.add_channel_error = Some(err),
+                    }
+                }
+                (None, _) => {
+                    match runtime.add_plugin_watched_channel(
+                        &plugin_platform,
+                        &transport_name,
+                        &slug,
+                        true,
+                        None,
+                    ) {
+                        Ok(_) => {
+                            ui_state.main_view = ActiveMainView::Chat;
+                            ui_state.modal = ModalKind::None;
+                        }
+                        Err(err) => ui_state.add_channel_error = Some(err),
+                    }
                 }
             }
-            (None, _) => match runtime.add_watched_channel(plat, &slug, true, None) {
-                Ok(_) => {
-                    ui_state.main_view = ActiveMainView::Chat;
-                    ui_state.modal = ModalKind::None;
+        } else {
+            // One final URL detection check before opening (in case pasted & submitted in same frame).
+            if let Some((detected_plat, slug)) = parse_channel_url(&ui_state.add_channel_input) {
+                ui_state.add_channel_platform = detected_plat;
+                ui_state.add_channel_input = slug;
+            }
+            let plat = ui_state.add_channel_platform;
+            let slug = ui_state.add_channel_input.trim().to_string();
+            match (target_panel_id, split_direction) {
+                (Some(pid), Some(dir)) => {
+                    match runtime.add_watched_channel(plat, &slug, false, None) {
+                        Ok(wc) => {
+                            let _ = runtime.split_pane(
+                                &pid,
+                                dir,
+                                PanelContent::watched(wc.id, wc.account_id),
+                            );
+                            ui_state.modal = ModalKind::None;
+                        }
+                        Err(err) => ui_state.add_channel_error = Some(err),
+                    }
                 }
-                Err(err) => ui_state.add_channel_error = Some(err),
-            },
+                (Some(pid), None) => {
+                    match runtime.add_watched_channel(plat, &slug, false, Some(&pid)) {
+                        Ok(_) => ui_state.modal = ModalKind::None,
+                        Err(err) => ui_state.add_channel_error = Some(err),
+                    }
+                }
+                (None, _) => match runtime.add_watched_channel(plat, &slug, true, None) {
+                    Ok(_) => {
+                        ui_state.main_view = ActiveMainView::Chat;
+                        ui_state.modal = ModalKind::None;
+                    }
+                    Err(err) => ui_state.add_channel_error = Some(err),
+                },
+            }
         }
     } else if dismissed || cancel {
         ui_state.modal = ModalKind::None;
@@ -1178,7 +1310,8 @@ impl SearchAllChatsUiState {
                     }
                     PanelContent::Watched { channel_id, .. } => {
                         if let Some(wc) = runtime.watched_channel_by_id(channel_id) {
-                            let buf_key = channel_buffer_key(wc.platform, &wc.channel_slug);
+                            let buf_ch = wc.buffer_channel_id();
+                            let buf_key = channel_buffer_key(wc.platform, &buf_ch);
                             chat_keys.insert((wc.platform, wc.channel_slug.clone()));
                             if let Some(deque) = runtime.channel_messages.get(&buf_key) {
                                 for row in deque.iter().rev() {
@@ -1207,7 +1340,8 @@ impl SearchAllChatsUiState {
                     PanelContent::Feed { sources } => {
                         for src in sources {
                             if let Some(wc) = runtime.watched_channel_by_id(&src.channel_id) {
-                                let buf_key = channel_buffer_key(wc.platform, &wc.channel_slug);
+                                let buf_ch = wc.buffer_channel_id();
+                                let buf_key = channel_buffer_key(wc.platform, &buf_ch);
                                 chat_keys.insert((wc.platform, wc.channel_slug.clone()));
                                 if let Some(deque) = runtime.channel_messages.get(&buf_key) {
                                     for row in deque.iter().rev() {
@@ -5908,7 +6042,8 @@ pub fn build_diagnostics_json(runtime: &AppRuntime, ui_state: &UiState) -> Strin
                 PanelContent::Watched { channel_id, .. } => runtime
                     .watched_channel_by_id(channel_id)
                     .and_then(|wc| {
-                        let k = channel_buffer_key(wc.platform, &wc.channel_slug);
+                        let buf_ch = wc.buffer_channel_id();
+                        let k = channel_buffer_key(wc.platform, &buf_ch);
                         runtime.channel_messages.get(&k).map(|d| d.len())
                     })
                     .unwrap_or(0),
@@ -5916,7 +6051,8 @@ pub fn build_diagnostics_json(runtime: &AppRuntime, ui_state: &UiState) -> Strin
                     .iter()
                     .filter_map(|s| runtime.watched_channel_by_id(&s.channel_id))
                     .map(|wc| {
-                        let k = channel_buffer_key(wc.platform, &wc.channel_slug);
+                        let buf_ch = wc.buffer_channel_id();
+                        let k = channel_buffer_key(wc.platform, &buf_ch);
                         runtime
                             .channel_messages
                             .get(&k)
