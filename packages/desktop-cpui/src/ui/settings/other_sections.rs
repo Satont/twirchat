@@ -2,13 +2,13 @@ use cpui::{Color, CursorIcon, Key, Ui};
 use uuid::Uuid;
 
 use crate::assets::{UiIcon, donation_brand_bitmap};
-use crate::i18n::tr;
+use crate::i18n::{emote_scale_label, tr};
 use crate::integrations::{DonationProvider, build_overlay_url};
 use crate::model::{
     ActionBinding, ActionCategory, ActionKind, ChannelTranslationOverride, CustomCommand,
-    DEFAULT_WARN_REASON, EmoteProvider, Language, MAX_MODERATION_BUTTONS, ModerationButtonConfig,
-    OutgoingTranslationMode, OverlayAnimation, OverlayPosition, Platform, StreamerMode,
-    TranslationProvider, default_moderation_buttons,
+    DEFAULT_WARN_REASON, EmoteProvider, EmoteScalePreference, Language, MAX_MODERATION_BUTTONS,
+    ModerationButtonConfig, OutgoingTranslationMode, OverlayAnimation, OverlayPosition, Platform,
+    StreamerMode, TranslationProvider, default_moderation_buttons,
 };
 use crate::runtime::AppRuntime;
 use crate::ui::settings::{
@@ -75,6 +75,7 @@ pub fn render_emotes_category(
     let draft = settings_ui.ensure_draft(&runtime.prefs);
     let lang = draft.app_settings.language;
     let em = &mut draft.emote_preferences;
+    let emote_scale = &mut draft.app_settings.emote_scale;
 
     settings_section_card_with_desc(
         ui,
@@ -162,6 +163,63 @@ pub fn render_emotes_category(
                 }
                 if let Some((a, b)) = swap {
                     em.precedence.swap(a, b);
+                }
+            });
+
+            hairline_h(ui, theme.border);
+
+            // Per-provider inline emote resolution (Auto 1x/2x, 1x, 2x)
+            ui.column().w_fill().gap(4).children(|ui| {
+                ui.text(tr(
+                    lang,
+                    "Inline emote resolution",
+                    "Качество эмоутов в чате",
+                ))
+                .text_size(13)
+                .font_semibold()
+                .text_color(theme.text);
+                ui.text(tr(
+                    lang,
+                    "Choose 1x, 2x, or Auto (1x on 1x displays, 2x on HiDPI or larger chat sizes) per provider. Hover tooltips lazy-load 4x.",
+                    "Выберите 1x, 2x или Авто (1x на обычных экранах, 2x на HiDPI или при крупном шрифте) отдельно для каждого провайдера. При наведении подгружается 4x.",
+                ))
+                .text_size(11)
+                .text_color(theme.text2);
+
+                let scale_options = [
+                    (
+                        EmoteScalePreference::Auto,
+                        emote_scale_label(EmoteScalePreference::Auto, lang),
+                    ),
+                    (
+                        EmoteScalePreference::Scale1x,
+                        emote_scale_label(EmoteScalePreference::Scale1x, lang),
+                    ),
+                    (
+                        EmoteScalePreference::Scale2x,
+                        emote_scale_label(EmoteScalePreference::Scale2x, lang),
+                    ),
+                ];
+
+                for (idx, prov) in EmoteProvider::ALL.into_iter().enumerate() {
+                    settings_row(
+                        ui,
+                        &theme,
+                        emote_provider_label(prov),
+                        None,
+                        narrow,
+                        |ui| {
+                            toggle_group(
+                                ui,
+                                &theme,
+                                emote_scale.for_provider_mut(prov),
+                                &scale_options,
+                            );
+                        },
+                    );
+                    if idx + 1 < EmoteProvider::ALL.len() {
+                        hairline_h(ui, theme.divider);
+                    }
                 }
             });
 

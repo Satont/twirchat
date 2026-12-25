@@ -5,19 +5,41 @@ use uuid::Uuid;
 
 use super::tags::{IrcMessage, TwitchBadgeCatalog};
 use crate::model::{
-    ChatAuthor, ChatBadge, EmoteOccurrence, EmoteProvider, EmoteSource, EmoteSpan, EventUser,
-    MessageKind, MessageMetadata, ModerationAction, ModerationOutcome, NormalizedChatMessage,
-    NormalizedEvent, NormalizedEventKind, NoticeKind, Platform, ReplyParentAuthor, ReplyReference,
-    RoomState, SharedChatMetadata, TwitchChatNotice,
+    ChatAuthor, ChatBadge, EmoteOccurrence, EmoteProvider, EmoteScaleUrls, EmoteSource, EmoteSpan,
+    EventUser, MessageKind, MessageMetadata, ModerationAction, ModerationOutcome,
+    NormalizedChatMessage, NormalizedEvent, NormalizedEventKind, NoticeKind, Platform,
+    ReplyParentAuthor, ReplyReference, RoomState, SharedChatMetadata, TwitchChatNotice,
 };
 use crate::net::http::now_unix_ms;
 
-pub const TWITCH_EMOTE_SCALE: &str = "2.0";
+pub const TWITCH_EMOTE_SCALE_1X: &str = "1.0";
+pub const TWITCH_EMOTE_SCALE_2X: &str = "2.0";
+pub const TWITCH_EMOTE_SCALE_4X: &str = "3.0";
+pub const TWITCH_EMOTE_SCALE: &str = TWITCH_EMOTE_SCALE_1X;
+
+pub fn twitch_emote_cdn_url_for_scale(emote_id: &str, scale: &str) -> String {
+    format!("https://static-cdn.jtvnw.net/emoticons/v2/{emote_id}/default/dark/{scale}")
+}
 
 pub fn twitch_emote_cdn_url(emote_id: &str) -> String {
-    format!(
-        "https://static-cdn.jtvnw.net/emoticons/v2/{emote_id}/default/dark/{TWITCH_EMOTE_SCALE}"
-    )
+    twitch_emote_cdn_url_for_scale(emote_id, TWITCH_EMOTE_SCALE_1X)
+}
+
+pub fn twitch_emote_scale_urls(emote_id: &str) -> EmoteScaleUrls {
+    EmoteScaleUrls {
+        url_1x: Some(twitch_emote_cdn_url_for_scale(
+            emote_id,
+            TWITCH_EMOTE_SCALE_1X,
+        )),
+        url_2x: Some(twitch_emote_cdn_url_for_scale(
+            emote_id,
+            TWITCH_EMOTE_SCALE_2X,
+        )),
+        url_4x: Some(twitch_emote_cdn_url_for_scale(
+            emote_id,
+            TWITCH_EMOTE_SCALE_4X,
+        )),
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -148,10 +170,16 @@ pub fn parse_twitch_emotes(
             continue;
         }
         positions.sort_by_key(|p| p.start);
+        let scale_urls = twitch_emote_scale_urls(emote_id);
+        let image_url = scale_urls
+            .url_1x
+            .clone()
+            .unwrap_or_else(|| twitch_emote_cdn_url(emote_id));
         emotes.push(EmoteOccurrence {
             id: emote_id.to_string(),
             name: emote_name,
-            image_url: twitch_emote_cdn_url(emote_id),
+            image_url,
+            scale_urls: Some(Box::new(scale_urls)),
             positions,
             aspect_ratio: None,
             source: Some(EmoteSource::Channel),

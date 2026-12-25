@@ -171,7 +171,7 @@ impl SettingsCategory {
                 "chat r9k similarity timestamps format usernames replies join part pause hover links notifications sound muted highlights ignores filters regex logging history file image uploader sharex sxcu twir self ping чат повторы время имена ответы пауза уведомления звук хайлайты игнор фильтры логи история загрузка картинок пинг"
             }
             SettingsCategory::Emotes => {
-                "emotes twitch seventv 7tv bttv ffz precedence zero width modifiers personal badges paints emoji ffzap dankchat chatsen homies twir presence favorites смайлы эмоуты бейджи краски избранное"
+                "emotes twitch seventv 7tv bttv ffz precedence scale size resolution quality 1x 2x 4x zero width modifiers personal badges paints emoji ffzap dankchat chatsen homies twir presence favorites смайлы эмоуты бейджи краски избранное размер качество масштаб"
             }
             SettingsCategory::Privacy => {
                 "privacy streamer mode auto hide avatars thumbnails mod actions restricted mute mentions whispers blocked terms viewer count live приватность режим стримера скрыть"
@@ -489,7 +489,9 @@ impl SettingsUiState {
             out.push(SettingsCategory::Chat);
         }
 
-        if d.emote_preferences != live.emote_preferences {
+        if d.emote_preferences != live.emote_preferences
+            || d.app_settings.emote_scale != live.app_settings.emote_scale
+        {
             out.push(SettingsCategory::Emotes);
         }
         if d.streamer_mode != live.streamer_mode {

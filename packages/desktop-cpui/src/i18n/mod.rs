@@ -1,5 +1,15 @@
-use crate::model::Language;
+use crate::model::{EmoteScalePreference, Language};
 use crate::ui::widgets::format_viewer_count;
+
+/// Localized label for an inline emote scale option (`Auto (1x/2x)`, `1x`, `2x`).
+#[inline]
+pub const fn emote_scale_label(pref: EmoteScalePreference, lang: Language) -> &'static str {
+    match pref {
+        EmoteScalePreference::Auto => tr(lang, "Auto (1x/2x)", "Авто (1x/2x)"),
+        EmoteScalePreference::Scale1x => "1x",
+        EmoteScalePreference::Scale2x => "2x",
+    }
+}
 
 /// Selects the static English or Russian string for `lang` with zero allocation.
 #[inline]
@@ -218,6 +228,22 @@ mod tests {
         assert_eq!(
             cpui_locale(Language::Ru),
             cpui::Locale::for_language("ru").unwrap_or_else(cpui::Locale::en)
+        );
+        assert_eq!(
+            emote_scale_label(EmoteScalePreference::Auto, Language::En),
+            "Auto (1x/2x)"
+        );
+        assert_eq!(
+            emote_scale_label(EmoteScalePreference::Auto, Language::Ru),
+            "Авто (1x/2x)"
+        );
+        assert_eq!(
+            emote_scale_label(EmoteScalePreference::Scale1x, Language::En),
+            "1x"
+        );
+        assert_eq!(
+            emote_scale_label(EmoteScalePreference::Scale2x, Language::Ru),
+            "2x"
         );
     }
 }

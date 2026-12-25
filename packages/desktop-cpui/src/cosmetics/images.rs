@@ -14,6 +14,7 @@ use sha2::{Digest, Sha256};
 use tokio::sync::{Semaphore, mpsc};
 
 use crate::assets::{kick_badge_svg, rasterize_color_svg};
+use crate::model::InlineEmoteScale;
 
 pub const MIN_FRAME_DELAY_MS: u64 = 20;
 pub const MAX_FRAME_DELAY_MS: u64 = 2_000;
@@ -27,11 +28,27 @@ pub const ANIMATION_HIBERNATE_FRAMES: u64 = 90;
 /// `cpui::Bitmap::key()`s so advancing on the UI thread is O(1) with zero decodes or resizes.
 pub const MAX_TIER1_ANIM_FRAMES: usize = 96;
 
-/// Display-bounded animated frame caps (wide emotes keep width up to 128px while height stays
-/// <= 56px so 28px chat emotes and 56px hover previews stay crisp at ~300-450 KiB per 30-frame
-/// emote).
+/// Display-bounded animated frame caps for `2x` inline emotes (wide emotes keep width up to
+/// 128px while height stays <= 56px).
 pub const MAX_CACHED_ANIM_WIDTH: u32 = 128;
 pub const MAX_CACHED_ANIM_HEIGHT: u32 = 56;
+
+/// Display-bounded `1x` inline emote decode caps (28-32px standard height, up to 128px wide).
+/// True `1x` assets decode at their native dimensions with zero downscaling or oversized buffers,
+/// while any oversized fallback asset is bounded to `1x` height instead of `2x`.
+pub const MAX_EMOTE_1X_WIDTH: u32 = 128;
+pub const MAX_EMOTE_1X_HEIGHT: u32 = 36;
+pub const MAX_CACHED_ANIM_1X_WIDTH: u32 = 128;
+pub const MAX_CACHED_ANIM_1X_HEIGHT: u32 = 36;
+
+/// High-resolution (`4x`/`3x`) hover tooltip preview bounds & dedicated tiny cache budgets.
+pub const MAX_HOVER_EMOTE_WIDTH: u32 = 384;
+pub const MAX_HOVER_EMOTE_HEIGHT: u32 = 128;
+pub const MAX_HOVER_ANIM_WIDTH: u32 = 256;
+pub const MAX_HOVER_ANIM_HEIGHT: u32 = 128;
+pub const DEFAULT_MAX_HOVER_ENTRIES: usize = 16;
+pub const DEFAULT_MAX_HOVER_BYTES: usize = 6 * 1024 * 1024;
+pub const HOVER_CACHE_STALE_FRAMES: u64 = 120;
 
 const TIER2_GIF_BATCH_FRAMES: usize = 24;
 const MAX_NEGATIVE_CACHE_ENTRIES: usize = 1_024;
@@ -60,24 +77,47 @@ pub struct CachedAnimFrame {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ImageSizeLimit {
+    Emote1x,
     Emote,
+    EmoteHover,
     Badge,
     Preview,
 }
 
 impl ImageSizeLimit {
+    pub const fn from_inline_scale(scale: InlineEmoteScale) -> Self {
+        match scale {
+            InlineEmoteScale::Scale1x => Self::Emote1x,
+            InlineEmoteScale::Scale2x => Self::Emote,
+        }
+    }
+
     pub fn max_dimensions(self) -> (u32, u32) {
         match self {
+            Self::Emote1x => (MAX_EMOTE_1X_WIDTH, MAX_EMOTE_1X_HEIGHT),
             Self::Emote => (MAX_EMOTE_WIDTH, MAX_EMOTE_HEIGHT),
+            Self::EmoteHover => (MAX_HOVER_EMOTE_WIDTH, MAX_HOVER_EMOTE_HEIGHT),
             Self::Badge => (MAX_BADGE_DIM, MAX_BADGE_DIM),
             Self::Preview => (MAX_PREVIEW_WIDTH, MAX_PREVIEW_HEIGHT),
+        }
+    }
+
+    pub fn max_animated_dimensions(self) -> (u32, u32) {
+        match self {
+            Self::Emote1x => (MAX_CACHED_ANIM_1X_WIDTH, MAX_CACHED_ANIM_1X_HEIGHT),
+            Self::Emote | Self::Badge | Self::Preview => {
+                (MAX_CACHED_ANIM_WIDTH, MAX_CACHED_ANIM_HEIGHT)
+            }
+            Self::EmoteHover => (MAX_HOVER_ANIM_WIDTH, MAX_HOVER_ANIM_HEIGHT),
         }
     }
 
     pub fn svg_target_px(self) -> u32 {
         match self {
             Self::Badge => MAX_BADGE_DIM,
+            Self::Emote1x => MAX_EMOTE_1X_HEIGHT,
             Self::Emote => 64,
+            Self::EmoteHover => MAX_HOVER_EMOTE_HEIGHT,
             Self::Preview => 256,
         }
     }
@@ -144,6 +184,8 @@ enum StreamingWorker {
         raw_buf: Vec<u8>,
         src_width: u32,
         src_height: u32,
+        max_w: u32,
+        max_h: u32,
         has_alpha: bool,
         num_frames: u32,
         frame_index: u32,
@@ -151,6 +193,8 @@ enum StreamingWorker {
     Gif {
         bytes: Arc<[u8]>,
         next_frame_index: usize,
+        max_w: u32,
+        max_h: u32,
     },
 }
 
@@ -175,6 +219,8 @@ impl StreamingWorker {
                 raw_buf,
                 src_width,
                 src_height,
+                max_w,
+                max_h,
                 has_alpha,
                 num_frames,
                 frame_index,
@@ -193,7 +239,8 @@ impl StreamingWorker {
                         *frame_index += 1;
                         let rgba =
                             rgb_or_rgba_to_rgba(raw_buf, *src_width, *src_height, *has_alpha);
-                        let (w, h, rgba) = downscale_anim_rgba(rgba, *src_width, *src_height);
+                        let (w, h, rgba) =
+                            downscale_rgba_bounds(rgba, *src_width, *src_height, *max_w, *max_h);
                         if let Some(bitmap) = Bitmap::from_rgba(w, h, rgba) {
                             return vec![CachedAnimFrame {
                                 bitmap,
@@ -214,6 +261,8 @@ impl StreamingWorker {
             Self::Gif {
                 bytes,
                 next_frame_index,
+                max_w,
+                max_h,
             } => {
                 let Ok(decoder) = GifDecoder::new(Cursor::new(Arc::clone(bytes))) else {
                     return Vec::new();
@@ -238,8 +287,13 @@ impl StreamingWorker {
                         Some(Ok(frame)) => {
                             let delay = clamp_delay_ms(gif_frame_delay_ms(&frame));
                             let (src_w, src_h) = frame.buffer().dimensions();
-                            let (w, h, rgba) =
-                                downscale_anim_rgba(frame.into_buffer().into_raw(), src_w, src_h);
+                            let (w, h, rgba) = downscale_rgba_bounds(
+                                frame.into_buffer().into_raw(),
+                                src_w,
+                                src_h,
+                                *max_w,
+                                *max_h,
+                            );
                             if let Some(bitmap) = Bitmap::from_rgba(w, h, rgba) {
                                 batch.push(CachedAnimFrame { bitmap, delay });
                             }
@@ -296,6 +350,7 @@ enum DecodedAnimInit {
     PredecodedRing {
         frames: Arc<[CachedAnimFrame]>,
         disk_cache_path: Option<PathBuf>,
+        size_limit: ImageSizeLimit,
     },
     Streaming {
         frame_0: CachedAnimFrame,
@@ -303,6 +358,7 @@ enum DecodedAnimInit {
         initial_queue: VecDeque<CachedAnimFrame>,
         worker: Box<StreamingWorker>,
         disk_cache_path: Option<PathBuf>,
+        size_limit: ImageSizeLimit,
     },
 }
 
@@ -315,6 +371,7 @@ enum DecodedAnimInit {
 ///   (when disk-backed), keeping only `frame_0` until drawn again.
 pub struct StreamingAnimatedImage {
     disk_cache_path: Option<PathBuf>,
+    size_limit: ImageSizeLimit,
     width: u32,
     height: u32,
     current: Bitmap,
@@ -332,7 +389,7 @@ impl StreamingAnimatedImage {
         bytes: impl Into<Arc<[u8]>>,
         now: Instant,
     ) -> Result<Option<Self>, ImagePipelineError> {
-        Self::open_with_disk_path(bytes, None, now)
+        Self::open_with_limit(bytes, None, ImageSizeLimit::Emote, now)
     }
 
     pub fn open_with_disk_path(
@@ -340,8 +397,17 @@ impl StreamingAnimatedImage {
         disk_cache_path: Option<PathBuf>,
         now: Instant,
     ) -> Result<Option<Self>, ImagePipelineError> {
+        Self::open_with_limit(bytes, disk_cache_path, ImageSizeLimit::Emote, now)
+    }
+
+    pub fn open_with_limit(
+        bytes: impl Into<Arc<[u8]>>,
+        disk_cache_path: Option<PathBuf>,
+        size_limit: ImageSizeLimit,
+        now: Instant,
+    ) -> Result<Option<Self>, ImagePipelineError> {
         let bytes: Arc<[u8]> = bytes.into();
-        let Some(init) = decode_animated_init(bytes, disk_cache_path)? else {
+        let Some(init) = decode_animated_init(bytes, disk_cache_path, size_limit)? else {
             return Ok(None);
         };
         Ok(Some(Self::from_init(init, now)))
@@ -352,11 +418,13 @@ impl StreamingAnimatedImage {
             DecodedAnimInit::PredecodedRing {
                 frames,
                 disk_cache_path,
+                size_limit,
             } => {
                 let first = &frames[0];
                 let (width, height) = first.bitmap.size();
                 Self {
                     disk_cache_path,
+                    size_limit,
                     width,
                     height,
                     current: first.bitmap.clone(),
@@ -375,6 +443,7 @@ impl StreamingAnimatedImage {
                 initial_queue,
                 worker,
                 disk_cache_path,
+                size_limit,
             } => {
                 let (width, height) = frame_0.bitmap.size();
                 let approx_worker_bytes = worker.approx_bytes();
@@ -386,6 +455,7 @@ impl StreamingAnimatedImage {
                 }));
                 Self {
                     disk_cache_path,
+                    size_limit,
                     width,
                     height,
                     current: frame_0.bitmap.clone(),
@@ -680,12 +750,13 @@ impl StreamingAnimatedImage {
 fn decode_animated_init(
     bytes: Arc<[u8]>,
     disk_cache_path: Option<PathBuf>,
+    size_limit: ImageSizeLimit,
 ) -> Result<Option<DecodedAnimInit>, ImagePipelineError> {
     if is_webp(&bytes) {
-        return decode_animated_webp_init(bytes, disk_cache_path);
+        return decode_animated_webp_init(bytes, disk_cache_path, size_limit);
     }
     if is_gif(&bytes) {
-        return decode_animated_gif_init(bytes, disk_cache_path);
+        return decode_animated_gif_init(bytes, disk_cache_path, size_limit);
     }
     Ok(None)
 }
@@ -693,6 +764,7 @@ fn decode_animated_init(
 fn decode_animated_webp_init(
     bytes: Arc<[u8]>,
     disk_cache_path: Option<PathBuf>,
+    size_limit: ImageSizeLimit,
 ) -> Result<Option<DecodedAnimInit>, ImagePipelineError> {
     let mut decoder = WebPDecoder::new(Cursor::new(Arc::clone(&bytes)))
         .map_err(|e| ImagePipelineError::Decode(e.to_string()))?;
@@ -701,6 +773,7 @@ fn decode_animated_webp_init(
         return Ok(None);
     }
     let (src_width, src_height) = decoder.dimensions();
+    let (max_w, max_h) = size_limit.max_animated_dimensions();
     let has_alpha = decoder.has_alpha();
     let buf_size = decoder
         .output_buffer_size()
@@ -717,7 +790,7 @@ fn decode_animated_webp_init(
                 Err(e) => return Err(ImagePipelineError::Decode(e.to_string())),
             };
             let rgba = rgb_or_rgba_to_rgba(&raw_buf, src_width, src_height, has_alpha);
-            let (w, h, rgba) = downscale_anim_rgba(rgba, src_width, src_height);
+            let (w, h, rgba) = downscale_rgba_bounds(rgba, src_width, src_height, max_w, max_h);
             let bitmap = Bitmap::from_rgba(w, h, rgba).ok_or_else(|| {
                 ImagePipelineError::Decode("invalid webp frame buffer".to_string())
             })?;
@@ -732,6 +805,7 @@ fn decode_animated_webp_init(
         return Ok(Some(DecodedAnimInit::PredecodedRing {
             frames: Arc::from(frames),
             disk_cache_path,
+            size_limit,
         }));
     }
 
@@ -740,7 +814,7 @@ fn decode_animated_webp_init(
         .read_frame(&mut raw_buf)
         .map_err(|e| ImagePipelineError::Decode(e.to_string()))?;
     let rgba0 = rgb_or_rgba_to_rgba(&raw_buf, src_width, src_height, has_alpha);
-    let (w0, h0, rgba0) = downscale_anim_rgba(rgba0, src_width, src_height);
+    let (w0, h0, rgba0) = downscale_rgba_bounds(rgba0, src_width, src_height, max_w, max_h);
     let bmp0 = Bitmap::from_rgba(w0, h0, rgba0)
         .ok_or_else(|| ImagePipelineError::Decode("invalid webp frame buffer".to_string()))?;
     let frame_0 = CachedAnimFrame {
@@ -752,7 +826,7 @@ fn decode_animated_webp_init(
     let mut frame_index = 1u32;
     if let Ok(delay1_ms) = decoder.read_frame(&mut raw_buf) {
         let rgba1 = rgb_or_rgba_to_rgba(&raw_buf, src_width, src_height, has_alpha);
-        let (w1, h1, rgba1) = downscale_anim_rgba(rgba1, src_width, src_height);
+        let (w1, h1, rgba1) = downscale_rgba_bounds(rgba1, src_width, src_height, max_w, max_h);
         if let Some(bmp1) = Bitmap::from_rgba(w1, h1, rgba1) {
             initial_queue.push_back(CachedAnimFrame {
                 bitmap: bmp1,
@@ -768,6 +842,8 @@ fn decode_animated_webp_init(
         raw_buf,
         src_width,
         src_height,
+        max_w,
+        max_h,
         has_alpha,
         num_frames,
         frame_index,
@@ -778,15 +854,18 @@ fn decode_animated_webp_init(
         initial_queue,
         worker,
         disk_cache_path,
+        size_limit,
     }))
 }
 
 fn decode_animated_gif_init(
     bytes: Arc<[u8]>,
     disk_cache_path: Option<PathBuf>,
+    size_limit: ImageSizeLimit,
 ) -> Result<Option<DecodedAnimInit>, ImagePipelineError> {
     let decoder = GifDecoder::new(Cursor::new(Arc::clone(&bytes)))
         .map_err(|e| ImagePipelineError::Decode(e.to_string()))?;
+    let (max_w, max_h) = size_limit.max_animated_dimensions();
     let mut iter = decoder.into_frames();
     let mut frames = Vec::new();
     let mut exceeded_tier1 = false;
@@ -803,7 +882,8 @@ fn decode_animated_gif_init(
         }
         let delay = clamp_delay_ms(gif_frame_delay_ms(&frame));
         let (src_w, src_h) = frame.buffer().dimensions();
-        let (w, h, rgba) = downscale_anim_rgba(frame.into_buffer().into_raw(), src_w, src_h);
+        let (w, h, rgba) =
+            downscale_rgba_bounds(frame.into_buffer().into_raw(), src_w, src_h, max_w, max_h);
         let bitmap = Bitmap::from_rgba(w, h, rgba)
             .ok_or_else(|| ImagePipelineError::Decode("invalid gif frame buffer".to_string()))?;
         frames.push(CachedAnimFrame { bitmap, delay });
@@ -817,6 +897,7 @@ fn decode_animated_gif_init(
         return Ok(Some(DecodedAnimInit::PredecodedRing {
             frames: Arc::from(frames),
             disk_cache_path,
+            size_limit,
         }));
     }
 
@@ -835,6 +916,8 @@ fn decode_animated_gif_init(
     let worker = Box::new(StreamingWorker::Gif {
         bytes,
         next_frame_index,
+        max_w,
+        max_h,
     });
     Ok(Some(DecodedAnimInit::Streaming {
         frame_0,
@@ -842,6 +925,7 @@ fn decode_animated_gif_init(
         initial_queue,
         worker,
         disk_cache_path,
+        size_limit,
     }))
 }
 
@@ -869,16 +953,6 @@ fn rgb_or_rgba_to_rgba(buf: &[u8], width: u32, height: u32, has_alpha: bool) -> 
         }
         out
     }
-}
-
-fn downscale_anim_rgba(rgba: Vec<u8>, width: u32, height: u32) -> (u32, u32, Vec<u8>) {
-    downscale_rgba_bounds(
-        rgba,
-        width,
-        height,
-        MAX_CACHED_ANIM_WIDTH,
-        MAX_CACHED_ANIM_HEIGHT,
-    )
 }
 
 fn downscale_rgba_bounds(
@@ -1029,22 +1103,25 @@ pub fn decode_image_bytes(
     now: Instant,
     svg_target_px: u32,
 ) -> Result<DecodedImage, ImagePipelineError> {
-    decode_image_bytes_with_limit(
-        bytes,
-        now,
-        svg_target_px,
-        MAX_PREVIEW_WIDTH,
-        MAX_PREVIEW_HEIGHT,
-    )
+    decode_image_bytes_for_limit(bytes, now, svg_target_px, ImageSizeLimit::Preview)
 }
 
-fn decode_image_bytes_with_limit(
+/// Decodes raw image bytes using the exact static and animated bounds for `limit`.
+pub fn decode_image_bytes_with_limit(
+    bytes: Vec<u8>,
+    now: Instant,
+    limit: ImageSizeLimit,
+) -> Result<DecodedImage, ImagePipelineError> {
+    decode_image_bytes_for_limit(bytes, now, limit.svg_target_px(), limit)
+}
+
+fn decode_image_bytes_for_limit(
     bytes: Vec<u8>,
     now: Instant,
     svg_target_px: u32,
-    max_w: u32,
-    max_h: u32,
+    limit: ImageSizeLimit,
 ) -> Result<DecodedImage, ImagePipelineError> {
+    let (max_w, max_h) = limit.max_dimensions();
     if is_svg(&bytes) {
         let text =
             std::str::from_utf8(&bytes).map_err(|e| ImagePipelineError::Decode(e.to_string()))?;
@@ -1059,7 +1136,9 @@ fn decode_image_bytes_with_limit(
 
     if is_webp(&bytes) || is_gif(&bytes) {
         let shared: Arc<[u8]> = Arc::from(bytes);
-        if let Ok(Some(anim)) = StreamingAnimatedImage::open(Arc::clone(&shared), now) {
+        if let Ok(Some(anim)) =
+            StreamingAnimatedImage::open_with_limit(Arc::clone(&shared), None, limit, now)
+        {
             return Ok(DecodedImage::Animated(Box::new(anim)));
         }
         // Single-frame WebP or GIF fallback to static decode + downscale cap.
@@ -1117,6 +1196,10 @@ enum ImageJobOutput {
 
 enum CompletedJob {
     Image {
+        url: String,
+        result: Result<ImageJobOutput, String>,
+    },
+    HoverPreview {
         url: String,
         result: Result<ImageJobOutput, String>,
     },
@@ -1204,6 +1287,13 @@ pub struct ImageCache {
     max_entries: usize,
     max_memory_bytes: usize,
     current_memory_bytes: usize,
+    /// Small dedicated bounded cache for lazy-loaded `4x`/`3x` emote hover previews, completely
+    /// isolated from the main inline emote LRU and evicted quickly once hovering ends.
+    hover_entries: HashMap<String, CachedEntry>,
+    inflight_hovers: HashSet<String>,
+    max_hover_entries: usize,
+    max_hover_bytes: usize,
+    current_hover_bytes: usize,
     /// Two-level map (`diameter_px -> url -> AvatarEntry`) for zero-alloc `&str` lookups on hit.
     avatars: HashMap<u32, HashMap<String, AvatarEntry>>,
     avatar_count: usize,
@@ -1271,6 +1361,11 @@ impl ImageCache {
             max_entries: max_entries.max(8),
             max_memory_bytes: max_memory_bytes.max(64 * 1024),
             current_memory_bytes: 0,
+            hover_entries: HashMap::new(),
+            inflight_hovers: HashSet::new(),
+            max_hover_entries: DEFAULT_MAX_HOVER_ENTRIES,
+            max_hover_bytes: DEFAULT_MAX_HOVER_BYTES,
+            current_hover_bytes: 0,
             avatars: HashMap::new(),
             avatar_count: 0,
             inflight_avatars: HashMap::new(),
@@ -1283,6 +1378,12 @@ impl ImageCache {
             last_runtime: None,
             waker: CoalescedWaker::new(),
         }
+    }
+
+    pub fn with_hover_budgets(mut self, max_hover_entries: usize, max_hover_bytes: usize) -> Self {
+        self.max_hover_entries = max_hover_entries.max(1);
+        self.max_hover_bytes = max_hover_bytes.max(64 * 1024);
+        self
     }
 
     pub fn set_frame_no(&mut self, frame_no: u64) {
@@ -1353,11 +1454,42 @@ impl ImageCache {
         now: Instant,
     ) -> Result<(), ImagePipelineError> {
         let decoded = decode_image_bytes(bytes, now, 48)?;
+        self.insert_decoded_inline(url.into(), decoded);
+        Ok(())
+    }
+
+    /// Inserts bytes decoded using the exact static/animated bounds for `limit`.
+    pub fn insert_bytes_with_limit(
+        &mut self,
+        url: impl Into<String>,
+        bytes: Vec<u8>,
+        limit: ImageSizeLimit,
+        now: Instant,
+    ) -> Result<(), ImagePipelineError> {
+        let decoded = decode_image_bytes_with_limit(bytes, now, limit)?;
+        self.insert_decoded_inline(url.into(), decoded);
+        Ok(())
+    }
+
+    /// Inserts bytes directly into the dedicated hover tooltip preview cache (`ImageSizeLimit::EmoteHover`).
+    pub fn insert_hover_bytes(
+        &mut self,
+        url: impl Into<String>,
+        bytes: Vec<u8>,
+        now: Instant,
+    ) -> Result<(), ImagePipelineError> {
+        let decoded = decode_image_bytes_with_limit(bytes, now, ImageSizeLimit::EmoteHover)?;
         let key = url.into();
         self.failed_urls.remove(&key);
+        let entry = self.make_cached_entry(decoded);
+        self.insert_hover_entry(key, entry);
+        Ok(())
+    }
+
+    fn make_cached_entry(&mut self, decoded: DecodedImage) -> CachedEntry {
         let frame_no = self.current_frame_no;
         let seq = self.next_seq();
-        let entry = match decoded {
+        match decoded {
             DecodedImage::Static {
                 bitmap,
                 aspect_ratio,
@@ -1374,9 +1506,13 @@ impl ImageCache {
                     last_used_seq: seq,
                 }
             }
-        };
+        }
+    }
+
+    fn insert_decoded_inline(&mut self, key: String, decoded: DecodedImage) {
+        self.failed_urls.remove(&key);
+        let entry = self.make_cached_entry(decoded);
         self.insert_entry(key, entry);
-        Ok(())
     }
 
     /// Inserts disk-backed bytes (writing to `disk_cache_path` first so off-screen hibernation
@@ -1457,6 +1593,46 @@ impl ImageCache {
                         }
                     }
                 }
+                CompletedJob::HoverPreview { url, result } => {
+                    self.inflight_hovers.remove(&url);
+                    let frame_no = self.current_frame_no;
+                    match result {
+                        Ok(ImageJobOutput::Static {
+                            bitmap,
+                            aspect_ratio,
+                        }) => {
+                            self.failed_urls.remove(&url);
+                            let seq = self.next_seq();
+                            self.insert_hover_entry(
+                                url,
+                                CachedEntry::Static {
+                                    bitmap,
+                                    aspect_ratio,
+                                    last_drawn_frame: frame_no,
+                                    last_used_seq: seq,
+                                },
+                            );
+                            count += 1;
+                        }
+                        Ok(ImageJobOutput::Animated(init)) => {
+                            self.failed_urls.remove(&url);
+                            let mut anim = StreamingAnimatedImage::from_init(*init, now);
+                            anim.last_drawn_frame = frame_no;
+                            let seq = self.next_seq();
+                            self.insert_hover_entry(
+                                url,
+                                CachedEntry::Animated {
+                                    anim: Box::new(anim),
+                                    last_used_seq: seq,
+                                },
+                            );
+                            count += 1;
+                        }
+                        Err(_) => {
+                            self.record_failed_url(url, now);
+                        }
+                    }
+                }
                 CompletedJob::AnimatedWake { url, result } => {
                     self.inflight_wakes.remove(&url);
                     if let Ok(ImageJobOutput::Animated(init)) = result
@@ -1496,6 +1672,75 @@ impl ImageCache {
             }
         }
         count
+    }
+
+    /// Retrieves a cached inline emote bitmap at the requested scale (`1x` uses compact `1x`
+    /// decode bounds; `2x` uses full inline emote bounds), or schedules an off-thread fetch.
+    pub fn get_or_request_emote(
+        &mut self,
+        url: &str,
+        scale: InlineEmoteScale,
+        current_frame_no: u64,
+        runtime: Option<&tokio::runtime::Handle>,
+    ) -> Option<(Bitmap, f32)> {
+        self.get_or_request_with_limit(
+            url,
+            ImageSizeLimit::from_inline_scale(scale),
+            current_frame_no,
+            runtime,
+        )
+    }
+
+    /// Retrieves a lazy-loaded high-resolution (`4x`/`3x`) hover preview bitmap from the small
+    /// dedicated hover cache, or schedules an off-thread fetch without touching the inline LRU.
+    pub fn get_or_request_emote_hover(
+        &mut self,
+        url: &str,
+        current_frame_no: u64,
+        runtime: Option<&tokio::runtime::Handle>,
+    ) -> Option<(Bitmap, f32)> {
+        self.current_frame_no = self.current_frame_no.max(current_frame_no);
+        if self.last_runtime.is_none()
+            && let Some(handle) = runtime
+        {
+            self.last_runtime = Some(handle.clone());
+        }
+
+        if self.hover_entries.contains_key(url) {
+            let seq = self.next_seq();
+            if let Some(entry) = self.hover_entries.get_mut(url) {
+                return match entry {
+                    CachedEntry::Static {
+                        bitmap,
+                        aspect_ratio,
+                        last_drawn_frame,
+                        last_used_seq,
+                    } => {
+                        *last_drawn_frame = current_frame_no;
+                        *last_used_seq = seq;
+                        Some((bitmap.clone(), *aspect_ratio))
+                    }
+                    CachedEntry::Animated {
+                        anim,
+                        last_used_seq,
+                    } => {
+                        *last_used_seq = seq;
+                        let aspect = anim.aspect_ratio();
+                        let bmp = anim.current_bitmap(current_frame_no).clone();
+                        Some((bmp, aspect))
+                    }
+                };
+            }
+        }
+
+        if self.check_negative_cache(url, Instant::now()) {
+            return None;
+        }
+
+        if let Some(handle) = runtime {
+            self.schedule_hover_fetch(url, handle);
+        }
+        None
     }
 
     /// Retrieves a cached emote bitmap (max 336×112), or schedules an off-thread fetch + decode.
@@ -1541,7 +1786,7 @@ impl ImageCache {
         {
             self.last_runtime = Some(handle.clone());
         }
-        let mut wake_disk_path: Option<PathBuf> = None;
+        let mut wake_disk_info: Option<(PathBuf, ImageSizeLimit)> = None;
 
         if self.entries.contains_key(url) {
             let seq = self.next_seq();
@@ -1567,13 +1812,13 @@ impl ImageCache {
                         if anim.is_hibernated()
                             && let Some(path) = &anim.disk_cache_path
                         {
-                            wake_disk_path = Some(path.clone());
+                            wake_disk_info = Some((path.clone(), anim.size_limit));
                         }
                         Some((bmp, aspect))
                     }
                 };
-                if let (Some(path), Some(handle)) = (wake_disk_path, runtime) {
-                    self.schedule_animated_wake(url, path, handle);
+                if let (Some((path, wake_limit)), Some(handle)) = (wake_disk_info, runtime) {
+                    self.schedule_animated_wake(url, path, wake_limit, handle);
                 }
                 return out;
             }
@@ -1706,6 +1951,21 @@ impl ImageCache {
             }
         }
 
+        // Evict stale hover tooltip previews completely so 4x hover assets never linger in RAM.
+        let stale_hovers: Vec<String> = self
+            .hover_entries
+            .iter()
+            .filter(|(_, v)| v.last_drawn_frame().saturating_add(stale_frames) < now_frame)
+            .map(|(k, _)| k.clone())
+            .collect();
+        for key in stale_hovers {
+            if let Some(evicted) = self.hover_entries.remove(&key) {
+                let bytes = evicted.approx_bytes();
+                self.current_hover_bytes = self.current_hover_bytes.saturating_sub(bytes);
+                freed = freed.saturating_add(bytes);
+            }
+        }
+
         freed
     }
 
@@ -1713,7 +1973,8 @@ impl ImageCache {
     /// 4 frames of `current_frame_no`, coalescing nearly-due staggered emotes (within
     /// `ANIMATION_COALESCE_WINDOW`) whenever at least one emote is due so multiple emotes lock in
     /// phase instead of waking the UI thread a few milliseconds apart. Hibernates any disk-backed
-    /// animated entry not drawn within the last 90 frames (`ANIMATION_HIBERNATE_FRAMES`).
+    /// animated entry not drawn within the last 90 frames (`ANIMATION_HIBERNATE_FRAMES`), and
+    /// evicts idle `4x` hover preview entries after `HOVER_CACHE_STALE_FRAMES`.
     pub fn advance_animations(&mut self, now: Instant, current_frame_no: u64) -> Option<Duration> {
         let mut earliest: Option<Duration> = None;
         let mut freed_total = 0usize;
@@ -1741,6 +2002,33 @@ impl ImageCache {
             }
         }
 
+        // Fast idle eviction for hover preview entries (both static and animated) once unhovered.
+        let mut stale_hovers = Vec::new();
+        for (url, entry) in &self.hover_entries {
+            let last = entry.last_drawn_frame();
+            let is_stale = if last > 0 {
+                last.saturating_add(HOVER_CACHE_STALE_FRAMES) < current_frame_no
+            } else {
+                current_frame_no > HOVER_CACHE_STALE_FRAMES
+            };
+            if is_stale {
+                stale_hovers.push(url.clone());
+            } else if let CachedEntry::Animated { anim, .. } = entry
+                && !anim.is_hibernated()
+                && anim.is_recently_drawn(current_frame_no)
+                && now >= anim.next_frame_at()
+            {
+                any_due = true;
+            }
+        }
+        for url in stale_hovers {
+            if let Some(evicted) = self.hover_entries.remove(&url) {
+                self.current_hover_bytes = self
+                    .current_hover_bytes
+                    .saturating_sub(evicted.approx_bytes());
+            }
+        }
+
         let lookahead = if any_due {
             ANIMATION_COALESCE_WINDOW
         } else {
@@ -1753,7 +2041,11 @@ impl ImageCache {
             .or_else(|| tokio::runtime::Handle::try_current().ok());
         let sem = &self.semaphore;
 
-        for entry in self.entries.values_mut() {
+        for entry in self
+            .entries
+            .values_mut()
+            .chain(self.hover_entries.values_mut())
+        {
             if let CachedEntry::Animated { anim, .. } = entry {
                 if anim.is_hibernated() || !anim.is_recently_drawn(current_frame_no) {
                     continue;
@@ -1781,7 +2073,7 @@ impl ImageCache {
     /// advancing frames. Returns `None` when idle (no visible animated images).
     pub fn next_due_repaint_delay(&self, now: Instant, current_frame_no: u64) -> Option<Duration> {
         let mut earliest: Option<Duration> = None;
-        for entry in self.entries.values() {
+        for entry in self.entries.values().chain(self.hover_entries.values()) {
             if let CachedEntry::Animated { anim, .. } = entry {
                 if anim.is_hibernated() || !anim.is_recently_drawn(current_frame_no) {
                     continue;
@@ -1829,8 +2121,19 @@ impl ImageCache {
         (
             self.entries.len(),
             self.avatar_count,
-            self.inflight_images.len() + inflight_avatars + self.inflight_wakes.len(),
+            self.inflight_images.len()
+                + self.inflight_hovers.len()
+                + inflight_avatars
+                + self.inflight_wakes.len(),
         )
+    }
+
+    pub fn hover_stats(&self) -> (usize, usize) {
+        (self.hover_entries.len(), self.inflight_hovers.len())
+    }
+
+    pub fn hover_memory_bytes(&self) -> usize {
+        self.current_hover_bytes
     }
 
     pub fn memory_bytes(&self) -> (usize, usize) {
@@ -1890,10 +2193,52 @@ impl ImageCache {
         });
     }
 
+    fn schedule_hover_fetch(&mut self, url: &str, handle: &tokio::runtime::Handle) {
+        if self.inflight_hovers.contains(url) || !is_http_or_https(url) {
+            return;
+        }
+        self.inflight_hovers.insert(url.to_string());
+        let url_owned = url.to_string();
+        let client = self.client.clone();
+        let cache_dir = self.cache_dir.clone();
+        let sem = Arc::clone(&self.semaphore);
+        let tx = self.tx.clone();
+        let waker = self.waker.clone();
+
+        handle.spawn(async move {
+            let _permit = match sem.acquire_owned().await {
+                Ok(p) => p,
+                Err(_) => return,
+            };
+            let fetched = fetch_or_read_disk(&client, &cache_dir, &url_owned).await;
+            let disk_path = disk_cache_path(&cache_dir, &url_owned);
+            let result = match fetched {
+                Ok(bytes) => {
+                    let dp = disk_path.exists().then_some(disk_path);
+                    tokio::task::spawn_blocking(move || {
+                        decode_job_output(bytes, ImageSizeLimit::EmoteHover, dp)
+                    })
+                    .await
+                    .unwrap_or_else(|e| Err(format!("hover decode join error: {e}")))
+                }
+                Err(err) => Err(err),
+            };
+            let is_ok = result.is_ok();
+            let _ = tx.send(CompletedJob::HoverPreview {
+                url: url_owned,
+                result,
+            });
+            if is_ok {
+                waker.wake();
+            }
+        });
+    }
+
     fn schedule_animated_wake(
         &mut self,
         url: &str,
         disk_path: PathBuf,
+        size_limit: ImageSizeLimit,
         handle: &tokio::runtime::Handle,
     ) {
         if !self.inflight_wakes.insert(url.to_string()) {
@@ -1911,7 +2256,7 @@ impl ImageCache {
             };
             let result = match tokio::fs::read(&disk_path).await {
                 Ok(bytes) if !bytes.is_empty() => tokio::task::spawn_blocking(move || {
-                    decode_job_output(bytes, ImageSizeLimit::Emote, Some(disk_path))
+                    decode_job_output(bytes, size_limit, Some(disk_path))
                 })
                 .await
                 .unwrap_or_else(|e| Err(format!("wake join error: {e}"))),
@@ -2015,6 +2360,41 @@ impl ImageCache {
         self.evict_images_to_budget(Some(&key));
     }
 
+    fn evict_hover_to_budget(&mut self, protected_key: Option<&str>) {
+        while self.hover_entries.len() > 1
+            && (self.hover_entries.len() > self.max_hover_entries
+                || self.current_hover_bytes > self.max_hover_bytes)
+        {
+            let victim = self
+                .hover_entries
+                .iter()
+                .filter(|(k, _)| protected_key != Some(k.as_str()))
+                .min_by_key(|(_, v)| v.last_used_seq())
+                .map(|(k, _)| k.clone());
+            let Some(oldest) = victim else {
+                break;
+            };
+            if let Some(evicted) = self.hover_entries.remove(&oldest) {
+                self.current_hover_bytes = self
+                    .current_hover_bytes
+                    .saturating_sub(evicted.approx_bytes());
+            }
+        }
+    }
+
+    fn insert_hover_entry(&mut self, key: String, entry: CachedEntry) {
+        let new_bytes = entry.approx_bytes();
+        if let Some(prev) = self.hover_entries.insert(key.clone(), entry) {
+            self.current_hover_bytes = self
+                .current_hover_bytes
+                .saturating_sub(prev.approx_bytes())
+                .saturating_add(new_bytes);
+        } else {
+            self.current_hover_bytes = self.current_hover_bytes.saturating_add(new_bytes);
+        }
+        self.evict_hover_to_budget(Some(&key));
+    }
+
     fn insert_avatar(&mut self, url: String, diameter_px: u32, bitmap: Bitmap) {
         let seq = self.next_seq();
         let entry = AvatarEntry {
@@ -2074,7 +2454,7 @@ fn decode_job_output(
 ) -> Result<ImageJobOutput, String> {
     if is_webp(&bytes) || is_gif(&bytes) {
         let shared: Arc<[u8]> = Arc::from(bytes);
-        if let Ok(Some(init)) = decode_animated_init(Arc::clone(&shared), disk_cache_path) {
+        if let Ok(Some(init)) = decode_animated_init(Arc::clone(&shared), disk_cache_path, limit) {
             return Ok(ImageJobOutput::Animated(Box::new(init)));
         }
         let (max_w, max_h) = limit.max_dimensions();
@@ -2097,10 +2477,7 @@ fn decode_job_output(
         });
     }
 
-    let (max_w, max_h) = limit.max_dimensions();
-    match decode_image_bytes_with_limit(bytes, Instant::now(), limit.svg_target_px(), max_w, max_h)
-        .map_err(|e| e.to_string())?
-    {
+    match decode_image_bytes_with_limit(bytes, Instant::now(), limit).map_err(|e| e.to_string())? {
         DecodedImage::Static {
             bitmap,
             aspect_ratio,

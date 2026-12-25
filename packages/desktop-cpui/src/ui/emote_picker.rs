@@ -3,7 +3,10 @@ use cpui::{Align, Color, CursorIcon, Key, Place, Response, Scrollbar, Side, Ui};
 use crate::assets::{UiIcon, provider_logo_bitmap_for_theme};
 use crate::cosmetics::EmotePickerSectionKind;
 use crate::i18n::tr;
-use crate::model::{EmoteCatalogEntry, EmoteProvider, Language, Platform};
+use crate::model::{
+    EmoteCatalogEntry, EmoteProvider, EmoteScalePreference, Language, Platform,
+    resolve_emote_scale_preference,
+};
 use crate::runtime::AppRuntime;
 use crate::ui::message_row::{is_channel_points_emote, render_emote_hover_card};
 use crate::ui::state::UiState;
@@ -303,6 +306,8 @@ fn render_emote_grid_rows(
     toggle_favorite: &mut Option<EmoteCatalogEntry>,
     locked_clicked_name: &mut Option<String>,
 ) {
+    let dpi_scale = ui.scale_factor();
+    let emote_scale_settings = runtime.effective_app_settings().emote_scale;
     for chunk in emotes.chunks(5) {
         ui.row()
             .w_fill()
@@ -312,8 +317,20 @@ fn render_emote_grid_rows(
             .items_center()
             .children(|ui| {
                 for emote in chunk {
-                    let cached = runtime.image_cache.get_or_request(
-                        &emote.image_url,
+                    let inline_scale = match emote.effective_provider() {
+                        Some(prov) => {
+                            emote_scale_settings.resolve_inline_scale(prov, dpi_scale, 32.0)
+                        }
+                        None => resolve_emote_scale_preference(
+                            EmoteScalePreference::Auto,
+                            dpi_scale,
+                            32.0,
+                        ),
+                    };
+                    let inline_url = emote.inline_url(inline_scale);
+                    let cached = runtime.image_cache.get_or_request_emote(
+                        &inline_url,
+                        inline_scale,
                         frame_no,
                         Some(rt_handle),
                     );
@@ -390,20 +407,23 @@ fn render_emote_grid_rows(
                         ui.set_cursor(CursorIcon::Pointer);
                     }
 
-                    // Shared interactive `ui.hover_card` emote tooltip
-                    let preview_bmp = cached.as_ref().map(|(b, _)| b);
-                    if let Some(fav_entry) = render_emote_hover_card(
-                        ui,
-                        runtime,
-                        &cell_resp,
-                        emote,
-                        &emote.name,
-                        preview_bmp,
-                        aspect,
-                        &[],
-                        lang,
-                    ) {
-                        *toggle_favorite = Some(fav_entry);
+                    // Shared interactive `ui.hover_card` emote tooltip (lazy-loads 4x on hover)
+                    if ui.hover_card_active(&cell_resp) {
+                        let preview_bmp = cached.as_ref().map(|(b, _)| b);
+                        if let Some(fav_entry) = render_emote_hover_card(
+                            ui,
+                            runtime,
+                            &cell_resp,
+                            emote,
+                            &emote.name,
+                            preview_bmp,
+                            Some(inline_url.as_ref()),
+                            aspect,
+                            &[],
+                            lang,
+                        ) {
+                            *toggle_favorite = Some(fav_entry);
+                        }
                     }
 
                     if cell_resp.clicked() {

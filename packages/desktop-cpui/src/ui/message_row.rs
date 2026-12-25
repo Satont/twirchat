@@ -9,10 +9,10 @@ use crate::domain::{EmoteModifier, RenderToken};
 use crate::i18n::tr;
 use crate::integrations::DonationChatEntry;
 use crate::model::{
-    CHAT_FONT_INHERIT, ChatTheme, EmoteCatalogEntry, EmoteProvider, EmoteSource,
-    FeedSourceIndicator, Language, MentionAvatarStyle, MessageKind, ModerationAction,
+    CHAT_FONT_INHERIT, ChatTheme, EmoteCatalogEntry, EmoteProvider, EmoteScalePreference,
+    EmoteSource, FeedSourceIndicator, Language, MentionAvatarStyle, MessageKind, ModerationAction,
     ModerationButtonConfig, NormalizedChatMessage, NoticeKind, Platform, SevenTvSystemAction,
-    StreamerMode,
+    StreamerMode, resolve_emote_scale_preference,
 };
 use crate::runtime::{AppRuntime, EnrichedChatRow};
 use crate::theme::ResolvedTheme;
@@ -79,7 +79,9 @@ pub fn is_channel_points_emote(entry: &EmoteCatalogEntry) -> bool {
 }
 
 /// Shared interactive `ui.hover_card` emote tooltip used by both inline chat emotes and
-/// `EmotePicker` tiles. Returns `Some(EmoteCatalogEntry)` if the user clicked the favorite toggle.
+/// `EmotePicker` tiles. Immediately renders the already-cached inline bitmap (zero flicker)
+/// while lazily fetching the crisp `4x`/`3x` preview URL into a small dedicated hover cache.
+/// Returns `Some(EmoteCatalogEntry)` if the user clicked the favorite toggle.
 #[allow(clippy::too_many_arguments)]
 pub fn render_emote_hover_card(
     ui: &mut Ui<'_>,
@@ -88,13 +90,32 @@ pub fn render_emote_hover_card(
     entry: &EmoteCatalogEntry,
     display_name: &str,
     preview_bmp: Option<&Bitmap>,
+    inline_url: Option<&str>,
     aspect: f32,
     modifiers: &[EmoteModifier],
     lang: Language,
 ) -> Option<EmoteCatalogEntry> {
     let theme = runtime.resolved_theme;
     let is_fav = runtime.is_favorite_emote(&entry.id, &entry.name);
-    let preview_w = (56.0 * aspect.max(0.25)).round().clamp(28.0, 140.0);
+
+    let hover_active = ui.hover_card_active(trigger);
+    let hover_url = entry.hover_preview_url();
+    let inline_matches_hover = inline_url.is_some_and(|u| u == hover_url.as_ref());
+    let hi_res_cached = if hover_active && !inline_matches_hover && !hover_url.is_empty() {
+        let frame_no = runtime.frame_no;
+        let rt_handle = runtime.tokio_rt.handle().clone();
+        runtime
+            .image_cache
+            .get_or_request_emote_hover(&hover_url, frame_no, Some(&rt_handle))
+    } else {
+        None
+    };
+
+    let effective_aspect = hi_res_cached.as_ref().map(|(_, a)| *a).unwrap_or(aspect);
+    let display_bmp = hi_res_cached.as_ref().map(|(b, _)| b).or(preview_bmp);
+    let preview_w = (56.0 * effective_aspect.max(0.25))
+        .round()
+        .clamp(28.0, 140.0);
 
     let provider_scope = emote_provider_scope_label(entry.provider, entry.source, lang);
     let (ext_label, ext_url) = emote_external_link(entry, lang);
@@ -117,7 +138,7 @@ pub fn render_emote_hover_card(
                     .bg(theme.fill)
                     .center()
                     .children(|ui| {
-                        if let Some(bmp) = preview_bmp {
+                        if let Some(bmp) = display_bmp {
                             ui.image(bmp).size(preview_w, 56.0);
                         } else {
                             let short: String = display_name.chars().take(6).collect();
@@ -2716,7 +2737,10 @@ fn render_token_flow_children(
     let theme = runtime.resolved_theme;
     let font_size = raw_font_size / ui_scale;
     let line_h = (raw_font_size * 1.45).round() / ui_scale;
-    let mention_style = runtime.effective_app_settings().mention_avatar_style;
+    let eff_settings = runtime.effective_app_settings();
+    let mention_style = eff_settings.mention_avatar_style;
+    let emote_scale_settings = eff_settings.emote_scale;
+    let dpi_scale = ui.scale_factor();
     let double_click_links = runtime.prefs.chat_pause.double_click_links;
     let frame_no = runtime.frame_no;
     let rt_handle = runtime.tokio_rt.handle().clone();
@@ -2800,8 +2824,20 @@ fn render_token_flow_children(
             } => {
                 let is_wide = modifiers.contains(&EmoteModifier::Wide);
                 let is_zero_space = modifiers.contains(&EmoteModifier::ZeroSpace);
-                let cached = runtime.image_cache.get_or_request(
-                    &emote.image_url,
+                let inline_scale = match emote.effective_provider() {
+                    Some(prov) => {
+                        emote_scale_settings.resolve_inline_scale(prov, dpi_scale, emote_h)
+                    }
+                    None => resolve_emote_scale_preference(
+                        EmoteScalePreference::Auto,
+                        dpi_scale,
+                        emote_h,
+                    ),
+                };
+                let inline_url = emote.inline_url(inline_scale);
+                let cached = runtime.image_cache.get_or_request_emote(
+                    &inline_url,
+                    inline_scale,
                     frame_no,
                     Some(&rt_handle),
                 );
@@ -2827,36 +2863,46 @@ fn render_token_flow_children(
                 if emote_mr > 0.0 {
                     stack = stack.mr(emote_mr);
                 }
-                let (_, emote_resp) = stack.children_with_response(|ui| {
-                    if let Some((bmp, _)) = &cached {
-                        ui.image(bmp).size(w, emote_h);
-                    } else {
-                        ui.text(&emote.name)
-                            .text_size((raw_font_size * 0.85).round() / ui_scale)
-                            .text_color(theme.text2);
-                    }
-
-                    // Zero-width overlay emotes stacked over the base emote
-                    for ov in overlays {
-                        if let Some((ov_bmp, ov_aspect)) = runtime.image_cache.get_or_request(
-                            &ov.image_url,
-                            frame_no,
-                            Some(&rt_handle),
-                        ) {
-                            let ov_w = (emote_h * ov_aspect).round().clamp(16.0, w);
-                            ui.image(&ov_bmp).size(ov_w, emote_h);
+                let (_, emote_resp) =
+                    stack.children_with_response(|ui| {
+                        if let Some((bmp, _)) = &cached {
+                            ui.image(bmp).size(w, emote_h);
+                        } else {
+                            ui.text(&emote.name)
+                                .text_size((raw_font_size * 0.85).round() / ui_scale)
+                                .text_color(theme.text2);
                         }
-                    }
 
-                    // Selection wash painted on top of atomic emote bitmap
-                    if is_selected {
-                        ui.row()
-                            .absolute()
-                            .inset(0)
-                            .rounded(2)
-                            .bg(sel_ctx.selection_bg);
-                    }
-                });
+                        // Zero-width overlay emotes stacked over the base emote
+                        for ov in overlays {
+                            let ov_scale = match ov.effective_provider() {
+                                Some(prov) => emote_scale_settings
+                                    .resolve_inline_scale(prov, dpi_scale, emote_h),
+                                None => resolve_emote_scale_preference(
+                                    EmoteScalePreference::Auto,
+                                    dpi_scale,
+                                    emote_h,
+                                ),
+                            };
+                            let ov_url = ov.inline_url(ov_scale);
+                            if let Some((ov_bmp, ov_aspect)) = runtime
+                                .image_cache
+                                .get_or_request_emote(&ov_url, ov_scale, frame_no, Some(&rt_handle))
+                            {
+                                let ov_w = (emote_h * ov_aspect).round().clamp(16.0, w);
+                                ui.image(&ov_bmp).size(ov_w, emote_h);
+                            }
+                        }
+
+                        // Selection wash painted on top of atomic emote bitmap
+                        if is_selected {
+                            ui.row()
+                                .absolute()
+                                .inset(0)
+                                .rounded(2)
+                                .bg(sel_ctx.selection_bg);
+                        }
+                    });
 
                 sel_ctx.record_unit(HitUnit {
                     row_idx,
@@ -2882,6 +2928,7 @@ fn render_token_flow_children(
                         id: emote.id.clone(),
                         name: emote.name.clone(),
                         image_url: emote.image_url.clone(),
+                        scale_urls: emote.scale_urls.clone(),
                         animated: emote.animated.unwrap_or(false),
                         zero_width: emote.zero_width.unwrap_or(false),
                         aspect_ratio: Some(aspect),
@@ -2897,8 +2944,8 @@ fn render_token_flow_children(
                         action = Some(RowAction::ToggleFavoriteEmote(catalog_entry.clone()));
                     }
 
-                    // Interactive `ui.hover_card` emote tooltip (56x56 preview, provider/scope,
-                    // modifiers, clickable "View on 7TV/BTTV/FFZ" + "Add/Remove favorite")
+                    // Interactive `ui.hover_card` emote tooltip (56x56 preview with lazy 4x,
+                    // provider/scope, modifiers, clickable "View on 7TV/BTTV/FFZ" + favorite)
                     if hover_card_needed {
                         let disp_name = alias.as_deref().unwrap_or(&emote.name);
                         let preview_bmp = cached.as_ref().map(|(b, _)| b);
@@ -2909,6 +2956,7 @@ fn render_token_flow_children(
                             &catalog_entry,
                             disp_name,
                             preview_bmp,
+                            Some(inline_url.as_ref()),
                             aspect,
                             modifiers,
                             lang,

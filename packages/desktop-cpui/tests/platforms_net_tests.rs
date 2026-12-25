@@ -121,7 +121,17 @@ fn twitch_irc_normalization_unicode_emotes_replies_and_notices() {
     assert_eq!(msg.emotes[0].name, "Kappa");
     assert_eq!(
         msg.emotes[0].image_url,
+        "https://static-cdn.jtvnw.net/emoticons/v2/25/default/dark/1.0"
+    );
+    assert_eq!(
+        msg.emotes[0]
+            .inline_url(twirchat_cpui::model::InlineEmoteScale::Scale2x)
+            .as_ref(),
         "https://static-cdn.jtvnw.net/emoticons/v2/25/default/dark/2.0"
+    );
+    assert_eq!(
+        msg.emotes[0].hover_preview_url().as_ref(),
+        "https://static-cdn.jtvnw.net/emoticons/v2/25/default/dark/3.0"
     );
     // Shifted by 12 chars ("@ParentUser "): 21-12=9, 25-12=13
     assert_eq!(msg.emotes[0].positions[0].start, 9);

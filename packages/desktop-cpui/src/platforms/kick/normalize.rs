@@ -139,6 +139,7 @@ pub fn parse_kick_content_emotes(content: &str) -> (String, Vec<EmoteOccurrence>
                 id: emote_id.to_string(),
                 name: emote_name.to_string(),
                 image_url: kick_emote_cdn_url(emote_id),
+                scale_urls: None,
                 positions: vec![EmoteSpan { start, end }],
                 aspect_ratio: None,
                 source: Some(EmoteSource::Channel),

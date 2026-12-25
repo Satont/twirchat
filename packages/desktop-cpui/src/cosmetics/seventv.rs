@@ -17,8 +17,9 @@ use crate::cosmetics::paint::{
     PaintShadow, PaintStop,
 };
 use crate::model::{
-    ChatAuthor, ChatBadge, EmoteCatalogEntry, EmoteOccurrence, EmoteProvider, EmoteSource,
-    EmoteSpan, MessageKind, MessageMetadata, NormalizedChatMessage, Platform, SevenTvSystemAction,
+    ChatAuthor, ChatBadge, EmoteCatalogEntry, EmoteOccurrence, EmoteProvider, EmoteScaleUrls,
+    EmoteSource, EmoteSpan, InlineEmoteScale, MessageKind, MessageMetadata, NormalizedChatMessage,
+    Platform, SevenTvSystemAction,
 };
 
 const COSMETICS_POSITIVE_TTL: Duration = Duration::from_secs(600);
@@ -282,6 +283,7 @@ fn emote_occurrence_from_entry(entry: &EmoteCatalogEntry, span: EmoteSpan) -> Em
         id: entry.id.clone(),
         name: entry.name.clone(),
         image_url: entry.image_url.clone(),
+        scale_urls: entry.scale_urls.clone(),
         positions: vec![span],
         aspect_ratio: entry.aspect_ratio,
         source: Some(EmoteSource::SevenTv),
@@ -407,6 +409,62 @@ struct SevenTvChannelUserResponseWire {
     emote_set: Option<SevenTvEmoteSetWire>,
 }
 
+fn is_seventv_avif(file: &SevenTvFileWire) -> bool {
+    file.format
+        .as_deref()
+        .is_some_and(|fmt| fmt.eq_ignore_ascii_case("AVIF"))
+        || file
+            .name
+            .as_deref()
+            .is_some_and(|n| n.to_ascii_lowercase().ends_with(".avif"))
+}
+
+fn pick_seventv_file<'a>(
+    files: &'a [SevenTvFileWire],
+    preferred_scales: &[&str],
+) -> Option<&'a SevenTvFileWire> {
+    for &scale in preferred_scales {
+        for ext in [".webp", ".gif", ".png"] {
+            if let Some(found) = files.iter().find(|f| {
+                f.name.as_deref().is_some_and(|name| {
+                    name.len() == scale.len() + ext.len()
+                        && name[..scale.len()].eq_ignore_ascii_case(scale)
+                        && name[scale.len()..].eq_ignore_ascii_case(ext)
+                })
+            }) {
+                return Some(found);
+            }
+        }
+        if let Some(found) = files.iter().find(|f| {
+            !is_seventv_avif(f)
+                && f.name.as_deref().is_some_and(|name| {
+                    name.len() > scale.len()
+                        && name[..scale.len()].eq_ignore_ascii_case(scale)
+                        && name.as_bytes()[scale.len()] == b'.'
+                })
+        }) {
+            return Some(found);
+        }
+    }
+
+    files
+        .iter()
+        .find(|f| {
+            f.format
+                .as_deref()
+                .is_some_and(|fmt| fmt.eq_ignore_ascii_case("WEBP"))
+        })
+        .or_else(|| {
+            files.iter().find(|f| {
+                f.format
+                    .as_deref()
+                    .is_some_and(|fmt| fmt.eq_ignore_ascii_case("GIF"))
+            })
+        })
+        .or_else(|| files.iter().find(|f| !is_seventv_avif(f)))
+        .or_else(|| files.first())
+}
+
 fn build_seventv_active_emote(
     active: SevenTvActiveEmoteWire,
     source: EmoteSource,
@@ -430,31 +488,62 @@ fn build_seventv_active_emote(
         .as_ref()
         .and_then(|h| h.url.as_deref())
         .and_then(normalize_https);
-    let chosen_file = host.as_ref().and_then(|h| {
-        h.files
-            .iter()
-            .find(|f| f.name.as_deref() == Some("2x.webp"))
-            .or_else(|| {
-                h.files.iter().find(|f| {
-                    f.format
-                        .as_deref()
-                        .is_some_and(|fmt| fmt.eq_ignore_ascii_case("WEBP"))
-                })
-            })
-            .or_else(|| h.files.first())
-    });
+    let file_1x = host
+        .as_ref()
+        .and_then(|h| pick_seventv_file(&h.files, &["1x", "2x", "3x", "4x"]));
+    let file_2x = host
+        .as_ref()
+        .and_then(|h| pick_seventv_file(&h.files, &["2x", "3x", "1x", "4x"]));
+    let file_4x = host
+        .as_ref()
+        .and_then(|h| pick_seventv_file(&h.files, &["4x", "3x", "2x", "1x"]));
 
-    let image_url = match (host_base, chosen_file.and_then(|f| f.name.as_deref())) {
-        (Some(base), Some(name)) => format!("{}/{name}", base.trim_end_matches('/')),
-        _ => format!("https://cdn.7tv.app/emote/{id}/2x.webp"),
+    let join_url = |base: &str, file: Option<&SevenTvFileWire>| -> Option<String> {
+        let name = file?.name.as_deref()?.trim();
+        if name.is_empty() {
+            return None;
+        }
+        Some(format!("{}/{name}", base.trim_end_matches('/')))
     };
-    let width = chosen_file.and_then(|f| f.width);
-    let height = chosen_file.and_then(|f| f.height);
+
+    let scale_urls = if let Some(base) = host_base.as_deref() {
+        let u1 = join_url(base, file_1x);
+        let u2 = join_url(base, file_2x);
+        let u4 = join_url(base, file_4x);
+        if u1.is_some() || u2.is_some() || u4.is_some() {
+            EmoteScaleUrls {
+                url_1x: u1,
+                url_2x: u2,
+                url_4x: u4,
+            }
+        } else {
+            EmoteScaleUrls {
+                url_1x: Some(format!("https://cdn.7tv.app/emote/{id}/1x.webp")),
+                url_2x: Some(format!("https://cdn.7tv.app/emote/{id}/2x.webp")),
+                url_4x: Some(format!("https://cdn.7tv.app/emote/{id}/4x.webp")),
+            }
+        }
+    } else {
+        EmoteScaleUrls {
+            url_1x: Some(format!("https://cdn.7tv.app/emote/{id}/1x.webp")),
+            url_2x: Some(format!("https://cdn.7tv.app/emote/{id}/2x.webp")),
+            url_4x: Some(format!("https://cdn.7tv.app/emote/{id}/4x.webp")),
+        }
+    };
+
+    let image_url = scale_urls
+        .url_for_inline(InlineEmoteScale::Scale1x)
+        .map(str::to_string)
+        .unwrap_or_else(|| format!("https://cdn.7tv.app/emote/{id}/1x.webp"));
+    let dim_file = file_2x.or(file_1x).or(file_4x);
+    let width = dim_file.and_then(|f| f.width);
+    let height = dim_file.and_then(|f| f.height);
 
     Some(EmoteCatalogEntry {
         id,
         name: alias,
         image_url,
+        scale_urls: Some(Box::new(scale_urls)),
         animated,
         zero_width: (active.flags & 1) != 0 || (data_flags & 256) != 0,
         aspect_ratio: Some(clamp_aspect(width, height)),
