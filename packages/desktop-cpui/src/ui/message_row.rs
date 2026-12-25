@@ -511,14 +511,21 @@ fn render_standard_message_row(
     revealed_message_id: Option<&str>,
     inside_announcement: bool,
 ) -> Option<RowAction> {
+    // Lazily trigger author avatar/7TV/community-badge resolution ONLY for visible rendered rows
+    // (deduplicated with zero heap allocation on repeat frames).
+    runtime.request_visible_row_author_metadata(&row.message);
+
     let theme = runtime.resolved_theme;
-    let settings = runtime.prefs.app_settings.clone();
-    let font_size = f32::from(settings.font_size.clamp(10, 28));
+    let font_size = f32::from(runtime.prefs.app_settings.font_size.clamp(10, 28));
     let line_h = (font_size * 1.45).round();
     let ts_size = (font_size * 0.78).round().max(10.0);
     let emote_h = (font_size * 2.0).round();
     let badge_sz = (font_size * 1.15).round().max(12.0);
-    let compact = settings.chat_theme == ChatTheme::Compact;
+    let compact = runtime.prefs.app_settings.chat_theme == ChatTheme::Compact;
+    let ts_fmt = runtime.prefs.app_settings.timestamp_format;
+    let username_mode = runtime.prefs.app_settings.username_display_mode;
+    let reply_on_double_click = runtime.prefs.app_settings.reply_on_double_click;
+    let show_chat_image_previews = runtime.prefs.app_settings.show_chat_image_previews;
 
     let is_first_msg = row
         .message
@@ -540,8 +547,8 @@ fn render_standard_message_row(
             parse_color(rule_hex)
                 .map(|c| c.alpha(0.16))
                 .unwrap_or(theme.accent.tint15)
-        } else if settings.self_ping.enabled {
-            parse_color(&settings.self_ping.color).unwrap_or(theme.accent.tint15)
+        } else if runtime.prefs.app_settings.self_ping.enabled {
+            parse_color(&runtime.prefs.app_settings.self_ping.color).unwrap_or(theme.accent.tint15)
         } else {
             theme.accent.tint15
         }
@@ -557,12 +564,15 @@ fn render_standard_message_row(
         1.0
     };
 
-    let alias = runtime
-        .user_aliases
-        .get(&(row.message.platform, row.message.author.id.clone()))
-        .map(String::as_str);
-    let author_label =
-        format_author_name(&row.message.author, settings.username_display_mode, alias);
+    let alias = if runtime.user_aliases.is_empty() {
+        None
+    } else {
+        runtime
+            .user_aliases
+            .get(&(row.message.platform, row.message.author.id.clone()))
+            .map(String::as_str)
+    };
+    let author_label = format_author_name(&row.message.author, username_mode, alias);
     let author_color = resolve_author_color(&row.message.author, &theme);
     let text_color = if row.message.kind == MessageKind::Action {
         author_color
@@ -573,13 +583,15 @@ fn render_standard_message_row(
         .cosmetics
         .get_user_paint(row.message.platform, &row.message.author.id);
 
-    let show_avatar = settings.show_avatars;
-    let show_platform_icon = show_platform_context && settings.show_platform_icon;
-    let show_stripe = show_platform_context && settings.show_platform_color_stripe;
-    let show_badges = settings.show_badges;
-    let show_ts = settings.show_timestamp;
-    let show_mod_btns = pane_mod_mode && settings.show_moderation_buttons;
-    let show_feed_chip = is_feed && settings.feed_source_indicator != FeedSourceIndicator::Hidden;
+    let show_avatar = runtime.prefs.app_settings.show_avatars;
+    let show_platform_icon = show_platform_context && runtime.prefs.app_settings.show_platform_icon;
+    let show_stripe =
+        show_platform_context && runtime.prefs.app_settings.show_platform_color_stripe;
+    let show_badges = runtime.prefs.app_settings.show_badges;
+    let show_ts = runtime.prefs.app_settings.show_timestamp;
+    let show_mod_btns = pane_mod_mode && runtime.prefs.app_settings.show_moderation_buttons;
+    let show_feed_chip =
+        is_feed && runtime.prefs.app_settings.feed_source_indicator != FeedSourceIndicator::Hidden;
 
     let mut action: Option<RowAction> = None;
     let was_hovered = ui.local((row.row_key, "row_hover"), || false);
@@ -595,7 +607,11 @@ fn render_standard_message_row(
     let is_revealed = revealed_message_id == Some(row.message.id.as_str());
     let hide_thumbnails = runtime.prefs.streamer_mode.mode == StreamerMode::On
         && runtime.prefs.streamer_mode.hide_link_thumbnails;
-    let preview_urls = if settings.show_chat_image_previews && !hide_thumbnails && !is_moderated {
+    let preview_urls = if show_chat_image_previews
+        && !hide_thumbnails
+        && !is_moderated
+        && row.message.text.contains("http")
+    {
         extract_image_preview_urls(&row.message.text)
     } else {
         Vec::new()
@@ -636,10 +652,7 @@ fn render_standard_message_row(
                     .items_center()
                     .children(|ui| {
                         if show_ts {
-                            let ts = format_timestamp(
-                                row.message.timestamp_ms,
-                                settings.timestamp_format,
-                            );
+                            let ts = format_timestamp(row.message.timestamp_ms, ts_fmt);
                             ui.text(ts).text_size(ts_size).text_color(theme.text2);
                         }
 
@@ -658,7 +671,7 @@ fn render_standard_message_row(
                                 ui,
                                 &mut runtime.icon_cache,
                                 &theme,
-                                &settings.moderation_buttons,
+                                &runtime.prefs.app_settings.moderation_buttons,
                                 &row.message,
                             )
                         {
@@ -856,7 +869,7 @@ fn render_standard_message_row(
                                     ui,
                                     &mut runtime.icon_cache,
                                     &theme,
-                                    &settings.moderation_buttons,
+                                    &runtime.prefs.app_settings.moderation_buttons,
                                     &row.message,
                                 )
                             {
@@ -884,10 +897,7 @@ fn render_standard_message_row(
                             }
 
                             if show_ts {
-                                let ts = format_timestamp(
-                                    row.message.timestamp_ms,
-                                    settings.timestamp_format,
-                                );
+                                let ts = format_timestamp(row.message.timestamp_ms, ts_fmt);
                                 ui.row().ml(2).children(|ui| {
                                     ui.text(ts).text_size(ts_size).text_color(theme.text2);
                                 });
@@ -1061,7 +1071,7 @@ fn render_standard_message_row(
                 x: px,
                 y: py,
             });
-        } else if row_resp.double_clicked() && settings.reply_on_double_click {
+        } else if row_resp.double_clicked() && reply_on_double_click {
             action = Some(RowAction::Reply(row.message.clone()));
         }
     }
@@ -1119,9 +1129,10 @@ fn render_inline_image_previews(
 
     ui.flow().w_fill().mt(4).gap(8).children(|ui| {
         for url in urls.iter().take(2) {
-            let cached = runtime
-                .image_cache
-                .get_or_request(url, frame_no, Some(&rt_handle));
+            let cached =
+                runtime
+                    .image_cache
+                    .get_or_request_preview(url, frame_no, Some(&rt_handle));
             let (_, thumb_resp) = ui
                 .row()
                 .size(244, 164)
@@ -1340,7 +1351,7 @@ fn render_badges(
             && let Some((bmp, _)) =
                 runtime
                     .image_cache
-                    .get_or_request(url, frame_no, Some(&rt_handle))
+                    .get_or_request_badge(url, frame_no, Some(&rt_handle))
         {
             ui.image(&bmp).size(badge_sz, badge_sz).response()
         } else {
@@ -1410,13 +1421,15 @@ fn render_author_name_widget(
     line_h: f32,
 ) -> bool {
     let scale = ui.scale_factor();
-    let font_family = runtime.prefs.app_settings.font_family.clone();
 
     if let Some(p) = paint
-        && let Ok(painted) =
-            runtime
-                .paint_cache
-                .get_or_render(label, p, &font_family, font_size, scale)
+        && let Ok(painted) = runtime.paint_cache.get_or_render(
+            label,
+            p,
+            &runtime.prefs.app_settings.font_family,
+            font_size,
+            scale,
+        )
     {
         let (_, resp) = ui
             .row()

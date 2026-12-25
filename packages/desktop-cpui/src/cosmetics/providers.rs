@@ -1,5 +1,6 @@
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::sync::Arc;
+use std::future::Future;
+use std::sync::{Arc, RwLock as StdRwLock};
 use std::time::{Duration, Instant};
 
 use chrono::Utc;
@@ -18,10 +19,18 @@ use crate::store::{GLOBAL_TWITCH_BADGE_SCOPE, TwitchBadgeCatalogStore};
 
 const TWITCH_GLOBAL_BADGE_TTL_SECS: i64 = 2 * 60 * 60;
 const TWITCH_CHANNEL_BADGE_TTL_SECS: i64 = 45 * 60;
-const COMMUNITY_BADGE_TTL: Duration = Duration::from_secs(30 * 60);
+const PROCESS_GLOBAL_CATALOG_TTL: Duration = Duration::from_secs(365 * 24 * 60 * 60);
+const COMMUNITY_BADGE_ERROR_TTL: Duration = Duration::from_secs(60);
 const AVATAR_CACHE_CAPACITY: usize = 2_000;
 const AVATAR_POSITIVE_TTL: Duration = Duration::from_secs(24 * 60 * 60);
 const AVATAR_NEGATIVE_TTL: Duration = Duration::from_secs(10 * 60);
+
+const DEFAULT_FFZAP_BADGES_URL: &str = "https://api.ffzap.com/v1/supporters";
+const DEFAULT_DANKCHAT_BADGES_URL: &str = "https://flxrs.com/api/badges";
+const DEFAULT_CHATSEN_BADGES_URL: &str =
+    "https://raw.githubusercontent.com/chatsen/resources/master/assets/data.json";
+const DEFAULT_HOMIES_BADGES_URL: &str = "https://chatterinohomies.com/api/badges/list";
+const DEFAULT_TWIR_BADGES_URL: &str = "https://twir.app/api/v1/public/badges";
 
 const BTTV_ZERO_WIDTH_NAMES: &[&str] = &[
     "SoSnowy",
@@ -62,6 +71,429 @@ pub enum ProviderError {
     InvalidJson(String),
 }
 
+// ============================================================
+// Compact Badge Index Types (Zero-Clone In-Place Lookup)
+// ============================================================
+
+/// Compact inline storage for up to 4 deduplicated badge definition indices per user (16 bytes),
+/// spilling to a boxed `Vec<u16>` only if a user holds > 4 badges from the same provider.
+#[derive(Debug, Clone)]
+pub enum SmallBadgeIndices {
+    Inline { ids: [u16; 4], len: u8 },
+    Heap(Box<Vec<u16>>),
+}
+
+impl Default for SmallBadgeIndices {
+    fn default() -> Self {
+        Self::Inline {
+            ids: [0; 4],
+            len: 0,
+        }
+    }
+}
+
+impl SmallBadgeIndices {
+    pub fn single(idx: u16) -> Self {
+        Self::Inline {
+            ids: [idx, 0, 0, 0],
+            len: 1,
+        }
+    }
+
+    pub fn as_slice(&self) -> &[u16] {
+        match self {
+            Self::Inline { ids, len } => &ids[..usize::from(*len)],
+            Self::Heap(vec) => vec.as_slice(),
+        }
+    }
+
+    pub fn push(&mut self, idx: u16) {
+        if self.as_slice().contains(&idx) {
+            return;
+        }
+        match self {
+            Self::Inline { ids, len } => {
+                let n = usize::from(*len);
+                if n < 4 {
+                    ids[n] = idx;
+                    *len += 1;
+                } else {
+                    let mut v = Vec::with_capacity(6);
+                    v.extend_from_slice(ids);
+                    v.push(idx);
+                    *self = Self::Heap(Box::new(v));
+                }
+            }
+            Self::Heap(vec) => vec.push(idx),
+        }
+    }
+
+    pub fn replace_single(&mut self, idx: u16) {
+        *self = Self::single(idx);
+    }
+}
+
+/// Memory-compact user -> badges index that deduplicates `ChatBadge` definitions into `defs`
+/// and maps numeric Twitch user IDs via `HashMap<u64, SmallBadgeIndices>` (24 bytes/entry)
+/// with a `HashMap<Box<str>, SmallBadgeIndices>` fallback for non-numeric keys.
+#[derive(Debug, Clone, Default)]
+pub struct CompactBadgeIndex {
+    pub defs: Vec<ChatBadge>,
+    pub by_user_num: HashMap<u64, SmallBadgeIndices>,
+    pub by_user_str: HashMap<Box<str>, SmallBadgeIndices>,
+}
+
+impl CompactBadgeIndex {
+    pub fn user_count(&self) -> usize {
+        self.by_user_num.len() + self.by_user_str.len()
+    }
+
+    pub fn def_count(&self) -> usize {
+        self.defs.len()
+    }
+
+    fn push_def(&mut self, badge: ChatBadge) -> Option<u16> {
+        let idx = u16::try_from(self.defs.len()).ok()?;
+        self.defs.push(badge);
+        Some(idx)
+    }
+
+    fn assign_user(&mut self, raw_key: &str, def_idx: u16, replace: bool) {
+        if let Ok(num) = raw_key.parse::<u64>() {
+            if replace {
+                self.by_user_num
+                    .insert(num, SmallBadgeIndices::single(def_idx));
+            } else {
+                self.by_user_num.entry(num).or_default().push(def_idx);
+            }
+        } else if replace {
+            self.by_user_str
+                .insert(raw_key.into(), SmallBadgeIndices::single(def_idx));
+        } else if let Some(slot) = self.by_user_str.get_mut(raw_key) {
+            slot.push(def_idx);
+        } else {
+            self.by_user_str
+                .insert(raw_key.into(), SmallBadgeIndices::single(def_idx));
+        }
+    }
+
+    /// Reads in-place and ONLY clones the 0–4 matched `ChatBadge`s for `user_id`.
+    pub fn extend_user_badges(&self, user_id: &str, out: &mut Vec<ChatBadge>) {
+        let indices = if let Ok(num) = user_id.parse::<u64>() {
+            self.by_user_num.get(&num)
+        } else {
+            self.by_user_str.get(user_id)
+        };
+        if let Some(slot) = indices {
+            for &idx in slot.as_slice() {
+                if let Some(badge) = self.defs.get(usize::from(idx)) {
+                    out.push(badge.clone());
+                }
+            }
+        }
+    }
+
+    pub fn lookup_user(&self, user_id: &str) -> Vec<ChatBadge> {
+        let mut out = Vec::new();
+        self.extend_user_badges(user_id, &mut out);
+        out
+    }
+
+    pub fn to_legacy_map(&self) -> HashMap<String, Vec<ChatBadge>> {
+        let mut out = HashMap::with_capacity(self.user_count());
+        for (&uid, slot) in &self.by_user_num {
+            let badges: Vec<ChatBadge> = slot
+                .as_slice()
+                .iter()
+                .filter_map(|&idx| self.defs.get(usize::from(idx)).cloned())
+                .collect();
+            if !badges.is_empty() {
+                out.insert(uid.to_string(), badges);
+            }
+        }
+        for (key, slot) in &self.by_user_str {
+            let badges: Vec<ChatBadge> = slot
+                .as_slice()
+                .iter()
+                .filter_map(|&idx| self.defs.get(usize::from(idx)).cloned())
+                .collect();
+            if !badges.is_empty() {
+                out.insert(key.to_string(), badges);
+            }
+        }
+        out
+    }
+}
+
+/// Compact FFZ:AP supporter catalog: sorted `Box<[u64]>` queried via `binary_search` (~8 bytes/user)
+/// plus a fallback `HashSet<Box<str>>` for any non-u64 IDs.
+#[derive(Debug, Clone, Default)]
+pub struct FfzApCatalog {
+    numeric_ids: Box<[u64]>,
+    other_ids: HashSet<Box<str>>,
+}
+
+impl FfzApCatalog {
+    pub fn from_raw_ids(mut nums: Vec<u64>, other_ids: HashSet<Box<str>>) -> Self {
+        nums.sort_unstable();
+        nums.dedup();
+        Self {
+            numeric_ids: nums.into_boxed_slice(),
+            other_ids,
+        }
+    }
+
+    pub fn contains(&self, user_id: &str) -> bool {
+        if let Ok(n) = user_id.parse::<u64>() {
+            self.numeric_ids.binary_search(&n).is_ok()
+        } else {
+            self.other_ids.contains(user_id)
+        }
+    }
+
+    pub fn len(&self) -> usize {
+        self.numeric_ids.len() + self.other_ids.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.numeric_ids.is_empty() && self.other_ids.is_empty()
+    }
+}
+
+/// Compact FFZ global badge catalog supporting O(1) lookup by numeric user ID or lowercase login
+/// without duplicating `ChatBadge` strings across 40,000+ users.
+#[derive(Debug, Clone, Default)]
+pub struct FfzBadgeCatalog {
+    pub defs: Vec<ChatBadge>,
+    pub by_badge_id: HashMap<Box<str>, u16>,
+    pub by_user_num: HashMap<u64, SmallBadgeIndices>,
+    pub by_user_login: HashMap<Box<str>, SmallBadgeIndices>,
+}
+
+impl FfzBadgeCatalog {
+    pub fn badge_by_id(&self, badge_id: &str) -> Option<&ChatBadge> {
+        let idx = *self.by_badge_id.get(badge_id)?;
+        self.defs.get(usize::from(idx))
+    }
+
+    pub fn user_count(&self) -> usize {
+        self.by_user_num.len() + self.by_user_login.len()
+    }
+
+    pub fn def_count(&self) -> usize {
+        self.defs.len()
+    }
+
+    /// Looks up all FFZ badges for `(user_id, username)` in-place and appends only matched badges.
+    pub fn extend_user_badges(
+        &self,
+        user_id: &str,
+        username: Option<&str>,
+        out: &mut Vec<ChatBadge>,
+    ) {
+        let mut seen_defs: [u16; 8] = [0; 8];
+        let mut seen_len = 0usize;
+        let mut seen_overflow: Option<Vec<u16>> = None;
+
+        let mut emit_slot = |slot: &SmallBadgeIndices| {
+            for &idx in slot.as_slice() {
+                let already = seen_defs[..seen_len].contains(&idx)
+                    || seen_overflow.as_ref().is_some_and(|v| v.contains(&idx));
+                if already {
+                    continue;
+                }
+                if seen_len < seen_defs.len() {
+                    seen_defs[seen_len] = idx;
+                    seen_len += 1;
+                } else {
+                    seen_overflow.get_or_insert_with(Vec::new).push(idx);
+                }
+                if let Some(badge) = self.defs.get(usize::from(idx)) {
+                    out.push(badge.clone());
+                }
+            }
+        };
+
+        if let Ok(num) = user_id.parse::<u64>() {
+            if let Some(slot) = self.by_user_num.get(&num) {
+                emit_slot(slot);
+            }
+        } else if !user_id.is_empty() {
+            let lower = user_id.to_ascii_lowercase();
+            if let Some(slot) = self.by_user_login.get(lower.as_str()) {
+                emit_slot(slot);
+            }
+        }
+
+        if let Some(uname) = username.filter(|s| !s.is_empty()) {
+            if uname.bytes().all(|b| !b.is_ascii_uppercase()) {
+                if let Some(slot) = self.by_user_login.get(uname) {
+                    emit_slot(slot);
+                }
+            } else {
+                let lower = uname.to_ascii_lowercase();
+                if let Some(slot) = self.by_user_login.get(lower.as_str()) {
+                    emit_slot(slot);
+                }
+            }
+        }
+    }
+
+    pub fn lookup_user(&self, user_id: &str, username: Option<&str>) -> Vec<ChatBadge> {
+        let mut out = Vec::new();
+        self.extend_user_badges(user_id, username, &mut out);
+        out
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct FfzRoomBadges {
+    pub moderator: Option<ChatBadge>,
+    pub vip: Option<ChatBadge>,
+    pub users: HashMap<String, Vec<ChatBadge>>,
+}
+
+// ============================================================
+// Per-Resource Single-Flight Cache (Zero-Clone Arc<T>)
+// ============================================================
+
+type TimedCachedSlot<T> = Arc<StdRwLock<Option<(Arc<T>, Instant)>>>;
+
+struct SingleFlightCache<T> {
+    fetch_lock: Arc<Mutex<()>>,
+    value: TimedCachedSlot<T>,
+}
+
+impl<T> Clone for SingleFlightCache<T> {
+    fn clone(&self) -> Self {
+        Self {
+            fetch_lock: Arc::clone(&self.fetch_lock),
+            value: Arc::clone(&self.value),
+        }
+    }
+}
+
+impl<T> Default for SingleFlightCache<T> {
+    fn default() -> Self {
+        Self {
+            fetch_lock: Arc::new(Mutex::new(())),
+            value: Arc::new(StdRwLock::new(None)),
+        }
+    }
+}
+
+impl<T> SingleFlightCache<T> {
+    fn read_fresh(&self) -> Option<Arc<T>> {
+        let guard = self.value.read().ok()?;
+        let (val, exp) = guard.as_ref()?;
+        (*exp > Instant::now()).then(|| Arc::clone(val))
+    }
+
+    async fn get_or_try_init<F, Fut, E>(&self, ttl: Duration, fetch: F) -> Result<Arc<T>, E>
+    where
+        F: FnOnce() -> Fut,
+        Fut: Future<Output = Result<T, E>>,
+    {
+        if let Some(hit) = self.read_fresh() {
+            return Ok(hit);
+        }
+        let _flight = self.fetch_lock.lock().await;
+        if let Some(hit) = self.read_fresh() {
+            return Ok(hit);
+        }
+        let built = Arc::new(fetch().await?);
+        if let Ok(mut guard) = self.value.write() {
+            *guard = Some((Arc::clone(&built), Instant::now() + ttl));
+        }
+        Ok(built)
+    }
+
+    async fn get_or_init_default_on_err<F, Fut, E>(
+        &self,
+        positive_ttl: Duration,
+        negative_ttl: Duration,
+        fetch: F,
+    ) -> Arc<T>
+    where
+        T: Default,
+        F: FnOnce() -> Fut,
+        Fut: Future<Output = Result<T, E>>,
+    {
+        if let Some(hit) = self.read_fresh() {
+            return hit;
+        }
+        let _flight = self.fetch_lock.lock().await;
+        if let Some(hit) = self.read_fresh() {
+            return hit;
+        }
+        let (built, ttl) = match fetch().await {
+            Ok(v) => (Arc::new(v), positive_ttl),
+            Err(_) => (Arc::new(T::default()), negative_ttl),
+        };
+        if let Ok(mut guard) = self.value.write() {
+            *guard = Some((Arc::clone(&built), Instant::now() + ttl));
+        }
+        built
+    }
+}
+
+// ============================================================
+// Typed Serde Wire Helpers (Avoid serde_json::Value DOM)
+// ============================================================
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum JsonId {
+    Num(u64),
+    Str(String),
+}
+
+impl JsonId {
+    fn into_trimmed_string(self) -> Option<String> {
+        match self {
+            Self::Num(n) => Some(n.to_string()),
+            Self::Str(s) => {
+                let t = s.trim();
+                if t.is_empty() {
+                    None
+                } else if t.len() == s.len() {
+                    Some(s)
+                } else {
+                    Some(t.to_string())
+                }
+            }
+        }
+    }
+
+    fn as_valid_twitch_num(&self) -> Option<u64> {
+        match self {
+            Self::Num(n) => Some(*n),
+            Self::Str(s) => {
+                let t = s.trim();
+                if !t.is_empty() && t.len() <= 20 && t.bytes().all(|b| b.is_ascii_digit()) {
+                    t.parse::<u64>().ok()
+                } else {
+                    None
+                }
+            }
+        }
+    }
+
+    fn as_valid_twitch_id_str(&self) -> Option<String> {
+        match self {
+            Self::Num(n) => Some(n.to_string()),
+            Self::Str(s) => {
+                let t = s.trim();
+                if !t.is_empty() && t.len() <= 20 && t.bytes().all(|b| b.is_ascii_digit()) {
+                    Some(t.to_string())
+                } else {
+                    None
+                }
+            }
+        }
+    }
+}
+
 fn normalize_https(raw: &str) -> Option<String> {
     if let Some(rest) = raw.strip_prefix("//") {
         Some(format!("https://{rest}"))
@@ -85,49 +517,89 @@ fn clamp_aspect(width: Option<f64>, height: Option<f64>) -> f32 {
 // BTTV Emotes & Badges
 // ============================================================
 
+#[derive(Deserialize)]
+struct BttvEmoteWire {
+    #[serde(default)]
+    id: Option<String>,
+    #[serde(default)]
+    code: Option<String>,
+    #[serde(default)]
+    animated: bool,
+    #[serde(default, rename = "imageType")]
+    image_type: Option<String>,
+    #[serde(default)]
+    width: Option<f64>,
+    #[serde(default)]
+    height: Option<f64>,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum BttvEmotesWire {
+    Global(Vec<BttvEmoteWire>),
+    Channel {
+        #[serde(default, rename = "channelEmotes")]
+        channel_emotes: Vec<BttvEmoteWire>,
+        #[serde(default, rename = "sharedEmotes")]
+        shared_emotes: Vec<BttvEmoteWire>,
+    },
+}
+
+#[derive(Deserialize)]
+struct BttvBadgeInnerWire {
+    #[serde(default)]
+    svg: Option<String>,
+    #[serde(default, rename = "type")]
+    badge_type: Option<JsonId>,
+    #[serde(default)]
+    description: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct BttvBadgeItemWire {
+    #[serde(default, rename = "providerId")]
+    provider_id: Option<JsonId>,
+    #[serde(default)]
+    badge: Option<BttvBadgeInnerWire>,
+}
+
 pub fn is_bttv_zero_width(name: &str) -> bool {
     BTTV_ZERO_WIDTH_NAMES.contains(&name)
 }
 
-pub fn parse_bttv_emotes(value: &Value, global: bool) -> Vec<EmoteCatalogEntry> {
-    let items: Vec<&Value> = if let Some(arr) = value.as_array() {
-        arr.iter().collect()
-    } else {
-        let mut combined = Vec::new();
-        if let Some(ch) = value.get("channelEmotes").and_then(Value::as_array) {
-            combined.extend(ch.iter());
+fn build_bttv_emotes(payload: BttvEmotesWire, global: bool) -> Vec<EmoteCatalogEntry> {
+    let items: Vec<BttvEmoteWire> = match payload {
+        BttvEmotesWire::Global(arr) => arr,
+        BttvEmotesWire::Channel {
+            mut channel_emotes,
+            shared_emotes,
+        } => {
+            channel_emotes.extend(shared_emotes);
+            channel_emotes
         }
-        if let Some(sh) = value.get("sharedEmotes").and_then(Value::as_array) {
-            combined.extend(sh.iter());
-        }
-        combined
     };
 
     items
         .into_iter()
         .filter_map(|item| {
-            let id = item.get("id")?.as_str()?.trim();
-            let code = item.get("code")?.as_str()?.trim();
+            let id = item.id?.trim().to_string();
+            let code = item.code?.trim().to_string();
             if id.is_empty() || code.is_empty() {
                 return None;
             }
-            let animated = item
-                .get("animated")
-                .and_then(Value::as_bool)
-                .unwrap_or(false)
-                || item.get("imageType").and_then(Value::as_str) == Some("gif");
-            let width = item.get("width").and_then(Value::as_f64);
-            let height = item.get("height").and_then(Value::as_f64);
+            let animated = item.animated || item.image_type.as_deref() == Some("gif");
+            let zero_width = is_bttv_zero_width(&code);
+            let image_url = format!(
+                "https://cdn.betterttv.net/emote/{}/3x.webp",
+                urlencoding::encode(&id)
+            );
             Some(EmoteCatalogEntry {
-                id: id.to_string(),
-                name: code.to_string(),
-                image_url: format!(
-                    "https://cdn.betterttv.net/emote/{}/3x.webp",
-                    urlencoding::encode(id)
-                ),
+                id,
+                name: code,
+                image_url,
                 animated,
-                zero_width: is_bttv_zero_width(code),
-                aspect_ratio: Some(clamp_aspect(width, height)),
+                zero_width,
+                aspect_ratio: Some(clamp_aspect(item.width, item.height)),
                 provider: Some(EmoteProvider::Bttv),
                 source: Some(if global {
                     EmoteSource::Global
@@ -143,154 +615,224 @@ pub fn parse_bttv_emotes(value: &Value, global: bool) -> Vec<EmoteCatalogEntry> 
         .collect()
 }
 
-pub fn parse_bttv_badges(value: &Value) -> HashMap<String, Vec<ChatBadge>> {
-    let mut index: HashMap<String, Vec<ChatBadge>> = HashMap::new();
-    let Some(arr) = value.as_array() else {
-        return index;
-    };
-    for item in arr {
-        let Some(provider_id) = item
-            .get("providerId")
-            .and_then(|v| {
-                v.as_str()
-                    .map(str::to_string)
-                    .or_else(|| v.as_u64().map(|n| n.to_string()))
-            })
-            .filter(|s| !s.is_empty())
-        else {
+pub fn parse_bttv_emotes_bytes(
+    bytes: &[u8],
+    global: bool,
+) -> Result<Vec<EmoteCatalogEntry>, ProviderError> {
+    let wire: BttvEmotesWire =
+        serde_json::from_slice(bytes).map_err(|e| ProviderError::InvalidJson(e.to_string()))?;
+    Ok(build_bttv_emotes(wire, global))
+}
+
+pub fn parse_bttv_emotes(value: &Value, global: bool) -> Vec<EmoteCatalogEntry> {
+    serde_json::from_value::<BttvEmotesWire>(value.clone())
+        .map(|w| build_bttv_emotes(w, global))
+        .unwrap_or_default()
+}
+
+fn build_bttv_badges_compact(items: Vec<BttvBadgeItemWire>) -> CompactBadgeIndex {
+    let mut index = CompactBadgeIndex::default();
+    let mut def_dedup: HashMap<(String, String, String), u16> = HashMap::new();
+
+    for item in items {
+        let Some(provider_id) = item.provider_id.and_then(JsonId::into_trimmed_string) else {
             continue;
         };
-        let Some(badge) = item.get("badge") else {
+        let Some(badge) = item.badge else {
             continue;
         };
-        let Some(svg_url) = badge
-            .get("svg")
-            .and_then(Value::as_str)
-            .and_then(normalize_https)
-        else {
+        let Some(svg_url) = badge.svg.as_deref().and_then(normalize_https) else {
             continue;
         };
         let badge_type = badge
-            .get("type")
-            .and_then(|v| {
-                v.as_str()
-                    .map(str::to_string)
-                    .or_else(|| v.as_u64().map(|n| n.to_string()))
-            })
+            .badge_type
+            .and_then(JsonId::into_trimmed_string)
             .unwrap_or_else(|| "badge".to_string());
-        let description = badge
-            .get("description")
-            .and_then(Value::as_str)
-            .unwrap_or("BetterTTV")
-            .to_string();
-        index.entry(provider_id).or_default().push(ChatBadge {
-            id: format!("bttv:{badge_type}"),
-            badge_type: "bttv".to_string(),
-            text: description,
-            description: None,
-            image_url: Some(svg_url),
-        });
+        let description = badge.description.unwrap_or_else(|| "BetterTTV".to_string());
+        let id = format!("bttv:{badge_type}");
+        let dedup_key = (id.clone(), description.clone(), svg_url.clone());
+
+        let def_idx = if let Some(&existing) = def_dedup.get(&dedup_key) {
+            existing
+        } else {
+            let Some(new_idx) = index.push_def(ChatBadge {
+                id,
+                badge_type: "bttv".to_string(),
+                text: description,
+                description: None,
+                image_url: Some(svg_url),
+            }) else {
+                continue;
+            };
+            def_dedup.insert(dedup_key, new_idx);
+            new_idx
+        };
+
+        index.assign_user(&provider_id, def_idx, false);
     }
     index
+}
+
+pub fn parse_bttv_badges_bytes(bytes: &[u8]) -> Result<CompactBadgeIndex, ProviderError> {
+    let items: Vec<BttvBadgeItemWire> =
+        serde_json::from_slice(bytes).map_err(|e| ProviderError::InvalidJson(e.to_string()))?;
+    Ok(build_bttv_badges_compact(items))
+}
+
+pub fn parse_bttv_badges(value: &Value) -> HashMap<String, Vec<ChatBadge>> {
+    serde_json::from_value::<Vec<BttvBadgeItemWire>>(value.clone())
+        .map(|items| build_bttv_badges_compact(items).to_legacy_map())
+        .unwrap_or_default()
 }
 
 // ============================================================
 // FFZ Emotes & Badges
 // ============================================================
 
-#[derive(Debug, Clone, Default)]
-pub struct FfzBadgeCatalog {
-    pub by_user_key: HashMap<String, Vec<ChatBadge>>,
-    pub by_badge_id: HashMap<String, ChatBadge>,
+#[derive(Deserialize, Default)]
+struct FfzUrlsWire {
+    #[serde(default, rename = "1")]
+    u1: Option<String>,
+    #[serde(default, rename = "2")]
+    u2: Option<String>,
+    #[serde(default, rename = "4")]
+    u4: Option<String>,
 }
 
-#[derive(Debug, Clone, Default)]
-pub struct FfzRoomBadges {
-    pub moderator: Option<ChatBadge>,
-    pub vip: Option<ChatBadge>,
-    pub users: HashMap<String, Vec<ChatBadge>>,
+impl FfzUrlsWire {
+    fn best_https(&self) -> Option<String> {
+        self.u4
+            .as_deref()
+            .or(self.u2.as_deref())
+            .or(self.u1.as_deref())
+            .and_then(normalize_https)
+    }
+
+    fn is_non_empty(&self) -> bool {
+        self.u1.is_some() || self.u2.is_some() || self.u4.is_some()
+    }
 }
 
-pub fn parse_ffz_emotes(value: &Value, global: bool) -> Vec<EmoteCatalogEntry> {
-    let default_sets: HashSet<String> = value
-        .get("default_sets")
-        .and_then(Value::as_array)
-        .map(|arr| {
-            arr.iter()
-                .filter_map(|v| {
-                    v.as_str()
-                        .map(str::to_string)
-                        .or_else(|| v.as_u64().map(|n| n.to_string()))
-                })
-                .collect()
-        })
-        .unwrap_or_default();
+#[derive(Deserialize)]
+struct FfzEmoteWire {
+    #[serde(default)]
+    id: Option<JsonId>,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    animated: Option<FfzUrlsWire>,
+    #[serde(default)]
+    urls: Option<FfzUrlsWire>,
+    #[serde(default)]
+    modifier: bool,
+    #[serde(default)]
+    width: Option<f64>,
+    #[serde(default)]
+    height: Option<f64>,
+}
 
-    let Some(sets) = value.get("sets").and_then(Value::as_object) else {
-        return Vec::new();
-    };
+#[derive(Deserialize)]
+struct FfzEmoteSetWire {
+    #[serde(default)]
+    id: Option<JsonId>,
+    #[serde(default)]
+    emoticons: Vec<FfzEmoteWire>,
+}
+
+#[derive(Deserialize)]
+struct FfzEmotesResponseWire {
+    #[serde(default)]
+    default_sets: Vec<JsonId>,
+    #[serde(default)]
+    sets: HashMap<String, FfzEmoteSetWire>,
+}
+
+#[derive(Deserialize)]
+struct FfzBadgeDefWire {
+    #[serde(default)]
+    id: Option<JsonId>,
+    #[serde(default)]
+    title: Option<String>,
+    #[serde(default)]
+    image: Option<String>,
+    #[serde(default)]
+    urls: Option<FfzUrlsWire>,
+}
+
+#[derive(Deserialize)]
+struct FfzBadgesResponseWire {
+    #[serde(default)]
+    badges: Vec<FfzBadgeDefWire>,
+    #[serde(default)]
+    users: HashMap<String, Vec<JsonId>>,
+}
+
+#[derive(Deserialize)]
+struct FfzRoomWire {
+    #[serde(default)]
+    mod_urls: Option<FfzUrlsWire>,
+    #[serde(default)]
+    vip_badge: Option<FfzUrlsWire>,
+    #[serde(default)]
+    user_badge_ids: HashMap<String, Vec<JsonId>>,
+}
+
+#[derive(Deserialize)]
+struct FfzRoomResponseWire {
+    #[serde(default)]
+    room: Option<FfzRoomWire>,
+    #[serde(default)]
+    sets: HashMap<String, FfzEmoteSetWire>,
+}
+
+fn build_ffz_emotes(
+    default_sets: Vec<JsonId>,
+    sets: HashMap<String, FfzEmoteSetWire>,
+    global: bool,
+) -> Vec<EmoteCatalogEntry> {
+    let default_set_ids: HashSet<String> = default_sets
+        .into_iter()
+        .filter_map(JsonId::into_trimmed_string)
+        .collect();
 
     let mut out = Vec::new();
-    for set in sets.values() {
+    for set in sets.into_values() {
         let set_id = set
-            .get("id")
-            .and_then(|v| {
-                v.as_str()
-                    .map(str::to_string)
-                    .or_else(|| v.as_u64().map(|n| n.to_string()))
-            })
+            .id
+            .and_then(JsonId::into_trimmed_string)
             .unwrap_or_default();
-        if global && !default_sets.contains(&set_id) {
+        if global && !default_set_ids.contains(&set_id) {
             continue;
         }
-        let Some(emoticons) = set.get("emoticons").and_then(Value::as_array) else {
-            continue;
-        };
-        for emote in emoticons {
-            let id = emote.get("id").and_then(|v| {
-                v.as_str()
-                    .map(str::to_string)
-                    .or_else(|| v.as_u64().map(|n| n.to_string()))
-            });
-            let name = emote.get("name").and_then(Value::as_str).map(str::trim);
-            let (Some(id), Some(name)) = (id, name) else {
+        for emote in set.emoticons {
+            let Some(id) = emote.id.and_then(JsonId::into_trimmed_string) else {
+                continue;
+            };
+            let Some(name) = emote.name.map(|s| s.trim().to_string()) else {
                 continue;
             };
             if id.is_empty() || name.is_empty() {
                 continue;
             }
-            let animated_map = emote.get("animated").and_then(Value::as_object);
-            let has_animated = animated_map.is_some_and(|m| !m.is_empty());
-            let urls_map = if has_animated {
-                animated_map
+            let has_animated = emote
+                .animated
+                .as_ref()
+                .is_some_and(FfzUrlsWire::is_non_empty);
+            let image_url = if has_animated {
+                emote.animated.as_ref().and_then(FfzUrlsWire::best_https)
             } else {
-                emote.get("urls").and_then(Value::as_object)
+                emote.urls.as_ref().and_then(FfzUrlsWire::best_https)
             };
-            let image_url = urls_map
-                .and_then(|m| {
-                    m.get("4")
-                        .or_else(|| m.get("2"))
-                        .or_else(|| m.get("1"))
-                        .and_then(Value::as_str)
-                })
-                .and_then(normalize_https);
             let Some(image_url) = image_url else {
                 continue;
             };
-            let modifier = emote
-                .get("modifier")
-                .and_then(Value::as_bool)
-                .unwrap_or(false);
-            let width = emote.get("width").and_then(Value::as_f64);
-            let height = emote.get("height").and_then(Value::as_f64);
-
             out.push(EmoteCatalogEntry {
                 id,
-                name: name.to_string(),
+                name,
                 image_url,
                 animated: has_animated,
-                zero_width: modifier,
-                aspect_ratio: Some(clamp_aspect(width, height)),
+                zero_width: emote.modifier,
+                aspect_ratio: Some(clamp_aspect(emote.width, emote.height)),
                 provider: Some(EmoteProvider::Ffz),
                 source: Some(if global {
                     EmoteSource::Global
@@ -307,61 +849,77 @@ pub fn parse_ffz_emotes(value: &Value, global: bool) -> Vec<EmoteCatalogEntry> {
     out
 }
 
-pub fn parse_ffz_badges(value: &Value) -> FfzBadgeCatalog {
+pub fn parse_ffz_emotes_bytes(
+    bytes: &[u8],
+    global: bool,
+) -> Result<Vec<EmoteCatalogEntry>, ProviderError> {
+    let wire: FfzEmotesResponseWire =
+        serde_json::from_slice(bytes).map_err(|e| ProviderError::InvalidJson(e.to_string()))?;
+    Ok(build_ffz_emotes(wire.default_sets, wire.sets, global))
+}
+
+pub fn parse_ffz_emotes(value: &Value, global: bool) -> Vec<EmoteCatalogEntry> {
+    serde_json::from_value::<FfzEmotesResponseWire>(value.clone())
+        .map(|w| build_ffz_emotes(w.default_sets, w.sets, global))
+        .unwrap_or_default()
+}
+
+fn build_ffz_badges(wire: FfzBadgesResponseWire) -> FfzBadgeCatalog {
     let mut catalog = FfzBadgeCatalog::default();
-    if let Some(badges) = value.get("badges").and_then(Value::as_array) {
-        for item in badges {
-            let Some(id) = item.get("id").and_then(|v| {
-                v.as_str()
-                    .map(str::to_string)
-                    .or_else(|| v.as_u64().map(|n| n.to_string()))
-            }) else {
-                continue;
-            };
-            let urls = item.get("urls").and_then(Value::as_object);
-            let image_url = urls
-                .and_then(|m| m.get("4").or_else(|| m.get("2")).or_else(|| m.get("1")))
-                .or_else(|| item.get("image"))
-                .and_then(Value::as_str)
-                .and_then(normalize_https);
-            let Some(image_url) = image_url else {
-                continue;
-            };
-            let title = item
-                .get("title")
-                .and_then(Value::as_str)
-                .unwrap_or("FrankerFaceZ")
-                .to_string();
-            catalog.by_badge_id.insert(
-                id.clone(),
-                ChatBadge {
-                    id: format!("ffz:{id}"),
-                    badge_type: "ffz".to_string(),
-                    text: title,
-                    description: None,
-                    image_url: Some(image_url),
-                },
-            );
-        }
+    catalog.defs.reserve(wire.badges.len());
+    catalog.by_badge_id.reserve(wire.badges.len());
+
+    for item in wire.badges {
+        let Some(id) = item.id.and_then(JsonId::into_trimmed_string) else {
+            continue;
+        };
+        let image_url = item
+            .urls
+            .as_ref()
+            .and_then(FfzUrlsWire::best_https)
+            .or_else(|| item.image.as_deref().and_then(normalize_https));
+        let Some(image_url) = image_url else {
+            continue;
+        };
+        let title = item.title.unwrap_or_else(|| "FrankerFaceZ".to_string());
+        let Ok(def_idx) = u16::try_from(catalog.defs.len()) else {
+            break;
+        };
+        catalog.defs.push(ChatBadge {
+            id: format!("ffz:{id}"),
+            badge_type: "ffz".to_string(),
+            text: title,
+            description: None,
+            image_url: Some(image_url),
+        });
+        catalog.by_badge_id.insert(id.into_boxed_str(), def_idx);
     }
 
-    if let Some(users) = value.get("users").and_then(Value::as_object) {
-        for (badge_id, list) in users {
-            let Some(badge) = catalog.by_badge_id.get(badge_id).cloned() else {
-                continue;
-            };
-            if let Some(arr) = list.as_array() {
-                for user in arr {
-                    let key = user
-                        .as_str()
-                        .map(|s| s.to_ascii_lowercase())
-                        .or_else(|| user.as_u64().map(|n| n.to_string()));
-                    if let Some(k) = key {
-                        catalog
-                            .by_user_key
-                            .entry(k)
-                            .or_default()
-                            .push(badge.clone());
+    for (badge_id, list) in wire.users {
+        let Some(&def_idx) = catalog.by_badge_id.get(badge_id.as_str()) else {
+            continue;
+        };
+        for user in list {
+            match user {
+                JsonId::Num(n) => {
+                    catalog.by_user_num.entry(n).or_default().push(def_idx);
+                }
+                JsonId::Str(s) => {
+                    let trimmed = s.trim();
+                    if trimmed.is_empty() {
+                        continue;
+                    }
+                    if let Ok(n) = trimmed.parse::<u64>() {
+                        catalog.by_user_num.entry(n).or_default().push(def_idx);
+                    } else {
+                        let lower = trimmed.to_ascii_lowercase();
+                        if let Some(slot) = catalog.by_user_login.get_mut(lower.as_str()) {
+                            slot.push(def_idx);
+                        } else {
+                            catalog
+                                .by_user_login
+                                .insert(lower.into_boxed_str(), SmallBadgeIndices::single(def_idx));
+                        }
                     }
                 }
             }
@@ -370,79 +928,184 @@ pub fn parse_ffz_badges(value: &Value) -> FfzBadgeCatalog {
     catalog
 }
 
-pub fn parse_ffz_room_badges(
+pub fn parse_ffz_badges_bytes(bytes: &[u8]) -> Result<FfzBadgeCatalog, ProviderError> {
+    let wire: FfzBadgesResponseWire =
+        serde_json::from_slice(bytes).map_err(|e| ProviderError::InvalidJson(e.to_string()))?;
+    Ok(build_ffz_badges(wire))
+}
+
+pub fn parse_ffz_badges(value: &Value) -> FfzBadgeCatalog {
+    serde_json::from_value::<FfzBadgesResponseWire>(value.clone())
+        .map(build_ffz_badges)
+        .unwrap_or_default()
+}
+
+fn build_ffz_room_badges(
     channel_id: &str,
-    room_value: &Value,
+    room: Option<FfzRoomWire>,
     global_catalog: &FfzBadgeCatalog,
 ) -> FfzRoomBadges {
     let mut out = FfzRoomBadges::default();
-    let Some(room) = room_value.get("room") else {
+    let Some(room) = room else {
         return out;
     };
 
-    let make_role_badge = |field: &str, role: &str, label: &str| -> Option<ChatBadge> {
-        let urls = room.get(field)?.as_object()?;
-        let image_url = urls
-            .get("4")
-            .or_else(|| urls.get("2"))
-            .or_else(|| urls.get("1"))
-            .and_then(Value::as_str)
-            .and_then(normalize_https)?;
-        Some(ChatBadge {
-            id: format!("ffz:{channel_id}:{role}"),
-            badge_type: role.to_string(),
-            text: label.to_string(),
-            description: None,
-            image_url: Some(image_url),
-        })
-    };
+    let make_role_badge =
+        |urls: Option<FfzUrlsWire>, role: &str, label: &str| -> Option<ChatBadge> {
+            let image_url = urls?.best_https()?;
+            Some(ChatBadge {
+                id: format!("ffz:{channel_id}:{role}"),
+                badge_type: role.to_string(),
+                text: label.to_string(),
+                description: None,
+                image_url: Some(image_url),
+            })
+        };
 
-    out.moderator = make_role_badge("mod_urls", "moderator", "Moderator");
-    out.vip = make_role_badge("vip_badge", "vip", "VIP");
+    out.moderator = make_role_badge(room.mod_urls, "moderator", "Moderator");
+    out.vip = make_role_badge(room.vip_badge, "vip", "VIP");
 
-    if let Some(user_badge_ids) = room.get("user_badge_ids").and_then(Value::as_object) {
-        for (badge_id, ids) in user_badge_ids {
-            let Some(badge) = global_catalog.by_badge_id.get(badge_id).cloned() else {
-                continue;
-            };
-            if let Some(arr) = ids.as_array() {
-                for uid in arr {
-                    if let Some(id_str) = uid
-                        .as_str()
-                        .map(str::to_string)
-                        .or_else(|| uid.as_u64().map(|n| n.to_string()))
-                    {
-                        out.users.entry(id_str).or_default().push(badge.clone());
-                    }
-                }
+    for (badge_id, ids) in room.user_badge_ids {
+        let Some(badge) = global_catalog.badge_by_id(&badge_id) else {
+            continue;
+        };
+        for uid in ids {
+            if let Some(id_str) = uid.into_trimmed_string() {
+                out.users.entry(id_str).or_default().push(badge.clone());
             }
         }
     }
     out
 }
 
+pub fn parse_ffz_room_badges(
+    channel_id: &str,
+    room_value: &Value,
+    global_catalog: &FfzBadgeCatalog,
+) -> FfzRoomBadges {
+    let wire = serde_json::from_value::<FfzRoomResponseWire>(room_value.clone()).ok();
+    build_ffz_room_badges(channel_id, wire.and_then(|w| w.room), global_catalog)
+}
+
 // ============================================================
 // Community Badges (FFZ:AP, DankChat, Chatsen, Homies, Twir)
 // ============================================================
 
-fn valid_twitch_user_id(v: &Value) -> Option<String> {
-    let s = v
-        .as_str()
-        .map(str::trim)
-        .map(str::to_string)
-        .or_else(|| v.as_u64().map(|n| n.to_string()))?;
-    if !s.is_empty() && s.len() <= 20 && s.bytes().all(|b| b.is_ascii_digit()) {
-        Some(s)
-    } else {
-        None
+#[derive(Deserialize)]
+struct FfzApItemWire {
+    #[serde(default)]
+    id: Option<JsonId>,
+}
+
+#[derive(Deserialize)]
+struct DankChatItemWire {
+    #[serde(default, rename = "type")]
+    badge_type: Option<String>,
+    #[serde(default)]
+    url: Option<String>,
+    #[serde(default)]
+    users: Vec<JsonId>,
+}
+
+#[derive(Deserialize)]
+struct ChatsenBadgeDefWire {
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    image: Option<String>,
+    #[serde(default)]
+    title: Option<String>,
+    #[serde(default)]
+    description: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct ChatsenAssignedBadgeWire {
+    #[serde(default, rename = "badgeName")]
+    badge_name: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct ChatsenUserWire {
+    #[serde(default)]
+    id: Option<JsonId>,
+    #[serde(default)]
+    badges: Vec<ChatsenAssignedBadgeWire>,
+}
+
+#[derive(Deserialize)]
+struct ChatsenResponseWire {
+    #[serde(default)]
+    badges: Vec<ChatsenBadgeDefWire>,
+    #[serde(default)]
+    users: Vec<ChatsenUserWire>,
+}
+
+#[derive(Deserialize)]
+struct HomiesBadgeItemWire {
+    #[serde(default, rename = "userId")]
+    user_id: Option<JsonId>,
+    #[serde(default, rename = "badgeId")]
+    badge_id: Option<String>,
+    #[serde(default)]
+    image1: Option<String>,
+    #[serde(default)]
+    image2: Option<String>,
+    #[serde(default)]
+    image3: Option<String>,
+    #[serde(default)]
+    tooltip: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum HomiesPayloadWire {
+    Array(Vec<HomiesBadgeItemWire>),
+    Wrapped {
+        #[serde(default)]
+        badges: Vec<HomiesBadgeItemWire>,
+    },
+}
+
+#[derive(Deserialize)]
+struct TwirBadgeItemWire {
+    #[serde(default)]
+    id: Option<String>,
+    #[serde(default)]
+    url: Option<String>,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    users: Vec<JsonId>,
+}
+
+fn build_ffzap_catalog(items: Vec<FfzApItemWire>) -> FfzApCatalog {
+    let mut nums = Vec::with_capacity(items.len().min(50_000));
+    let mut others = HashSet::new();
+    for item in items.into_iter().take(50_000) {
+        let Some(id) = item.id else {
+            continue;
+        };
+        if let Some(n) = id.as_valid_twitch_num() {
+            nums.push(n);
+        } else if let Some(s) = id.as_valid_twitch_id_str() {
+            others.insert(s.into_boxed_str());
+        }
     }
+    FfzApCatalog::from_raw_ids(nums, others)
+}
+
+pub fn parse_ffzap_badges_bytes(bytes: &[u8]) -> Result<FfzApCatalog, ProviderError> {
+    let items: Vec<FfzApItemWire> =
+        serde_json::from_slice(bytes).map_err(|e| ProviderError::InvalidJson(e.to_string()))?;
+    Ok(build_ffzap_catalog(items))
 }
 
 pub fn index_ffzap_badges(value: &Value) -> HashSet<String> {
     let mut ids = HashSet::new();
-    if let Some(arr) = value.as_array() {
-        for item in arr.iter().take(50_000) {
-            if let Some(uid) = item.get("id").and_then(valid_twitch_user_id) {
+    if let Ok(items) = serde_json::from_value::<Vec<FfzApItemWire>>(value.clone()) {
+        for item in items.into_iter().take(50_000) {
+            if let Some(uid) = item.id.and_then(|id| id.as_valid_twitch_id_str()) {
                 ids.insert(uid);
             }
         }
@@ -467,211 +1130,259 @@ pub fn build_ffzap_badge(user_id: &str) -> ChatBadge {
     }
 }
 
-pub fn index_dankchat_badges(value: &Value) -> HashMap<String, Vec<ChatBadge>> {
-    let mut index: HashMap<String, Vec<ChatBadge>> = HashMap::new();
-    let Some(arr) = value.as_array() else {
-        return index;
-    };
-    for item in arr.iter().take(50_000) {
-        let name = item
-            .get("type")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .unwrap_or("");
+fn build_dankchat_compact(items: Vec<DankChatItemWire>) -> CompactBadgeIndex {
+    let mut index = CompactBadgeIndex::default();
+    for item in items.into_iter().take(50_000) {
+        let name = item.badge_type.as_deref().map(str::trim).unwrap_or("");
         if name.is_empty() || name == "DankChat Top Supporter" {
             continue;
         }
-        let Some(image_url) = item
-            .get("url")
-            .and_then(Value::as_str)
-            .and_then(normalize_https)
-        else {
+        let Some(image_url) = item.url.as_deref().and_then(normalize_https) else {
             continue;
         };
-        let badge = ChatBadge {
+        let Some(def_idx) = index.push_def(ChatBadge {
             id: format!("dankchat:{name}"),
             badge_type: "dankchat".to_string(),
             text: name.to_string(),
             description: None,
             image_url: Some(image_url),
+        }) else {
+            break;
         };
-        if let Some(users) = item.get("users").and_then(Value::as_array) {
-            for user in users.iter().take(200_000) {
-                if let Some(uid) = valid_twitch_user_id(user) {
-                    index.entry(uid).or_insert_with(|| vec![badge.clone()]);
-                }
+        for user in item.users.into_iter().take(200_000) {
+            if let Some(n) = user.as_valid_twitch_num() {
+                // First badge wins (matches previous `or_insert_with`).
+                index
+                    .by_user_num
+                    .entry(n)
+                    .or_insert_with(|| SmallBadgeIndices::single(def_idx));
+            } else if let Some(s) = user.as_valid_twitch_id_str()
+                && !index.by_user_str.contains_key(s.as_str())
+            {
+                index
+                    .by_user_str
+                    .insert(s.into_boxed_str(), SmallBadgeIndices::single(def_idx));
             }
         }
     }
     index
+}
+
+pub fn parse_dankchat_badges_bytes(bytes: &[u8]) -> Result<CompactBadgeIndex, ProviderError> {
+    let items: Vec<DankChatItemWire> =
+        serde_json::from_slice(bytes).map_err(|e| ProviderError::InvalidJson(e.to_string()))?;
+    Ok(build_dankchat_compact(items))
+}
+
+pub fn index_dankchat_badges(value: &Value) -> HashMap<String, Vec<ChatBadge>> {
+    serde_json::from_value::<Vec<DankChatItemWire>>(value.clone())
+        .map(|items| build_dankchat_compact(items).to_legacy_map())
+        .unwrap_or_default()
+}
+
+fn build_chatsen_compact(wire: ChatsenResponseWire) -> CompactBadgeIndex {
+    let mut index = CompactBadgeIndex::default();
+    let mut def_by_name: HashMap<String, (u16, usize)> = HashMap::new();
+
+    for item in wire.badges.into_iter().take(50_000) {
+        let name = item.name.as_deref().map(str::trim).unwrap_or("");
+        let Some(image_url) = item.image.as_deref().and_then(normalize_https) else {
+            continue;
+        };
+        if name.is_empty() {
+            continue;
+        }
+        let title = item
+            .title
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(name);
+        let description = item
+            .description
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        let priority = CHATSEN_PRIORITY_ORDER
+            .iter()
+            .position(|&p| p == name)
+            .unwrap_or(999);
+        let Some(def_idx) = index.push_def(ChatBadge {
+            id: format!("chatsen:{name}"),
+            badge_type: "chatsen".to_string(),
+            text: title.to_string(),
+            description,
+            image_url: Some(image_url),
+        }) else {
+            break;
+        };
+        def_by_name.insert(name.to_string(), (def_idx, priority));
+    }
+
+    for user in wire.users.into_iter().take(50_000) {
+        let Some(uid) = user.id else {
+            continue;
+        };
+        let mut best: Option<(u16, usize)> = None;
+        for assigned in user.badges.into_iter().take(128) {
+            if let Some(bname) = assigned.badge_name.as_deref()
+                && let Some(&candidate) = def_by_name.get(bname)
+                && best.is_none_or(|b| candidate.1 < b.1)
+            {
+                best = Some(candidate);
+            }
+        }
+        if let Some((def_idx, _)) = best {
+            if let Some(n) = uid.as_valid_twitch_num() {
+                index
+                    .by_user_num
+                    .insert(n, SmallBadgeIndices::single(def_idx));
+            } else if let Some(s) = uid.as_valid_twitch_id_str() {
+                index
+                    .by_user_str
+                    .insert(s.into_boxed_str(), SmallBadgeIndices::single(def_idx));
+            }
+        }
+    }
+    index
+}
+
+pub fn parse_chatsen_badges_bytes(bytes: &[u8]) -> Result<CompactBadgeIndex, ProviderError> {
+    let wire: ChatsenResponseWire =
+        serde_json::from_slice(bytes).map_err(|e| ProviderError::InvalidJson(e.to_string()))?;
+    Ok(build_chatsen_compact(wire))
 }
 
 pub fn index_chatsen_badges(value: &Value) -> HashMap<String, Vec<ChatBadge>> {
-    let mut defs: HashMap<String, (ChatBadge, usize)> = HashMap::new();
-    if let Some(badges) = value.get("badges").and_then(Value::as_array) {
-        for item in badges.iter().take(50_000) {
-            let name = item
-                .get("name")
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .unwrap_or("");
-            let Some(image_url) = item
-                .get("image")
-                .and_then(Value::as_str)
-                .and_then(normalize_https)
-            else {
-                continue;
-            };
-            if name.is_empty() {
-                continue;
-            }
-            let title = item
-                .get("title")
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .unwrap_or(name);
-            let description = item
-                .get("description")
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(str::to_string);
-            let priority = CHATSEN_PRIORITY_ORDER
-                .iter()
-                .position(|&p| p == name)
-                .unwrap_or(999);
-            defs.insert(
-                name.to_string(),
-                (
-                    ChatBadge {
-                        id: format!("chatsen:{name}"),
-                        badge_type: "chatsen".to_string(),
-                        text: title.to_string(),
-                        description,
-                        image_url: Some(image_url),
-                    },
-                    priority,
-                ),
-            );
-        }
-    }
-
-    let mut index: HashMap<String, Vec<ChatBadge>> = HashMap::new();
-    if let Some(users) = value.get("users").and_then(Value::as_array) {
-        for user in users.iter().take(50_000) {
-            let Some(uid) = user.get("id").and_then(valid_twitch_user_id) else {
-                continue;
-            };
-            let mut best: Option<&(ChatBadge, usize)> = None;
-            if let Some(assigned) = user.get("badges").and_then(Value::as_array) {
-                for a in assigned.iter().take(128) {
-                    if let Some(bname) = a.get("badgeName").and_then(Value::as_str)
-                        && let Some(def) = defs.get(bname)
-                        && best.is_none_or(|b| def.1 < b.1)
-                    {
-                        best = Some(def);
-                    }
-                }
-            }
-            if let Some((badge, _)) = best {
-                index.insert(uid, vec![badge.clone()]);
-            }
-        }
-    }
-    index
+    serde_json::from_value::<ChatsenResponseWire>(value.clone())
+        .map(|w| build_chatsen_compact(w).to_legacy_map())
+        .unwrap_or_default()
 }
 
-pub fn index_homies_badges(value: &Value) -> HashMap<String, Vec<ChatBadge>> {
-    let mut index: HashMap<String, Vec<ChatBadge>> = HashMap::new();
-    let entries = value
-        .as_array()
-        .or_else(|| value.get("badges").and_then(Value::as_array));
-    let Some(entries) = entries else {
-        return index;
+fn build_homies_compact(wire: HomiesPayloadWire) -> CompactBadgeIndex {
+    let entries = match wire {
+        HomiesPayloadWire::Array(v) => v,
+        HomiesPayloadWire::Wrapped { badges } => badges,
     };
-    for item in entries.iter().take(20_000) {
-        let Some(uid) = item.get("userId").and_then(valid_twitch_user_id) else {
+    let mut index = CompactBadgeIndex::default();
+    let mut def_dedup: HashMap<(String, String, String), u16> = HashMap::new();
+
+    for item in entries.into_iter().take(20_000) {
+        let Some(uid) = item.user_id else {
             continue;
         };
+        let uid_num = uid.as_valid_twitch_num();
+        let uid_str = if uid_num.is_none() {
+            uid.as_valid_twitch_id_str()
+        } else {
+            None
+        };
+        if uid_num.is_none() && uid_str.is_none() {
+            continue;
+        }
         let image_url = item
-            .get("image3")
-            .or_else(|| item.get("image2"))
-            .or_else(|| item.get("image1"))
-            .and_then(Value::as_str)
+            .image3
+            .as_deref()
+            .or(item.image2.as_deref())
+            .or(item.image1.as_deref())
             .and_then(normalize_https);
         let Some(image_url) = image_url else {
             continue;
         };
-        let badge_id = format!(
-            "homies-custom:{}",
-            item.get("badgeId")
-                .and_then(Value::as_str)
-                .filter(|s| !s.is_empty())
-                .unwrap_or(&uid)
-        );
+        let badge_id = match item.badge_id.as_deref().filter(|s| !s.is_empty()) {
+            Some(bid) => format!("homies-custom:{bid}"),
+            None => match uid_num {
+                Some(n) => format!("homies-custom:{n}"),
+                None => format!("homies-custom:{}", uid_str.as_deref().unwrap_or("")),
+            },
+        };
         let tooltip = item
-            .get("tooltip")
-            .and_then(Value::as_str)
+            .tooltip
+            .as_deref()
             .map(str::trim)
             .filter(|s| !s.is_empty())
-            .unwrap_or("Homies Custom Badge");
-        // Last-wins matching Leafyrino/TwirChat desktop.
-        index.insert(
-            uid,
-            vec![ChatBadge {
+            .unwrap_or("Homies Custom Badge")
+            .to_string();
+
+        let dedup_key = (badge_id.clone(), tooltip.clone(), image_url.clone());
+        let def_idx = if let Some(&existing) = def_dedup.get(&dedup_key) {
+            existing
+        } else {
+            let Some(new_idx) = index.push_def(ChatBadge {
                 id: badge_id,
                 badge_type: "homies".to_string(),
-                text: tooltip.to_string(),
+                text: tooltip,
                 description: None,
                 image_url: Some(image_url),
-            }],
-        );
+            }) else {
+                continue;
+            };
+            def_dedup.insert(dedup_key, new_idx);
+            new_idx
+        };
+
+        // Last-wins matching Leafyrino/TwirChat desktop.
+        if let Some(n) = uid_num {
+            index
+                .by_user_num
+                .insert(n, SmallBadgeIndices::single(def_idx));
+        } else if let Some(s) = uid_str {
+            index
+                .by_user_str
+                .insert(s.into_boxed_str(), SmallBadgeIndices::single(def_idx));
+        }
     }
     index
 }
 
-pub fn index_twir_badges(value: &Value) -> HashMap<String, Vec<ChatBadge>> {
-    let mut index: HashMap<String, Vec<ChatBadge>> = HashMap::new();
-    let Some(arr) = value.as_array() else {
-        return index;
-    };
-    for item in arr.iter().take(50_000) {
-        let id = item
-            .get("id")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .unwrap_or("");
-        let Some(image_url) = item
-            .get("url")
-            .and_then(Value::as_str)
-            .and_then(normalize_https)
-        else {
+pub fn parse_homies_badges_bytes(bytes: &[u8]) -> Result<CompactBadgeIndex, ProviderError> {
+    let wire: HomiesPayloadWire =
+        serde_json::from_slice(bytes).map_err(|e| ProviderError::InvalidJson(e.to_string()))?;
+    Ok(build_homies_compact(wire))
+}
+
+pub fn index_homies_badges(value: &Value) -> HashMap<String, Vec<ChatBadge>> {
+    serde_json::from_value::<HomiesPayloadWire>(value.clone())
+        .map(|w| build_homies_compact(w).to_legacy_map())
+        .unwrap_or_default()
+}
+
+fn build_twir_compact(items: Vec<TwirBadgeItemWire>) -> CompactBadgeIndex {
+    let mut index = CompactBadgeIndex::default();
+    for item in items.into_iter().take(50_000) {
+        let id = item.id.as_deref().map(str::trim).unwrap_or("");
+        let Some(image_url) = item.url.as_deref().and_then(normalize_https) else {
             continue;
         };
         if id.is_empty() {
             continue;
         }
         let name = item
-            .get("name")
-            .and_then(Value::as_str)
+            .name
+            .as_deref()
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .unwrap_or("Twir Badge");
-        let badge = ChatBadge {
+        let Some(def_idx) = index.push_def(ChatBadge {
             id: format!("twir:{id}"),
             badge_type: "twir".to_string(),
             text: name.to_string(),
             description: None,
             image_url: Some(image_url),
+        }) else {
+            break;
         };
-        if let Some(users) = item.get("users").and_then(Value::as_array) {
-            for user in users.iter().take(200_000) {
-                if let Some(uid) = valid_twitch_user_id(user) {
-                    let entry = index.entry(uid).or_default();
-                    if !entry.iter().any(|b| b.id == badge.id) {
-                        entry.push(badge.clone());
-                    }
+        for user in item.users.into_iter().take(200_000) {
+            if let Some(n) = user.as_valid_twitch_num() {
+                index.by_user_num.entry(n).or_default().push(def_idx);
+            } else if let Some(s) = user.as_valid_twitch_id_str() {
+                if let Some(slot) = index.by_user_str.get_mut(s.as_str()) {
+                    slot.push(def_idx);
+                } else {
+                    index
+                        .by_user_str
+                        .insert(s.into_boxed_str(), SmallBadgeIndices::single(def_idx));
                 }
             }
         }
@@ -679,13 +1390,16 @@ pub fn index_twir_badges(value: &Value) -> HashMap<String, Vec<ChatBadge>> {
     index
 }
 
-#[derive(Default)]
-struct CommunityBadgeCaches {
-    ffzap: Option<(HashSet<String>, Instant)>,
-    dankchat: Option<(HashMap<String, Vec<ChatBadge>>, Instant)>,
-    chatsen: Option<(HashMap<String, Vec<ChatBadge>>, Instant)>,
-    homies: Option<(HashMap<String, Vec<ChatBadge>>, Instant)>,
-    twir: Option<(HashMap<String, Vec<ChatBadge>>, Instant)>,
+pub fn parse_twir_badges_bytes(bytes: &[u8]) -> Result<CompactBadgeIndex, ProviderError> {
+    let items: Vec<TwirBadgeItemWire> =
+        serde_json::from_slice(bytes).map_err(|e| ProviderError::InvalidJson(e.to_string()))?;
+    Ok(build_twir_compact(items))
+}
+
+pub fn index_twir_badges(value: &Value) -> HashMap<String, Vec<ChatBadge>> {
+    serde_json::from_value::<Vec<TwirBadgeItemWire>>(value.clone())
+        .map(|items| build_twir_compact(items).to_legacy_map())
+        .unwrap_or_default()
 }
 
 // ============================================================
@@ -706,113 +1420,160 @@ pub struct TwitchSubEmoteEntry {
     pub tier: Option<u8>,
 }
 
-/// Parses Helix `/chat/badges/global` or `/chat/badges?broadcaster_id=` payload (or backend
-/// `/api/twitch/badges` `{ data: [...] }` or flat badge map) into `"set_id/version_id" -> ChatBadge`.
-pub fn parse_twitch_badges_payload(payload: &Value) -> HashMap<String, ChatBadge> {
-    let mut out = HashMap::new();
-    let sets = payload
-        .get("data")
-        .and_then(Value::as_array)
-        .or_else(|| payload.as_array());
-    if let Some(sets) = sets {
-        for set in sets {
-            let Some(set_id) = set.get("set_id").and_then(Value::as_str) else {
-                continue;
-            };
-            let Some(versions) = set.get("versions").and_then(Value::as_array) else {
-                continue;
-            };
-            for ver in versions {
-                let Some(ver_id) = ver.get("id").and_then(Value::as_str) else {
-                    continue;
-                };
-                let image_url = ver
-                    .get("image_url_2x")
-                    .or_else(|| ver.get("image_url_4x"))
-                    .or_else(|| ver.get("image_url_1x"))
-                    .and_then(Value::as_str)
-                    .map(str::to_string);
-                let title = ver
-                    .get("title")
-                    .and_then(Value::as_str)
-                    .unwrap_or(set_id)
-                    .to_string();
-                let description = ver
-                    .get("description")
-                    .and_then(Value::as_str)
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_string);
-                let key = format!("{set_id}/{ver_id}");
-                out.insert(
-                    key.clone(),
-                    ChatBadge {
-                        id: key,
-                        badge_type: set_id.to_string(),
-                        text: title,
-                        description,
-                        image_url,
-                    },
-                );
-            }
-        }
-        return out;
-    }
+#[derive(Deserialize)]
+struct TwitchBadgeVersionWire {
+    #[serde(default)]
+    id: Option<String>,
+    #[serde(default)]
+    title: Option<String>,
+    #[serde(default)]
+    description: Option<String>,
+    #[serde(default)]
+    image_url_1x: Option<String>,
+    #[serde(default)]
+    image_url_2x: Option<String>,
+    #[serde(default)]
+    image_url_4x: Option<String>,
+}
 
-    // Also support pre-flattened map `{ "subscriber/0": ChatBadge }` from backend proxy.
-    if let Some(obj) = payload.as_object() {
-        for (k, v) in obj {
-            if let Ok(badge) = serde_json::from_value::<ChatBadge>(v.clone()) {
-                out.insert(k.clone(), badge);
-            }
+#[derive(Deserialize)]
+struct TwitchBadgeSetWire {
+    #[serde(default)]
+    set_id: Option<String>,
+    #[serde(default)]
+    versions: Vec<TwitchBadgeVersionWire>,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum TwitchBadgesPayloadWire {
+    Wrapped { data: Vec<TwitchBadgeSetWire> },
+    Array(Vec<TwitchBadgeSetWire>),
+    Flat(HashMap<String, ChatBadge>),
+}
+
+fn build_twitch_badges(wire: TwitchBadgesPayloadWire) -> HashMap<String, ChatBadge> {
+    let sets = match wire {
+        TwitchBadgesPayloadWire::Wrapped { data } => data,
+        TwitchBadgesPayloadWire::Array(sets) => sets,
+        TwitchBadgesPayloadWire::Flat(map) => return map,
+    };
+
+    let mut out = HashMap::new();
+    for set in sets {
+        let Some(set_id) = set.set_id else {
+            continue;
+        };
+        for ver in set.versions {
+            let Some(ver_id) = ver.id else {
+                continue;
+            };
+            let image_url = ver.image_url_2x.or(ver.image_url_4x).or(ver.image_url_1x);
+            let title = ver.title.unwrap_or_else(|| set_id.clone());
+            let description = ver.description.filter(|s| !s.is_empty());
+            let key = format!("{set_id}/{ver_id}");
+            out.insert(
+                key.clone(),
+                ChatBadge {
+                    id: key,
+                    badge_type: set_id.clone(),
+                    text: title,
+                    description,
+                    image_url,
+                },
+            );
         }
     }
     out
 }
 
-pub fn parse_twitch_helix_emotes(
-    payload: &Value,
+pub fn parse_twitch_badges_bytes(
+    bytes: &[u8],
+) -> Result<HashMap<String, ChatBadge>, ProviderError> {
+    let wire: TwitchBadgesPayloadWire =
+        serde_json::from_slice(bytes).map_err(|e| ProviderError::InvalidJson(e.to_string()))?;
+    Ok(build_twitch_badges(wire))
+}
+
+/// Parses Helix `/chat/badges/global` or `/chat/badges?broadcaster_id=` payload (or backend
+/// `/api/twitch/badges` `{ data: [...] }` or flat badge map) into `"set_id/version_id" -> ChatBadge`.
+pub fn parse_twitch_badges_payload(payload: &Value) -> HashMap<String, ChatBadge> {
+    if let Ok(wire) = serde_json::from_value::<TwitchBadgesPayloadWire>(payload.clone()) {
+        return build_twitch_badges(wire);
+    }
+    HashMap::new()
+}
+
+#[derive(Deserialize)]
+struct TwitchHelixEmoteWire {
+    #[serde(default)]
+    id: Option<String>,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    format: Vec<String>,
+    #[serde(default)]
+    tier: Option<String>,
+    #[serde(default)]
+    emote_type: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct TwitchHelixPaginationWire {
+    #[serde(default)]
+    cursor: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct TwitchHelixEmotesResponseWire {
+    #[serde(default)]
+    template: Option<String>,
+    #[serde(default)]
+    data: Vec<TwitchHelixEmoteWire>,
+    #[serde(default)]
+    pagination: Option<TwitchHelixPaginationWire>,
+}
+
+fn build_twitch_helix_emotes(
+    wire: TwitchHelixEmotesResponseWire,
     source: EmoteSource,
     unlocked_ids: Option<&HashSet<String>>,
-) -> Vec<TwitchSubEmoteEntry> {
-    let template = payload.get("template").and_then(Value::as_str).unwrap_or(
+) -> (Vec<TwitchSubEmoteEntry>, Option<String>) {
+    let template = wire.template.as_deref().unwrap_or(
         "https://static-cdn.jtvnw.net/emoticons/v2/{{id}}/{{format}}/{{theme_mode}}/{{scale}}",
     );
-    let Some(data) = payload.get("data").and_then(Value::as_array) else {
-        return Vec::new();
-    };
-    data.iter()
+    let cursor = wire
+        .pagination
+        .and_then(|p| p.cursor)
+        .filter(|s| !s.is_empty());
+
+    let entries = wire
+        .data
+        .into_iter()
         .filter_map(|item| {
-            let id = item.get("id")?.as_str()?;
-            let name = item.get("name")?.as_str()?;
-            let formats = item.get("format").and_then(Value::as_array);
-            let animated =
-                formats.is_some_and(|arr| arr.iter().any(|v| v.as_str() == Some("animated")));
+            let id = item.id?;
+            let name = item.name?;
+            let animated = item.format.iter().any(|f| f == "animated");
             let format_str = if animated { "animated" } else { "static" };
             let image_url = template
-                .replace("{{id}}", id)
+                .replace("{{id}}", &id)
                 .replace("{{format}}", format_str)
                 .replace("{{theme_mode}}", "dark")
                 .replace("{{scale}}", "3.0");
-            let tier = item
-                .get("tier")
-                .and_then(Value::as_str)
-                .and_then(|t| match t {
-                    "1000" => Some(1),
-                    "2000" => Some(2),
-                    "3000" => Some(3),
-                    _ => None,
-                });
-            let emote_type = item
-                .get("emote_type")
-                .and_then(Value::as_str)
-                .map(str::to_string);
-            let is_sub_emote = emote_type.as_deref() == Some("subscriptions") || tier.is_some();
-            let locked = is_sub_emote && unlocked_ids.is_some_and(|set| !set.contains(id));
+            let tier = item.tier.as_deref().and_then(|t| match t {
+                "1000" => Some(1),
+                "2000" => Some(2),
+                "3000" => Some(3),
+                _ => None,
+            });
+            let is_sub_emote =
+                item.emote_type.as_deref() == Some("subscriptions") || tier.is_some();
+            let locked = is_sub_emote && unlocked_ids.is_some_and(|set| !set.contains(&id));
 
             Some(TwitchSubEmoteEntry {
                 entry: EmoteCatalogEntry {
-                    id: id.to_string(),
-                    name: name.to_string(),
+                    id,
+                    name,
                     image_url,
                     animated,
                     zero_width: false,
@@ -822,19 +1583,72 @@ pub fn parse_twitch_helix_emotes(
                     original_name: None,
                     locked,
                     tier,
-                    twitch_emote_type: emote_type,
+                    twitch_emote_type: item.emote_type,
                 },
                 tier,
             })
         })
-        .collect()
+        .collect();
+    (entries, cursor)
+}
+
+pub fn parse_twitch_helix_emotes_bytes(
+    bytes: &[u8],
+    source: EmoteSource,
+    unlocked_ids: Option<&HashSet<String>>,
+) -> Result<(Vec<TwitchSubEmoteEntry>, Option<String>), ProviderError> {
+    let wire: TwitchHelixEmotesResponseWire =
+        serde_json::from_slice(bytes).map_err(|e| ProviderError::InvalidJson(e.to_string()))?;
+    Ok(build_twitch_helix_emotes(wire, source, unlocked_ids))
+}
+
+pub fn parse_twitch_helix_emotes(
+    payload: &Value,
+    source: EmoteSource,
+    unlocked_ids: Option<&HashSet<String>>,
+) -> Vec<TwitchSubEmoteEntry> {
+    serde_json::from_value::<TwitchHelixEmotesResponseWire>(payload.clone())
+        .map(|w| build_twitch_helix_emotes(w, source, unlocked_ids).0)
+        .unwrap_or_default()
 }
 
 // ============================================================
 // Combined Providers Service (BTTV + FFZ + Twitch + Community)
 // ============================================================
 
-type TimedBadgeMapCache = Arc<Mutex<Option<(HashMap<String, Vec<ChatBadge>>, Instant)>>>;
+#[derive(Debug, Clone)]
+pub struct CommunityBadgeUrls {
+    pub ffzap: String,
+    pub dankchat: String,
+    pub chatsen: String,
+    pub homies: String,
+    pub twir: String,
+}
+
+impl CommunityBadgeUrls {
+    pub fn from_env() -> Self {
+        let env_or = |key: &str, default: &str| {
+            std::env::var(key)
+                .ok()
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| default.to_string())
+        };
+        Self {
+            ffzap: env_or("TWIRCHAT_FFZAP_BADGES_URL", DEFAULT_FFZAP_BADGES_URL),
+            dankchat: env_or("TWIRCHAT_DANKCHAT_BADGES_URL", DEFAULT_DANKCHAT_BADGES_URL),
+            chatsen: env_or("TWIRCHAT_CHATSEN_BADGES_URL", DEFAULT_CHATSEN_BADGES_URL),
+            homies: env_or("TWIRCHAT_HOMIES_BADGES_URL", DEFAULT_HOMIES_BADGES_URL),
+            twir: env_or("TWIRCHAT_TWIR_BADGES_URL", DEFAULT_TWIR_BADGES_URL),
+        }
+    }
+}
+
+impl Default for CommunityBadgeUrls {
+    fn default() -> Self {
+        Self::from_env()
+    }
+}
 
 #[derive(Clone)]
 pub struct EmoteProvidersClient {
@@ -843,11 +1657,20 @@ pub struct EmoteProvidersClient {
     ffz_api_url: String,
     twitch_helix_url: String,
     backend_url: String,
+    community_urls: CommunityBadgeUrls,
     client_secret: Option<String>,
     badge_store: Option<TwitchBadgeCatalogStore>,
-    community_caches: Arc<Mutex<CommunityBadgeCaches>>,
-    bttv_badges_cache: TimedBadgeMapCache,
-    ffz_badges_cache: Arc<Mutex<Option<(FfzBadgeCatalog, Instant)>>>,
+    ffzap_cache: SingleFlightCache<FfzApCatalog>,
+    dankchat_cache: SingleFlightCache<CompactBadgeIndex>,
+    chatsen_cache: SingleFlightCache<CompactBadgeIndex>,
+    homies_cache: SingleFlightCache<CompactBadgeIndex>,
+    twir_cache: SingleFlightCache<CompactBadgeIndex>,
+    bttv_badges_cache: SingleFlightCache<CompactBadgeIndex>,
+    ffz_badges_cache: SingleFlightCache<FfzBadgeCatalog>,
+    bttv_global_emotes_cache: SingleFlightCache<Vec<EmoteCatalogEntry>>,
+    ffz_global_emotes_cache: SingleFlightCache<Vec<EmoteCatalogEntry>>,
+    twitch_global_badges_cache: SingleFlightCache<HashMap<String, ChatBadge>>,
+    twitch_global_emotes_cache: SingleFlightCache<Vec<EmoteCatalogEntry>>,
 }
 
 impl EmoteProvidersClient {
@@ -870,12 +1693,26 @@ impl EmoteProvidersClient {
             ffz_api_url: ffz_api_url.into().trim_end_matches('/').to_string(),
             twitch_helix_url: twitch_helix_url.into().trim_end_matches('/').to_string(),
             backend_url: backend_url.into().trim_end_matches('/').to_string(),
+            community_urls: CommunityBadgeUrls::from_env(),
             client_secret,
             badge_store,
-            community_caches: Arc::new(Mutex::new(CommunityBadgeCaches::default())),
-            bttv_badges_cache: Arc::new(Mutex::new(None)),
-            ffz_badges_cache: Arc::new(Mutex::new(None)),
+            ffzap_cache: SingleFlightCache::default(),
+            dankchat_cache: SingleFlightCache::default(),
+            chatsen_cache: SingleFlightCache::default(),
+            homies_cache: SingleFlightCache::default(),
+            twir_cache: SingleFlightCache::default(),
+            bttv_badges_cache: SingleFlightCache::default(),
+            ffz_badges_cache: SingleFlightCache::default(),
+            bttv_global_emotes_cache: SingleFlightCache::default(),
+            ffz_global_emotes_cache: SingleFlightCache::default(),
+            twitch_global_badges_cache: SingleFlightCache::default(),
+            twitch_global_emotes_cache: SingleFlightCache::default(),
         }
+    }
+
+    pub fn with_community_urls(mut self, urls: CommunityBadgeUrls) -> Self {
+        self.community_urls = urls;
+        self
     }
 
     pub fn default_client(badge_store: Option<TwitchBadgeCatalogStore>) -> Self {
@@ -889,10 +1726,14 @@ impl EmoteProvidersClient {
         )
     }
 
-    pub async fn fetch_bttv_global(&self) -> Result<Vec<EmoteCatalogEntry>, ProviderError> {
+    pub async fn fetch_bttv_global(&self) -> Result<Arc<Vec<EmoteCatalogEntry>>, ProviderError> {
         let url = format!("{}/cached/emotes/global", self.bttv_api_url);
-        let val = self.get_json(&url).await?;
-        Ok(parse_bttv_emotes(&val, true))
+        self.bttv_global_emotes_cache
+            .get_or_try_init(PROCESS_GLOBAL_CATALOG_TTL, || async move {
+                let bytes = self.get_bytes(&url).await?;
+                parse_bttv_emotes_bytes(&bytes, true)
+            })
+            .await
     }
 
     pub async fn fetch_bttv_channel(
@@ -916,17 +1757,21 @@ impl EmoteProvidersClient {
         if !resp.status().is_success() {
             return Err(ProviderError::HttpStatus(resp.status().as_u16()));
         }
-        let val: Value = resp
-            .json()
+        let bytes = resp
+            .bytes()
             .await
-            .map_err(|e| ProviderError::InvalidJson(e.to_string()))?;
-        Ok(parse_bttv_emotes(&val, false))
+            .map_err(|e| ProviderError::Http(e.to_string()))?;
+        parse_bttv_emotes_bytes(&bytes, false)
     }
 
-    pub async fn fetch_ffz_global(&self) -> Result<Vec<EmoteCatalogEntry>, ProviderError> {
+    pub async fn fetch_ffz_global(&self) -> Result<Arc<Vec<EmoteCatalogEntry>>, ProviderError> {
         let url = format!("{}/set/global", self.ffz_api_url);
-        let val = self.get_json(&url).await?;
-        Ok(parse_ffz_emotes(&val, true))
+        self.ffz_global_emotes_cache
+            .get_or_try_init(PROCESS_GLOBAL_CATALOG_TTL, || async move {
+                let bytes = self.get_bytes(&url).await?;
+                parse_ffz_emotes_bytes(&bytes, true)
+            })
+            .await
     }
 
     pub async fn fetch_ffz_room(
@@ -959,51 +1804,45 @@ impl EmoteProvidersClient {
         if !resp.status().is_success() {
             return Err(ProviderError::HttpStatus(resp.status().as_u16()));
         }
-        let val: Value = resp
-            .json()
+        let bytes = resp
+            .bytes()
             .await
+            .map_err(|e| ProviderError::Http(e.to_string()))?;
+        let wire: FfzRoomResponseWire = serde_json::from_slice(&bytes)
             .map_err(|e| ProviderError::InvalidJson(e.to_string()))?;
-        let emotes = parse_ffz_emotes(&val, false);
-        let ffz_global = self.get_ffz_badges().await.unwrap_or_default();
-        let room_badges = parse_ffz_room_badges(clean, &val, &ffz_global);
+        let emotes = build_ffz_emotes(Vec::new(), wire.sets, false);
+        // Never trigger a global FFZ badge fetch from a per-channel room fetch; only consult
+        // the already-loaded global FFZ catalog if present.
+        let room_badges = if let Some(ffz_global) = self.ffz_badges_cache.read_fresh() {
+            build_ffz_room_badges(clean, wire.room, &ffz_global)
+        } else {
+            build_ffz_room_badges(clean, wire.room, &FfzBadgeCatalog::default())
+        };
         Ok((emotes, room_badges))
     }
 
-    pub async fn get_bttv_badges(&self) -> Result<HashMap<String, Vec<ChatBadge>>, ProviderError> {
-        {
-            let guard = self.bttv_badges_cache.lock().await;
-            if let Some((map, exp)) = guard.as_ref()
-                && *exp > Instant::now()
-            {
-                return Ok(map.clone());
-            }
-        }
+    pub async fn get_bttv_badges(&self) -> Result<Arc<CompactBadgeIndex>, ProviderError> {
         let url = format!("{}/cached/badges", self.bttv_api_url);
-        let val = self.get_json(&url).await?;
-        let parsed = parse_bttv_badges(&val);
-        let mut guard = self.bttv_badges_cache.lock().await;
-        *guard = Some((parsed.clone(), Instant::now() + COMMUNITY_BADGE_TTL));
-        Ok(parsed)
+        self.bttv_badges_cache
+            .get_or_try_init(PROCESS_GLOBAL_CATALOG_TTL, || async move {
+                let bytes = self.get_bytes(&url).await?;
+                parse_bttv_badges_bytes(&bytes)
+            })
+            .await
     }
 
-    pub async fn get_ffz_badges(&self) -> Result<FfzBadgeCatalog, ProviderError> {
-        {
-            let guard = self.ffz_badges_cache.lock().await;
-            if let Some((cat, exp)) = guard.as_ref()
-                && *exp > Instant::now()
-            {
-                return Ok(cat.clone());
-            }
-        }
+    pub async fn get_ffz_badges(&self) -> Result<Arc<FfzBadgeCatalog>, ProviderError> {
         let url = format!("{}/badges", self.ffz_api_url);
-        let val = self.get_json(&url).await?;
-        let parsed = parse_ffz_badges(&val);
-        let mut guard = self.ffz_badges_cache.lock().await;
-        *guard = Some((parsed.clone(), Instant::now() + COMMUNITY_BADGE_TTL));
-        Ok(parsed)
+        self.ffz_badges_cache
+            .get_or_try_init(PROCESS_GLOBAL_CATALOG_TTL, || async move {
+                let bytes = self.get_bytes(&url).await?;
+                parse_ffz_badges_bytes(&bytes)
+            })
+            .await
     }
 
-    /// Resolves BTTV, FFZ, and all enabled community badges for a Twitch user.
+    /// Resolves BTTV, FFZ, and all enabled community badges for a single Twitch user by reading
+    /// `Arc`-backed compact catalogs in-place (cloning ONLY the 0–4 matched `ChatBadge`s).
     pub async fn get_provider_and_community_badges(
         &self,
         platform: Platform,
@@ -1017,186 +1856,143 @@ impl EmoteProvidersClient {
         }
         let mut result = Vec::new();
 
-        if let Ok(bttv) = self.get_bttv_badges().await
-            && let Some(list) = bttv.get(user_id)
-        {
-            result.extend(list.iter().cloned());
+        if let Ok(bttv) = self.get_bttv_badges().await {
+            bttv.extend_user_badges(user_id, &mut result);
         }
 
         if let Ok(ffz) = self.get_ffz_badges().await {
-            let mut seen = HashSet::new();
-            for key in [
-                Some(user_id.to_ascii_lowercase()),
-                username.map(str::to_ascii_lowercase),
-            ]
-            .into_iter()
-            .flatten()
-            {
-                if let Some(list) = ffz.by_user_key.get(&key) {
-                    for b in list {
-                        if seen.insert(b.id.clone()) {
-                            result.push(b.clone());
-                        }
-                    }
-                }
-            }
+            ffz.extend_user_badges(user_id, username, &mut result);
         }
 
         if prefs.ffzap {
-            let ids = self.get_ffzap_ids().await;
-            if ids.contains(user_id) {
+            let catalog = self.get_ffzap_catalog().await;
+            if catalog.contains(user_id) {
                 result.push(build_ffzap_badge(user_id));
             }
         }
         if prefs.dankchat {
-            let map = self.get_dankchat_map().await;
-            if let Some(list) = map.get(user_id) {
-                result.extend(list.iter().cloned());
-            }
+            let index = self.get_dankchat_index().await;
+            index.extend_user_badges(user_id, &mut result);
         }
         if prefs.chatsen {
-            let map = self.get_chatsen_map().await;
-            if let Some(list) = map.get(user_id) {
-                result.extend(list.iter().cloned());
-            }
+            let index = self.get_chatsen_index().await;
+            index.extend_user_badges(user_id, &mut result);
         }
         if prefs.homies {
-            let map = self.get_homies_map().await;
-            if let Some(list) = map.get(user_id) {
-                result.extend(list.iter().cloned());
-            }
+            let index = self.get_homies_index().await;
+            index.extend_user_badges(user_id, &mut result);
         }
         if prefs.twir {
-            let map = self.get_twir_map().await;
-            if let Some(list) = map.get(user_id) {
-                result.extend(list.iter().cloned());
-            }
+            let index = self.get_twir_index().await;
+            index.extend_user_badges(user_id, &mut result);
         }
 
         result
     }
 
-    async fn get_ffzap_ids(&self) -> HashSet<String> {
-        {
-            let guard = self.community_caches.lock().await;
-            if let Some((set, exp)) = &guard.ffzap
-                && *exp > Instant::now()
-            {
-                return set.clone();
-            }
-        }
-        let parsed = self
-            .get_json("https://api.ffzap.com/v1/supporters")
+    async fn get_ffzap_catalog(&self) -> Arc<FfzApCatalog> {
+        let url = self.community_urls.ffzap.clone();
+        self.ffzap_cache
+            .get_or_init_default_on_err(
+                PROCESS_GLOBAL_CATALOG_TTL,
+                COMMUNITY_BADGE_ERROR_TTL,
+                || async {
+                    let bytes = self.get_bytes(&url).await?;
+                    parse_ffzap_badges_bytes(&bytes)
+                },
+            )
             .await
-            .map(|v| index_ffzap_badges(&v))
-            .unwrap_or_default();
-        let mut guard = self.community_caches.lock().await;
-        guard.ffzap = Some((parsed.clone(), Instant::now() + COMMUNITY_BADGE_TTL));
-        parsed
     }
 
-    async fn get_dankchat_map(&self) -> HashMap<String, Vec<ChatBadge>> {
-        {
-            let guard = self.community_caches.lock().await;
-            if let Some((m, exp)) = &guard.dankchat
-                && *exp > Instant::now()
-            {
-                return m.clone();
-            }
-        }
-        let parsed = self
-            .get_json("https://flxrs.com/api/badges")
+    async fn get_dankchat_index(&self) -> Arc<CompactBadgeIndex> {
+        let url = self.community_urls.dankchat.clone();
+        self.dankchat_cache
+            .get_or_init_default_on_err(
+                PROCESS_GLOBAL_CATALOG_TTL,
+                COMMUNITY_BADGE_ERROR_TTL,
+                || async {
+                    let bytes = self.get_bytes(&url).await?;
+                    parse_dankchat_badges_bytes(&bytes)
+                },
+            )
             .await
-            .map(|v| index_dankchat_badges(&v))
-            .unwrap_or_default();
-        let mut guard = self.community_caches.lock().await;
-        guard.dankchat = Some((parsed.clone(), Instant::now() + COMMUNITY_BADGE_TTL));
-        parsed
     }
 
-    async fn get_chatsen_map(&self) -> HashMap<String, Vec<ChatBadge>> {
-        {
-            let guard = self.community_caches.lock().await;
-            if let Some((m, exp)) = &guard.chatsen
-                && *exp > Instant::now()
-            {
-                return m.clone();
-            }
-        }
-        let parsed = self
-            .get_json("https://raw.githubusercontent.com/chatsen/resources/master/assets/data.json")
+    async fn get_chatsen_index(&self) -> Arc<CompactBadgeIndex> {
+        let url = self.community_urls.chatsen.clone();
+        self.chatsen_cache
+            .get_or_init_default_on_err(
+                PROCESS_GLOBAL_CATALOG_TTL,
+                COMMUNITY_BADGE_ERROR_TTL,
+                || async {
+                    let bytes = self.get_bytes(&url).await?;
+                    parse_chatsen_badges_bytes(&bytes)
+                },
+            )
             .await
-            .map(|v| index_chatsen_badges(&v))
-            .unwrap_or_default();
-        let mut guard = self.community_caches.lock().await;
-        guard.chatsen = Some((parsed.clone(), Instant::now() + COMMUNITY_BADGE_TTL));
-        parsed
     }
 
-    async fn get_homies_map(&self) -> HashMap<String, Vec<ChatBadge>> {
-        {
-            let guard = self.community_caches.lock().await;
-            if let Some((m, exp)) = &guard.homies
-                && *exp > Instant::now()
-            {
-                return m.clone();
-            }
-        }
-        let parsed = self
-            .get_json("https://chatterinohomies.com/api/badges/list")
+    async fn get_homies_index(&self) -> Arc<CompactBadgeIndex> {
+        let url = self.community_urls.homies.clone();
+        self.homies_cache
+            .get_or_init_default_on_err(
+                PROCESS_GLOBAL_CATALOG_TTL,
+                COMMUNITY_BADGE_ERROR_TTL,
+                || async {
+                    let bytes = self.get_bytes(&url).await?;
+                    parse_homies_badges_bytes(&bytes)
+                },
+            )
             .await
-            .map(|v| index_homies_badges(&v))
-            .unwrap_or_default();
-        let mut guard = self.community_caches.lock().await;
-        guard.homies = Some((parsed.clone(), Instant::now() + COMMUNITY_BADGE_TTL));
-        parsed
     }
 
-    async fn get_twir_map(&self) -> HashMap<String, Vec<ChatBadge>> {
-        {
-            let guard = self.community_caches.lock().await;
-            if let Some((m, exp)) = &guard.twir
-                && *exp > Instant::now()
-            {
-                return m.clone();
-            }
-        }
-        let parsed = self
-            .get_json("https://twir.app/api/v1/public/badges")
+    async fn get_twir_index(&self) -> Arc<CompactBadgeIndex> {
+        let url = self.community_urls.twir.clone();
+        self.twir_cache
+            .get_or_init_default_on_err(
+                PROCESS_GLOBAL_CATALOG_TTL,
+                COMMUNITY_BADGE_ERROR_TTL,
+                || async {
+                    let bytes = self.get_bytes(&url).await?;
+                    parse_twir_badges_bytes(&bytes)
+                },
+            )
             .await
-            .map(|v| index_twir_badges(&v))
-            .unwrap_or_default();
-        let mut guard = self.community_caches.lock().await;
-        guard.twir = Some((parsed.clone(), Instant::now() + COMMUNITY_BADGE_TTL));
-        parsed
     }
 
-    /// Loads global Twitch badges, checking `TwitchBadgeCatalogStore` in SQLite (2h TTL) first,
-    /// then fetching via direct Helix (when authenticated) or backend `/api/twitch/badges`.
+    /// Loads global Twitch badges with single-flight deduplication (fetched once per process),
+    /// checking `TwitchBadgeCatalogStore` in SQLite (2h TTL) first, then fetching via direct Helix
+    /// (when authenticated) or backend `/api/twitch/badges`.
     pub async fn fetch_twitch_global_badges(
         &self,
         auth: Option<&TwitchAuthContext>,
-    ) -> Result<HashMap<String, ChatBadge>, ProviderError> {
-        let now_secs = Utc::now().timestamp();
-        if let Some(store) = &self.badge_store
-            && let Ok(Some(cached)) = store.read(GLOBAL_TWITCH_BADGE_SCOPE)
-            && now_secs - cached.fetched_at < TWITCH_GLOBAL_BADGE_TTL_SECS
-        {
-            return Ok(parse_twitch_badges_payload(&cached.payload));
-        }
+    ) -> Result<Arc<HashMap<String, ChatBadge>>, ProviderError> {
+        self.twitch_global_badges_cache
+            .get_or_try_init(PROCESS_GLOBAL_CATALOG_TTL, || async move {
+                let now_secs = Utc::now().timestamp();
+                if let Some(store) = &self.badge_store
+                    && let Ok(Some(cached)) = store.read(GLOBAL_TWITCH_BADGE_SCOPE)
+                    && now_secs - cached.fetched_at < TWITCH_GLOBAL_BADGE_TTL_SECS
+                {
+                    return Ok(parse_twitch_badges_payload(&cached.payload));
+                }
 
-        let payload = if let Some(auth) = auth {
-            let url = format!("{}/chat/badges/global", self.twitch_helix_url);
-            self.get_helix_json(&url, auth).await?
-        } else {
-            let url = format!("{}/api/twitch/badges", self.backend_url);
-            self.get_backend_json(&url).await?
-        };
+                let bytes = if let Some(auth) = auth {
+                    let url = format!("{}/chat/badges/global", self.twitch_helix_url);
+                    self.get_helix_bytes(&url, auth).await?
+                } else {
+                    let url = format!("{}/api/twitch/badges", self.backend_url);
+                    self.get_backend_bytes(&url).await?
+                };
 
-        if let Some(store) = &self.badge_store {
-            let _ = store.write(GLOBAL_TWITCH_BADGE_SCOPE, &payload, now_secs);
-        }
-        Ok(parse_twitch_badges_payload(&payload))
+                if let Some(store) = &self.badge_store
+                    && let Ok(payload_val) = serde_json::from_slice::<Value>(&bytes)
+                {
+                    let _ = store.write(GLOBAL_TWITCH_BADGE_SCOPE, &payload_val, now_secs);
+                }
+                parse_twitch_badges_bytes(&bytes)
+            })
+            .await
     }
 
     /// Loads channel Twitch badges, checking `TwitchBadgeCatalogStore` in SQLite (`channel:<login>`,
@@ -1219,14 +2015,14 @@ impl EmoteProvidersClient {
             return Ok(parse_twitch_badges_payload(&cached.payload));
         }
 
-        let payload = match (auth, broadcaster_id) {
+        let bytes = match (auth, broadcaster_id) {
             (Some(auth), Some(bid)) if !bid.is_empty() => {
                 let url = format!(
                     "{}/chat/badges?broadcaster_id={}",
                     self.twitch_helix_url,
                     urlencoding::encode(bid)
                 );
-                self.get_helix_json(&url, auth).await?
+                self.get_helix_bytes(&url, auth).await?
             }
             _ => {
                 let url = format!(
@@ -1234,39 +2030,42 @@ impl EmoteProvidersClient {
                     self.backend_url,
                     urlencoding::encode(&login)
                 );
-                self.get_backend_json(&url).await?
+                self.get_backend_bytes(&url).await?
             }
         };
 
-        if let Some(store) = &self.badge_store {
-            let _ = store.write(&scope, &payload, now_secs);
+        if let Some(store) = &self.badge_store
+            && let Ok(payload_val) = serde_json::from_slice::<Value>(&bytes)
+        {
+            let _ = store.write(&scope, &payload_val, now_secs);
         }
-        Ok(parse_twitch_badges_payload(&payload))
+        parse_twitch_badges_bytes(&bytes)
     }
 
-    /// Fetches Twitch global, channel, and user-unlocked emotes from Helix for `EmotePicker`,
-    /// marking tier 1/2/3 & locked subscriber emotes.
-    pub async fn fetch_twitch_helix_emotes(
+    /// Fetches Twitch global emotes strictly once per process with single-flight deduplication.
+    pub async fn fetch_twitch_global_emotes(
+        &self,
+        auth: &TwitchAuthContext,
+    ) -> Result<Arc<Vec<EmoteCatalogEntry>>, ProviderError> {
+        let url = format!("{}/chat/emotes/global", self.twitch_helix_url);
+        self.twitch_global_emotes_cache
+            .get_or_try_init(PROCESS_GLOBAL_CATALOG_TTL, || async move {
+                let bytes = self.get_helix_bytes(&url, auth).await?;
+                let (parsed, _) =
+                    parse_twitch_helix_emotes_bytes(&bytes, EmoteSource::Global, None)?;
+                Ok(parsed.into_iter().map(|e| e.entry).collect())
+            })
+            .await
+    }
+
+    /// Fetches channel-scoped (and optional user-unlocked) Twitch Helix emotes WITHOUT re-fetching
+    /// `/chat/emotes/global`.
+    pub async fn fetch_twitch_channel_helix_emotes(
         &self,
         auth: &TwitchAuthContext,
         broadcaster_id: Option<&str>,
         user_id: Option<&str>,
-    ) -> Result<
-        (
-            Vec<EmoteCatalogEntry>,
-            Vec<TwitchSubEmoteEntry>,
-            Vec<EmoteCatalogEntry>,
-        ),
-        ProviderError,
-    > {
-        let global_url = format!("{}/chat/emotes/global", self.twitch_helix_url);
-        let global_json = self.get_helix_json(&global_url, auth).await?;
-        let global_emotes: Vec<EmoteCatalogEntry> =
-            parse_twitch_helix_emotes(&global_json, EmoteSource::Global, None)
-                .into_iter()
-                .map(|e| e.entry)
-                .collect();
-
+    ) -> Result<(Vec<TwitchSubEmoteEntry>, Vec<EmoteCatalogEntry>), ProviderError> {
         let mut user_emotes = Vec::new();
         let mut unlocked_ids = HashSet::new();
         if let Some(uid) = user_id.filter(|s| !s.is_empty()) {
@@ -1285,18 +2084,14 @@ impl EmoteProvidersClient {
                     url.push_str("&after=");
                     url.push_str(&urlencoding::encode(c));
                 }
-                let page = self.get_helix_json(&url, auth).await?;
-                let parsed = parse_twitch_helix_emotes(&page, EmoteSource::Collectibles, None);
+                let bytes = self.get_helix_bytes(&url, auth).await?;
+                let (parsed, next_cursor) =
+                    parse_twitch_helix_emotes_bytes(&bytes, EmoteSource::Collectibles, None)?;
                 for item in parsed {
                     unlocked_ids.insert(item.entry.id.clone());
                     user_emotes.push(item.entry);
                 }
-                cursor = page
-                    .get("pagination")
-                    .and_then(|p| p.get("cursor"))
-                    .and_then(Value::as_str)
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_string);
+                cursor = next_cursor;
                 if cursor.is_none() {
                     break;
                 }
@@ -1310,20 +2105,43 @@ impl EmoteProvidersClient {
                 self.twitch_helix_url,
                 urlencoding::encode(bid)
             );
-            let ch_json = self.get_helix_json(&ch_url, auth).await?;
+            let bytes = self.get_helix_bytes(&ch_url, auth).await?;
             let unlocked_ref = if user_id.is_some() {
                 Some(&unlocked_ids)
             } else {
                 None
             };
-            channel_emotes =
-                parse_twitch_helix_emotes(&ch_json, EmoteSource::Channel, unlocked_ref);
+            let (parsed, _) =
+                parse_twitch_helix_emotes_bytes(&bytes, EmoteSource::Channel, unlocked_ref)?;
+            channel_emotes = parsed;
         }
 
+        Ok((channel_emotes, user_emotes))
+    }
+
+    /// Fetches Twitch global (single-flight cached), channel, and user-unlocked emotes from Helix
+    /// for `EmotePicker`, marking tier 1/2/3 & locked subscriber emotes.
+    pub async fn fetch_twitch_helix_emotes(
+        &self,
+        auth: &TwitchAuthContext,
+        broadcaster_id: Option<&str>,
+        user_id: Option<&str>,
+    ) -> Result<
+        (
+            Vec<EmoteCatalogEntry>,
+            Vec<TwitchSubEmoteEntry>,
+            Vec<EmoteCatalogEntry>,
+        ),
+        ProviderError,
+    > {
+        let global_emotes = (*self.fetch_twitch_global_emotes(auth).await?).clone();
+        let (channel_emotes, user_emotes) = self
+            .fetch_twitch_channel_helix_emotes(auth, broadcaster_id, user_id)
+            .await?;
         Ok((global_emotes, channel_emotes, user_emotes))
     }
 
-    async fn get_json(&self, url: &str) -> Result<Value, ProviderError> {
+    async fn get_bytes(&self, url: &str) -> Result<Vec<u8>, ProviderError> {
         let resp = self
             .http
             .get(url)
@@ -1333,16 +2151,17 @@ impl EmoteProvidersClient {
         if !resp.status().is_success() {
             return Err(ProviderError::HttpStatus(resp.status().as_u16()));
         }
-        resp.json()
+        resp.bytes()
             .await
-            .map_err(|e| ProviderError::InvalidJson(e.to_string()))
+            .map(|b| b.to_vec())
+            .map_err(|e| ProviderError::Http(e.to_string()))
     }
 
-    async fn get_helix_json(
+    async fn get_helix_bytes(
         &self,
         url: &str,
         auth: &TwitchAuthContext,
-    ) -> Result<Value, ProviderError> {
+    ) -> Result<Vec<u8>, ProviderError> {
         let resp = self
             .http
             .get(url)
@@ -1354,12 +2173,13 @@ impl EmoteProvidersClient {
         if !resp.status().is_success() {
             return Err(ProviderError::HttpStatus(resp.status().as_u16()));
         }
-        resp.json()
+        resp.bytes()
             .await
-            .map_err(|e| ProviderError::InvalidJson(e.to_string()))
+            .map(|b| b.to_vec())
+            .map_err(|e| ProviderError::Http(e.to_string()))
     }
 
-    async fn get_backend_json(&self, url: &str) -> Result<Value, ProviderError> {
+    async fn get_backend_bytes(&self, url: &str) -> Result<Vec<u8>, ProviderError> {
         let mut req = self.http.get(url);
         if let Some(secret) = &self.client_secret {
             req = req.header(DESKTOP_CLIENT_SECRET_HEADER, secret);
@@ -1371,15 +2191,48 @@ impl EmoteProvidersClient {
         if !resp.status().is_success() {
             return Err(ProviderError::HttpStatus(resp.status().as_u16()));
         }
-        resp.json()
+        resp.bytes()
             .await
-            .map_err(|e| ProviderError::InvalidJson(e.to_string()))
+            .map(|b| b.to_vec())
+            .map_err(|e| ProviderError::Http(e.to_string()))
     }
 }
 
 // ============================================================
 // Avatar Resolver (Twitch + Kick, 2,000-entry LRU, in-flight dedup)
 // ============================================================
+
+#[derive(Deserialize)]
+struct TwitchUsersAvatarResponse {
+    #[serde(default)]
+    data: Vec<TwitchUserAvatarItem>,
+}
+
+#[derive(Deserialize)]
+struct TwitchUserAvatarItem {
+    #[serde(default)]
+    profile_image_url: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct BackendUserAvatarResponse {
+    #[serde(default, rename = "avatarUrl")]
+    avatar_url: Option<String>,
+    #[serde(default)]
+    profile_image_url: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct KickChannelAvatarResponse {
+    #[serde(default)]
+    user: Option<KickChannelAvatarUser>,
+}
+
+#[derive(Deserialize)]
+struct KickChannelAvatarUser {
+    #[serde(default)]
+    profile_pic: Option<String>,
+}
 
 struct AvatarCacheEntry {
     url: Option<String>,
@@ -1545,16 +2398,14 @@ impl AvatarResolver {
                 .send()
                 .await
                 && resp.status().is_success()
-                && let Ok(val) = resp.json::<Value>().await
+                && let Ok(parsed) = resp.json::<TwitchUsersAvatarResponse>().await
             {
-                return val
-                    .get("data")
-                    .and_then(Value::as_array)
-                    .and_then(|arr| arr.first())
-                    .and_then(|u| u.get("profile_image_url"))
-                    .and_then(Value::as_str)
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_string);
+                return parsed
+                    .data
+                    .into_iter()
+                    .next()
+                    .and_then(|u| u.profile_image_url)
+                    .filter(|s| !s.is_empty());
             }
         }
 
@@ -1571,12 +2422,11 @@ impl AvatarResolver {
         if !resp.status().is_success() {
             return None;
         }
-        let val: Value = resp.json().await.ok()?;
-        val.get("avatarUrl")
-            .or_else(|| val.get("profile_image_url"))
-            .and_then(Value::as_str)
+        let parsed: BackendUserAvatarResponse = resp.json().await.ok()?;
+        parsed
+            .avatar_url
+            .or(parsed.profile_image_url)
             .filter(|s| !s.is_empty())
-            .map(str::to_string)
     }
 
     async fn fetch_kick_avatar(&self, slug: &str) -> Option<String> {
@@ -1595,11 +2445,10 @@ impl AvatarResolver {
         if !resp.status().is_success() {
             return None;
         }
-        let val: Value = resp.json().await.ok()?;
-        val.get("user")
-            .and_then(|u| u.get("profile_pic"))
-            .and_then(Value::as_str)
+        let parsed: KickChannelAvatarResponse = resp.json().await.ok()?;
+        parsed
+            .user
+            .and_then(|u| u.profile_pic)
             .filter(|s| !s.is_empty())
-            .map(str::to_string)
     }
 }

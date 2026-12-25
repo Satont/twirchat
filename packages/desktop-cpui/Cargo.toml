@@ -15,6 +15,7 @@ path = "src/main.rs"
 
 [dependencies]
 cpui = { version = "0.4.3", features = ["jpeg", "webp"] }
+mimalloc = { version = "0.1", default-features = false }
 tokio = { version = "1", features = [
   "rt-multi-thread",
   "macros",

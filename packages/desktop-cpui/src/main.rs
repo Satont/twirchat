@@ -1,6 +1,9 @@
 use cpui::{Appearance, Options};
 use tracing_subscriber::EnvFilter;
 
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 use twirchat_cpui::assets::{app_window_icon, build_font_set};
 use twirchat_cpui::config::AppConfig;
 use twirchat_cpui::runtime::AppRuntime;

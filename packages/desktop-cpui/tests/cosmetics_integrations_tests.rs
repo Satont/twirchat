@@ -1744,3 +1744,396 @@ done
         plugin_id: "echo-test".to_string(),
     };
 }
+
+// ============================================================
+// 13. P0/P1 Performance & Scale Guarantees (Compact Badges, Single-Flight,
+//     Byte-Budgeted ImageCache, Hibernation, O(Words) Enricher, CoalescedWaker)
+// ============================================================
+
+#[tokio::test]
+async fn compact_badge_indexes_and_process_wide_single_flight_dedup() {
+    use axum::routing::get;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use twirchat_cpui::cosmetics::{
+        CommunityBadgeUrls, TwitchAuthContext, parse_ffz_badges_bytes, parse_ffzap_badges_bytes,
+        parse_homies_badges_bytes,
+    };
+    use twirchat_cpui::model::CommunityBadgePreferences;
+
+    // 1. Scale test: 41,600-user FFZ badges + 10,000-user Homies + 10,000-user FFZ:AP
+    let mut ffz_users = Vec::with_capacity(41_600);
+    for i in 1u64..=41_600 {
+        ffz_users.push(i);
+    }
+    let ffz_json = serde_json::to_vec(&json!({
+        "badges": [
+            { "id": 1, "title": "FFZ Supporter", "urls": { "4": "https://cdn.frankerfacez.com/badge/1/4" } },
+            { "id": 2, "title": "FFZ Bot", "urls": { "2": "https://cdn.frankerfacez.com/badge/2/2" } }
+        ],
+        "users": {
+            "1": ffz_users,
+            "2": ["nightbot", 42]
+        }
+    }))
+    .expect("serialize ffz");
+    let ffz_cat = parse_ffz_badges_bytes(&ffz_json).expect("parse ffz compact");
+    assert_eq!(ffz_cat.def_count(), 2);
+    assert_eq!(ffz_cat.user_count(), 41_601);
+    let u42 = ffz_cat.lookup_user("42", Some("NightBot"));
+    assert_eq!(u42.len(), 2);
+    assert!(ffz_cat.lookup_user("999999", None).is_empty());
+
+    let homies_items: Vec<serde_json::Value> = (1u64..=10_000)
+        .map(|i| {
+            json!({
+                "userId": i.to_string(),
+                "badgeId": format!("h{}", i % 25),
+                "image3": format!("https://cdn.example.com/h{}.png", i % 25),
+                "tooltip": format!("Homie #{}", i % 25)
+            })
+        })
+        .collect();
+    let homies_json = serde_json::to_vec(&homies_items).expect("serialize homies");
+    let homies_idx = parse_homies_badges_bytes(&homies_json).expect("parse homies compact");
+    assert_eq!(homies_idx.user_count(), 10_000);
+    assert_eq!(
+        homies_idx.def_count(),
+        25,
+        "identical badge defs deduplicated"
+    );
+    assert_eq!(homies_idx.lookup_user("100")[0].text, "Homie #0");
+
+    let ffzap_items: Vec<serde_json::Value> = (1u64..=10_000)
+        .map(|i| json!({ "id": i.to_string() }))
+        .collect();
+    let ffzap_json = serde_json::to_vec(&ffzap_items).expect("serialize ffzap");
+    let ffzap_cat = parse_ffzap_badges_bytes(&ffzap_json).expect("parse ffzap");
+    assert_eq!(ffzap_cat.len(), 10_000);
+    assert!(ffzap_cat.contains("5432"));
+    assert!(!ffzap_cat.contains("54321"));
+
+    // 2. Single-flight deduplication under 32 concurrent callers across ALL global catalogs
+    let ffz_badge_hits = Arc::new(AtomicUsize::new(0));
+    let bttv_badge_hits = Arc::new(AtomicUsize::new(0));
+    let homies_hits = Arc::new(AtomicUsize::new(0));
+    let ffzap_hits = Arc::new(AtomicUsize::new(0));
+    let dank_hits = Arc::new(AtomicUsize::new(0));
+    let chatsen_hits = Arc::new(AtomicUsize::new(0));
+    let twir_hits = Arc::new(AtomicUsize::new(0));
+    let stv_global_hits = Arc::new(AtomicUsize::new(0));
+    let bttv_global_hits = Arc::new(AtomicUsize::new(0));
+    let ffz_global_hits = Arc::new(AtomicUsize::new(0));
+    let helix_global_hits = Arc::new(AtomicUsize::new(0));
+    let helix_badge_hits = Arc::new(AtomicUsize::new(0));
+
+    let c_ffz_b = Arc::clone(&ffz_badge_hits);
+    let c_bttv_b = Arc::clone(&bttv_badge_hits);
+    let c_homies = Arc::clone(&homies_hits);
+    let c_ffzap = Arc::clone(&ffzap_hits);
+    let c_dank = Arc::clone(&dank_hits);
+    let c_chatsen = Arc::clone(&chatsen_hits);
+    let c_twir = Arc::clone(&twir_hits);
+    let c_stv_g = Arc::clone(&stv_global_hits);
+    let c_bttv_g = Arc::clone(&bttv_global_hits);
+    let c_ffz_g = Arc::clone(&ffz_global_hits);
+    let c_helix_g = Arc::clone(&helix_global_hits);
+    let c_helix_b = Arc::clone(&helix_badge_hits);
+
+    let app = Router::new()
+        .route(
+            "/ffz/badges",
+            get(move || {
+                let c = Arc::clone(&c_ffz_b);
+                async move {
+                    tokio::time::sleep(Duration::from_millis(15)).await;
+                    c.fetch_add(1, Ordering::SeqCst);
+                    r#"{"badges":[{"id":1,"title":"FFZ","urls":{"2":"https://cdn.frankerfacez.com/b/1"}}],"users":{"1":[100]}}"#
+                }
+            }),
+        )
+        .route(
+            "/ffz/room/id/{id}",
+            get(|| async { r#"{"room":{"user_badge_ids":{"1":[100]}},"sets":{}}"# }),
+        )
+        .route(
+            "/ffz/set/global",
+            get(move || {
+                let c = Arc::clone(&c_ffz_g);
+                async move {
+                    tokio::time::sleep(Duration::from_millis(15)).await;
+                    c.fetch_add(1, Ordering::SeqCst);
+                    r#"{"default_sets":[3],"sets":{"3":{"id":3,"emoticons":[]}}}"#
+                }
+            }),
+        )
+        .route(
+            "/bttv/cached/badges",
+            get(move || {
+                let c = Arc::clone(&c_bttv_b);
+                async move {
+                    tokio::time::sleep(Duration::from_millis(15)).await;
+                    c.fetch_add(1, Ordering::SeqCst);
+                    r#"[{"providerId":"100","badge":{"type":"pro","description":"BTTV","svg":"https://cdn.betterttv.net/b.svg"}}]"#
+                }
+            }),
+        )
+        .route(
+            "/bttv/cached/emotes/global",
+            get(move || {
+                let c = Arc::clone(&c_bttv_g);
+                async move {
+                    tokio::time::sleep(Duration::from_millis(15)).await;
+                    c.fetch_add(1, Ordering::SeqCst);
+                    r#"[]"#
+                }
+            }),
+        )
+        .route(
+            "/homies",
+            get(move || {
+                let c = Arc::clone(&c_homies);
+                async move {
+                    tokio::time::sleep(Duration::from_millis(15)).await;
+                    c.fetch_add(1, Ordering::SeqCst);
+                    r#"[{"userId":"100","badgeId":"h1","image3":"https://cdn.example/h.png","tooltip":"Homie"}]"#
+                }
+            }),
+        )
+        .route(
+            "/ffzap",
+            get(move || {
+                let c = Arc::clone(&c_ffzap);
+                async move {
+                    tokio::time::sleep(Duration::from_millis(15)).await;
+                    c.fetch_add(1, Ordering::SeqCst);
+                    r#"[{"id":"100"}]"#
+                }
+            }),
+        )
+        .route(
+            "/dankchat",
+            get(move || {
+                let c = Arc::clone(&c_dank);
+                async move {
+                    tokio::time::sleep(Duration::from_millis(15)).await;
+                    c.fetch_add(1, Ordering::SeqCst);
+                    r#"[{"type":"Dank","url":"https://flxrs.com/d.png","users":["100"]}]"#
+                }
+            }),
+        )
+        .route(
+            "/chatsen",
+            get(move || {
+                let c = Arc::clone(&c_chatsen);
+                async move {
+                    tokio::time::sleep(Duration::from_millis(15)).await;
+                    c.fetch_add(1, Ordering::SeqCst);
+                    r#"{"badges":[{"name":"developer","title":"Dev","image":"https://example.com/d.png"}],"users":[{"id":"100","badges":[{"badgeName":"developer"}]}]}"#
+                }
+            }),
+        )
+        .route(
+            "/twir",
+            get(move || {
+                let c = Arc::clone(&c_twir);
+                async move {
+                    tokio::time::sleep(Duration::from_millis(15)).await;
+                    c.fetch_add(1, Ordering::SeqCst);
+                    r#"[{"id":"t1","name":"Twir","url":"https://twir.app/t.png","users":["100"]}]"#
+                }
+            }),
+        )
+        .route(
+            "/7tv/v3/emote-sets/global",
+            get(move || {
+                let c = Arc::clone(&c_stv_g);
+                async move {
+                    tokio::time::sleep(Duration::from_millis(15)).await;
+                    c.fetch_add(1, Ordering::SeqCst);
+                    r#"{"name":"Global","emotes":[]}"#
+                }
+            }),
+        )
+        .route(
+            "/helix/chat/emotes/global",
+            get(move || {
+                let c = Arc::clone(&c_helix_g);
+                async move {
+                    tokio::time::sleep(Duration::from_millis(15)).await;
+                    c.fetch_add(1, Ordering::SeqCst);
+                    r#"{"data":[]}"#
+                }
+            }),
+        )
+        .route(
+            "/helix/chat/emotes",
+            get(|| async { r#"{"data":[]}"# }),
+        )
+        .route(
+            "/helix/chat/badges/global",
+            get(move || {
+                let c = Arc::clone(&c_helix_b);
+                async move {
+                    tokio::time::sleep(Duration::from_millis(15)).await;
+                    c.fetch_add(1, Ordering::SeqCst);
+                    r#"{"data":[]}"#
+                }
+            }),
+        );
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+
+    let providers = EmoteProvidersClient::new(
+        format!("http://{addr}/bttv"),
+        format!("http://{addr}/ffz"),
+        format!("http://{addr}/helix"),
+        format!("http://{addr}/backend"),
+        None,
+        None,
+    )
+    .with_community_urls(CommunityBadgeUrls {
+        ffzap: format!("http://{addr}/ffzap"),
+        dankchat: format!("http://{addr}/dankchat"),
+        chatsen: format!("http://{addr}/chatsen"),
+        homies: format!("http://{addr}/homies"),
+        twir: format!("http://{addr}/twir"),
+    });
+    let stv = SevenTvClient::new(format!("http://{addr}/7tv"));
+    let auth = TwitchAuthContext {
+        access_token: "tok".to_string(),
+        client_id: "cid".to_string(),
+    };
+
+    // Per-channel fetch_ffz_room and fetch_twitch_channel_helix_emotes MUST NOT trigger global fetches!
+    let _ = providers.fetch_ffz_room("12345").await.expect("ffz room");
+    let _ = providers
+        .fetch_twitch_channel_helix_emotes(&auth, Some("12345"), None)
+        .await
+        .expect("helix channel");
+    assert_eq!(ffz_badge_hits.load(Ordering::SeqCst), 0);
+    assert_eq!(helix_global_hits.load(Ordering::SeqCst), 0);
+
+    // Fire 32 concurrent tasks hammering EVERY global catalog simultaneously.
+    let prefs = CommunityBadgePreferences {
+        ffzap: true,
+        dankchat: true,
+        chatsen: true,
+        homies: true,
+        twir: true,
+    };
+    let mut handles = Vec::new();
+    for _ in 0..32 {
+        let p = providers.clone();
+        let s = stv.clone();
+        let a = auth.clone();
+        let pr = prefs.clone();
+        handles.push(tokio::spawn(async move {
+            let badges = p
+                .get_provider_and_community_badges(Platform::Twitch, "100", None, &pr, true)
+                .await;
+            assert_eq!(badges.len(), 7);
+            let _ = s.fetch_global_emotes().await.expect("7tv global");
+            let _ = p.fetch_bttv_global().await.expect("bttv global");
+            let _ = p.fetch_ffz_global().await.expect("ffz global");
+            let _ = p
+                .fetch_twitch_global_badges(Some(&a))
+                .await
+                .expect("twitch badges");
+            let _ = p
+                .fetch_twitch_global_emotes(&a)
+                .await
+                .expect("twitch emotes");
+        }));
+    }
+    for h in handles {
+        h.await.expect("task ok");
+    }
+
+    assert_eq!(ffz_badge_hits.load(Ordering::SeqCst), 1);
+    assert_eq!(bttv_badge_hits.load(Ordering::SeqCst), 1);
+    assert_eq!(homies_hits.load(Ordering::SeqCst), 1);
+    assert_eq!(ffzap_hits.load(Ordering::SeqCst), 1);
+    assert_eq!(dank_hits.load(Ordering::SeqCst), 1);
+    assert_eq!(chatsen_hits.load(Ordering::SeqCst), 1);
+    assert_eq!(twir_hits.load(Ordering::SeqCst), 1);
+    assert_eq!(stv_global_hits.load(Ordering::SeqCst), 1);
+    assert_eq!(bttv_global_hits.load(Ordering::SeqCst), 1);
+    assert_eq!(ffz_global_hits.load(Ordering::SeqCst), 1);
+    assert_eq!(helix_global_hits.load(Ordering::SeqCst), 1);
+    assert_eq!(helix_badge_hits.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn image_cache_byte_budget_hibernation_and_paint_cache_budget() {
+    use tempfile::TempDir;
+    use twirchat_cpui::cosmetics::{ANIMATION_HIBERNATE_FRAMES, CoalescedWaker};
+
+    let tmp = TempDir::new().expect("tempdir");
+    // Tiny 128 KiB image budget to force LRU eviction cleanly.
+    let mut cache =
+        ImageCache::with_budgets(tmp.path().to_path_buf(), 64, 128 * 1024, 64, 64 * 1024, 2);
+
+    // Insert 10 static 100x100 PNGs (~40 KiB RGBA each -> 400 KiB total > 128 KiB budget).
+    let now = Instant::now();
+    for i in 0..10u8 {
+        let img = image::RgbaImage::from_pixel(100, 100, image::Rgba([i * 20, 80, 120, 255]));
+        let mut png = Vec::new();
+        image::DynamicImage::ImageRgba8(img)
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .expect("encode png");
+        cache
+            .insert_bytes(format!("https://cdn.example/img_{i}.png"), png, now)
+            .expect("insert");
+    }
+    let (img_bytes, _) = cache.memory_bytes();
+    assert!(
+        img_bytes <= 128 * 1024,
+        "byte budget must bound cached RGBA bytes ({img_bytes} > 131072)"
+    );
+    assert!(cache.stats().0 <= 4);
+
+    // Off-screen animated GIF hibernation after 90 frames drops compressed bytes & decoder.
+    let gif_bytes = encode_animated_gif(&[
+        (32, 32, [255, 0, 0, 255].repeat(32 * 32), 40),
+        (32, 32, [0, 255, 0, 255].repeat(32 * 32), 40),
+    ])
+    .expect("gif");
+    let anim_url = "https://cdn.example/anim.gif";
+    cache
+        .insert_disk_backed_bytes(anim_url, gif_bytes, now)
+        .expect("insert disk-backed gif");
+    let (bmp_before, _) = cache
+        .get_or_request(anim_url, 10, None)
+        .expect("visible anim");
+    assert_eq!(bmp_before.size(), (32, 32));
+    assert_eq!(cache.is_animated_hibernated(anim_url), Some(false));
+    let bytes_active = cache.memory_bytes().0;
+
+    // Advance past 90 off-screen frames -> must hibernate & shrink RAM!
+    cache.advance_animations(
+        now + Duration::from_secs(5),
+        10 + ANIMATION_HIBERNATE_FRAMES + 5,
+    );
+    assert_eq!(cache.is_animated_hibernated(anim_url), Some(true));
+    assert!(
+        cache.memory_bytes().0 < bytes_active,
+        "hibernation must free decoder + disk-backed compressed bytes"
+    );
+    // Re-drawing still immediately returns preserved current Bitmap with zero flicker!
+    let (bmp_hibernated, _) = cache
+        .get_or_request(anim_url, 200, None)
+        .expect("preserved bitmap");
+    assert_eq!(bmp_hibernated.size(), (32, 32));
+
+    // CoalescedWaker coalesces until clear_queued().
+    let cw = CoalescedWaker::new();
+    assert!(!cw.is_queued());
+    cw.wake();
+    assert!(cw.is_queued());
+    cw.clear_queued();
+    assert!(!cw.is_queued());
+}

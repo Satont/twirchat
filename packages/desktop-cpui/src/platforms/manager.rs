@@ -149,9 +149,8 @@ pub struct PlatformCoordinator {
     youtube_auth: Option<YouTubeAuth>,
     status_poller: Arc<Mutex<StatusPoller>>,
     home_adapters: Arc<Mutex<HashMap<Platform, (String, ActiveAdapter)>>>,
-    home_buffer: Arc<RwLock<MessageRingBuffer>>,
     watched_active: Arc<Mutex<HashMap<String, ActiveWatchedEntry>>>,
-    watched_buffers: Arc<RwLock<HashMap<String, MessageRingBuffer>>>,
+    activation_sem: Arc<Semaphore>,
     connection_states: Arc<RwLock<HashMap<String, PlatformConnectionState>>>,
     internal_tx: mpsc::Sender<PlatformRuntimeEvent>,
     broadcast_tx: broadcast::Sender<PlatformRuntimeEvent>,
@@ -199,15 +198,11 @@ impl PlatformCoordinator {
         let (broadcast_tx, _) = broadcast::channel(1024);
         let (pump_shutdown, pump_shutdown_rx) = watch::channel(false);
 
-        let home_buffer = Arc::new(RwLock::new(MessageRingBuffer::new(HOME_BUFFER_CAPACITY)));
-        let watched_buffers = Arc::new(RwLock::new(HashMap::new()));
         let connection_states = Arc::new(RwLock::new(HashMap::new()));
 
         let pump_task = tokio::spawn(run_event_pump(
             internal_rx,
             broadcast_tx.clone(),
-            home_buffer.clone(),
-            watched_buffers.clone(),
             connection_states.clone(),
             pump_shutdown_rx,
         ));
@@ -227,9 +222,8 @@ impl PlatformCoordinator {
             youtube_auth,
             status_poller: Arc::new(Mutex::new(status_poller)),
             home_adapters: Arc::new(Mutex::new(HashMap::new())),
-            home_buffer,
             watched_active: Arc::new(Mutex::new(HashMap::new())),
-            watched_buffers,
+            activation_sem: Arc::new(Semaphore::new(MAX_CONCURRENT_ACTIVATIONS)),
             connection_states,
             internal_tx,
             broadcast_tx,
@@ -336,12 +330,8 @@ impl PlatformCoordinator {
         }
     }
 
-    pub async fn home_messages(&self) -> Vec<NormalizedChatMessage> {
-        self.home_buffer.read().await.snapshot()
-    }
-
     // ============================================================
-    // WatchedChannelManager (lazy activation + 200-msg buffers)
+    // WatchedChannelManager (lazy activation + history preload)
     // ============================================================
 
     /// Synchronizes active watched channel connections to match the currently open tab/split IDs.
@@ -391,21 +381,18 @@ impl PlatformCoordinator {
                 .collect()
         };
 
-        let sem = Arc::new(Semaphore::new(MAX_CONCURRENT_ACTIVATIONS));
         let mut newly_activated = Vec::new();
 
         for wid in missing_ids {
             let Some(channel) = self.watched_store.find_by_id(&wid)? else {
                 continue;
             };
-            let _permit = sem.acquire().await.map_err(|_| NetError::Cancelled)?;
-
-            let buf_key = watched_buffer_key(channel.platform, &channel.channel_slug);
-            self.watched_buffers
-                .write()
+            let permit = self
+                .activation_sem
+                .clone()
+                .acquire_owned()
                 .await
-                .entry(buf_key.clone())
-                .or_insert_with(|| MessageRingBuffer::new(WATCHED_BUFFER_CAPACITY));
+                .map_err(|_| NetError::Cancelled)?;
 
             let sender_account =
                 self.resolve_sender_account(channel.platform, None, Some(&channel.id))?;
@@ -425,32 +412,6 @@ impl PlatformCoordinator {
                     .await;
             }
 
-            if self.preload_history && channel.platform == Platform::Twitch {
-                let history_client = self.twitch_history.clone();
-                let slug = channel.channel_slug.clone();
-                let buffers = self.watched_buffers.clone();
-                let event_tx = self.internal_tx.clone();
-                tokio::spawn(async move {
-                    let query = TwitchHistoryQuery {
-                        channel: slug.clone(),
-                        limit: WATCHED_BUFFER_CAPACITY,
-                        ..TwitchHistoryQuery::default()
-                    };
-                    match history_client.fetch(&query).await {
-                        Ok(msgs) if !msgs.is_empty() => {
-                            if let Some(buf) = buffers.write().await.get_mut(&buf_key) {
-                                buf.prepend_history(msgs.clone());
-                            }
-                            let _ = event_tx.send(PlatformRuntimeEvent::ChatBatch(msgs)).await;
-                        }
-                        Ok(_) => {}
-                        Err(err) => {
-                            debug!(channel = %slug, error = %err, "recent history preload skipped");
-                        }
-                    }
-                });
-            }
-
             self.watched_active.lock().await.insert(
                 channel.id.clone(),
                 ActiveWatchedEntry {
@@ -459,6 +420,33 @@ impl PlatformCoordinator {
                 },
             );
             newly_activated.push(channel.id);
+
+            if self.preload_history && channel.platform == Platform::Twitch {
+                let history_client = self.twitch_history.clone();
+                let slug = channel.channel_slug.clone();
+                let event_tx = self.internal_tx.clone();
+                tokio::spawn(async move {
+                    // Hold the activation semaphore permit until history preload completes
+                    // so at most MAX_CONCURRENT_ACTIVATIONS (4) channels preload at once.
+                    let _permit = permit;
+                    let query = TwitchHistoryQuery {
+                        channel: slug.clone(),
+                        limit: WATCHED_BUFFER_CAPACITY,
+                        ..TwitchHistoryQuery::default()
+                    };
+                    match history_client.fetch(&query).await {
+                        Ok(msgs) if !msgs.is_empty() => {
+                            let _ = event_tx.send(PlatformRuntimeEvent::ChatBatch(msgs)).await;
+                        }
+                        Ok(_) => {}
+                        Err(err) => {
+                            debug!(channel = %slug, error = %err, "recent history preload skipped");
+                        }
+                    }
+                });
+            } else {
+                drop(permit);
+            }
         }
 
         info!(
@@ -470,20 +458,6 @@ impl PlatformCoordinator {
 
     pub async fn active_watched_channel_ids(&self) -> Vec<String> {
         self.watched_active.lock().await.keys().cloned().collect()
-    }
-
-    pub async fn watched_messages(
-        &self,
-        platform: Platform,
-        channel_slug: &str,
-    ) -> Vec<NormalizedChatMessage> {
-        let key = watched_buffer_key(platform, channel_slug);
-        self.watched_buffers
-            .read()
-            .await
-            .get(&key)
-            .map(MessageRingBuffer::snapshot)
-            .unwrap_or_default()
     }
 
     pub async fn connection_state(&self, owner_id: &str) -> Option<PlatformConnectionState> {
@@ -960,19 +934,9 @@ impl Drop for PlatformCoordinator {
     }
 }
 
-fn watched_buffer_key(platform: Platform, channel_slug: &str) -> String {
-    format!(
-        "{}:{}",
-        platform.as_str(),
-        platform.normalize_channel_id(channel_slug)
-    )
-}
-
 async fn run_event_pump(
     mut rx: mpsc::Receiver<PlatformRuntimeEvent>,
     broadcast_tx: broadcast::Sender<PlatformRuntimeEvent>,
-    home_buffer: Arc<RwLock<MessageRingBuffer>>,
-    watched_buffers: Arc<RwLock<HashMap<String, MessageRingBuffer>>>,
     connection_states: Arc<RwLock<HashMap<String, PlatformConnectionState>>>,
     mut shutdown_rx: watch::Receiver<bool>,
 ) {
@@ -987,22 +951,11 @@ async fn run_event_pump(
                 let Some(ev) = event else {
                     break;
                 };
-                match &ev {
-                    PlatformRuntimeEvent::ChatMessage(msg) | PlatformRuntimeEvent::Notice(msg) => {
-                        home_buffer.write().await.push((**msg).clone());
-                        let key = watched_buffer_key(msg.platform, &msg.channel_id);
-                        let mut map = watched_buffers.write().await;
-                        if let Some(buf) = map.get_mut(&key) {
-                            buf.push((**msg).clone());
-                        }
-                    }
-                    PlatformRuntimeEvent::ConnectionState { owner_id, state, .. } => {
-                        connection_states
-                            .write()
-                            .await
-                            .insert(owner_id.clone(), state.clone());
-                    }
-                    _ => {}
+                if let PlatformRuntimeEvent::ConnectionState { owner_id, state, .. } = &ev {
+                    connection_states
+                        .write()
+                        .await
+                        .insert(owner_id.clone(), state.clone());
                 }
                 let _ = broadcast_tx.send(ev);
             }

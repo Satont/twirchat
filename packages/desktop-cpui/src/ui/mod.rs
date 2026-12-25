@@ -37,6 +37,7 @@ pub struct TwirChatApp {
     pub runtime: AppRuntime,
     pub ui_state: UiState,
     waker_bound: bool,
+    last_unfocused_anim_at: Option<Instant>,
 }
 
 impl TwirChatApp {
@@ -45,6 +46,7 @@ impl TwirChatApp {
             runtime,
             ui_state: UiState::default(),
             waker_bound: false,
+            last_unfocused_anim_at: None,
         }
     }
 
@@ -146,11 +148,27 @@ impl cpui::App for TwirChatApp {
             });
         }
 
-        // Advance only visible animated emotes (4-frame visibility window).
+        // Advance only visible animated emotes (4-frame visibility window, 90-frame hibernation).
+        // When the window is unfocused, throttle animation advancement to 100ms so background CPU
+        // stays near-zero.
         let now = Instant::now();
-        self.runtime
-            .image_cache
-            .advance_animations(now, self.runtime.frame_no);
+        let should_advance_anims = if self.runtime.window_focused {
+            self.last_unfocused_anim_at = None;
+            true
+        } else {
+            let due = self
+                .last_unfocused_anim_at
+                .is_none_or(|t| now.saturating_duration_since(t) >= Duration::from_millis(100));
+            if due {
+                self.last_unfocused_anim_at = Some(now);
+            }
+            due
+        };
+        if should_advance_anims {
+            self.runtime
+                .image_cache
+                .advance_animations(now, self.runtime.frame_no);
+        }
 
         self.handle_global_shortcuts(ui);
 
@@ -227,11 +245,18 @@ impl cpui::App for TwirChatApp {
 
         // 5. Optimal frame pacing: schedule next repaint ONLY for visible animated emotes or toast
         //    expiry so an idle window with no visible animations uses 0% CPU.
+        //    Clamp focused repaints to 16ms (60 FPS max) and unfocused animations to 100ms.
         let after_now = Instant::now();
+        let min_anim_delay = if self.runtime.window_focused {
+            Duration::from_millis(16)
+        } else {
+            Duration::from_millis(100)
+        };
         let mut next_delay = self
             .runtime
             .image_cache
-            .next_due_repaint_delay(after_now, self.runtime.frame_no);
+            .next_due_repaint_delay(after_now, self.runtime.frame_no)
+            .map(|d| d.max(min_anim_delay));
         if let Some(toast) = &self.runtime.toast_notice {
             let rem = toast.expires_at.saturating_duration_since(after_now);
             next_delay = Some(match next_delay {
@@ -253,7 +278,7 @@ impl cpui::App for TwirChatApp {
             });
         }
         if let Some(delay) = next_delay {
-            ui.request_repaint_after(delay.max(Duration::from_millis(8)));
+            ui.request_repaint_after(delay.max(Duration::from_millis(16)));
         }
     }
 }

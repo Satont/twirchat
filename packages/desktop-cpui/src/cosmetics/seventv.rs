@@ -329,75 +329,134 @@ fn parse_paint_hex(val: Option<&Value>) -> String {
     }
 }
 
-/// Parses a single 7TV v3 active emote object (`{ id, name, flags, data: { name, flags, animated, host: { url, files } } }`).
-pub fn parse_seventv_active_emote(
-    active: &Value,
+#[derive(Deserialize)]
+struct SevenTvFileWire {
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    format: Option<String>,
+    #[serde(default)]
+    width: Option<f64>,
+    #[serde(default)]
+    height: Option<f64>,
+}
+
+#[derive(Deserialize)]
+struct SevenTvHostWire {
+    #[serde(default)]
+    url: Option<String>,
+    #[serde(default)]
+    files: Vec<SevenTvFileWire>,
+}
+
+#[derive(Deserialize)]
+struct SevenTvEmoteDataWire {
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    flags: u64,
+    #[serde(default)]
+    animated: bool,
+    #[serde(default)]
+    host: Option<SevenTvHostWire>,
+}
+
+#[derive(Deserialize)]
+struct SevenTvActiveEmoteWire {
+    #[serde(default)]
+    id: Option<String>,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    flags: u64,
+    #[serde(default)]
+    data: Option<SevenTvEmoteDataWire>,
+}
+
+#[derive(Deserialize)]
+struct SevenTvEmoteSetWire {
+    #[serde(default)]
+    id: Option<String>,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    emotes: Vec<SevenTvActiveEmoteWire>,
+}
+
+#[derive(Deserialize)]
+struct SevenTvUserEmoteSetMetaWire {
+    #[serde(default)]
+    id: Option<String>,
+    #[serde(default)]
+    flags: u64,
+}
+
+#[derive(Deserialize)]
+struct SevenTvUserObjWire {
+    #[serde(default)]
+    id: Option<String>,
+    #[serde(default)]
+    emote_sets: Vec<SevenTvUserEmoteSetMetaWire>,
+}
+
+#[derive(Deserialize)]
+struct SevenTvChannelUserResponseWire {
+    #[serde(default)]
+    user: Option<SevenTvUserObjWire>,
+    #[serde(default)]
+    emote_set: Option<SevenTvEmoteSetWire>,
+}
+
+fn build_seventv_active_emote(
+    active: SevenTvActiveEmoteWire,
     source: EmoteSource,
 ) -> Option<EmoteCatalogEntry> {
-    let id = active.get("id")?.as_str()?.trim();
-    let alias = active.get("name")?.as_str()?.trim();
+    let id = active.id?.trim().to_string();
+    let alias = active.name?.trim().to_string();
     if id.is_empty() || alias.is_empty() {
         return None;
     }
-    let active_flags = active.get("flags").and_then(Value::as_u64).unwrap_or(0);
-    let data = active.get("data");
-    let data_flags = data
-        .and_then(|d| d.get("flags"))
-        .and_then(Value::as_u64)
-        .unwrap_or(0);
-    let animated = data
-        .and_then(|d| d.get("animated"))
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
+    let data = active.data;
+    let data_flags = data.as_ref().map_or(0, |d| d.flags);
+    let animated = data.as_ref().is_some_and(|d| d.animated);
     let original_name = data
-        .and_then(|d| d.get("name"))
-        .and_then(Value::as_str)
-        .map(str::to_string)
-        .filter(|n| n != alias);
+        .as_ref()
+        .and_then(|d| d.name.as_deref())
+        .filter(|n| *n != alias)
+        .map(str::to_string);
 
-    let host = data.and_then(|d| d.get("host"));
+    let host = data.and_then(|d| d.host);
     let host_base = host
-        .and_then(|h| h.get("url"))
-        .and_then(Value::as_str)
+        .as_ref()
+        .and_then(|h| h.url.as_deref())
         .and_then(normalize_https);
-    let files = host.and_then(|h| h.get("files")).and_then(Value::as_array);
-
-    let chosen_file = files.and_then(|list| {
-        list.iter()
-            .find(|f| f.get("name").and_then(Value::as_str) == Some("2x.webp"))
+    let chosen_file = host.as_ref().and_then(|h| {
+        h.files
+            .iter()
+            .find(|f| f.name.as_deref() == Some("2x.webp"))
             .or_else(|| {
-                list.iter().find(|f| {
-                    f.get("format")
-                        .and_then(Value::as_str)
+                h.files.iter().find(|f| {
+                    f.format
+                        .as_deref()
                         .is_some_and(|fmt| fmt.eq_ignore_ascii_case("WEBP"))
                 })
             })
-            .or_else(|| list.first())
+            .or_else(|| h.files.first())
     });
 
-    let image_url = match (
-        host_base,
-        chosen_file
-            .and_then(|f| f.get("name"))
-            .and_then(Value::as_str),
-    ) {
+    let image_url = match (host_base, chosen_file.and_then(|f| f.name.as_deref())) {
         (Some(base), Some(name)) => format!("{}/{name}", base.trim_end_matches('/')),
         _ => format!("https://cdn.7tv.app/emote/{id}/2x.webp"),
     };
-
-    let width = chosen_file
-        .and_then(|f| f.get("width"))
-        .and_then(Value::as_f64);
-    let height = chosen_file
-        .and_then(|f| f.get("height"))
-        .and_then(Value::as_f64);
+    let width = chosen_file.and_then(|f| f.width);
+    let height = chosen_file.and_then(|f| f.height);
 
     Some(EmoteCatalogEntry {
-        id: id.to_string(),
-        name: alias.to_string(),
+        id,
+        name: alias,
         image_url,
         animated,
-        zero_width: (active_flags & 1) != 0 || (data_flags & 256) != 0,
+        zero_width: (active.flags & 1) != 0 || (data_flags & 256) != 0,
         aspect_ratio: Some(clamp_aspect(width, height)),
         provider: Some(EmoteProvider::SevenTv),
         source: Some(source),
@@ -406,6 +465,31 @@ pub fn parse_seventv_active_emote(
         tier: None,
         twitch_emote_type: None,
     })
+}
+
+/// Parses a 7TV v3 emote set directly from JSON bytes via typed serde (no `serde_json::Value` DOM).
+pub fn parse_seventv_emote_set_bytes(
+    bytes: &[u8],
+    source: EmoteSource,
+) -> Result<(Option<String>, Vec<EmoteCatalogEntry>), SevenTvError> {
+    let wire: SevenTvEmoteSetWire =
+        serde_json::from_slice(bytes).map_err(|e| SevenTvError::InvalidJson(e.to_string()))?;
+    let emotes = wire
+        .emotes
+        .into_iter()
+        .filter_map(|item| build_seventv_active_emote(item, source))
+        .collect();
+    Ok((wire.name, emotes))
+}
+
+/// Parses a single 7TV v3 active emote object (`{ id, name, flags, data: { name, flags, animated, host: { url, files } } }`).
+pub fn parse_seventv_active_emote(
+    active: &Value,
+    source: EmoteSource,
+) -> Option<EmoteCatalogEntry> {
+    serde_json::from_value::<SevenTvActiveEmoteWire>(active.clone())
+        .ok()
+        .and_then(|w| build_seventv_active_emote(w, source))
 }
 
 /// Parses a 7TV v3 emote set JSON object (`{ emotes: [...] }`).
@@ -700,12 +784,17 @@ impl CosmeticsLru {
     }
 }
 
-/// 7TV v3 REST + v4 GraphQL client with bounded 500-entry cosmetics cache and
-/// max 4 concurrent GraphQL requests.
+type SharedEmoteList = Arc<Vec<Arc<EmoteCatalogEntry>>>;
+type GlobalEmotesSlot = Arc<RwLock<Option<SharedEmoteList>>>;
+
+/// 7TV v3 REST + v4 GraphQL client with process-wide single-flight global emote cache,
+/// bounded 500-entry cosmetics cache, and max 4 concurrent GraphQL requests.
 #[derive(Clone)]
 pub struct SevenTvClient {
     api_base: String,
     http: reqwest::Client,
+    global_emotes_lock: Arc<Mutex<()>>,
+    global_emotes_cache: GlobalEmotesSlot,
     cosmetics_cache: Arc<Mutex<CosmeticsLru>>,
     cosmetics_sem: Arc<Semaphore>,
 }
@@ -724,6 +813,8 @@ impl SevenTvClient {
         Self {
             api_base: api_base.into().trim_end_matches('/').to_string(),
             http,
+            global_emotes_lock: Arc::new(Mutex::new(())),
+            global_emotes_cache: Arc::new(RwLock::new(None)),
             cosmetics_cache: Arc::new(Mutex::new(CosmeticsLru::default())),
             cosmetics_sem: Arc::new(Semaphore::new(COSMETICS_MAX_CONCURRENT)),
         }
@@ -733,11 +824,30 @@ impl SevenTvClient {
         Self::new(DEFAULT_SEVENTV_API_URL)
     }
 
-    /// `GET {api_base}/v3/emote-sets/global`
-    pub async fn fetch_global_emotes(&self) -> Result<Vec<EmoteCatalogEntry>, SevenTvError> {
+    /// `GET {api_base}/v3/emote-sets/global` — single-flight cached strictly ONCE per process.
+    pub async fn fetch_global_emotes(
+        &self,
+    ) -> Result<Arc<Vec<Arc<EmoteCatalogEntry>>>, SevenTvError> {
+        if let Ok(guard) = self.global_emotes_cache.read()
+            && let Some(cached) = guard.as_ref()
+        {
+            return Ok(Arc::clone(cached));
+        }
+        let _flight = self.global_emotes_lock.lock().await;
+        if let Ok(guard) = self.global_emotes_cache.read()
+            && let Some(cached) = guard.as_ref()
+        {
+            return Ok(Arc::clone(cached));
+        }
         let url = format!("{}/v3/emote-sets/global", self.api_base);
-        let json = self.get_json(&url).await?;
-        Ok(parse_seventv_emote_set(&json, EmoteSource::Global))
+        let bytes = self.get_bytes(&url).await?;
+        let (_, raw) = parse_seventv_emote_set_bytes(&bytes, EmoteSource::Global)?;
+        let shared: Arc<Vec<Arc<EmoteCatalogEntry>>> =
+            Arc::new(raw.into_iter().map(Arc::new).collect());
+        if let Ok(mut guard) = self.global_emotes_cache.write() {
+            *guard = Some(Arc::clone(&shared));
+        }
+        Ok(shared)
     }
 
     /// `GET {api_base}/v3/users/{twitch|kick}/{platform_user_id}`
@@ -774,44 +884,34 @@ impl SevenTvClient {
         if !resp.status().is_success() {
             return Err(SevenTvError::HttpStatus(resp.status().as_u16()));
         }
-        let body: Value = resp
-            .json()
+        let bytes = resp
+            .bytes()
             .await
-            .map_err(|e| SevenTvError::InvalidJson(e.to_string()))?;
+            .map_err(|e| SevenTvError::Http(e.to_string()))?;
+        let wire: SevenTvChannelUserResponseWire =
+            serde_json::from_slice(&bytes).map_err(|e| SevenTvError::InvalidJson(e.to_string()))?;
 
-        let seven_tv_user_id = body
-            .get("user")
-            .and_then(|u| u.get("id"))
-            .and_then(Value::as_str)
-            .map(str::to_string);
-        let emote_set = body.get("emote_set");
-        let active_emote_set_id = emote_set
-            .and_then(|s| s.get("id"))
-            .and_then(Value::as_str)
-            .map(str::to_string);
-        let active_emote_set_name = emote_set
-            .and_then(|s| s.get("name"))
-            .and_then(Value::as_str)
-            .map(str::to_string);
-        let emotes = emote_set
-            .map(|s| parse_seventv_emote_set(s, EmoteSource::SevenTv))
-            .unwrap_or_default();
-
-        // Personal emote set: user.emote_sets entry where `(flags & 4) != 0`.
-        let personal_emote_set_id = body
-            .get("user")
-            .and_then(|u| u.get("emote_sets"))
-            .and_then(Value::as_array)
-            .and_then(|sets| {
-                sets.iter().find_map(|s| {
-                    let flags = s.get("flags").and_then(Value::as_u64).unwrap_or(0);
-                    if (flags & 4) != 0 {
-                        s.get("id").and_then(Value::as_str).map(str::to_string)
-                    } else {
-                        None
-                    }
-                })
-            });
+        let (seven_tv_user_id, personal_emote_set_id) = match wire.user {
+            Some(user) => {
+                let personal = user
+                    .emote_sets
+                    .into_iter()
+                    .find_map(|s| if (s.flags & 4) != 0 { s.id } else { None });
+                (user.id, personal)
+            }
+            None => (None, None),
+        };
+        let (active_emote_set_id, active_emote_set_name, emotes) = match wire.emote_set {
+            Some(set) => {
+                let parsed = set
+                    .emotes
+                    .into_iter()
+                    .filter_map(|item| build_seventv_active_emote(item, EmoteSource::SevenTv))
+                    .collect();
+                (set.id, set.name, parsed)
+            }
+            None => (None, None, Vec::new()),
+        };
 
         Ok(SevenTvChannelLookup {
             seven_tv_user_id,
@@ -833,10 +933,8 @@ impl SevenTvClient {
             self.api_base,
             urlencoding::encode(set_id)
         );
-        let json = self.get_json(&url).await?;
-        let name = json.get("name").and_then(Value::as_str).map(str::to_string);
-        let emotes = parse_seventv_emote_set(&json, source);
-        Ok((name, emotes))
+        let bytes = self.get_bytes(&url).await?;
+        parse_seventv_emote_set_bytes(&bytes, source)
     }
 
     /// Opt-in 7TV presence update (`POST {api_base}/v3/users/{id}/presences`).
@@ -973,7 +1071,7 @@ impl SevenTvClient {
         )
     }
 
-    async fn get_json(&self, url: &str) -> Result<Value, SevenTvError> {
+    async fn get_bytes(&self, url: &str) -> Result<Vec<u8>, SevenTvError> {
         let resp = self
             .http
             .get(url)
@@ -983,11 +1081,10 @@ impl SevenTvClient {
         if !resp.status().is_success() {
             return Err(SevenTvError::HttpStatus(resp.status().as_u16()));
         }
-        let bytes = resp
-            .bytes()
+        resp.bytes()
             .await
-            .map_err(|e| SevenTvError::Http(e.to_string()))?;
-        serde_json::from_slice(&bytes).map_err(|e| SevenTvError::InvalidJson(e.to_string()))
+            .map(|b| b.to_vec())
+            .map_err(|e| SevenTvError::Http(e.to_string()))
     }
 
     async fn post_gql(&self, url: &str, payload: &Value) -> Result<Value, SevenTvError> {
@@ -1040,7 +1137,7 @@ pub struct TrackedSevenTvChannel {
     pub seven_tv_user_id: Option<String>,
     pub emote_set_id: String,
     pub emote_set_name: String,
-    pub emotes: Vec<EmoteCatalogEntry>,
+    pub emotes: Vec<Arc<EmoteCatalogEntry>>,
 }
 
 #[derive(Debug, Clone)]
@@ -1051,7 +1148,7 @@ pub enum SevenTvEventCommand {
         seven_tv_user_id: Option<String>,
         emote_set_id: String,
         emote_set_name: String,
-        initial_emotes: Vec<EmoteCatalogEntry>,
+        initial_emotes: Vec<Arc<EmoteCatalogEntry>>,
     },
     UntrackChannel {
         platform: Platform,
@@ -1070,7 +1167,7 @@ pub enum SevenTvEventOutput {
     CatalogUpdated {
         platform: Platform,
         channel_id: String,
-        emotes: Vec<EmoteCatalogEntry>,
+        emotes: Vec<Arc<EmoteCatalogEntry>>,
     },
 }
 
@@ -1094,7 +1191,10 @@ impl SevenTvLiveCatalogs {
         self.inner
             .read()
             .ok()
-            .and_then(|m| m.get(&key).map(|c| c.emotes.clone()))
+            .and_then(|m| {
+                m.get(&key)
+                    .map(|c| c.emotes.iter().map(|e| (**e).clone()).collect())
+            })
             .unwrap_or_default()
     }
 
@@ -1160,6 +1260,25 @@ impl SevenTvEventHandle {
         emote_set_id: impl Into<String>,
         emote_set_name: impl Into<String>,
         initial_emotes: Vec<EmoteCatalogEntry>,
+    ) {
+        self.track_channel_shared(
+            platform,
+            channel_id,
+            seven_tv_user_id,
+            emote_set_id,
+            emote_set_name,
+            initial_emotes.into_iter().map(Arc::new).collect(),
+        );
+    }
+
+    pub fn track_channel_shared(
+        &self,
+        platform: Platform,
+        channel_id: impl Into<String>,
+        seven_tv_user_id: Option<String>,
+        emote_set_id: impl Into<String>,
+        emote_set_name: impl Into<String>,
+        initial_emotes: Vec<Arc<EmoteCatalogEntry>>,
     ) {
         let _ = self.cmd_tx.send(SevenTvEventCommand::TrackChannel {
             platform,
@@ -1554,7 +1673,7 @@ async fn handle_dispatch(
                             {
                                 ch.emotes
                                     .retain(|e| e.id != entry.id || e.name != entry.name);
-                                ch.emotes.push(entry.clone());
+                                ch.emotes.push(Arc::new(entry.clone()));
                                 changed = true;
                                 notices.push(SevenTvSystemNotice {
                                     platform: ch.platform,
@@ -1605,12 +1724,13 @@ async fn handle_dispatch(
                                             EmoteSource::SevenTv,
                                         )
                                     {
+                                        let shared_entry = Arc::new(entry.clone());
                                         if let Some(existing) =
                                             ch.emotes.iter_mut().find(|e| e.id == entry.id)
                                         {
-                                            *existing = entry.clone();
+                                            *existing = shared_entry;
                                         } else {
-                                            ch.emotes.push(entry.clone());
+                                            ch.emotes.push(shared_entry);
                                         }
                                         changed = true;
                                         notices.push(SevenTvSystemNotice {
@@ -1739,7 +1859,10 @@ async fn handle_dispatch(
                 .fetch_emote_set_by_id(&new_set_id, EmoteSource::SevenTv)
                 .await
             {
-                Ok((name, emotes)) => (name.unwrap_or_else(|| new_set_id.clone()), emotes),
+                Ok((name, emotes)) => (
+                    name.unwrap_or_else(|| new_set_id.clone()),
+                    emotes.into_iter().map(Arc::new).collect::<Vec<_>>(),
+                ),
                 Err(_) => (new_set_id.clone(), Vec::new()),
             };
 

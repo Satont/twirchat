@@ -1,23 +1,23 @@
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::sync::{Arc, Mutex as StdMutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use chrono::Utc;
 use cpui::Waker;
-use tokio::sync::mpsc;
+use tokio::sync::{Semaphore, mpsc};
 use tracing::{debug, info, warn};
 use uuid::Uuid;
 
 use crate::assets::{IconCache, build_font_set};
 use crate::config::AppConfig;
 use crate::cosmetics::{
-    AvatarResolver, CosmeticsRegistry, EmoteProvidersClient, ImageCache, PaintCache, SevenTvClient,
-    SevenTvEventHandle, SevenTvEventOutput, SevenTvUserCosmetics, TwitchAuthContext,
-    spawn_seventv_event_client,
+    AvatarResolver, CoalescedWaker, CosmeticsRegistry, EmoteProvidersClient, FfzRoomBadges,
+    ImageCache, PaintCache, SevenTvClient, SevenTvEventHandle, SevenTvEventOutput,
+    SevenTvUserCosmetics, TwitchAuthContext, spawn_seventv_event_client,
 };
 use crate::domain::{
-    CompiledRulesEngine, FilterContext, MessageClassification, MessageSimilarityClassifier,
-    MessageSimilarityFlags, PrefixedBotCommand, RenderToken, TokenizeOptions, build_message_tokens,
+    CompiledRulesEngine, FilterContext, MessageSimilarityClassifier, MessageSimilarityFlags,
+    PrefixedBotCommand, RenderToken, RowClassification, TokenizeOptions, build_message_tokens,
 };
 use crate::integrations::{
     BotIntegrationsClient, BotProvider, DonationChatEntry, DonationConnectorHandle,
@@ -129,7 +129,7 @@ pub struct EnrichedChatRow {
     pub row_key: u64,
     pub message: NormalizedChatMessage,
     pub tokens: Vec<RenderToken>,
-    pub classification: MessageClassification,
+    pub classification: RowClassification,
     pub similarity: MessageSimilarityFlags,
     pub moderation: Option<ModerationOutcome>,
     pub translated_text: Option<String>,
@@ -163,16 +163,21 @@ pub enum RuntimeSignal {
     },
     GlobalEmotesLoaded {
         provider: EmoteProvider,
-        emotes: Vec<EmoteCatalogEntry>,
+        emotes: Vec<Arc<EmoteCatalogEntry>>,
     },
     ChannelEmotesLoaded {
         platform: Platform,
         channel_id: String,
         provider: EmoteProvider,
-        emotes: Vec<EmoteCatalogEntry>,
+        emotes: Vec<Arc<EmoteCatalogEntry>>,
         seven_tv_user_id: Option<String>,
         emote_set_id: Option<String>,
         emote_set_name: Option<String>,
+    },
+    FfzRoomBadgesLoaded {
+        platform: Platform,
+        channel_id: String,
+        room_badges: FfzRoomBadges,
     },
     BotCommandsLoaded {
         channel_key: String,
@@ -313,8 +318,11 @@ pub struct AppRuntime {
     pub tab_history_pos: usize,
 
     // Message buffers & live channel metadata
-    pub channel_messages: HashMap<String, VecDeque<EnrichedChatRow>>,
+    pub channel_messages: HashMap<String, VecDeque<Arc<EnrichedChatRow>>>,
+    pub channel_revisions: HashMap<String, u64>,
+    pub rules_revision: u64,
     channel_identities: HashMap<String, HashSet<String>>,
+    author_channels: HashMap<(Platform, String), HashSet<String>>,
     pub room_states: HashMap<(Platform, String), RoomState>,
     pub stream_statuses: HashMap<(Platform, String), StreamStatus>,
     pub connection_states: HashMap<String, PlatformConnectionState>,
@@ -380,10 +388,11 @@ pub struct AppRuntime {
     // Async -> UI bridge
     ui_tx: mpsc::UnboundedSender<RuntimeSignal>,
     ui_rx: mpsc::UnboundedReceiver<RuntimeSignal>,
-    waker: Arc<StdMutex<Option<Waker>>>,
-    inflight_user_lookups: HashSet<(Platform, String)>,
-    inflight_avatar_lookups: HashSet<(Platform, String)>,
+    waker: Arc<CoalescedWaker>,
+    requested_author_cosmetics: HashMap<Platform, HashSet<Box<str>>>,
+    requested_author_avatars: HashMap<Platform, HashSet<Box<str>>>,
     loaded_emote_channels: HashSet<(Platform, String)>,
+    channel_cosmetics_sem: Arc<Semaphore>,
 
     // Ephemeral UI bridge state
     next_row_key: u64,
@@ -424,6 +433,8 @@ impl AppRuntime {
     ) -> Result<Self, Box<dyn std::error::Error>> {
         let tokio_rt = Arc::new(
             tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(4)
+                .max_blocking_threads(4)
                 .enable_all()
                 .thread_name("twirchat-rt")
                 .build()?,
@@ -547,7 +558,9 @@ impl AppRuntime {
         let vkplay_auth = VkPlayAuth::new(&config, db.clone()).ok();
 
         let (ui_tx, ui_rx) = mpsc::unbounded_channel();
-        let waker = Arc::new(StdMutex::new(None));
+        let waker = Arc::new(CoalescedWaker::new());
+        let mut image_cache = image_cache;
+        image_cache.set_coalesced_waker((*waker).clone());
 
         let image_uploader = ImageUploaderClient::new();
         let translation_client = TranslationClient::new();
@@ -628,7 +641,10 @@ impl AppRuntime {
             tab_history: vec![HOME_TAB_ID.to_string()],
             tab_history_pos: 0,
             channel_messages: HashMap::new(),
+            channel_revisions: HashMap::new(),
+            rules_revision: 1,
             channel_identities: HashMap::new(),
+            author_channels: HashMap::new(),
             room_states: HashMap::new(),
             stream_statuses: HashMap::new(),
             connection_states: HashMap::new(),
@@ -689,9 +705,10 @@ impl AppRuntime {
             ui_tx,
             ui_rx,
             waker,
-            inflight_user_lookups: HashSet::new(),
-            inflight_avatar_lookups: HashSet::new(),
+            requested_author_cosmetics: HashMap::new(),
+            requested_author_avatars: HashMap::new(),
             loaded_emote_channels: HashSet::new(),
+            channel_cosmetics_sem: Arc::new(Semaphore::new(4)),
             next_row_key: 1,
             pending_callbacks: VecDeque::new(),
             toast_notice: None,
@@ -718,41 +735,106 @@ impl AppRuntime {
     }
 
     pub fn set_waker(&self, waker: Waker) {
-        self.image_cache.set_waker(waker.clone());
-        if let Ok(mut guard) = self.waker.lock() {
-            *guard = Some(waker);
-        }
+        self.waker.set(waker);
     }
 
     pub fn clone_waker(&self) -> Option<Waker> {
-        self.waker.lock().ok().and_then(|g| g.clone())
+        self.waker.clone_waker()
     }
 
     fn wake_ui(&self) {
-        if let Ok(guard) = self.waker.lock()
-            && let Some(w) = guard.as_ref()
-        {
-            w.wake();
-        }
+        self.waker.wake();
     }
 
     fn emit_signal_from_task(
         tx: &mpsc::UnboundedSender<RuntimeSignal>,
-        waker: &Arc<StdMutex<Option<Waker>>>,
+        waker: &Arc<CoalescedWaker>,
         signal: RuntimeSignal,
     ) {
         let _ = tx.send(signal);
-        if let Ok(guard) = waker.lock()
-            && let Some(w) = guard.as_ref()
-        {
-            w.wake();
+        waker.wake();
+    }
+
+    pub fn buffer_revision(&self, buffer_key: &str) -> u64 {
+        self.channel_revisions.get(buffer_key).copied().unwrap_or(0)
+    }
+
+    fn bump_buffer_revision(&mut self, buffer_key: &str) {
+        let rev = self
+            .channel_revisions
+            .entry(buffer_key.to_string())
+            .or_insert(0);
+        *rev = rev.wrapping_add(1);
+    }
+
+    fn open_watched_channel_ids(&self) -> Vec<String> {
+        let mut seen = HashSet::new();
+        let mut ordered = Vec::new();
+        let mut collect_tab = |tab_id: &str| {
+            if let Some(layout) = self.tab_layouts.get(tab_id) {
+                for wid in layout.active_watched_channel_ids() {
+                    if seen.insert(wid.clone()) {
+                        ordered.push(wid);
+                    }
+                }
+            } else if tab_id != HOME_TAB_ID
+                && self.watched_channels.iter().any(|w| w.id == tab_id)
+                && seen.insert(tab_id.to_string())
+            {
+                ordered.push(tab_id.to_string());
+            }
+        };
+
+        // Prioritize the currently active tab's channels first!
+        collect_tab(&self.active_tab_id);
+        for tab_id in self.all_open_tab_ids() {
+            if tab_id != self.active_tab_id {
+                collect_tab(&tab_id);
+            }
+        }
+        ordered
+    }
+
+    fn lazy_load_persisted_for_tab(&mut self, tab_id: &str) {
+        let mut wids = Vec::new();
+        if let Some(layout) = self.tab_layouts.get(tab_id) {
+            wids.extend(layout.active_watched_channel_ids());
+        } else if tab_id != HOME_TAB_ID {
+            wids.push(tab_id.to_string());
+        }
+        for wid in wids {
+            let Some(wc) = self.watched_channel_by_id(&wid).cloned() else {
+                continue;
+            };
+            let buf_key = channel_buffer_key(wc.platform, &wc.channel_slug);
+            if !self.channel_messages.contains_key(&buf_key) {
+                let query = ChatHistoryQuery {
+                    platform: Some(wc.platform),
+                    channel_id: Some(wc.channel_slug.clone()),
+                    limit: Some(WATCHED_BUFFER_CAPACITY),
+                    ..ChatHistoryQuery::default()
+                };
+                if let Ok(page) = self.message_store.search(&query, false) {
+                    for msg in page.messages {
+                        self.ingest_message(msg, false);
+                    }
+                }
+            }
+            if self.network_enabled {
+                self.load_channel_cosmetics(wc.platform, &wc.channel_slug);
+            }
         }
     }
 
     fn load_persisted_messages_on_startup(&mut self) {
-        // 1. Load recent messages for each watched channel.
-        let watched_list = self.watched_channels.clone();
-        for wc in &watched_list {
+        // 1. Load persisted messages ONLY for watched channels referenced by currently open tabs
+        //    (skip closed saved watched_channels to avoid hidden-tab startup storm).
+        let open_wids = self.open_watched_channel_ids();
+        let watched_to_load: Vec<WatchedChannel> = open_wids
+            .iter()
+            .filter_map(|id| self.watched_channel_by_id(id).cloned())
+            .collect();
+        for wc in &watched_to_load {
             let query = ChatHistoryQuery {
                 platform: Some(wc.platform),
                 channel_id: Some(wc.channel_slug.clone()),
@@ -766,14 +848,38 @@ impl AppRuntime {
             }
         }
 
-        // 2. Load recent messages for Home / saved channels.
-        let home_query = ChatHistoryQuery {
-            limit: Some(HOME_BUFFER_CAPACITY.min(200)),
-            ..ChatHistoryQuery::default()
-        };
-        if let Ok(page) = self.message_store.search(&home_query, false) {
-            for msg in page.messages {
-                self.ingest_message(msg, false);
+        // 2. Load persisted Home messages ONLY for saved home channels and active account channels
+        //    so closed watched channels are never loaded or materialized on startup.
+        let mut home_targets: Vec<(Platform, String)> = Vec::new();
+        let mut seen_home: HashSet<(Platform, String)> = HashSet::new();
+        for (&platform, slugs) in &self.saved_home_channels {
+            for slug in slugs {
+                let norm = platform.normalize_channel_id(slug);
+                if !norm.is_empty() && seen_home.insert((platform, norm.clone())) {
+                    home_targets.push((platform, norm));
+                }
+            }
+        }
+        for (&platform, acc) in &self.active_accounts {
+            let norm = platform.normalize_channel_id(&acc.username);
+            if !norm.is_empty() && seen_home.insert((platform, norm.clone())) {
+                home_targets.push((platform, norm));
+            }
+        }
+        if !home_targets.is_empty() {
+            let per_channel_limit = (HOME_BUFFER_CAPACITY.min(200) / home_targets.len()).max(25);
+            for (platform, channel_id) in home_targets {
+                let home_query = ChatHistoryQuery {
+                    platform: Some(platform),
+                    channel_id: Some(channel_id),
+                    limit: Some(per_channel_limit),
+                    ..ChatHistoryQuery::default()
+                };
+                if let Ok(page) = self.message_store.search(&home_query, false) {
+                    for msg in page.messages {
+                        self.ingest_message(msg, false);
+                    }
+                }
             }
         }
     }
@@ -903,17 +1009,19 @@ impl AppRuntime {
 
         self.sync_active_watched_connections();
 
-        // 7. Prefetch global 7TV/BTTV/FFZ emotes & global Twitch badges in background.
+        // 7. Fetch ALL global emote & badge catalogs STRICTLY ONCE for the entire process.
         let stv_client = self.seventv_client.clone();
         let providers = self.emote_providers.clone();
         let badges = self.coordinator.badges().clone();
+        let twitch_auth_global = self.twitch_auth_context();
         let tx_em = tx.clone();
         let waker_em = Arc::clone(&waker);
         handle.spawn(async move {
-            let (stv_res, bttv_res, ffz_res) = tokio::join!(
+            let (stv_res, bttv_res, ffz_res, twitch_badges_res) = tokio::join!(
                 stv_client.fetch_global_emotes(),
                 providers.fetch_bttv_global(),
                 providers.fetch_ffz_global(),
+                providers.fetch_twitch_global_badges(twitch_auth_global.as_ref()),
             );
             if let Ok(emotes) = stv_res {
                 Self::emit_signal_from_task(
@@ -921,7 +1029,7 @@ impl AppRuntime {
                     &waker_em,
                     RuntimeSignal::GlobalEmotesLoaded {
                         provider: EmoteProvider::SevenTv,
-                        emotes,
+                        emotes: (*emotes).clone(),
                     },
                 );
             }
@@ -931,7 +1039,7 @@ impl AppRuntime {
                     &waker_em,
                     RuntimeSignal::GlobalEmotesLoaded {
                         provider: EmoteProvider::Bttv,
-                        emotes,
+                        emotes: emotes.iter().cloned().map(Arc::new).collect(),
                     },
                 );
             }
@@ -941,21 +1049,57 @@ impl AppRuntime {
                     &waker_em,
                     RuntimeSignal::GlobalEmotesLoaded {
                         provider: EmoteProvider::Ffz,
-                        emotes,
+                        emotes: emotes.iter().cloned().map(Arc::new).collect(),
                     },
                 );
             }
-            if let Ok(global_badges) = providers.fetch_twitch_global_badges(None).await {
-                badges.set_global_badges(global_badges);
+            if let Ok(global_badges) = twitch_badges_res {
+                badges.set_global_badges((*global_badges).clone());
+            }
+            if let Some(auth) = twitch_auth_global.as_ref()
+                && let Ok(global_twitch_emotes) = providers.fetch_twitch_global_emotes(auth).await
+                && !global_twitch_emotes.is_empty()
+            {
+                Self::emit_signal_from_task(
+                    &tx_em,
+                    &waker_em,
+                    RuntimeSignal::GlobalEmotesLoaded {
+                        provider: EmoteProvider::Twitch,
+                        emotes: global_twitch_emotes.iter().cloned().map(Arc::new).collect(),
+                    },
+                );
             }
         });
 
-        // 8. Prefetch channel cosmetics for already-known watched channels.
-        let channels_to_load: Vec<(Platform, String)> = self
-            .watched_channels
-            .iter()
-            .map(|wc| (wc.platform, wc.channel_slug.clone()))
-            .collect();
+        // 8. Prefetch channel cosmetics ONLY for open watched tabs + connected Home channels,
+        //    prioritizing the currently active tab first (throttled to max 4 concurrent loads).
+        let mut channels_to_load: Vec<(Platform, String)> = Vec::new();
+        let mut queued_channels: HashSet<(Platform, String)> = HashSet::new();
+
+        for wid in self.open_watched_channel_ids() {
+            if let Some(wc) = self.watched_channel_by_id(&wid) {
+                let norm = wc.platform.normalize_channel_id(&wc.channel_slug);
+                if queued_channels.insert((wc.platform, norm)) {
+                    channels_to_load.push((wc.platform, wc.channel_slug.clone()));
+                }
+            }
+        }
+        for (&platform, slugs) in &self.saved_home_channels {
+            if let Some(slug) = slugs.first() {
+                let norm = platform.normalize_channel_id(slug);
+                if queued_channels.insert((platform, norm)) {
+                    channels_to_load.push((platform, slug.clone()));
+                }
+            }
+        }
+        for (&platform, acc) in &self.active_accounts {
+            if !acc.username.is_empty() {
+                let norm = platform.normalize_channel_id(&acc.username);
+                if queued_channels.insert((platform, norm)) {
+                    channels_to_load.push((platform, acc.username.clone()));
+                }
+            }
+        }
         for (platform, slug) in channels_to_load {
             self.load_channel_cosmetics(platform, &slug);
         }
@@ -991,6 +1135,7 @@ impl AppRuntime {
 
     /// Drains pending background events and image completions without blocking the UI thread.
     pub fn poll(&mut self) -> bool {
+        self.waker.clear_queued();
         let mut had_updates = self.image_cache.poll_completed() > 0;
 
         for _ in 0..MAX_SIGNALS_PER_TICK {
@@ -1036,27 +1181,34 @@ impl AppRuntime {
                 user_id,
                 url,
             } => {
-                self.inflight_avatar_lookups
-                    .remove(&(platform, user_id.clone()));
                 if !url.is_empty() {
                     self.resolved_avatars
                         .insert((platform, user_id.clone()), url.clone());
-                    // Backfill existing buffered messages from this author so avatars appear live.
-                    for deque in self.channel_messages.values_mut() {
-                        for row in deque.iter_mut() {
-                            if row.message.platform == platform
-                                && row.message.author.id == user_id
-                                && row.message.author.avatar_url.is_none()
-                            {
-                                row.message.author.avatar_url = Some(url.clone());
+                    // Fast author backfill: only touch buffers where this author has appeared!
+                    if let Some(buf_keys) = self
+                        .author_channels
+                        .get(&(platform, user_id.clone()))
+                        .cloned()
+                    {
+                        for buf_key in buf_keys {
+                            let mut changed = false;
+                            if let Some(deque) = self.channel_messages.get_mut(&buf_key) {
+                                for row in deque.iter_mut() {
+                                    if row.message.platform == platform
+                                        && row.message.author.id == user_id
+                                        && row.message.author.avatar_url.is_none()
+                                    {
+                                        Arc::make_mut(row).message.author.avatar_url =
+                                            Some(url.clone());
+                                        changed = true;
+                                    }
+                                }
+                            }
+                            if changed {
+                                self.bump_buffer_revision(&buf_key);
                             }
                         }
                     }
-                    // Prefetch 28px and 18px circular bitmaps immediately.
-                    let rt_handle = self.tokio_rt.handle();
-                    let _ = self
-                        .image_cache
-                        .get_or_request_avatar(&url, 56, Some(rt_handle));
                 }
             }
             RuntimeSignal::UserCosmeticsLoaded {
@@ -1064,32 +1216,46 @@ impl AppRuntime {
                 user_id,
                 cosmetics,
             } => {
-                self.inflight_user_lookups
-                    .remove(&(platform, user_id.clone()));
                 let active_badges = cosmetics.badges.clone();
                 self.cosmetics
                     .set_user_cosmetics(platform, &user_id, cosmetics);
-                if self.prefs.emote_preferences.badges && !active_badges.is_empty() {
-                    let rt_handle = self.tokio_rt.handle();
-                    for badge in &active_badges {
-                        if let Some(url) = &badge.image_url {
-                            let _ = self.image_cache.get_or_request(
-                                url,
-                                self.frame_no,
-                                Some(rt_handle),
-                            );
-                        }
-                    }
-                    for deque in self.channel_messages.values_mut() {
-                        for row in deque.iter_mut() {
-                            if row.message.platform == platform && row.message.author.id == user_id
-                            {
-                                for badge in &active_badges {
-                                    if !row.message.author.badges.iter().any(|b| b.id == badge.id) {
-                                        row.message.author.badges.push(badge.clone());
+                if self.prefs.emote_preferences.badges
+                    && !active_badges.is_empty()
+                    && let Some(buf_keys) = self
+                        .author_channels
+                        .get(&(platform, user_id.clone()))
+                        .cloned()
+                {
+                    for buf_key in buf_keys {
+                        let mut changed = false;
+                        if let Some(deque) = self.channel_messages.get_mut(&buf_key) {
+                            for row in deque.iter_mut() {
+                                if row.message.platform == platform
+                                    && row.message.author.id == user_id
+                                {
+                                    let needs_any = active_badges.iter().any(|badge| {
+                                        !row.message.author.badges.iter().any(|b| b.id == badge.id)
+                                    });
+                                    if needs_any {
+                                        let row_mut = Arc::make_mut(row);
+                                        for badge in &active_badges {
+                                            if !row_mut
+                                                .message
+                                                .author
+                                                .badges
+                                                .iter()
+                                                .any(|b| b.id == badge.id)
+                                            {
+                                                row_mut.message.author.badges.push(badge.clone());
+                                            }
+                                        }
+                                        changed = true;
                                     }
                                 }
                             }
+                        }
+                        if changed {
+                            self.bump_buffer_revision(&buf_key);
                         }
                     }
                 }
@@ -1099,11 +1265,52 @@ impl AppRuntime {
                 user_id,
                 badges,
             } => {
+                let incoming = badges.clone();
                 self.cosmetics
                     .set_user_provider_badges(platform, &user_id, badges);
+                if self.prefs.emote_preferences.badges
+                    && !incoming.is_empty()
+                    && let Some(buf_keys) = self
+                        .author_channels
+                        .get(&(platform, user_id.clone()))
+                        .cloned()
+                {
+                    for buf_key in buf_keys {
+                        let mut changed = false;
+                        if let Some(deque) = self.channel_messages.get_mut(&buf_key) {
+                            for row in deque.iter_mut() {
+                                if row.message.platform == platform
+                                    && row.message.author.id == user_id
+                                {
+                                    let needs_any = incoming.iter().any(|badge| {
+                                        !row.message.author.badges.iter().any(|b| b.id == badge.id)
+                                    });
+                                    if needs_any {
+                                        let row_mut = Arc::make_mut(row);
+                                        for badge in &incoming {
+                                            if !row_mut
+                                                .message
+                                                .author
+                                                .badges
+                                                .iter()
+                                                .any(|b| b.id == badge.id)
+                                            {
+                                                row_mut.message.author.badges.push(badge.clone());
+                                            }
+                                        }
+                                        changed = true;
+                                    }
+                                }
+                            }
+                        }
+                        if changed {
+                            self.bump_buffer_revision(&buf_key);
+                        }
+                    }
+                }
             }
             RuntimeSignal::GlobalEmotesLoaded { provider, emotes } => {
-                self.cosmetics.set_global_emotes(provider, emotes);
+                self.cosmetics.set_global_emotes_shared(provider, emotes);
             }
             RuntimeSignal::ChannelEmotesLoaded {
                 platform,
@@ -1114,12 +1321,16 @@ impl AppRuntime {
                 emote_set_id,
                 emote_set_name,
             } => {
-                self.cosmetics
-                    .set_channel_emotes(platform, &channel_id, provider, emotes.clone());
+                self.cosmetics.set_channel_emotes_shared(
+                    platform,
+                    &channel_id,
+                    provider,
+                    emotes.clone(),
+                );
                 if provider == EmoteProvider::SevenTv
                     && let (Some(stv_events), Some(set_id)) = (&self.seventv_events, emote_set_id)
                 {
-                    stv_events.track_channel(
+                    stv_events.track_channel_shared(
                         platform,
                         &channel_id,
                         seven_tv_user_id,
@@ -1128,6 +1339,14 @@ impl AppRuntime {
                         emotes,
                     );
                 }
+            }
+            RuntimeSignal::FfzRoomBadgesLoaded {
+                platform,
+                channel_id,
+                room_badges,
+            } => {
+                self.cosmetics
+                    .set_ffz_room_badges(platform, &channel_id, room_badges);
             }
             RuntimeSignal::BotCommandsLoaded {
                 channel_key,
@@ -1227,12 +1446,21 @@ impl AppRuntime {
                 result,
             } => match result {
                 Ok(tr) => {
-                    for deque in self.channel_messages.values_mut() {
+                    let mut touched = Vec::new();
+                    for (buf_key, deque) in &mut self.channel_messages {
+                        let mut changed = false;
                         for row in deque.iter_mut() {
                             if row.message.identity_key() == identity_key {
-                                row.translated_text = Some(tr.text.clone());
+                                Arc::make_mut(row).translated_text = Some(tr.text.clone());
+                                changed = true;
                             }
                         }
+                        if changed {
+                            touched.push(buf_key.clone());
+                        }
+                    }
+                    for k in touched {
+                        self.bump_buffer_revision(&k);
                     }
                 }
                 Err(err) => {
@@ -1551,7 +1779,7 @@ impl AppRuntime {
                 channel_id,
                 emotes,
             } => {
-                self.cosmetics.set_channel_emotes(
+                self.cosmetics.set_channel_emotes_shared(
                     platform,
                     &channel_id,
                     EmoteProvider::SevenTv,
@@ -1603,8 +1831,10 @@ impl AppRuntime {
         };
         let classification = self.rules_engine.classify(&enriched, &filter_ctx);
 
+        let (classified_msg, row_classification) = classification.into_parts();
+
         // 3. R9K similarity classification.
-        let similarity = self.similarity.classify_incoming(&classification.message);
+        let similarity = self.similarity.classify_incoming(&classified_msg);
         if similarity.similar && self.prefs.message_similarity.hide_similar {
             return;
         }
@@ -1614,29 +1844,31 @@ impl AppRuntime {
             zero_width: self.prefs.emote_preferences.zero_width,
             modifiers: self.prefs.emote_preferences.modifiers,
         };
-        let tokens = build_message_tokens(&classification.message, tok_opts);
+        let tokens = build_message_tokens(&classified_msg, tok_opts);
 
-        let row = EnrichedChatRow {
+        let mention_flag = row_classification.mention;
+        let sound_flag = row_classification.sound;
+
+        // Share ONE Arc<EnrichedChatRow> across channel buffer & Home (1x in RAM, never 3x!).
+        let row = Arc::new(EnrichedChatRow {
             row_key: self.alloc_row_key(),
-            message: classification.message.clone(),
+            message: classified_msg,
             tokens,
-            classification: classification.clone(),
+            classification: row_classification,
             similarity,
             moderation: None,
             translated_text: None,
             automod_held: None,
-        };
+        });
 
         let chan_key = channel_buffer_key(row.message.platform, &row.message.channel_id);
         let inserted_channel =
-            self.push_row_to_buffer(&chan_key, row.clone(), WATCHED_BUFFER_CAPACITY);
+            self.push_row_to_buffer(&chan_key, Arc::clone(&row), WATCHED_BUFFER_CAPACITY);
 
         // Also mirror into Home buffer if this is a saved home channel or active account's channel.
         let is_home_channel = self.is_home_channel(row.message.platform, &row.message.channel_id);
         let inserted_home = if is_home_channel {
-            let mut home_row = row.clone();
-            home_row.row_key = self.alloc_row_key();
-            self.push_row_to_buffer(HOME_TAB_ID, home_row, HOME_BUFFER_CAPACITY)
+            self.push_row_to_buffer(HOME_TAB_ID, Arc::clone(&row), HOME_BUFFER_CAPACITY)
         } else {
             false
         };
@@ -1651,11 +1883,6 @@ impl AppRuntime {
             if is_home_channel {
                 self.record_recent_author(HOME_TAB_ID, &row.message);
             }
-        }
-
-        // Trigger async cosmetic/avatar lookups & image prefetches when network is enabled.
-        if self.network_enabled {
-            self.schedule_message_media_prefetch(&row.message);
         }
 
         if is_live {
@@ -1673,9 +1900,7 @@ impl AppRuntime {
             }
 
             // Dispatch desktop/sound notification if highlight/mention triggered.
-            if (classification.mention || classification.sound)
-                && similarity.trigger_highlights
-                && self.network_enabled
+            if (mention_flag || sound_flag) && similarity.trigger_highlights && self.network_enabled
             {
                 let dispatcher = Arc::clone(&self.notifications);
                 let prefs = self.prefs.notifications.clone();
@@ -1736,8 +1961,7 @@ impl AppRuntime {
             reply: None,
             delivery: None,
         };
-        let classification = MessageClassification {
-            message: synthetic.clone(),
+        let classification = RowClassification {
             hidden: false,
             placeholder: false,
             highlighted: true,
@@ -1748,9 +1972,10 @@ impl AppRuntime {
             matched_rules: Vec::new(),
         };
         let tokens = build_message_tokens(&synthetic, TokenizeOptions::default());
-        let row = EnrichedChatRow {
+        let chan_key = channel_buffer_key(Platform::Twitch, &synthetic.channel_id);
+        let row = Arc::new(EnrichedChatRow {
             row_key: self.alloc_row_key(),
-            message: synthetic.clone(),
+            message: synthetic,
             tokens,
             classification,
             similarity: MessageSimilarityFlags {
@@ -1761,15 +1986,16 @@ impl AppRuntime {
             moderation: None,
             translated_text: None,
             automod_held: Some(held),
-        };
-        let chan_key = channel_buffer_key(Platform::Twitch, &synthetic.channel_id);
+        });
         self.push_row_to_buffer(&chan_key, row, WATCHED_BUFFER_CAPACITY);
     }
 
     fn apply_moderation_outcome(&mut self, outcome: ModerationOutcome) {
         let norm_channel = outcome.platform.normalize_channel_id(&outcome.channel_id);
         let chan_key = channel_buffer_key(outcome.platform, &norm_channel);
+        let mut touched = Vec::new();
         for key in [chan_key.as_str(), HOME_TAB_ID] {
+            let mut changed = false;
             if let Some(deque) = self.channel_messages.get_mut(key) {
                 for row in deque.iter_mut() {
                     if row.message.platform != outcome.platform
@@ -1788,17 +2014,24 @@ impl AppRuntime {
                             .is_some_and(|uid| uid == row.message.author.id),
                     };
                     if matches {
-                        row.moderation = Some(outcome.clone());
+                        Arc::make_mut(row).moderation = Some(outcome.clone());
+                        changed = true;
                     }
                 }
             }
+            if changed {
+                touched.push(key.to_string());
+            }
+        }
+        for key in touched {
+            self.bump_buffer_revision(&key);
         }
     }
 
     fn push_row_to_buffer(
         &mut self,
         buffer_key: &str,
-        row: EnrichedChatRow,
+        row: Arc<EnrichedChatRow>,
         capacity: usize,
     ) -> bool {
         let identity = chat_message_identity(
@@ -1827,7 +2060,14 @@ impl AppRuntime {
                 identities.remove(&evicted_key);
             }
         }
+        if !row.message.author.id.is_empty() {
+            self.author_channels
+                .entry((row.message.platform, row.message.author.id.clone()))
+                .or_default()
+                .insert(buffer_key.to_string());
+        }
         deque.push_back(row);
+        self.bump_buffer_revision(buffer_key);
         true
     }
 
@@ -1862,71 +2102,75 @@ impl AppRuntime {
         }
     }
 
-    fn schedule_message_media_prefetch(&mut self, message: &NormalizedChatMessage) {
-        let rt_handle = self.tokio_rt.handle();
-
-        // Prefetch emote & badge images.
-        for emote in &message.emotes {
-            let _ =
-                self.image_cache
-                    .get_or_request(&emote.image_url, self.frame_no, Some(rt_handle));
-        }
-        for badge in &message.author.badges {
-            if let Some(url) = &badge.image_url {
-                let _ = self
-                    .image_cache
-                    .get_or_request(url, self.frame_no, Some(rt_handle));
-            }
-        }
-        if let Some(url) = &message.author.avatar_url {
-            let _ = self
-                .image_cache
-                .get_or_request_avatar(url, 56, Some(rt_handle));
-        } else if !message.author.id.is_empty()
-            && matches!(message.platform, Platform::Twitch | Platform::Kick)
+    /// Lazily resolves avatar URL, 7TV user cosmetics (paints/badge), and community badges ONLY
+    /// for authors whose rows are currently rendered in a visible pane, deduplicated per
+    /// `(platform, author_id)` with zero heap allocation on repeat frames.
+    pub fn request_visible_row_author_metadata(&mut self, message: &NormalizedChatMessage) {
+        if !self.network_enabled
+            || message.author.id.is_empty()
+            || !matches!(message.platform, Platform::Twitch | Platform::Kick)
         {
-            let key = (message.platform, message.author.id.clone());
-            if !self.resolved_avatars.contains_key(&key) && self.inflight_avatar_lookups.insert(key)
-            {
-                let resolver = self.avatar_resolver.clone();
-                let platform = message.platform;
-                let user_id = message.author.id.clone();
-                let _username = message.author.username.clone();
-                let tx = self.ui_tx.clone();
-                let waker = Arc::clone(&self.waker);
-                let twitch_auth = self.twitch_auth_context();
-                self.tokio_rt.spawn(async move {
-                    let resolved = resolver
-                        .resolve(platform, &user_id, twitch_auth.as_ref())
-                        .await;
-                    Self::emit_signal_from_task(
-                        &tx,
-                        &waker,
-                        RuntimeSignal::AvatarResolved {
-                            platform,
-                            user_id,
-                            url: resolved.unwrap_or_default(),
-                        },
-                    );
-                });
-            }
+            return;
         }
 
-        // Schedule 7TV user cosmetics lookup (paints & active badge) for Twitch/Kick authors.
-        if !message.author.id.is_empty()
-            && matches!(message.platform, Platform::Twitch | Platform::Kick)
-            && self
+        let platform = message.platform;
+        let author_id = message.author.id.as_str();
+
+        // 1. Avatar URL resolution (if missing on message and not already requested)
+        if message.author.avatar_url.is_none()
+            && !self
+                .requested_author_avatars
+                .get(&platform)
+                .is_some_and(|set| set.contains(author_id))
+        {
+            let set = self.requested_author_avatars.entry(platform).or_default();
+            if set.len() > 10_000 {
+                set.clear();
+            }
+            set.insert(author_id.into());
+
+            let resolver = self.avatar_resolver.clone();
+            let user_id = author_id.to_string();
+            let tx = self.ui_tx.clone();
+            let waker = Arc::clone(&self.waker);
+            let twitch_auth = self.twitch_auth_context();
+            self.tokio_rt.spawn(async move {
+                let resolved = resolver
+                    .resolve(platform, &user_id, twitch_auth.as_ref())
+                    .await;
+                Self::emit_signal_from_task(
+                    &tx,
+                    &waker,
+                    RuntimeSignal::AvatarResolved {
+                        platform,
+                        user_id,
+                        url: resolved.unwrap_or_default(),
+                    },
+                );
+            });
+        }
+
+        // 2. 7TV user cosmetics (paint + active badge) & Twitch provider/community badges
+        if !self
+            .requested_author_cosmetics
+            .get(&platform)
+            .is_some_and(|set| set.contains(author_id))
+        {
+            let set = self.requested_author_cosmetics.entry(platform).or_default();
+            if set.len() > 10_000 {
+                set.clear();
+            }
+            set.insert(author_id.into());
+
+            if self
                 .cosmetics
-                .get_user_cosmetics(message.platform, &message.author.id)
+                .get_user_cosmetics(platform, author_id)
                 .is_none()
-        {
-            let key = (message.platform, message.author.id.clone());
-            if self.inflight_user_lookups.insert(key) {
+            {
                 let stv = self.seventv_client.clone();
                 let providers = self.emote_providers.clone();
                 let community_prefs = self.prefs.emote_preferences.community_badges.clone();
-                let platform = message.platform;
-                let user_id = message.author.id.clone();
+                let user_id = author_id.to_string();
                 let username = message.author.username.clone();
                 let badges_enabled = self.prefs.emote_preferences.badges;
                 let tx = self.ui_tx.clone();
@@ -1942,7 +2186,7 @@ impl AppRuntime {
                             cosmetics,
                         },
                     );
-                    if platform == Platform::Twitch {
+                    if platform == Platform::Twitch && badges_enabled {
                         let badges = providers
                             .get_provider_and_community_badges(
                                 platform,
@@ -2055,6 +2299,7 @@ impl AppRuntime {
         }
         self.similarity
             .configure(self.prefs.message_similarity.clone(), Some(&self.accounts));
+        self.rules_revision = self.rules_revision.wrapping_add(1);
     }
 
     pub fn twitch_auth_context(&self) -> Option<TwitchAuthContext> {
@@ -2312,6 +2557,7 @@ impl AppRuntime {
         }
         self.tab_history_pos = self.tab_history.len().saturating_sub(1);
 
+        self.lazy_load_persisted_for_tab(tab_id);
         self.sync_active_watched_connections();
     }
 
@@ -2584,6 +2830,8 @@ impl AppRuntime {
             .split_panel(panel_id, direction, content)
             .map_err(|e| e.to_string())?;
         self.persist_active_layout();
+        let active_tab = self.active_tab_id.clone();
+        self.lazy_load_persisted_for_tab(&active_tab);
         self.sync_active_watched_connections();
         Ok(new_id)
     }
@@ -2676,7 +2924,14 @@ impl AppRuntime {
         let twir_np = self.prefs.app_settings.twir_now_playing_enabled;
         let jeetbot_enabled = self.prefs.app_settings.jeetbot_integration_enabled;
 
+        let sem = Arc::clone(&self.channel_cosmetics_sem);
+
         self.tokio_rt.spawn(async move {
+            let _permit = match sem.acquire_owned().await {
+                Ok(p) => p,
+                Err(_) => return,
+            };
+
             // Resolve Twitch numeric broadcaster ID when possible for 7TV / BTTV / FFZ / Helix badges.
             let mut broadcaster_id: Option<String> = None;
             if platform == Platform::Twitch {
@@ -2717,7 +2972,7 @@ impl AppRuntime {
                         platform,
                         channel_id: norm.clone(),
                         provider: EmoteProvider::SevenTv,
-                        emotes: found.emotes,
+                        emotes: found.emotes.into_iter().map(Arc::new).collect(),
                         seven_tv_user_id: found.seven_tv_user_id,
                         emote_set_id: found.active_emote_set_id,
                         emote_set_name: found.active_emote_set_name,
@@ -2725,7 +2980,7 @@ impl AppRuntime {
                 );
             }
 
-            // BTTV & FFZ & Twitch channel badges / emotes (Twitch only)
+            // BTTV & FFZ & Twitch channel badges / emotes (Twitch only; NEVER fetch global catalogs here!)
             if platform == Platform::Twitch {
                 if let Some(bid) = broadcaster_id.as_deref() {
                     if let Ok(emotes) = providers.fetch_bttv_channel(bid).await {
@@ -2736,14 +2991,14 @@ impl AppRuntime {
                                 platform,
                                 channel_id: norm.clone(),
                                 provider: EmoteProvider::Bttv,
-                                emotes,
+                                emotes: emotes.into_iter().map(Arc::new).collect(),
                                 seven_tv_user_id: None,
                                 emote_set_id: None,
                                 emote_set_name: None,
                             },
                         );
                     }
-                    if let Ok((emotes, _room_badges)) = providers.fetch_ffz_room(bid).await {
+                    if let Ok((emotes, room_badges)) = providers.fetch_ffz_room(bid).await {
                         Self::emit_signal_from_task(
                             &tx,
                             &waker,
@@ -2751,12 +3006,26 @@ impl AppRuntime {
                                 platform,
                                 channel_id: norm.clone(),
                                 provider: EmoteProvider::Ffz,
-                                emotes,
+                                emotes: emotes.into_iter().map(Arc::new).collect(),
                                 seven_tv_user_id: None,
                                 emote_set_id: None,
                                 emote_set_name: None,
                             },
                         );
+                        if room_badges.moderator.is_some()
+                            || room_badges.vip.is_some()
+                            || !room_badges.users.is_empty()
+                        {
+                            Self::emit_signal_from_task(
+                                &tx,
+                                &waker,
+                                RuntimeSignal::FfzRoomBadgesLoaded {
+                                    platform,
+                                    channel_id: norm.clone(),
+                                    room_badges,
+                                },
+                            );
+                        }
                     }
                     if let Ok(ch_badges) = providers
                         .fetch_twitch_channel_badges(&norm, Some(bid), twitch_auth.as_ref())
@@ -2765,24 +3034,15 @@ impl AppRuntime {
                         coord.badges().set_channel_badges(&norm, ch_badges);
                     }
                     if let Some(auth) = &twitch_auth
-                        && let Ok((global_emotes, channel_sub_emotes, _user_emotes)) = providers
-                            .fetch_twitch_helix_emotes(auth, Some(bid), None)
+                        && let Ok((channel_sub_emotes, _user_emotes)) = providers
+                            .fetch_twitch_channel_helix_emotes(auth, Some(bid), None)
                             .await
                     {
-                        if !global_emotes.is_empty() {
-                            Self::emit_signal_from_task(
-                                &tx,
-                                &waker,
-                                RuntimeSignal::GlobalEmotesLoaded {
-                                    provider: EmoteProvider::Twitch,
-                                    emotes: global_emotes,
-                                },
-                            );
-                        }
-                        let ch_emotes: Vec<crate::model::EmoteCatalogEntry> = channel_sub_emotes
-                            .into_iter()
-                            .map(|entry| entry.entry)
-                            .collect();
+                        let ch_emotes: Vec<Arc<crate::model::EmoteCatalogEntry>> =
+                            channel_sub_emotes
+                                .into_iter()
+                                .map(|entry| Arc::new(entry.entry))
+                                .collect();
                         if !ch_emotes.is_empty() {
                             Self::emit_signal_from_task(
                                 &tx,
@@ -3146,6 +3406,7 @@ impl AppRuntime {
         if let Some(ids) = self.channel_identities.get_mut(buffer_key) {
             ids.clear();
         }
+        self.bump_buffer_revision(buffer_key);
     }
 
     pub fn save_app_settings(&mut self) {

@@ -1,9 +1,11 @@
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::Instant;
 
 use crate::cosmetics::EmotePickerSectionKind;
 use crate::domain::{BareTabCycleState, CompiledSearchQuery, ComposerState};
 use crate::model::{NormalizedChatMessage, Platform, SplitDirection};
+use crate::runtime::EnrichedChatRow;
 use crate::ui::drawers_modals::{
     ChatThreadTarget, ComposerImageUploadState, DialogsUiState, WhisperTarget,
 };
@@ -97,6 +99,31 @@ pub struct DividerDragState {
     pub pair_pixels: f32,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PaneSourceSig {
+    Main,
+    Watched(String),
+    Feed(Vec<String>),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PaneFilteredCacheKey {
+    pub source: PaneSourceSig,
+    pub buffer_revision: u64,
+    pub rules_revision: u64,
+    pub search_active: bool,
+    pub search_query_rev: u64,
+    pub mentions_only: bool,
+    pub has_pane_filters: bool,
+}
+
+#[derive(Default)]
+pub struct PaneFilteredCache {
+    pub key: Option<PaneFilteredCacheKey>,
+    pub raw_total: usize,
+    pub rows: Arc<Vec<Arc<EnrichedChatRow>>>,
+}
+
 pub struct PaneUiState {
     pub composer: ComposerState,
     pub reply_target: Option<ReplyTarget>,
@@ -107,7 +134,9 @@ pub struct PaneUiState {
     pub mentions_only: bool,
     pub search_open: bool,
     pub search_query: String,
+    pub search_query_rev: u64,
     pub compiled_search: CompiledSearchQuery,
+    pub filtered_cache: PaneFilteredCache,
     pub filters_open: bool,
     pub moderation_mode: bool,
     pub emote_picker_open: bool,
@@ -145,7 +174,9 @@ impl Default for PaneUiState {
             mentions_only: false,
             search_open: false,
             search_query: String::new(),
+            search_query_rev: 0,
             compiled_search: CompiledSearchQuery::compile(""),
+            filtered_cache: PaneFilteredCache::default(),
             filters_open: false,
             moderation_mode: false,
             emote_picker_open: false,
@@ -181,6 +212,7 @@ impl PaneUiState {
     pub fn update_search_query(&mut self, next: String) {
         if self.search_query != next {
             self.search_query = next;
+            self.search_query_rev = self.search_query_rev.wrapping_add(1);
             self.compiled_search = CompiledSearchQuery::compile(&self.search_query);
         }
     }

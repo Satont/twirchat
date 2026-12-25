@@ -4656,7 +4656,7 @@ pub fn render_chat_thread_drawer(
     runtime: &mut AppRuntime,
     ui_state: &mut UiState,
     panel_id: &str,
-    all_pane_rows: &[EnrichedChatRow],
+    all_pane_rows: &[std::sync::Arc<EnrichedChatRow>],
 ) {
     let Some(target) = ui_state.pane_mut(panel_id).open_thread.clone() else {
         return;
@@ -4672,6 +4672,7 @@ pub fn render_chat_thread_drawer(
     });
     let reply_rows: Vec<&EnrichedChatRow> = all_pane_rows
         .iter()
+        .map(std::sync::Arc::as_ref)
         .filter(|r| {
             r.message.reply.as_ref().is_some_and(|rep| {
                 rep.thread_root_message_id.as_deref() == Some(target.root_message_id.as_str())

@@ -1,7 +1,8 @@
 use std::collections::{HashMap, VecDeque};
 use std::f32::consts::PI;
+use std::sync::OnceLock;
 
-use ab_glyph::{Font, FontRef, PxScale, ScaleFont, point};
+use ab_glyph::{Font, FontArc, PxScale, ScaleFont, point};
 use cpui::Bitmap;
 use serde::{Deserialize, Serialize};
 
@@ -13,7 +14,30 @@ pub const PAINT_GLYPH_VERTICAL_PADDING: f32 = 4.0;
 pub const MAX_PAINT_LAYERS: usize = 16;
 pub const MAX_PAINT_SHADOWS: usize = 8;
 pub const MAX_PAINT_SHADOW_BLUR: f32 = 30.0;
-const DEFAULT_PAINT_CACHE_CAPACITY: usize = 512;
+const DEFAULT_PAINT_CACHE_CAPACITY: usize = 256;
+const DEFAULT_PAINT_CACHE_MAX_BYTES: usize = 6 * 1024 * 1024;
+
+static INTER_FONT_ARC: OnceLock<Result<FontArc, String>> = OnceLock::new();
+static MANROPE_FONT_ARC: OnceLock<Result<FontArc, String>> = OnceLock::new();
+
+fn load_inter_font() -> Result<FontArc, PaintError> {
+    INTER_FONT_ARC
+        .get_or_init(|| FontArc::try_from_slice(INTER_VARIABLE_TTF).map_err(|e| e.to_string()))
+        .clone()
+        .map_err(PaintError::FontParse)
+}
+
+fn load_manrope_font() -> Result<FontArc, PaintError> {
+    MANROPE_FONT_ARC
+        .get_or_init(|| FontArc::try_from_slice(MANROPE_VARIABLE_TTF).map_err(|e| e.to_string()))
+        .clone()
+        .map_err(PaintError::FontParse)
+}
+
+fn bitmap_bytes(bmp: &Bitmap) -> usize {
+    let (w, h) = bmp.size();
+    (w as usize).saturating_mul(h as usize).saturating_mul(4)
+}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -107,9 +131,13 @@ pub enum PaintError {
 
 pub struct PaintCache {
     capacity: usize,
+    max_bytes: usize,
+    current_bytes: usize,
     entries: HashMap<PaintCacheKey, PaintedTextBitmap>,
     lru: VecDeque<PaintCacheKey>,
     layer_images: HashMap<String, Bitmap>,
+    inter_font: Option<FontArc>,
+    manrope_font: Option<FontArc>,
 }
 
 impl Default for PaintCache {
@@ -120,11 +148,19 @@ impl Default for PaintCache {
 
 impl PaintCache {
     pub fn new(capacity: usize) -> Self {
+        Self::with_byte_budget(capacity, DEFAULT_PAINT_CACHE_MAX_BYTES)
+    }
+
+    pub fn with_byte_budget(capacity: usize, max_bytes: usize) -> Self {
         Self {
             capacity: capacity.max(16),
+            max_bytes: max_bytes.max(64 * 1024),
+            current_bytes: 0,
             entries: HashMap::new(),
             lru: VecDeque::new(),
             layer_images: HashMap::new(),
+            inter_font: load_inter_font().ok(),
+            manrope_font: load_manrope_font().ok(),
         }
     }
 
@@ -136,20 +172,39 @@ impl PaintCache {
         self.entries.is_empty()
     }
 
+    pub fn memory_bytes(&self) -> usize {
+        self.current_bytes
+    }
+
     pub fn clear(&mut self) {
         self.entries.clear();
         self.lru.clear();
+        self.current_bytes = 0;
     }
 
     /// Registers a pre-decoded bitmap for `CosmeticPaintLayer::Image` URLs so rasterization
     /// can composite image layers without blocking on network I/O.
     pub fn register_layer_image(&mut self, image_url: impl Into<String>, bitmap: Bitmap) {
-        if self.layer_images.len() >= 256
+        if self.layer_images.len() >= 128
             && let Some(first_key) = self.layer_images.keys().next().cloned()
         {
             self.layer_images.remove(&first_key);
         }
         self.layer_images.insert(image_url.into(), bitmap);
+    }
+
+    fn font_for_family(&self, font_family: &str) -> Result<FontArc, PaintError> {
+        if font_family.to_ascii_lowercase().contains("manrope") {
+            match &self.manrope_font {
+                Some(f) => Ok(f.clone()),
+                None => load_manrope_font(),
+            }
+        } else {
+            match &self.inter_font {
+                Some(f) => Ok(f.clone()),
+                None => load_inter_font(),
+            }
+        }
     }
 
     pub fn get_or_render(
@@ -179,10 +234,11 @@ impl PaintCache {
             return Ok(hit);
         }
 
-        let rendered = rasterize_painted_text(
+        let font = self.font_for_family(font_family)?;
+        let rendered = rasterize_painted_text_with_font(
             trimmed,
             paint,
-            font_family,
+            &font,
             font_size,
             scale_factor,
             &self.layer_images,
@@ -199,29 +255,38 @@ impl PaintCache {
     }
 
     fn insert(&mut self, key: PaintCacheKey, value: PaintedTextBitmap) {
-        if self.entries.contains_key(&key) {
-            self.entries.insert(key.clone(), value);
+        let entry_bytes = bitmap_bytes(&value.bitmap);
+        if let Some(prev) = self.entries.insert(key.clone(), value) {
+            self.current_bytes = self
+                .current_bytes
+                .saturating_sub(bitmap_bytes(&prev.bitmap))
+                .saturating_add(entry_bytes);
             self.touch(&key);
-            return;
+        } else {
+            self.current_bytes = self.current_bytes.saturating_add(entry_bytes);
+            self.lru.push_back(key);
         }
-        while self.entries.len() >= self.capacity {
+        while self.entries.len() > 1
+            && (self.entries.len() > self.capacity || self.current_bytes > self.max_bytes)
+        {
             let Some(oldest) = self.lru.pop_front() else {
                 break;
             };
-            self.entries.remove(&oldest);
+            if let Some(evicted) = self.entries.remove(&oldest) {
+                self.current_bytes = self
+                    .current_bytes
+                    .saturating_sub(bitmap_bytes(&evicted.bitmap));
+            }
         }
-        self.entries.insert(key.clone(), value);
-        self.lru.push_back(key);
     }
 }
 
-fn select_embedded_font(font_family: &str) -> Result<FontRef<'static>, PaintError> {
-    let bytes = if font_family.to_ascii_lowercase().contains("manrope") {
-        MANROPE_VARIABLE_TTF
+fn select_embedded_font(font_family: &str) -> Result<FontArc, PaintError> {
+    if font_family.to_ascii_lowercase().contains("manrope") {
+        load_manrope_font()
     } else {
-        INTER_VARIABLE_TTF
-    };
-    FontRef::try_from_slice(bytes).map_err(|e| PaintError::FontParse(e.to_string()))
+        load_inter_font()
+    }
 }
 
 fn parse_rgba_f32(hex: &str) -> [f32; 4] {
@@ -402,12 +467,23 @@ pub fn rasterize_painted_text(
     scale_factor: f32,
     layer_images: &HashMap<String, Bitmap>,
 ) -> Result<PaintedTextBitmap, PaintError> {
+    let font = select_embedded_font(font_family)?;
+    rasterize_painted_text_with_font(text, paint, &font, font_size, scale_factor, layer_images)
+}
+
+fn rasterize_painted_text_with_font(
+    text: &str,
+    paint: &CosmeticPaint,
+    font: &FontArc,
+    font_size: f32,
+    scale_factor: f32,
+    layer_images: &HashMap<String, Bitmap>,
+) -> Result<PaintedTextBitmap, PaintError> {
     let clean: String = text.trim().chars().take(120).collect();
     if clean.is_empty() {
         return Err(PaintError::EmptyText);
     }
 
-    let font = select_embedded_font(font_family)?;
     let px_size = font_size * scale_factor;
     let units_per_em = font.units_per_em().unwrap_or(2048.0);
     let ab_px = px_size * (font.height_unscaled() / units_per_em);

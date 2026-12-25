@@ -275,6 +275,20 @@ impl SelfPingMatcher {
     }
 }
 
+/// Lean classification metadata stored alongside `NormalizedChatMessage` in `EnrichedChatRow`
+/// without retaining a second duplicate clone of `NormalizedChatMessage`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RowClassification {
+    pub hidden: bool,
+    pub placeholder: bool,
+    pub highlighted: bool,
+    pub mention: bool,
+    pub color: Option<String>,
+    pub sound: bool,
+    pub flash: bool,
+    pub matched_rules: Vec<String>,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct MessageClassification {
     pub message: NormalizedChatMessage,
@@ -286,6 +300,24 @@ pub struct MessageClassification {
     pub sound: bool,
     pub flash: bool,
     pub matched_rules: Vec<String>,
+}
+
+impl MessageClassification {
+    pub fn into_parts(self) -> (NormalizedChatMessage, RowClassification) {
+        (
+            self.message,
+            RowClassification {
+                hidden: self.hidden,
+                placeholder: self.placeholder,
+                highlighted: self.highlighted,
+                mention: self.mention,
+                color: self.color,
+                sound: self.sound,
+                flash: self.flash,
+                matched_rules: self.matched_rules,
+            },
+        )
+    }
 }
 
 struct CompiledHighlight {

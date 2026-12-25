@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use cpui::{CursorIcon, Scrollbar, Style, Ui};
 
 use crate::assets::UiIcon;
@@ -9,7 +11,10 @@ use crate::ui::drawers_modals::{
 };
 use crate::ui::message_row::{RowAction, render_message_row};
 use crate::ui::pane_header::resolve_panel_channel;
-use crate::ui::state::{ActiveMainView, MessageMenuTarget, ModalKind, ReplyTarget, UiState};
+use crate::ui::state::{
+    ActiveMainView, MessageMenuTarget, ModalKind, PaneFilteredCacheKey, PaneSourceSig, ReplyTarget,
+    UiState,
+};
 use crate::ui::widgets::{format_reply_preview_snippet, ui_icon};
 
 /// Renders the virtualized chat message feed, empty state, and floating Paused / Resume pill.
@@ -30,89 +35,113 @@ pub fn render_chat_view(
         return;
     }
 
-    // Collect rows for this pane (Home / single watched channel / combined Feed).
-    let raw_rows: Vec<EnrichedChatRow> = match content {
-        PanelContent::Main => runtime
-            .channel_messages
-            .get(HOME_TAB_ID)
-            .map(|d| d.iter().cloned().collect())
-            .unwrap_or_default(),
-        PanelContent::Watched { .. } => buffer_key
-            .as_deref()
-            .and_then(|k| runtime.channel_messages.get(k))
-            .map(|d| d.iter().cloned().collect())
-            .unwrap_or_default(),
+    // Compute cheap revision signature for this pane's message source(s) so steady-state and
+    // animation frames perform ZERO EnrichedChatRow clones and ZERO Vec allocations!
+    let (source_sig, buffer_revision, raw_total) = match content {
+        PanelContent::Main => (
+            PaneSourceSig::Main,
+            runtime.buffer_revision(HOME_TAB_ID),
+            runtime
+                .channel_messages
+                .get(HOME_TAB_ID)
+                .map_or(0, |d| d.len()),
+        ),
+        PanelContent::Watched { .. } => {
+            let key = buffer_key.as_deref().unwrap_or("");
+            (
+                PaneSourceSig::Watched(key.to_string()),
+                runtime.buffer_revision(key),
+                runtime.channel_messages.get(key).map_or(0, |d| d.len()),
+            )
+        }
         PanelContent::Feed { sources } => {
-            let mut merged = Vec::new();
+            let mut keys = Vec::with_capacity(sources.len());
+            let mut rev_acc: u64 = 0;
+            let mut total = 0usize;
             for src in sources {
                 if let Some(wc) = runtime.watched_channel_by_id(&src.channel_id) {
                     let key = channel_buffer_key(wc.platform, &wc.channel_slug);
-                    if let Some(deque) = runtime.channel_messages.get(&key) {
-                        merged.extend(deque.iter().cloned());
-                    }
+                    let r = runtime.buffer_revision(&key);
+                    rev_acc = rev_acc.wrapping_mul(31).wrapping_add(r.wrapping_add(1));
+                    total += runtime.channel_messages.get(&key).map_or(0, |d| d.len());
+                    keys.push(key);
                 }
             }
-            merged.sort_by_key(|r| (r.message.timestamp_ms, r.row_key));
-            merged
+            (PaneSourceSig::Feed(keys), rev_acc, total)
         }
-        PanelContent::Empty => Vec::new(),
+        PanelContent::Empty => (PaneSourceSig::Main, 0, 0),
     };
 
     // Default logged-out startup empty state on Home (`ref-default-startup.png`).
-    if is_home && runtime.accounts.is_empty() && raw_rows.is_empty() {
+    if is_home && runtime.accounts.is_empty() && raw_total == 0 {
         render_home_empty_state(ui, runtime, ui_state);
         return;
     }
 
-    // Filter rows by ignore/hidden, mentions-only, in-pane search, and saved pane filters.
+    let has_pane_filters = runtime
+        .prefs
+        .chat_rules
+        .pane_filters
+        .get(panel_id)
+        .is_some_and(|v| !v.is_empty());
+
     let (
         mentions_only,
         search_active,
-        has_pane_filters,
+        search_query_rev,
         is_paused,
         scroll_to_end_next,
         scroll_to_top_next,
         scroll_page_delta,
         scroll_to_message_id,
         revealed_message_id,
+        cache_hit,
     ) = {
         let pane = ui_state.pane_mut(panel_id);
-        let total = raw_rows.len();
         if pane.is_paused() {
-            if total > pane.last_seen_total {
-                pane.missed_while_paused += total - pane.last_seen_total;
+            if raw_total > pane.last_seen_total {
+                pane.missed_while_paused += raw_total - pane.last_seen_total;
             }
         } else {
             pane.missed_while_paused = 0;
         }
-        pane.last_seen_total = total;
+        pane.last_seen_total = raw_total;
+        let search_active = pane.search_open && !pane.compiled_search.is_empty();
+        let expected_key = PaneFilteredCacheKey {
+            source: source_sig,
+            buffer_revision,
+            rules_revision: runtime.rules_revision,
+            search_active,
+            search_query_rev: pane.search_query_rev,
+            mentions_only: pane.mentions_only,
+            has_pane_filters,
+        };
+        let hit = pane.filtered_cache.key.as_ref() == Some(&expected_key);
+        if !hit {
+            pane.filtered_cache.key = Some(expected_key);
+            pane.filtered_cache.raw_total = raw_total;
+        }
         (
             pane.mentions_only,
-            pane.search_open && !pane.compiled_search.is_empty(),
-            runtime
-                .prefs
-                .chat_rules
-                .pane_filters
-                .get(panel_id)
-                .is_some_and(|v| !v.is_empty()),
+            search_active,
+            pane.search_query_rev,
             pane.is_paused(),
             pane.scroll_to_end_next,
             pane.scroll_to_top_next,
             pane.scroll_page_delta,
             pane.scroll_to_message_id.take(),
             pane.revealed_message_id.clone(),
+            hit,
         )
     };
+    let _ = search_query_rev;
 
-    let all_rows_snapshot = if ui_state.pane_mut(panel_id).open_thread.is_some() {
-        raw_rows.clone()
+    // Cache hit: single Arc pointer bump — ZERO EnrichedChatRow clones, ZERO Vec allocations!
+    let visible_rows: Arc<Vec<Arc<EnrichedChatRow>>> = if cache_hit {
+        Arc::clone(&ui_state.pane_mut(panel_id).filtered_cache.rows)
     } else {
-        Vec::new()
-    };
-
-    let visible_rows: Vec<EnrichedChatRow> = raw_rows
-        .into_iter()
-        .filter(|row| {
+        let pane_compiled_search = &ui_state.pane_mut(panel_id).compiled_search;
+        let filter_row = |row: &Arc<EnrichedChatRow>| -> bool {
             if row.classification.hidden && !row.classification.placeholder {
                 return false;
             }
@@ -126,11 +155,7 @@ pub fn render_chat_view(
                     deleted: Some(row.moderation.is_some()),
                     ..Default::default()
                 };
-                if !ui_state
-                    .pane_mut(panel_id)
-                    .compiled_search
-                    .matches(&row.message, &details)
-                {
+                if !pane_compiled_search.matches(&row.message, &details) {
                     return false;
                 }
             }
@@ -150,8 +175,70 @@ pub fn render_chat_view(
                 }
             }
             true
-        })
-        .collect();
+        };
+
+        let built: Vec<Arc<EnrichedChatRow>> = match content {
+            PanelContent::Main => runtime
+                .channel_messages
+                .get(HOME_TAB_ID)
+                .map(|d| d.iter().filter(|r| filter_row(r)).cloned().collect())
+                .unwrap_or_default(),
+            PanelContent::Watched { .. } => buffer_key
+                .as_deref()
+                .and_then(|k| runtime.channel_messages.get(k))
+                .map(|d| d.iter().filter(|r| filter_row(r)).cloned().collect())
+                .unwrap_or_default(),
+            PanelContent::Feed { sources } => {
+                let mut merged = Vec::new();
+                for src in sources {
+                    if let Some(wc) = runtime.watched_channel_by_id(&src.channel_id) {
+                        let key = channel_buffer_key(wc.platform, &wc.channel_slug);
+                        if let Some(deque) = runtime.channel_messages.get(&key) {
+                            merged.extend(deque.iter().filter(|r| filter_row(r)).cloned());
+                        }
+                    }
+                }
+                merged.sort_by_key(|r| (r.message.timestamp_ms, r.row_key));
+                merged
+            }
+            PanelContent::Empty => Vec::new(),
+        };
+        let shared = Arc::new(built);
+        ui_state.pane_mut(panel_id).filtered_cache.rows = Arc::clone(&shared);
+        shared
+    };
+
+    let all_rows_snapshot: Vec<Arc<EnrichedChatRow>> =
+        if ui_state.pane_mut(panel_id).open_thread.is_some() {
+            match content {
+                PanelContent::Main => runtime
+                    .channel_messages
+                    .get(HOME_TAB_ID)
+                    .map(|d| d.iter().cloned().collect())
+                    .unwrap_or_default(),
+                PanelContent::Watched { .. } => buffer_key
+                    .as_deref()
+                    .and_then(|k| runtime.channel_messages.get(k))
+                    .map(|d| d.iter().cloned().collect())
+                    .unwrap_or_default(),
+                PanelContent::Feed { sources } => {
+                    let mut merged = Vec::new();
+                    for src in sources {
+                        if let Some(wc) = runtime.watched_channel_by_id(&src.channel_id) {
+                            let key = channel_buffer_key(wc.platform, &wc.channel_slug);
+                            if let Some(deque) = runtime.channel_messages.get(&key) {
+                                merged.extend(deque.iter().cloned());
+                            }
+                        }
+                    }
+                    merged.sort_by_key(|r| (r.message.timestamp_ms, r.row_key));
+                    merged
+                }
+                PanelContent::Empty => Vec::new(),
+            }
+        } else {
+            Vec::new()
+        };
 
     let modern = runtime.prefs.app_settings.chat_theme == ChatTheme::Modern;
     let est_height = if modern { 52 } else { 28 };

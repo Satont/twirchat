@@ -432,29 +432,63 @@ async fn handle_fake_twitch_irc(mut socket: WebSocket, log: Arc<Mutex<Vec<String
 
 #[tokio::test]
 async fn twitch_history_fetches_deduplicates_skips_deleted_and_sorts_ascending() {
+    let p1_hits = Arc::new(AtomicUsize::new(0));
+    let p2_hits = Arc::new(AtomicUsize::new(0));
+    let p3_hits = Arc::new(AtomicUsize::new(0));
+    let seen_limit = Arc::new(Mutex::new(String::new()));
+
+    let p1_hits_c = Arc::clone(&p1_hits);
+    let p2_hits_c = Arc::clone(&p2_hits);
+    let p3_hits_c = Arc::clone(&p3_hits);
+    let seen_limit_c = Arc::clone(&seen_limit);
+
     let app = Router::new()
+        // Provider 1 fails -> sequential fallback must try Provider 2.
         .route(
             "/p1/{channel}",
-            get(|AxumPath(ch): AxumPath<String>| async move {
-                Json(serde_json::json!({
-                    "messages": [
-                        format!("@id=m3;tmi-sent-ts=3000;user-id=1;display-name=A :a!a@a.tmi.twitch.tv PRIVMSG #{ch} :third"),
-                        format!("@id=m1;tmi-sent-ts=1000;user-id=1;display-name=A :a!a@a.tmi.twitch.tv PRIVMSG #{ch} :first"),
-                        format!("@id=m_del;tmi-sent-ts=2500;rm-deleted=1;user-id=1 :a!a@a.tmi.twitch.tv PRIVMSG #{ch} :gone")
-                    ]
-                }))
+            get(move || {
+                let hits = Arc::clone(&p1_hits_c);
+                async move {
+                    hits.fetch_add(1, Ordering::SeqCst);
+                    StatusCode::SERVICE_UNAVAILABLE
+                }
             }),
         )
+        // Provider 2 succeeds with unsorted, duplicate, and rm-deleted lines.
         .route(
             "/p2/{channel}",
-            get(|AxumPath(ch): AxumPath<String>| async move {
-                Json(serde_json::json!({
-                    "messages": [
-                        format!("@id=m2;tmi-sent-ts=2000;user-id=2;display-name=B :b!b@b.tmi.twitch.tv PRIVMSG #{ch} :second"),
-                        format!("@id=m1;tmi-sent-ts=1000;user-id=1;display-name=A :a!a@a.tmi.twitch.tv PRIVMSG #{ch} :first duplicate"),
-                        format!("@id=m_del;tmi-sent-ts=2500;user-id=1 :a!a@a.tmi.twitch.tv PRIVMSG #{ch} :deleted on p1")
-                    ]
-                }))
+            get(
+                move |AxumPath(ch): AxumPath<String>, Query(q): Query<HashMap<String, String>>| {
+                    let hits = Arc::clone(&p2_hits_c);
+                    let lim = Arc::clone(&seen_limit_c);
+                    async move {
+                        hits.fetch_add(1, Ordering::SeqCst);
+                        if let Some(l) = q.get("limit") {
+                            *lim.lock().await = l.clone();
+                        }
+                        Json(serde_json::json!({
+                            "messages": [
+                                format!("@id=m3;tmi-sent-ts=3000;user-id=1;display-name=A :a!a@a.tmi.twitch.tv PRIVMSG #{ch} :third"),
+                                format!("@id=m1;tmi-sent-ts=1000;user-id=1;display-name=A :a!a@a.tmi.twitch.tv PRIVMSG #{ch} :first"),
+                                format!("@id=m_del;tmi-sent-ts=2500;rm-deleted=1;user-id=1 :a!a@a.tmi.twitch.tv PRIVMSG #{ch} :gone"),
+                                format!("@id=m2;tmi-sent-ts=2000;user-id=2;display-name=B :b!b@b.tmi.twitch.tv PRIVMSG #{ch} :second"),
+                                format!("@id=m1;tmi-sent-ts=1000;user-id=1;display-name=A :a!a@a.tmi.twitch.tv PRIVMSG #{ch} :first duplicate"),
+                                format!("@id=m_del;tmi-sent-ts=2500;user-id=1 :a!a@a.tmi.twitch.tv PRIVMSG #{ch} :deleted earlier")
+                            ]
+                        }))
+                    }
+                },
+            ),
+        )
+        // Provider 3 MUST NOT be queried once Provider 2 succeeds!
+        .route(
+            "/p3/{channel}",
+            get(move || {
+                let hits = Arc::clone(&p3_hits_c);
+                async move {
+                    hits.fetch_add(1, Ordering::SeqCst);
+                    Json(serde_json::json!({ "messages": [] }))
+                }
             }),
         );
     let addr = spawn_axum(app).await;
@@ -480,7 +514,13 @@ async fn twitch_history_fetches_deduplicates_skips_deleted_and_sorts_ascending()
                 id: "p2".to_string(),
                 kind: HistoryProviderKind::Recent,
                 url_template: format!("http://{addr}/p2/{{channel}}"),
-                max_messages: 500,
+                max_messages: 5000,
+            },
+            TwitchHistoryProvider {
+                id: "p3".to_string(),
+                kind: HistoryProviderKind::Recent,
+                url_template: format!("http://{addr}/p3/{{channel}}"),
+                max_messages: 5000,
             },
         ]);
 
@@ -498,6 +538,18 @@ async fn twitch_history_fetches_deduplicates_skips_deleted_and_sorts_ascending()
     assert_eq!(msgs[0].text, "first");
     assert_eq!(msgs[1].text, "second");
     assert_eq!(msgs[2].text, "third");
+    assert_eq!(p1_hits.load(Ordering::SeqCst), 1);
+    assert_eq!(p2_hits.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        p3_hits.load(Ordering::SeqCst),
+        0,
+        "sequential fallback must stop after first non-empty provider"
+    );
+    assert_eq!(
+        *seen_limit.lock().await,
+        "50",
+        "provider URL must clamp limit to query.limit instead of max_messages (5000)"
+    );
 }
 
 // ============================================================

@@ -409,3 +409,95 @@ fn autocomplete_favorites_local_commands_and_formatters_work() {
         format!("{}...", "👩‍💻".repeat(80))
     );
 }
+
+#[test]
+fn runtime_skips_closed_watched_channels_at_startup_and_shares_arc_rows() {
+    use std::sync::Arc;
+    use twirchat_cpui::model::ChatTabConfiguration;
+    use twirchat_cpui::store::{ChannelStore, SettingsStore, WatchedChannelStore};
+
+    let tmp = TempDir::new().expect("tempdir");
+    let cfg = isolated_config(tmp.path());
+
+    let (open_wc_id, closed_wc_id) = {
+        let db = Database::open(&cfg.db_path).expect("open db");
+        let watched_store = WatchedChannelStore::new(db.clone());
+        let settings_store = SettingsStore::new(db.clone());
+        let channel_store = ChannelStore::new(db.clone());
+        let msg_store = MessageStore::new(db);
+
+        let open_wc = watched_store
+            .upsert(Platform::Twitch, "open_chan", "OpenChan")
+            .expect("open wc");
+        let closed_wc = watched_store
+            .upsert(Platform::Twitch, "closed_chan", "ClosedChan")
+            .expect("closed wc");
+
+        // Mark ONLY open_wc as an open tab; closed_wc stays saved-but-closed.
+        let tabs = ChatTabConfiguration {
+            open_ids: vec![open_wc.id.clone()],
+            ..Default::default()
+        };
+        settings_store.save_chat_tabs(&tabs).expect("save tabs");
+        channel_store
+            .save(Platform::Twitch, "open_chan")
+            .expect("save home");
+
+        msg_store
+            .save(&sample_message(
+                "m-open",
+                Platform::Twitch,
+                "open_chan",
+                "10",
+                "ViewerA",
+                "hello open",
+                1_700_000_001_000,
+            ))
+            .expect("save open msg");
+        msg_store
+            .save(&sample_message(
+                "m-closed",
+                Platform::Twitch,
+                "closed_chan",
+                "20",
+                "ViewerB",
+                "hello closed",
+                1_700_000_002_000,
+            ))
+            .expect("save closed msg");
+        (open_wc.id, closed_wc.id)
+    };
+
+    let mut rt = AppRuntime::new(cfg, false).expect("init runtime");
+    let open_key = channel_buffer_key(Platform::Twitch, "open_chan");
+    let closed_key = channel_buffer_key(Platform::Twitch, "closed_chan");
+
+    // Open tab + Home are preloaded AND share the exact same Arc<EnrichedChatRow>!
+    let open_rows = rt.channel_messages.get(&open_key).expect("open loaded");
+    let home_rows = rt.channel_messages.get(HOME_TAB_ID).expect("home loaded");
+    assert_eq!(open_rows.len(), 1);
+    let home_match = home_rows
+        .iter()
+        .find(|r| r.message.id == "m-open")
+        .expect("m-open in home");
+    assert!(
+        Arc::ptr_eq(&open_rows[0], home_match),
+        "Home and channel buffer must share ONE Arc<EnrichedChatRow>"
+    );
+
+    // Closed watched channel is NOT preloaded on startup (no hidden-tab storm!).
+    assert!(
+        !rt.channel_messages.contains_key(&closed_key),
+        "closed watched channel must not preload persisted history on startup"
+    );
+
+    // Selecting the closed tab lazily loads its persisted history and bumps revision!
+    let rev_before = rt.buffer_revision(&closed_key);
+    rt.select_tab(&closed_wc_id);
+    assert_eq!(
+        rt.channel_messages.get(&closed_key).map(|d| d.len()),
+        Some(1)
+    );
+    assert!(rt.buffer_revision(&closed_key) > rev_before);
+    let _ = open_wc_id;
+}

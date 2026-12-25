@@ -3,7 +3,6 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use chrono::{TimeZone, Utc};
-use futures_util::future::join_all;
 use reqwest::Client;
 use serde::Deserialize;
 use tokio::sync::Mutex;
@@ -252,23 +251,34 @@ impl TwitchHistoryClient {
             return Ok(Vec::new());
         }
 
-        let futures = selected
-            .into_iter()
-            .map(|provider| self.fetch_single_provider(provider, channel, query, limit));
-        let results = join_all(futures).await;
-
         let mut any_ok = false;
-        let mut combined = Vec::new();
-        for lines in results.into_iter().flatten() {
-            any_ok = true;
-            combined.extend(lines);
+        for provider in selected {
+            match self
+                .fetch_single_provider(provider, channel, query, limit)
+                .await
+            {
+                Ok(lines) => {
+                    any_ok = true;
+                    if !lines.is_empty() {
+                        return Ok(lines);
+                    }
+                }
+                Err(err) => {
+                    debug!(
+                        provider = %provider.id,
+                        channel = %channel,
+                        error = %err,
+                        "Twitch history provider failed; falling back to next provider"
+                    );
+                }
+            }
         }
         if !any_ok {
             return Err(NetError::NotFound(format!(
                 "no Twitch history provider succeeded for #{channel}"
             )));
         }
-        Ok(combined)
+        Ok(Vec::new())
     }
 
     async fn fetch_single_provider(
@@ -325,7 +335,7 @@ fn build_provider_url(
             let base = provider
                 .url_template
                 .replace("{channel}", &urlencoding::encode(channel));
-            let req_limit = provider.max_messages.min(5000);
+            let req_limit = limit.min(provider.max_messages).clamp(1, 5000);
             format!(
                 "{base}?limit={req_limit}&hide_moderation_messages=true&hide_moderated_messages=true"
             )
