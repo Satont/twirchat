@@ -2382,13 +2382,17 @@ impl AppRuntime {
             let tx_sm = tx.clone();
             let waker_sm = Arc::clone(&waker);
             handle.spawn(async move {
-                loop {
+                let mut last_running = false;
+                while !tx_sm.is_closed() {
                     let running = crate::integrations::detect_streaming_process_running().await;
-                    Self::emit_signal_from_task(
-                        &tx_sm,
-                        &waker_sm,
-                        RuntimeSignal::StreamingProcessDetected(running),
-                    );
+                    if running != last_running {
+                        last_running = running;
+                        Self::emit_signal_from_task(
+                            &tx_sm,
+                            &waker_sm,
+                            RuntimeSignal::StreamingProcessDetected(running),
+                        );
+                    }
                     tokio::time::sleep(Duration::from_secs(10)).await;
                 }
             });
