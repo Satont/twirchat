@@ -4,6 +4,13 @@ use std::time::Instant;
 use crate::cosmetics::EmotePickerSectionKind;
 use crate::domain::{BareTabCycleState, CompiledSearchQuery, ComposerState};
 use crate::model::{NormalizedChatMessage, Platform, SplitDirection};
+use crate::ui::drawers_modals::{
+    ChatThreadTarget, ComposerImageUploadState, DialogsUiState, WhisperTarget,
+};
+use crate::ui::hotkeys::HotkeysUiState;
+use crate::ui::obs_remote_view::ObsUiState;
+use crate::ui::platforms_view::PlatformsUiState;
+use crate::ui::settings_view::SettingsUiState;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ActiveMainView {
@@ -114,8 +121,16 @@ pub struct PaneUiState {
     pub pending_insert_text: Option<String>,
     pub focus_composer_next: bool,
     pub scroll_to_end_next: bool,
+    pub scroll_to_top_next: bool,
+    pub scroll_page_delta: i8,
+    pub revealed_message_id: Option<String>,
+    pub scroll_to_message_id: Option<String>,
     pub copied_row_key: Option<(u64, Instant)>,
     pub dismissed_pinned_id: Option<String>,
+    pub open_thread: Option<ChatThreadTarget>,
+    pub open_whisper: Option<WhisperTarget>,
+    pub image_upload: ComposerImageUploadState,
+    pub rewards_popup_open: bool,
 }
 
 impl Default for PaneUiState {
@@ -144,8 +159,16 @@ impl Default for PaneUiState {
             pending_insert_text: None,
             focus_composer_next: false,
             scroll_to_end_next: false,
+            scroll_to_top_next: false,
+            scroll_page_delta: 0,
+            revealed_message_id: None,
+            scroll_to_message_id: None,
             copied_row_key: None,
             dismissed_pinned_id: None,
+            open_thread: None,
+            open_whisper: None,
+            image_upload: ComposerImageUploadState::default(),
+            rewards_popup_open: false,
         }
     }
 }
@@ -183,6 +206,15 @@ pub struct UiState {
     pub obs_host_input: String,
     pub obs_port_input: String,
     pub obs_password_input: String,
+
+    // Dedicated Wave 5.2A view form states
+    pub settings_ui: SettingsUiState,
+    pub platforms_ui: PlatformsUiState,
+    pub obs_ui: ObsUiState,
+
+    // Dedicated Wave 5.2B dialog/drawer & hotkey state
+    pub dialogs_ui: DialogsUiState,
+    pub hotkeys_ui: HotkeysUiState,
 }
 
 impl Default for UiState {
@@ -205,6 +237,11 @@ impl Default for UiState {
             obs_host_input: "127.0.0.1".to_string(),
             obs_port_input: "4455".to_string(),
             obs_password_input: String::new(),
+            settings_ui: SettingsUiState::default(),
+            platforms_ui: PlatformsUiState::default(),
+            obs_ui: ObsUiState::default(),
+            dialogs_ui: DialogsUiState::default(),
+            hotkeys_ui: HotkeysUiState::default(),
         }
     }
 }
@@ -245,6 +282,7 @@ impl UiState {
             pane.emote_picker_open = false;
             pane.sender_menu_open = false;
             pane.more_menu_open = false;
+            pane.rewards_popup_open = false;
         }
     }
 }

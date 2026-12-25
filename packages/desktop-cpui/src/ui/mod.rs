@@ -1,25 +1,34 @@
 pub mod autocomplete;
 pub mod chat_view;
 pub mod composer;
+pub mod drawers_modals;
 pub mod emote_picker;
+pub mod hotkeys;
 pub mod menus;
 pub mod message_row;
 pub mod nav;
+pub mod obs_remote_view;
 pub mod pane_header;
+pub mod platforms_view;
+pub mod settings;
+pub mod settings_view;
 pub mod splits;
 pub mod state;
 pub mod tab_bar;
+pub mod user_card;
 pub mod widgets;
 
 use std::time::{Duration, Instant};
 
-use cpui::{AppControl, Appearance, Place, Shortcut, Ui, Window};
+use cpui::{AppControl, Appearance, Place, Ui, Window};
 
-use crate::runtime::{AppRuntime, HOME_TAB_ID, UiRuntimeCallback};
-use crate::ui::menus::{
-    render_active_modal, render_message_actions_menu, render_obs_remote_view,
-    render_platforms_view, render_settings_view, render_tab_context_menu,
-};
+use crate::runtime::{AppRuntime, UiRuntimeCallback};
+use crate::ui::drawers_modals::{ComposerImageUploadState, render_image_preview_window};
+use crate::ui::hotkeys::handle_global_hotkeys;
+use crate::ui::menus::{render_active_modal, render_message_actions_menu, render_tab_context_menu};
+use crate::ui::obs_remote_view::render_obs_remote_view;
+use crate::ui::platforms_view::render_platforms_view;
+use crate::ui::settings_view::{render_settings_leave_dialog, render_settings_view};
 use crate::ui::splits::render_watched_splits;
 use crate::ui::state::{ActiveMainView, ModalKind, UiState};
 use crate::ui::tab_bar::render_app_header;
@@ -52,9 +61,30 @@ impl TwirChatApp {
                         .composer
                         .complete_send(&submitted, keep_input, true);
                 }
-                UiRuntimeCallback::ImageUploaded { pane_id, image_url } => {
-                    self.ui_state.pane_mut(&pane_id).pending_insert_text =
-                        Some(format!("{image_url} "));
+                UiRuntimeCallback::ImageUploaded {
+                    pane_id,
+                    image_url,
+                    deletion_url,
+                } => {
+                    let pane = self.ui_state.pane_mut(&pane_id);
+                    pane.pending_insert_text = Some(format!("{image_url} "));
+                    pane.image_upload = ComposerImageUploadState::Complete {
+                        image_url,
+                        deletion_url,
+                    };
+                }
+                UiRuntimeCallback::ImageUploadFailed { pane_id, error } => {
+                    let pane = self.ui_state.pane_mut(&pane_id);
+                    let prev_bytes = match std::mem::take(&mut pane.image_upload) {
+                        ComposerImageUploadState::Uploading { png_bytes }
+                        | ComposerImageUploadState::Confirm { png_bytes, .. }
+                        | ComposerImageUploadState::Failed { png_bytes, .. } => png_bytes,
+                        _ => Vec::new(),
+                    };
+                    pane.image_upload = ComposerImageUploadState::Failed {
+                        png_bytes: prev_bytes,
+                        error,
+                    };
                 }
                 UiRuntimeCallback::DeviceCodeOpened(_) => {
                     self.ui_state.modal = ModalKind::TwitchDeviceCode;
@@ -68,41 +98,8 @@ impl TwirChatApp {
         }
     }
 
-    fn handle_global_shortcuts(&mut self, ui: &Ui<'_>) {
-        if ui.shortcut_pressed(Shortcut::command('t').shift()) {
-            self.runtime.reopen_closed_tab();
-            return;
-        }
-        if ui.shortcut_pressed(Shortcut::command('t')) {
-            self.ui_state.open_add_channel(None, None);
-            return;
-        }
-        if ui.shortcut_pressed(Shortcut::command('w')) {
-            let active = self.runtime.active_tab_id.clone();
-            if active != HOME_TAB_ID {
-                self.runtime.close_tab(&active);
-            }
-            return;
-        }
-        if ui.shortcut_pressed(Shortcut::command('l')) {
-            self.ui_state.quick_switcher_query.clear();
-            self.ui_state.modal = ModalKind::TabSelector;
-            return;
-        }
-        if ui.shortcut_pressed(Shortcut::command('k')) {
-            self.ui_state.modal = ModalKind::SearchAllChats;
-            return;
-        }
-        if ui.shortcut_pressed(Shortcut::command('f'))
-            && self.ui_state.main_view == ActiveMainView::Chat
-            && let Some(pane_id) = self.ui_state.focused_pane_id.clone()
-        {
-            let pane = self.ui_state.pane_mut(&pane_id);
-            pane.search_open = !pane.search_open;
-            if !pane.search_open {
-                pane.update_search_query(String::new());
-            }
-        }
+    fn handle_global_shortcuts(&mut self, ui: &mut Ui<'_>) {
+        handle_global_hotkeys(ui, &mut self.runtime, &mut self.ui_state);
     }
 }
 
@@ -134,6 +131,10 @@ impl cpui::App for TwirChatApp {
         self.runtime.frame_no = self.runtime.frame_no.saturating_add(1);
         self.runtime.poll();
         self.drain_runtime_callbacks();
+
+        if let Some(copy_text) = self.runtime.pending_copy_text.take() {
+            ui.copy_text(&copy_text);
+        }
 
         if self.runtime.theme_dirty {
             self.runtime.theme_dirty = false;
@@ -169,13 +170,22 @@ impl cpui::App for TwirChatApp {
                         render_watched_splits(ui, &mut self.runtime, &mut self.ui_state);
                     }
                     ActiveMainView::Platforms => {
-                        render_platforms_view(ui, &mut self.runtime, &mut self.ui_state);
+                        render_platforms_view(
+                            ui,
+                            &mut self.runtime,
+                            &mut self.ui_state.platforms_ui,
+                        );
                     }
                     ActiveMainView::Settings => {
-                        render_settings_view(ui, &mut self.runtime, &mut self.ui_state);
+                        render_settings_view(
+                            ui,
+                            &mut self.runtime,
+                            &mut self.ui_state.settings_ui,
+                            &mut self.ui_state.modal,
+                        );
                     }
                     ActiveMainView::ObsRemote => {
-                        render_obs_remote_view(ui, &mut self.runtime, &mut self.ui_state);
+                        render_obs_remote_view(ui, &mut self.runtime, &mut self.ui_state.obs_ui);
                     }
                 });
         });
@@ -184,6 +194,13 @@ impl cpui::App for TwirChatApp {
         render_tab_context_menu(ui, &mut self.runtime, &mut self.ui_state);
         render_message_actions_menu(ui, &mut self.runtime, &mut self.ui_state);
         render_active_modal(ui, &mut self.runtime, &mut self.ui_state);
+        render_image_preview_window(ui, &mut self.runtime, &mut self.ui_state);
+        render_settings_leave_dialog(
+            ui,
+            &mut self.runtime,
+            &mut self.ui_state.main_view,
+            &mut self.ui_state.settings_ui,
+        );
 
         // 4. Global top-center ToastNotice
         if let Some(toast) = &self.runtime.toast_notice {
@@ -220,6 +237,19 @@ impl cpui::App for TwirChatApp {
             next_delay = Some(match next_delay {
                 Some(prev) => prev.min(rem),
                 None => rem,
+            });
+        }
+        if self.ui_state.main_view == ActiveMainView::ObsRemote
+            && self
+                .runtime
+                .obs_snapshot
+                .as_ref()
+                .is_some_and(|s| s.connected)
+        {
+            let obs_delay = Duration::from_secs(1);
+            next_delay = Some(match next_delay {
+                Some(prev) => prev.min(obs_delay),
+                None => obs_delay,
             });
         }
         if let Some(delay) = next_delay {

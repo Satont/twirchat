@@ -1,0 +1,1816 @@
+use chrono::Utc;
+use cpui::{CursorIcon, Ui};
+use uuid::Uuid;
+
+use crate::assets::UiIcon;
+use crate::domain::{CompiledFilter, CompiledRulesEngine, FilterContext};
+use crate::integrations::{export_sharex_sxcu, import_sharex_sxcu};
+use crate::model::{
+    ChatLogChannel, ChatLogRotation, ChatRules, HighlightRule, HighlightTarget, IgnoreAction,
+    IgnoreRule, IgnoreTarget, ImageUploaderProvider, Platform, SavedFilter, TimestampFormat,
+    UsernameDisplayMode,
+};
+use crate::runtime::AppRuntime;
+use crate::theme::color::parse_color;
+use crate::ui::settings::{
+    RulesSubTab, SettingsUiState, settings_row, settings_section_card, settings_small_input,
+};
+use crate::ui::widgets::{
+    ActionButtonVariant, action_button, color_picker_widget, form_input, format_timestamp,
+    hairline_h, switch_toggle, toggle_group,
+};
+
+const HIGHLIGHT_COLOR_PRESETS: &[&str] = &[
+    "#a78bfa28",
+    "#ef444428",
+    "#f59e0b28",
+    "#22c55e28",
+    "#3b82f628",
+    "#ec489928",
+    "#06b6d428",
+    "rgba(167, 139, 250, 0.15)",
+];
+
+const FILTER_PRESETS: &[(&str, &str)] = &[
+    ("First message", "flags.first_message"),
+    ("Sub message", "flags.sub_message"),
+    ("Reward", "flags.reward_message"),
+    ("Whisper", "flags.whisper"),
+    ("Announcement", "flags.announcement"),
+    ("Restricted", "flags.restricted"),
+    ("Watch streak", "flags.watch_streak"),
+    ("Follow", "flags.follow_message"),
+];
+
+/// Category 3: Chat (all 11 sections).
+pub fn render_chat_category(
+    ui: &mut Ui<'_>,
+    runtime: &mut AppRuntime,
+    settings_ui: &mut SettingsUiState,
+    dirty: bool,
+    narrow: bool,
+) {
+    let theme = runtime.resolved_theme;
+    let now_ms = Utc::now().timestamp_millis();
+
+    // Collect up to 1000 retained messages for live highlight/filter preview matching.
+    let sample_messages: Vec<crate::model::NormalizedChatMessage> = runtime
+        .channel_messages
+        .values()
+        .flat_map(|dq| dq.iter().map(|r| r.message.clone()))
+        .take(1000)
+        .collect();
+    let live_accounts = runtime.accounts.clone();
+    let twir_connected = runtime.twir_upload_connected;
+    let pending_log_count = runtime.batch_writer.pending_len();
+
+    let mut do_test_sound: Option<Option<String>> = None;
+    let mut do_flush_logs = false;
+    let mut do_connect_twir = false;
+    let mut do_disconnect_twir = false;
+    let mut do_import_sharex = false;
+    let mut do_export_sharex = false;
+
+    let _ = settings_ui.ensure_draft(&runtime.prefs);
+    let draft = settings_ui.draft.as_mut().expect("draft ready");
+
+    // ── Section 1: Local R9K Similarity ─────────────────────────────────────
+    settings_section_card(
+        ui,
+        &mut runtime.icon_cache,
+        &theme,
+        Some(UiIcon::Copy),
+        "Local R9K Similarity",
+        dirty,
+        narrow,
+        |ui, _| {
+            let sim = &mut draft.message_similarity;
+            settings_row(
+                ui,
+                &theme,
+                "Enable similarity detection",
+                Some("Detect repetitive spam messages locally across recent chat lines"),
+                narrow,
+                |ui| {
+                    switch_toggle(ui, &theme, &mut sim.enabled, false);
+                },
+            );
+            hairline_h(ui, theme.border);
+            settings_row(
+                ui,
+                &theme,
+                "Hide similar messages",
+                Some("Completely drop detected duplicate messages instead of dimming"),
+                narrow,
+                |ui| {
+                    switch_toggle(ui, &theme, &mut sim.hide_similar, false);
+                },
+            );
+            hairline_h(ui, theme.border);
+            settings_row(
+                ui,
+                &theme,
+                "Same user only",
+                Some("Only compare messages sent by the same author"),
+                narrow,
+                |ui| {
+                    switch_toggle(ui, &theme, &mut sim.same_user_only, false);
+                },
+            );
+            hairline_h(ui, theme.border);
+            settings_row(
+                ui,
+                &theme,
+                "Exclude own messages",
+                Some("Never mark your own sent messages as duplicates"),
+                narrow,
+                |ui| {
+                    switch_toggle(ui, &theme, &mut sim.exclude_own, false);
+                },
+            );
+            hairline_h(ui, theme.border);
+            settings_row(
+                ui,
+                &theme,
+                "Dim similar messages",
+                Some("Render visible duplicate messages with reduced contrast"),
+                narrow,
+                |ui| {
+                    switch_toggle(ui, &theme, &mut sim.gray_similar, false);
+                },
+            );
+            hairline_h(ui, theme.border);
+            settings_row(
+                ui,
+                &theme,
+                "Allow similar messages to trigger highlights",
+                Some("Still fire highlight/mention notifications on duplicate messages"),
+                narrow,
+                |ui| {
+                    switch_toggle(ui, &theme, &mut sim.shown_similar_trigger_highlights, false);
+                },
+            );
+            hairline_h(ui, theme.border);
+            settings_row(
+                ui,
+                &theme,
+                "Similarity threshold (%)",
+                Some("Percentage similarity required (50–100)"),
+                narrow,
+                |ui| {
+                    if settings_small_input(
+                        ui,
+                        &theme,
+                        &mut settings_ui.sim_threshold_buf,
+                        90.0,
+                        "90",
+                    ) && let Ok(pct) = settings_ui.sim_threshold_buf.trim().parse::<f64>()
+                    {
+                        sim.threshold = (pct.clamp(10.0, 100.0)) / 100.0;
+                    }
+                },
+            );
+            hairline_h(ui, theme.border);
+            settings_row(
+                ui,
+                &theme,
+                "Preceding messages window",
+                Some("How many prior messages to compare against"),
+                narrow,
+                |ui| {
+                    if settings_small_input(
+                        ui,
+                        &theme,
+                        &mut settings_ui.sim_max_msgs_buf,
+                        90.0,
+                        "3",
+                    ) && let Ok(v) = settings_ui.sim_max_msgs_buf.trim().parse::<usize>()
+                    {
+                        sim.max_messages = v.clamp(1, 50);
+                    }
+                },
+            );
+            hairline_h(ui, theme.border);
+            settings_row(
+                ui,
+                &theme,
+                "Maximum age (seconds)",
+                Some("Only compare messages within this many seconds"),
+                narrow,
+                |ui| {
+                    if settings_small_input(ui, &theme, &mut settings_ui.sim_delay_buf, 90.0, "5")
+                        && let Ok(v) = settings_ui.sim_delay_buf.trim().parse::<u32>()
+                    {
+                        sim.delay_seconds = v.clamp(1, 3600);
+                    }
+                },
+            );
+        },
+    );
+
+    // ── Section 2: Timestamps ───────────────────────────────────────────────
+    settings_section_card(
+        ui,
+        &mut runtime.icon_cache,
+        &theme,
+        Some(UiIcon::Clock),
+        "Timestamps",
+        false,
+        narrow,
+        |ui, _| {
+            let app = &mut draft.app_settings;
+            settings_row(
+                ui,
+                &theme,
+                "Show timestamps",
+                Some("Display local message arrival time before each message"),
+                narrow,
+                |ui| {
+                    switch_toggle(ui, &theme, &mut app.show_timestamp, false);
+                },
+            );
+            hairline_h(ui, theme.border);
+            let live_preview = format_timestamp(now_ms, app.timestamp_format);
+            settings_row(
+                ui,
+                &theme,
+                "Timestamp format",
+                Some(&format!("Live preview: {live_preview}")),
+                narrow,
+                |ui| {
+                    toggle_group(
+                        ui,
+                        &theme,
+                        &mut app.timestamp_format,
+                        &[
+                            (TimestampFormat::HhMmSs24, "HH:MM:SS"),
+                            (TimestampFormat::HhMm24, "HH:MM"),
+                            (TimestampFormat::HhMmSsMillis24, "HH:MM:SS.sss"),
+                            (TimestampFormat::HhMm12, "hh:MM A"),
+                            (TimestampFormat::HhMmSs12, "hh:MM:SS A"),
+                        ],
+                    );
+                },
+            );
+        },
+    );
+
+    // ── Section 3: Usernames ────────────────────────────────────────────────
+    settings_section_card(
+        ui,
+        &mut runtime.icon_cache,
+        &theme,
+        Some(UiIcon::Users),
+        "Usernames",
+        false,
+        narrow,
+        |ui, _| {
+            let app = &mut draft.app_settings;
+            settings_row(
+                ui,
+                &theme,
+                "Username display mode",
+                Some("How localized CJK / international display names appear alongside logins"),
+                narrow,
+                |ui| {
+                    toggle_group(
+                        ui,
+                        &theme,
+                        &mut app.username_display_mode,
+                        &[
+                            (
+                                UsernameDisplayMode::LocalizedAndUsername,
+                                "Localized (login)",
+                            ),
+                            (UsernameDisplayMode::Localized, "Localized"),
+                            (UsernameDisplayMode::Username, "Username"),
+                        ],
+                    );
+                },
+            );
+        },
+    );
+
+    // ── Section 4: Replies ──────────────────────────────────────────────────
+    settings_section_card(
+        ui,
+        &mut runtime.icon_cache,
+        &theme,
+        Some(UiIcon::Reply),
+        "Replies",
+        false,
+        narrow,
+        |ui, _| {
+            settings_row(
+                ui,
+                &theme,
+                "Reply on double-click",
+                Some("Double-click any chat message to start replying to it"),
+                narrow,
+                |ui| {
+                    switch_toggle(
+                        ui,
+                        &theme,
+                        &mut draft.app_settings.reply_on_double_click,
+                        false,
+                    );
+                },
+            );
+        },
+    );
+
+    // ── Section 5: Twitch Join / Part ───────────────────────────────────────
+    settings_section_card(
+        ui,
+        &mut runtime.icon_cache,
+        &theme,
+        Some(UiIcon::Users),
+        "Twitch Chat Events",
+        false,
+        narrow,
+        |ui, _| {
+            settings_row(
+                ui,
+                &theme,
+                "Show Twitch join / part notices",
+                Some("Display system connection status notices when joining or leaving channels"),
+                narrow,
+                |ui| {
+                    switch_toggle(
+                        ui,
+                        &theme,
+                        &mut draft.app_settings.show_twitch_join_part,
+                        false,
+                    );
+                },
+            );
+        },
+    );
+
+    // ── Section 6: Pause Preferences ────────────────────────────────────────
+    settings_section_card(
+        ui,
+        &mut runtime.icon_cache,
+        &theme,
+        Some(UiIcon::Pause),
+        "Pause Preferences",
+        false,
+        narrow,
+        |ui, _| {
+            let pause = &mut draft.chat_pause;
+            let mut hover_mode: i8 = if pause.hover_seconds < 0 {
+                1
+            } else if pause.hover_seconds > 0 {
+                2
+            } else {
+                0
+            };
+            settings_row(
+                ui,
+                &theme,
+                "Pause on mouse hover",
+                Some("Freeze incoming chat scrolling while hovering over messages"),
+                narrow,
+                |ui| {
+                    ui.row().gap(8).items_center().children(|ui| {
+                        if toggle_group(
+                            ui,
+                            &theme,
+                            &mut hover_mode,
+                            &[(0, "Off"), (1, "While inside"), (2, "Timed (s)")],
+                        ) {
+                            pause.hover_seconds = match hover_mode {
+                                1 => -1,
+                                2 => settings_ui
+                                    .pause_seconds_buf
+                                    .trim()
+                                    .parse::<i32>()
+                                    .unwrap_or(5)
+                                    .clamp(1, 120),
+                                _ => 0,
+                            };
+                        }
+                        if hover_mode == 2
+                            && settings_small_input(
+                                ui,
+                                &theme,
+                                &mut settings_ui.pause_seconds_buf,
+                                64.0,
+                                "5",
+                            )
+                            && let Ok(secs) = settings_ui.pause_seconds_buf.trim().parse::<i32>()
+                        {
+                            pause.hover_seconds = secs.clamp(1, 120);
+                        }
+                    });
+                },
+            );
+            hairline_h(ui, theme.border);
+            settings_row(
+                ui,
+                &theme,
+                "Pause while holding modifier keys",
+                Some("Combine any modifiers to hold chat still while reading"),
+                narrow,
+                |ui| {
+                    ui.flow().gap(10).children(|ui| {
+                        for (label, flag) in [
+                            ("Ctrl", &mut pause.pause_on_ctrl),
+                            ("Alt", &mut pause.pause_on_alt),
+                            ("Shift", &mut pause.pause_on_shift),
+                            ("Cmd / Super", &mut pause.pause_on_meta),
+                        ] {
+                            ui.row().gap(6).items_center().children(|ui| {
+                                switch_toggle(ui, &theme, flag, true);
+                                ui.text(label).text_size(12).text_color(theme.text);
+                            });
+                        }
+                    });
+                },
+            );
+            hairline_h(ui, theme.border);
+            settings_row(
+                ui,
+                &theme,
+                "Require double-click on links",
+                Some("First click pauses scrolling; second click opens link in browser"),
+                narrow,
+                |ui| {
+                    switch_toggle(ui, &theme, &mut pause.double_click_links, false);
+                },
+            );
+        },
+    );
+
+    // ── Section 7: Notifications ────────────────────────────────────────────
+    settings_section_card(
+        ui,
+        &mut runtime.icon_cache,
+        &theme,
+        Some(UiIcon::Bell),
+        "Notifications",
+        false,
+        narrow,
+        |ui, _| {
+            let notif = &mut draft.notifications;
+            for (label, hint, flag) in [
+                (
+                    "Enable notifications",
+                    "Master switch for sound and OS desktop notifications",
+                    &mut notif.enabled,
+                ),
+                (
+                    "Notify on mentions",
+                    "Trigger alerts when a message mentions your username or matches a mention rule",
+                    &mut notif.mentions_enabled,
+                ),
+                (
+                    "Sound alerts",
+                    "Play an audio ping when a notification fires",
+                    &mut notif.sound_enabled,
+                ),
+                (
+                    "Desktop notifications",
+                    "Dispatch native OS desktop alerts via notify-send",
+                    &mut notif.desktop_enabled,
+                ),
+                (
+                    "Background only",
+                    "Suppress notifications while the TwirChat window is focused",
+                    &mut notif.background_only,
+                ),
+                (
+                    "Exclude bot badges",
+                    "Ignore messages from accounts wearing Twitch bot badges",
+                    &mut notif.exclude_bot_badges,
+                ),
+            ] {
+                settings_row(ui, &theme, label, Some(hint), narrow, |ui| {
+                    switch_toggle(ui, &theme, flag, false);
+                });
+                hairline_h(ui, theme.border);
+            }
+
+            // Custom sound path + Test sound
+            let mut sound_buf = notif.sound_path.clone().unwrap_or_default();
+            settings_row(
+                ui,
+                &theme,
+                "Custom sound file",
+                Some("Optional .ogg/.wav/.mp3 path (blank = OS default sound)"),
+                narrow,
+                |ui| {
+                    ui.row().gap(8).items_center().children(|ui| {
+                        ui.row().w(220).children(|ui| {
+                            if form_input(ui, &theme, &mut sound_buf, "/path/to/ping.ogg").changed()
+                            {
+                                let t = sound_buf.trim().to_string();
+                                notif.sound_path = (!t.is_empty()).then_some(t);
+                            }
+                        });
+                        if action_button(
+                            ui,
+                            &theme,
+                            "Test sound",
+                            ActionButtonVariant::Default,
+                            false,
+                        )
+                        .clicked()
+                        {
+                            do_test_sound = Some(notif.sound_path.clone());
+                        }
+                    });
+                },
+            );
+            hairline_h(ui, theme.border);
+
+            // Excluded users
+            ui.column().w_fill().py(6).gap(4).children(|ui| {
+                ui.text("Excluded users (one username per line)")
+                    .text_size(13)
+                    .font_medium()
+                    .text_color(theme.text);
+                if ui
+                    .textarea(&mut settings_ui.excluded_users_buf)
+                    .placeholder("nightbot\nstreamelements\nmoobot")
+                    .multiline(3)
+                    .max_rows(5)
+                    .w_fill()
+                    .changed()
+                {
+                    notif.excluded_users = settings_ui
+                        .excluded_users_buf
+                        .lines()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string)
+                        .collect();
+                }
+            });
+
+            // Muted channels
+            ui.column().w_fill().py(6).gap(4).children(|ui| {
+                ui.text("Muted channels (platform:channel or channel, one per line)")
+                    .text_size(13)
+                    .font_medium()
+                    .text_color(theme.text);
+                if ui
+                    .textarea(&mut settings_ui.muted_channels_buf)
+                    .placeholder("twitch:xqc\nkick:trainwreckstv")
+                    .multiline(3)
+                    .max_rows(5)
+                    .w_fill()
+                    .changed()
+                {
+                    notif.muted_channels = settings_ui
+                        .muted_channels_buf
+                        .lines()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string)
+                        .collect();
+                }
+            });
+        },
+    );
+
+    // ── Section 8: Highlights / Ignores / Saved Filters ─────────────────────
+    settings_section_card(
+        ui,
+        &mut runtime.icon_cache,
+        &theme,
+        Some(UiIcon::List),
+        "Highlights, Ignores & Saved Filters",
+        false,
+        narrow,
+        |ui, _| {
+            render_rules_editor(
+                ui,
+                &theme,
+                &mut draft.chat_rules,
+                &mut settings_ui.rules_tab,
+                &mut settings_ui.expanded_rule_id,
+                &sample_messages,
+                &live_accounts,
+                narrow,
+            );
+        },
+    );
+
+    // ── Section 9: History & File Logging ───────────────────────────────────
+    settings_section_card(
+        ui,
+        &mut runtime.icon_cache,
+        &theme,
+        Some(UiIcon::Calendar),
+        "History & File Logging",
+        false,
+        narrow,
+        |ui, _| {
+            let log = &mut draft.chat_logging;
+            settings_row(
+                ui,
+                &theme,
+                "Fetch recent Twitch history on join",
+                Some("Preload recent messages via Twitch/IVR history when opening a channel"),
+                narrow,
+                |ui| {
+                    switch_toggle(ui, &theme, &mut log.twitch_history_enabled, false);
+                },
+            );
+            hairline_h(ui, theme.border);
+            settings_row(
+                ui,
+                &theme,
+                "Maximum stored messages",
+                Some("SQLite chat history retention cap (default 100,000)"),
+                narrow,
+                |ui| {
+                    if settings_small_input(
+                        ui,
+                        &theme,
+                        &mut settings_ui.log_max_msgs_buf,
+                        110.0,
+                        "100000",
+                    ) && let Ok(v) = settings_ui.log_max_msgs_buf.trim().parse::<usize>()
+                    {
+                        log.max_messages = v.clamp(100, 5_000_000);
+                    }
+                },
+            );
+            hairline_h(ui, theme.border);
+            settings_row(
+                ui,
+                &theme,
+                "Maximum age (days)",
+                Some("0 = keep forever"),
+                narrow,
+                |ui| {
+                    if settings_small_input(ui, &theme, &mut settings_ui.log_max_age_buf, 90.0, "0")
+                        && let Ok(v) = settings_ui.log_max_age_buf.trim().parse::<u32>()
+                    {
+                        log.max_age_days = v;
+                    }
+                },
+            );
+            hairline_h(ui, theme.border);
+            settings_row(
+                ui,
+                &theme,
+                "Enable plain-text file logging",
+                Some("Write incoming chat messages to rotating log files on disk"),
+                narrow,
+                |ui| {
+                    switch_toggle(ui, &theme, &mut log.enabled, false);
+                },
+            );
+            hairline_h(ui, theme.border);
+            settings_row(
+                ui,
+                &theme,
+                "Log directory",
+                Some("Folder where per-channel text logs are saved"),
+                narrow,
+                |ui| {
+                    ui.row().w(260).children(|ui| {
+                        form_input(ui, &theme, &mut log.directory, "/path/to/twirchat/logs");
+                    });
+                },
+            );
+            hairline_h(ui, theme.border);
+            settings_row(
+                ui,
+                &theme,
+                "Include timestamps in log files",
+                None,
+                narrow,
+                |ui| {
+                    switch_toggle(ui, &theme, &mut log.timestamps, false);
+                },
+            );
+            hairline_h(ui, theme.border);
+            settings_row(ui, &theme, "Log rotation", None, narrow, |ui| {
+                toggle_group(
+                    ui,
+                    &theme,
+                    &mut log.rotation,
+                    &[
+                        (ChatLogRotation::Daily, "Daily"),
+                        (ChatLogRotation::Session, "Per session"),
+                    ],
+                );
+            });
+            hairline_h(ui, theme.border);
+            settings_row(
+                ui,
+                &theme,
+                "Max log file size (MiB)",
+                Some("Rotate log file once size exceeds this limit (default 32 MiB)"),
+                narrow,
+                |ui| {
+                    if settings_small_input(
+                        ui,
+                        &theme,
+                        &mut settings_ui.log_max_mib_buf,
+                        90.0,
+                        "32",
+                    ) && let Ok(mib) = settings_ui.log_max_mib_buf.trim().parse::<u64>()
+                    {
+                        log.max_file_bytes = mib.clamp(1, 4096) * 1024 * 1024;
+                    }
+                },
+            );
+            hairline_h(ui, theme.border);
+
+            // Channel filter overrides
+            ui.column().w_fill().py(6).gap(6).children(|ui| {
+                ui.text("Channel logging overrides (empty = log all channels)")
+                    .text_size(12)
+                    .font_semibold()
+                    .text_color(theme.text2);
+                let mut remove_idx: Option<usize> = None;
+                for (i, ch) in log.channels.iter().enumerate() {
+                    ui.row()
+                        .w_fill()
+                        .px(10)
+                        .py(6)
+                        .rounded(6)
+                        .bg(theme.surface2)
+                        .justify_between()
+                        .items_center()
+                        .children(|ui| {
+                            ui.text(format!(
+                                "{} / #{}",
+                                ch.platform.display_name(),
+                                ch.channel_id
+                            ))
+                            .text_size(12)
+                            .text_color(theme.text);
+                            if action_button(
+                                ui,
+                                &theme,
+                                "Remove",
+                                ActionButtonVariant::Danger,
+                                false,
+                            )
+                            .clicked()
+                            {
+                                remove_idx = Some(i);
+                            }
+                        });
+                }
+                if let Some(i) = remove_idx {
+                    log.channels.remove(i);
+                }
+
+                ui.row().w_fill().gap(8).items_center().children(|ui| {
+                    toggle_group(
+                        ui,
+                        &theme,
+                        &mut settings_ui.new_log_platform,
+                        &[
+                            (Platform::Twitch, "Twitch"),
+                            (Platform::Kick, "Kick"),
+                            (Platform::YouTube, "YT"),
+                            (Platform::VkPlay, "VK"),
+                        ],
+                    );
+                    ui.row().fill().children(|ui| {
+                        form_input(
+                            ui,
+                            &theme,
+                            &mut settings_ui.new_log_channel,
+                            "channel login",
+                        );
+                    });
+                    let disabled = settings_ui.new_log_channel.trim().is_empty();
+                    if action_button(ui, &theme, "Add", ActionButtonVariant::Default, disabled)
+                        .clicked()
+                        && !disabled
+                    {
+                        let slug = settings_ui
+                            .new_log_platform
+                            .normalize_channel_slug(&settings_ui.new_log_channel);
+                        if !slug.is_empty() {
+                            log.channels.push(ChatLogChannel {
+                                platform: settings_ui.new_log_platform,
+                                channel_id: slug,
+                            });
+                            settings_ui.new_log_channel.clear();
+                        }
+                    }
+                });
+            });
+            hairline_h(ui, theme.border);
+            ui.row()
+                .w_fill()
+                .pt(6)
+                .justify_between()
+                .items_center()
+                .children(|ui| {
+                    ui.text(format!("Pending queued messages: {pending_log_count}"))
+                        .text_size(12)
+                        .text_color(theme.text2);
+                    if action_button(
+                        ui,
+                        &theme,
+                        "Flush pending logs",
+                        ActionButtonVariant::Default,
+                        false,
+                    )
+                    .clicked()
+                    {
+                        do_flush_logs = true;
+                    }
+                });
+        },
+    );
+
+    // ── Section 10: Image Uploader ──────────────────────────────────────────
+    settings_section_card(
+        ui,
+        &mut runtime.icon_cache,
+        &theme,
+        Some(UiIcon::ExternalLink),
+        "Image Uploader",
+        false,
+        narrow,
+        |ui, _| {
+            let up = &mut draft.image_uploader;
+            settings_row(
+                ui,
+                &theme,
+                "Uploader provider",
+                Some("Use built-in Twir OAuth uploader or any custom ShareX HTTP endpoint"),
+                narrow,
+                |ui| {
+                    toggle_group(
+                        ui,
+                        &theme,
+                        &mut up.provider,
+                        &[
+                            (ImageUploaderProvider::Twir, "Twir"),
+                            (ImageUploaderProvider::Custom, "Custom HTTP"),
+                        ],
+                    );
+                },
+            );
+            hairline_h(ui, theme.border);
+
+            if up.provider == ImageUploaderProvider::Twir {
+                settings_row(
+                    ui,
+                    &theme,
+                    "Twir OAuth session",
+                    Some(if twir_connected {
+                        "Connected to Twir uploader"
+                    } else {
+                        "Sign in with Twir to upload clipboard screenshots directly"
+                    }),
+                    narrow,
+                    |ui| {
+                        ui.row().gap(8).children(|ui| {
+                            if twir_connected {
+                                if action_button(
+                                    ui,
+                                    &theme,
+                                    "Reconnect",
+                                    ActionButtonVariant::Default,
+                                    false,
+                                )
+                                .clicked()
+                                {
+                                    do_connect_twir = true;
+                                }
+                                if action_button(
+                                    ui,
+                                    &theme,
+                                    "Disconnect",
+                                    ActionButtonVariant::Danger,
+                                    false,
+                                )
+                                .clicked()
+                                {
+                                    do_disconnect_twir = true;
+                                }
+                            } else if action_button(
+                                ui,
+                                &theme,
+                                "Connect Twir",
+                                ActionButtonVariant::Accent,
+                                false,
+                            )
+                            .clicked()
+                            {
+                                do_connect_twir = true;
+                            }
+                        });
+                    },
+                );
+                hairline_h(ui, theme.border);
+            }
+
+            settings_row(
+                ui,
+                &theme,
+                "Upload images from clipboard (Ctrl+V)",
+                Some("Automatically intercept pasted images in the chat composer"),
+                narrow,
+                |ui| {
+                    switch_toggle(ui, &theme, &mut up.enabled, false);
+                },
+            );
+            hairline_h(ui, theme.border);
+            settings_row(
+                ui,
+                &theme,
+                "Ask before uploading",
+                Some("Show preview and confirmation before sending image data"),
+                narrow,
+                |ui| {
+                    switch_toggle(ui, &theme, &mut up.confirm, false);
+                },
+            );
+
+            if up.provider == ImageUploaderProvider::Custom {
+                hairline_h(ui, theme.border);
+                ui.column().w_fill().py(6).gap(8).children(|ui| {
+                    ui.text("Request URL").text_size(12).text_color(theme.text2);
+                    form_input(
+                        ui,
+                        &theme,
+                        &mut up.request_url,
+                        "https://api.example.com/upload",
+                    );
+
+                    ui.text("Multipart form field")
+                        .text_size(12)
+                        .text_color(theme.text2);
+                    form_input(ui, &theme, &mut up.form_field, "file");
+
+                    ui.row()
+                        .w_fill()
+                        .justify_between()
+                        .items_center()
+                        .children(|ui| {
+                            ui.text("HTTP Headers (Key: Value per line)")
+                                .text_size(12)
+                                .text_color(theme.text2);
+                            if action_button(
+                                ui,
+                                &theme,
+                                if settings_ui.show_uploader_headers {
+                                    "Hide headers"
+                                } else {
+                                    "Show headers"
+                                },
+                                ActionButtonVariant::Ghost,
+                                false,
+                            )
+                            .clicked()
+                            {
+                                settings_ui.show_uploader_headers =
+                                    !settings_ui.show_uploader_headers;
+                            }
+                        });
+                    if settings_ui.show_uploader_headers {
+                        ui.textarea(&mut up.headers)
+                            .placeholder("Authorization: Bearer ...")
+                            .multiline(3)
+                            .max_rows(5)
+                            .w_fill();
+                    }
+
+                    ui.text("Image link template (e.g. {data.url})")
+                        .text_size(12)
+                        .text_color(theme.text2);
+                    form_input(ui, &theme, &mut up.image_link, "{data.url}");
+
+                    ui.text("Deletion link template (optional)")
+                        .text_size(12)
+                        .text_color(theme.text2);
+                    form_input(ui, &theme, &mut up.deletion_link, "{data.deleteUrl}");
+
+                    ui.row().gap(8).pt(4).children(|ui| {
+                        if action_button(
+                            ui,
+                            &theme,
+                            "Import ShareX (.sxcu) from clipboard",
+                            ActionButtonVariant::Default,
+                            false,
+                        )
+                        .clicked()
+                        {
+                            do_import_sharex = true;
+                        }
+                        if action_button(
+                            ui,
+                            &theme,
+                            "Export .sxcu to clipboard",
+                            ActionButtonVariant::Default,
+                            false,
+                        )
+                        .clicked()
+                        {
+                            do_export_sharex = true;
+                        }
+                    });
+                });
+            }
+        },
+    );
+
+    // ── Section 11: Self-Ping ───────────────────────────────────────────────
+    settings_section_card(
+        ui,
+        &mut runtime.icon_cache,
+        &theme,
+        Some(UiIcon::Pin),
+        "Self-Ping Highlight",
+        false,
+        narrow,
+        |ui, _| {
+            let sp = &mut draft.app_settings.self_ping;
+            settings_row(
+                ui,
+                &theme,
+                "Highlight messages mentioning you",
+                Some("Tint chat rows containing your @username with a custom highlight color"),
+                narrow,
+                |ui| {
+                    switch_toggle(ui, &theme, &mut sp.enabled, false);
+                },
+            );
+            hairline_h(ui, theme.border);
+            ui.column().w_fill().py(6).gap(8).children(|ui| {
+                ui.text("Self-ping highlight color")
+                    .text_size(12)
+                    .text_color(theme.text2);
+                ui.row().w(260).children(|ui| {
+                    color_picker_widget(ui, &theme, &mut sp.color, HIGHLIGHT_COLOR_PRESETS);
+                });
+
+                // Live @YourName preview
+                let preview_bg = if sp.enabled {
+                    parse_color(&sp.color).unwrap_or(theme.accent.tint15)
+                } else {
+                    theme.bg
+                };
+                ui.row()
+                    .w_fill()
+                    .p(10)
+                    .gap(6)
+                    .rounded(8)
+                    .bg(preview_bg)
+                    .border(1, theme.border)
+                    .items_center()
+                    .children(|ui| {
+                        ui.text("21:42").text_size(11).text_color(theme.text2);
+                        ui.text("streamer:")
+                            .text_size(13)
+                            .font_semibold()
+                            .text_color(theme.accent.primary);
+                        ui.text("Hey").text_size(13).text_color(theme.text);
+                        ui.row()
+                            .px(5)
+                            .py(1)
+                            .rounded(4)
+                            .bg(theme.accent.tint20)
+                            .children(|ui| {
+                                ui.text("@YourName")
+                                    .text_size(13)
+                                    .font_semibold()
+                                    .text_color(theme.link);
+                            });
+                        ui.text("welcome to the stream!")
+                            .text_size(13)
+                            .text_color(theme.text);
+                    });
+            });
+        },
+    );
+
+    // Execute side-effect actions
+    if let Some(path) = do_test_sound {
+        runtime.test_notification_sound(path);
+    }
+    if do_flush_logs {
+        runtime.flush_chat_logs();
+    }
+    if do_connect_twir {
+        runtime.connect_twir_uploader();
+    }
+    if do_disconnect_twir {
+        runtime.disconnect_twir_uploader();
+        if let Some(d) = settings_ui.draft.as_mut() {
+            d.image_uploader.provider = ImageUploaderProvider::Custom;
+        }
+    }
+    if do_import_sharex {
+        if let Some(clip) = ui.clipboard_text() {
+            if let Some(d) = settings_ui.draft.as_mut() {
+                match import_sharex_sxcu(&clip, d.image_uploader.confirm) {
+                    Ok(imported) => {
+                        d.image_uploader = imported;
+                        runtime.push_toast(
+                            "Imported ShareX .sxcu configuration into draft".to_string(),
+                            false,
+                        );
+                    }
+                    Err(err) => {
+                        runtime.push_toast(format!("ShareX import error: {err}"), true);
+                    }
+                }
+            }
+        } else {
+            runtime.push_toast("Clipboard is empty".to_string(), true);
+        }
+    }
+    if do_export_sharex && let Some(d) = settings_ui.draft.as_ref() {
+        match export_sharex_sxcu(&d.image_uploader) {
+            Ok(json) => {
+                ui.copy_text(&json);
+                runtime.push_toast("Copied ShareX .sxcu JSON to clipboard".to_string(), false);
+            }
+            Err(err) => runtime.push_toast(format!("ShareX export error: {err}"), true),
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_rules_editor(
+    ui: &mut Ui<'_>,
+    theme: &crate::theme::ResolvedTheme,
+    rules: &mut ChatRules,
+    active_tab: &mut RulesSubTab,
+    expanded_id: &mut Option<String>,
+    sample_messages: &[crate::model::NormalizedChatMessage],
+    accounts: &[crate::model::Account],
+    narrow: bool,
+) {
+    let hl_label = format!("Highlights ({})", rules.highlights.len());
+    let ig_label = format!("Ignores ({})", rules.ignores.len());
+    let fl_label = format!("Filters ({})", rules.filters.len());
+
+    ui.row()
+        .w_fill()
+        .justify_between()
+        .items_center()
+        .gap(8)
+        .children(|ui| {
+            toggle_group(
+                ui,
+                theme,
+                active_tab,
+                &[
+                    (RulesSubTab::Highlights, hl_label.as_str()),
+                    (RulesSubTab::Ignores, ig_label.as_str()),
+                    (RulesSubTab::Filters, fl_label.as_str()),
+                ],
+            );
+
+            match *active_tab {
+                RulesSubTab::Highlights => {
+                    if action_button(
+                        ui,
+                        theme,
+                        "+ Add highlight",
+                        ActionButtonVariant::Accent,
+                        false,
+                    )
+                    .clicked()
+                    {
+                        let id = format!("hl-{}", Uuid::new_v4());
+                        rules.highlights.push(HighlightRule {
+                            id: id.clone(),
+                            name: Some("New highlight".to_string()),
+                            pattern: String::new(),
+                            enabled: true,
+                            regex: false,
+                            case_sensitive: false,
+                            whole_word: true,
+                            target: HighlightTarget::Message,
+                            color: "#a78bfa28".to_string(),
+                            mentions: true,
+                            sound: false,
+                            flash: false,
+                        });
+                        *expanded_id = Some(id);
+                    }
+                }
+                RulesSubTab::Ignores => {
+                    if action_button(
+                        ui,
+                        theme,
+                        "+ Add ignore",
+                        ActionButtonVariant::Accent,
+                        false,
+                    )
+                    .clicked()
+                    {
+                        let id = format!("ig-{}", Uuid::new_v4());
+                        rules.ignores.push(IgnoreRule {
+                            id: id.clone(),
+                            name: Some("New ignore".to_string()),
+                            pattern: String::new(),
+                            enabled: true,
+                            regex: false,
+                            case_sensitive: false,
+                            whole_word: true,
+                            target: IgnoreTarget::Message,
+                            platform: None,
+                            user_id: None,
+                            placeholder: false,
+                            replacement: None,
+                            action: Some(IgnoreAction::Hide),
+                        });
+                        *expanded_id = Some(id);
+                    }
+                }
+                RulesSubTab::Filters => {
+                    if action_button(
+                        ui,
+                        theme,
+                        "+ Add filter",
+                        ActionButtonVariant::Accent,
+                        false,
+                    )
+                    .clicked()
+                    {
+                        let id = format!("flt-{}", Uuid::new_v4());
+                        rules.filters.push(SavedFilter {
+                            id: id.clone(),
+                            name: "New filter".to_string(),
+                            expression: "flags.highlighted".to_string(),
+                        });
+                        *expanded_id = Some(id);
+                    }
+                }
+            }
+        });
+
+    match *active_tab {
+        RulesSubTab::Highlights => {
+            settings_row(ui, theme, "Highlight own messages", None, narrow, |ui| {
+                switch_toggle(ui, theme, &mut rules.highlight_own_messages, true);
+            });
+            settings_row(ui, theme, "Highlight replies to you", None, narrow, |ui| {
+                switch_toggle(ui, theme, &mut rules.highlight_replies, true);
+            });
+            settings_row(
+                ui,
+                theme,
+                "Platform / provider highlights (first message, redeemed)",
+                None,
+                narrow,
+                |ui| {
+                    switch_toggle(ui, theme, &mut rules.provider_highlights, true);
+                },
+            );
+            hairline_h(ui, theme.border);
+
+            let mut swap_indices: Option<(usize, usize)> = None;
+            let mut delete_idx: Option<usize> = None;
+            let len = rules.highlights.len();
+            if len == 0 {
+                ui.text("No highlight rules configured yet.")
+                    .text_size(12)
+                    .text_color(theme.text2);
+            }
+            for idx in 0..len {
+                let rule_id = rules.highlights[idx].id.clone();
+                let is_open = expanded_id.as_deref() == Some(rule_id.as_str());
+                let rule = &mut rules.highlights[idx];
+                let preview_color = parse_color(&rule.color).unwrap_or(theme.accent.tint15);
+                let title = rule
+                    .name
+                    .as_deref()
+                    .filter(|s| !s.trim().is_empty())
+                    .unwrap_or(if rule.pattern.is_empty() {
+                        "(untitled highlight)"
+                    } else {
+                        rule.pattern.as_str()
+                    })
+                    .to_string();
+
+                ui.key(rule_id.as_str(), |ui| {
+                    ui.column()
+                        .w_fill()
+                        .p(10)
+                        .gap(8)
+                        .rounded(8)
+                        .bg(theme.surface2)
+                        .border(1, theme.border)
+                        .children(|ui| {
+                            ui.row()
+                                .w_fill()
+                                .justify_between()
+                                .items_center()
+                                .gap(6)
+                                .children(|ui| {
+                                    ui.row().gap(8).items_center().fill().children(|ui| {
+                                        ui.row()
+                                            .size(14, 14)
+                                            .rounded(4)
+                                            .bg(preview_color)
+                                            .border(1, theme.hairline);
+                                        switch_toggle(ui, theme, &mut rule.enabled, true);
+                                        ui.text(&title)
+                                            .text_size(13)
+                                            .font_semibold()
+                                            .text_color(theme.text)
+                                            .truncate();
+                                    });
+                                    ui.row().gap(4).children(|ui| {
+                                        if idx > 0
+                                            && action_button(
+                                                ui,
+                                                theme,
+                                                "Up",
+                                                ActionButtonVariant::Ghost,
+                                                false,
+                                            )
+                                            .clicked()
+                                        {
+                                            swap_indices = Some((idx, idx - 1));
+                                        }
+                                        if idx + 1 < len
+                                            && action_button(
+                                                ui,
+                                                theme,
+                                                "Down",
+                                                ActionButtonVariant::Ghost,
+                                                false,
+                                            )
+                                            .clicked()
+                                        {
+                                            swap_indices = Some((idx, idx + 1));
+                                        }
+                                        if action_button(
+                                            ui,
+                                            theme,
+                                            if is_open { "Collapse" } else { "Edit" },
+                                            ActionButtonVariant::Default,
+                                            false,
+                                        )
+                                        .clicked()
+                                        {
+                                            *expanded_id =
+                                                if is_open { None } else { Some(rule_id.clone()) };
+                                        }
+                                        if action_button(
+                                            ui,
+                                            theme,
+                                            "Delete",
+                                            ActionButtonVariant::Danger,
+                                            false,
+                                        )
+                                        .clicked()
+                                        {
+                                            delete_idx = Some(idx);
+                                        }
+                                    });
+                                });
+
+                            if is_open {
+                                let mut name_buf = rule.name.clone().unwrap_or_default();
+                                if form_input(ui, theme, &mut name_buf, "Rule name (optional)")
+                                    .changed()
+                                {
+                                    let t = name_buf.trim().to_string();
+                                    rule.name = (!t.is_empty()).then_some(t);
+                                }
+                                ui.row().w_fill().gap(8).items_center().children(|ui| {
+                                    ui.text("Target").text_size(12).text_color(theme.text2);
+                                    toggle_group(
+                                        ui,
+                                        theme,
+                                        &mut rule.target,
+                                        &[
+                                            (HighlightTarget::Message, "Message"),
+                                            (HighlightTarget::User, "User"),
+                                            (HighlightTarget::Badge, "Badge"),
+                                            (HighlightTarget::Filter, "Filter"),
+                                        ],
+                                    );
+                                });
+                                form_input(
+                                    ui,
+                                    theme,
+                                    &mut rule.pattern,
+                                    if rule.target == HighlightTarget::Filter {
+                                        "Filter expression, e.g. flags.first_message"
+                                    } else {
+                                        "Pattern or regex..."
+                                    },
+                                );
+                                if rule.target == HighlightTarget::Filter {
+                                    ui.flow().w_fill().gap(4).children(|ui| {
+                                        for &(lbl, expr) in FILTER_PRESETS {
+                                            let (_, chip_r) = ui
+                                                .row()
+                                                .px(7)
+                                                .py(3)
+                                                .rounded(999)
+                                                .bg(theme.fill)
+                                                .border(1, theme.border)
+                                                .hover(|s| s.bg(theme.accent.tint15))
+                                                .children_with_response(|ui| {
+                                                    ui.text(lbl)
+                                                        .text_size(10)
+                                                        .text_color(theme.text2);
+                                                });
+                                            if chip_r.hovered() {
+                                                ui.set_cursor(CursorIcon::Pointer);
+                                            }
+                                            if chip_r.clicked() {
+                                                rule.pattern = expr.to_string();
+                                            }
+                                        }
+                                    });
+                                } else {
+                                    ui.flow().w_fill().gap(12).children(|ui| {
+                                        for (lbl, flag) in [
+                                            ("Regex", &mut rule.regex),
+                                            ("Case sensitive", &mut rule.case_sensitive),
+                                            ("Whole word", &mut rule.whole_word),
+                                        ] {
+                                            ui.row().gap(5).items_center().children(|ui| {
+                                                switch_toggle(ui, theme, flag, true);
+                                                ui.text(lbl).text_size(12).text_color(theme.text);
+                                            });
+                                        }
+                                    });
+                                }
+
+                                ui.flow().w_fill().gap(12).children(|ui| {
+                                    for (lbl, flag) in [
+                                        ("Add to mentions", &mut rule.mentions),
+                                        ("Play sound", &mut rule.sound),
+                                        ("Flash header", &mut rule.flash),
+                                    ] {
+                                        ui.row().gap(5).items_center().children(|ui| {
+                                            switch_toggle(ui, theme, flag, true);
+                                            ui.text(lbl).text_size(12).text_color(theme.text);
+                                        });
+                                    }
+                                });
+
+                                color_picker_widget(
+                                    ui,
+                                    theme,
+                                    &mut rule.color,
+                                    HIGHLIGHT_COLOR_PRESETS,
+                                );
+
+                                // Live match preview count against retained messages
+                                let probe = ChatRules {
+                                    highlights: vec![rule.clone()],
+                                    ..ChatRules::default()
+                                };
+                                match CompiledRulesEngine::compile(&probe, accounts) {
+                                    Ok(engine) => {
+                                        let ctx = FilterContext::default();
+                                        let hits = sample_messages
+                                            .iter()
+                                            .filter(|m| engine.classify(m, &ctx).highlighted)
+                                            .count();
+                                        ui.text(format!(
+                                            "Matches {hits} of {} retained messages",
+                                            sample_messages.len()
+                                        ))
+                                        .text_size(11)
+                                        .text_color(theme.success_text);
+                                    }
+                                    Err(err) => {
+                                        ui.text(format!("Rule error: {err}"))
+                                            .text_size(11)
+                                            .text_color(theme.danger_text);
+                                    }
+                                }
+                            }
+                        });
+                });
+            }
+            if let Some((a, b)) = swap_indices {
+                rules.highlights.swap(a, b);
+            }
+            if let Some(i) = delete_idx {
+                rules.highlights.remove(i);
+            }
+        }
+        RulesSubTab::Ignores => {
+            let mut swap_indices: Option<(usize, usize)> = None;
+            let mut delete_idx: Option<usize> = None;
+            let len = rules.ignores.len();
+            if len == 0 {
+                ui.text("No ignore rules configured yet.")
+                    .text_size(12)
+                    .text_color(theme.text2);
+            }
+            for idx in 0..len {
+                let rule_id = rules.ignores[idx].id.clone();
+                let is_open = expanded_id.as_deref() == Some(rule_id.as_str());
+                let rule = &mut rules.ignores[idx];
+                let title = rule
+                    .name
+                    .as_deref()
+                    .filter(|s| !s.trim().is_empty())
+                    .unwrap_or(if rule.pattern.is_empty() {
+                        "(untitled ignore)"
+                    } else {
+                        rule.pattern.as_str()
+                    })
+                    .to_string();
+
+                ui.key(rule_id.as_str(), |ui| {
+                    ui.column()
+                        .w_fill()
+                        .p(10)
+                        .gap(8)
+                        .rounded(8)
+                        .bg(theme.surface2)
+                        .border(1, theme.border)
+                        .children(|ui| {
+                            ui.row()
+                                .w_fill()
+                                .justify_between()
+                                .items_center()
+                                .children(|ui| {
+                                    ui.row().gap(8).items_center().fill().children(|ui| {
+                                        switch_toggle(ui, theme, &mut rule.enabled, true);
+                                        ui.text(&title)
+                                            .text_size(13)
+                                            .font_semibold()
+                                            .text_color(theme.text)
+                                            .truncate();
+                                    });
+                                    ui.row().gap(4).children(|ui| {
+                                        if idx > 0
+                                            && action_button(
+                                                ui,
+                                                theme,
+                                                "Up",
+                                                ActionButtonVariant::Ghost,
+                                                false,
+                                            )
+                                            .clicked()
+                                        {
+                                            swap_indices = Some((idx, idx - 1));
+                                        }
+                                        if idx + 1 < len
+                                            && action_button(
+                                                ui,
+                                                theme,
+                                                "Down",
+                                                ActionButtonVariant::Ghost,
+                                                false,
+                                            )
+                                            .clicked()
+                                        {
+                                            swap_indices = Some((idx, idx + 1));
+                                        }
+                                        if action_button(
+                                            ui,
+                                            theme,
+                                            if is_open { "Collapse" } else { "Edit" },
+                                            ActionButtonVariant::Default,
+                                            false,
+                                        )
+                                        .clicked()
+                                        {
+                                            *expanded_id =
+                                                if is_open { None } else { Some(rule_id.clone()) };
+                                        }
+                                        if action_button(
+                                            ui,
+                                            theme,
+                                            "Delete",
+                                            ActionButtonVariant::Danger,
+                                            false,
+                                        )
+                                        .clicked()
+                                        {
+                                            delete_idx = Some(idx);
+                                        }
+                                    });
+                                });
+
+                            if is_open {
+                                let mut name_buf = rule.name.clone().unwrap_or_default();
+                                if form_input(ui, theme, &mut name_buf, "Rule name (optional)")
+                                    .changed()
+                                {
+                                    let t = name_buf.trim().to_string();
+                                    rule.name = (!t.is_empty()).then_some(t);
+                                }
+                                form_input(ui, theme, &mut rule.pattern, "Pattern or username...");
+                                ui.row().gap(8).items_center().children(|ui| {
+                                    ui.text("Target").text_size(12).text_color(theme.text2);
+                                    toggle_group(
+                                        ui,
+                                        theme,
+                                        &mut rule.target,
+                                        &[
+                                            (IgnoreTarget::Message, "Message"),
+                                            (IgnoreTarget::User, "User"),
+                                        ],
+                                    );
+                                });
+                                let mut action = rule.action.unwrap_or(IgnoreAction::Hide);
+                                ui.row().gap(8).items_center().children(|ui| {
+                                    ui.text("Action").text_size(12).text_color(theme.text2);
+                                    if toggle_group(
+                                        ui,
+                                        theme,
+                                        &mut action,
+                                        &[
+                                            (IgnoreAction::Hide, "Hide"),
+                                            (IgnoreAction::Replace, "Replace"),
+                                            (
+                                                IgnoreAction::SuppressHighlights,
+                                                "Suppress highlights",
+                                            ),
+                                        ],
+                                    ) {
+                                        rule.action = Some(action);
+                                    }
+                                });
+                                if action == IgnoreAction::Replace {
+                                    let mut rep = rule.replacement.clone().unwrap_or_default();
+                                    if form_input(ui, theme, &mut rep, "Replacement text...")
+                                        .changed()
+                                    {
+                                        rule.replacement = Some(rep);
+                                    }
+                                } else if action == IgnoreAction::Hide {
+                                    ui.row().gap(6).items_center().children(|ui| {
+                                        switch_toggle(ui, theme, &mut rule.placeholder, true);
+                                        ui.text("Show ignored placeholder line")
+                                            .text_size(12)
+                                            .text_color(theme.text);
+                                    });
+                                }
+                                ui.flow().gap(12).children(|ui| {
+                                    for (lbl, flag) in [
+                                        ("Regex", &mut rule.regex),
+                                        ("Case sensitive", &mut rule.case_sensitive),
+                                        ("Whole word", &mut rule.whole_word),
+                                    ] {
+                                        ui.row().gap(5).items_center().children(|ui| {
+                                            switch_toggle(ui, theme, flag, true);
+                                            ui.text(lbl).text_size(12).text_color(theme.text);
+                                        });
+                                    }
+                                });
+                            }
+                        });
+                });
+            }
+            if let Some((a, b)) = swap_indices {
+                rules.ignores.swap(a, b);
+            }
+            if let Some(i) = delete_idx {
+                rules.ignores.remove(i);
+            }
+        }
+        RulesSubTab::Filters => {
+            settings_row(
+                ui,
+                theme,
+                "Filter own messages",
+                Some("Apply active pane filters to your own sent messages"),
+                narrow,
+                |ui| {
+                    switch_toggle(ui, theme, &mut rules.filter_own_messages, true);
+                },
+            );
+            hairline_h(ui, theme.border);
+
+            let mut delete_idx: Option<usize> = None;
+            if rules.filters.is_empty() {
+                ui.text("No saved filters configured yet.")
+                    .text_size(12)
+                    .text_color(theme.text2);
+            }
+            for (idx, flt) in rules.filters.iter_mut().enumerate() {
+                let fid = flt.id.clone();
+                let is_open = expanded_id.as_deref() == Some(fid.as_str());
+                ui.key(fid.as_str(), |ui| {
+                    ui.column()
+                        .w_fill()
+                        .p(10)
+                        .gap(8)
+                        .rounded(8)
+                        .bg(theme.surface2)
+                        .border(1, theme.border)
+                        .children(|ui| {
+                            ui.row()
+                                .w_fill()
+                                .justify_between()
+                                .items_center()
+                                .children(|ui| {
+                                    ui.text(&flt.name)
+                                        .text_size(13)
+                                        .font_semibold()
+                                        .text_color(theme.text)
+                                        .truncate();
+                                    ui.row().gap(4).children(|ui| {
+                                        if action_button(
+                                            ui,
+                                            theme,
+                                            if is_open { "Collapse" } else { "Edit" },
+                                            ActionButtonVariant::Default,
+                                            false,
+                                        )
+                                        .clicked()
+                                        {
+                                            *expanded_id = if is_open {
+                                                None
+                                            } else {
+                                                Some(fid.clone())
+                                            };
+                                        }
+                                        if action_button(
+                                            ui,
+                                            theme,
+                                            "Delete",
+                                            ActionButtonVariant::Danger,
+                                            false,
+                                        )
+                                        .clicked()
+                                        {
+                                            delete_idx = Some(idx);
+                                        }
+                                    });
+                                });
+
+                            if is_open {
+                                form_input(ui, theme, &mut flt.name, "Filter name");
+                                ui.textarea(&mut flt.expression)
+                                    .placeholder(
+                                        r#"author.badges contains "moderator" || flags.highlighted"#,
+                                    )
+                                    .multiline(3)
+                                    .max_rows(5)
+                                    .w_fill();
+                                ui.row().gap(6).children(|ui| {
+                                    for (lbl, expr) in [
+                                        ("Mods & VIPs", r#"author.badges contains "moderator" || author.badges contains "vip""#),
+                                        ("Highlighted only", "flags.highlighted"),
+                                    ] {
+                                        if action_button(
+                                            ui,
+                                            theme,
+                                            lbl,
+                                            ActionButtonVariant::Ghost,
+                                            false,
+                                        )
+                                        .clicked()
+                                        {
+                                            flt.expression = expr.to_string();
+                                        }
+                                    }
+                                });
+                                match CompiledFilter::compile(&flt.expression) {
+                                    Ok(compiled) => {
+                                        let ctx = FilterContext::default();
+                                        let matched: Vec<&crate::model::NormalizedChatMessage> =
+                                            sample_messages
+                                                .iter()
+                                                .filter(|m| compiled.matches(m, &ctx))
+                                                .collect();
+                                        ui.text(format!(
+                                            "Matches {} of {} retained messages",
+                                            matched.len(),
+                                            sample_messages.len()
+                                        ))
+                                        .text_size(11)
+                                        .text_color(theme.success_text);
+                                        for m in matched.iter().rev().take(3) {
+                                            ui.text(format!(
+                                                "{}: {}",
+                                                m.author.display_name,
+                                                m.text.chars().take(80).collect::<String>()
+                                            ))
+                                            .text_size(11)
+                                            .text_color(theme.text2)
+                                            .truncate();
+                                        }
+                                    }
+                                    Err(err) => {
+                                        ui.text(format!("Filter syntax error: {err}"))
+                                            .text_size(11)
+                                            .text_color(theme.danger_text);
+                                    }
+                                }
+                            }
+                        });
+                });
+            }
+            if let Some(i) = delete_idx {
+                rules.filters.remove(i);
+            }
+        }
+    }
+}

@@ -8,6 +8,10 @@ use crate::domain::{
 use crate::model::{Account, PanelContent, Platform};
 use crate::runtime::{AppRuntime, HOME_TAB_ID};
 use crate::ui::autocomplete::{build_autocomplete_suggestions, render_autocomplete_popup};
+use crate::ui::drawers_modals::{
+    handle_composer_clipboard_image, render_channel_points_control,
+    render_composer_image_upload_bar, render_rewards_popup,
+};
 use crate::ui::emote_picker::render_emote_picker;
 use crate::ui::pane_header::resolve_panel_channel;
 use crate::ui::state::{ModalKind, UiState};
@@ -176,12 +180,16 @@ pub fn render_composer(
 
     let mut input_resp_opt: Option<Response> = None;
     let mut emote_btn_resp_opt: Option<Response> = None;
+    let mut points_btn_resp_opt: Option<Response> = None;
     let mut sender_btn_resp_opt: Option<Response> = None;
     let mut composer_frame_resp_opt: Option<Response> = None;
 
     ui.column().w_fill().bg(composer_bg).children(|ui| {
         // 1px top border (`theme.link` when focused, `theme.border` idle)
         hairline_h(ui, top_border_color);
+
+        // Optional ComposerImageUpload confirmation / progress / retry / deletion-link bar
+        render_composer_image_upload_bar(ui, runtime, ui_state, panel_id);
 
         // Optional Reply Preview Bar (`ref-paused-reply-picker.png`)
         if let Some(reply) = &reply_preview {
@@ -325,6 +333,17 @@ pub fn render_composer(
                     input_resp_opt = Some(r);
                 });
 
+                // Optional ChannelPointsControl button next to smile on Twitch
+                if target_platform == Platform::Twitch && !target_channel_slug.is_empty() {
+                    points_btn_resp_opt = render_channel_points_control(
+                        ui,
+                        runtime,
+                        ui_state,
+                        panel_id,
+                        &target_channel_slug,
+                    );
+                }
+
                 // Emote Picker button (`28x28`, `smile` 16px)
                 let emote_bg = if emote_picker_open {
                     theme.accent.tint15
@@ -422,7 +441,7 @@ pub fn render_composer(
         if input_resp.pasted()
             && let Some(clip_img) = ui.clipboard_image()
         {
-            runtime.upload_clipboard_png(panel_id.to_string(), clip_img.png().to_vec());
+            handle_composer_clipboard_image(runtime, ui_state, panel_id, clip_img.png().to_vec());
         }
 
         if input_resp.submitted() {
@@ -542,6 +561,20 @@ pub fn render_composer(
             target_platform,
             &target_channel_slug,
             sender_account.as_ref().map(|a| a.platform_user_id.as_str()),
+        );
+    }
+
+    // Render RewardsPopup overlay anchored to the channel points control button (`344px`).
+    if ui_state.pane_mut(panel_id).rewards_popup_open
+        && let Some(points_btn) = &points_btn_resp_opt
+    {
+        render_rewards_popup(
+            ui,
+            runtime,
+            ui_state,
+            panel_id,
+            points_btn,
+            &target_channel_slug,
         );
     }
 

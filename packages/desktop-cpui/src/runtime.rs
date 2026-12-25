@@ -20,19 +20,24 @@ use crate::domain::{
     MessageSimilarityFlags, PrefixedBotCommand, RenderToken, TokenizeOptions, build_message_tokens,
 };
 use crate::integrations::{
-    BotIntegrationsClient, BotProvider, ImageUploadResult, ImageUploaderClient,
-    NotificationContext, NotificationDispatcher, ObsRemoteClient, ObsRemoteSnapshot,
-    OverlayServerHandle, PluginHost, TranslationClient, TranslationRequest, TranslationResult,
-    TwirNowPlayingTrack, detect_raster_image, open_external_url, start_overlay_server,
+    BotIntegrationsClient, BotProvider, DonationChatEntry, DonationConnectorHandle,
+    DonationEndpoints, DonationProvider, DonationStatus, ImageUploadResult, ImageUploaderClient,
+    NotificationContext, NotificationDispatcher, ObsRemoteClient, ObsRemoteEvent,
+    ObsRemoteSnapshot, OverlayServerHandle, PluginHost, PluginHostEvent, PluginManifest,
+    TranslationClient, TranslationRequest, TranslationResult, TwirNowPlayingTrack,
+    TwirUploadTokens, detect_raster_image, open_external_url, play_notification_sound,
+    spawn_donation_connector, start_overlay_server,
 };
 use crate::model::{
     Account, ChatBadge, ClosedTabEntry, EmoteCatalogEntry, EmoteProvider, IgnoreAction, IgnoreRule,
     IgnoreTarget, LayoutNode, MessageKind, ModerationAction, ModerationOutcome,
     NormalizedChatMessage, PanelContent, Platform, PlatformConnectionState, RoomState,
-    SplitDirection, StreamStatus, WatchedChannel, WatchedChannelsLayout, chat_message_identity,
+    SplitDirection, StreamStatus, TranslationProvider, WatchedChannel, WatchedChannelsLayout,
+    chat_message_identity,
 };
 use crate::net::auth::{
-    AuthSignInEvent, DeviceCodePrompt, KickAuth, TwitchAuth, VkPlayAuth, YouTubeAuth,
+    AuthSignInEvent, DeviceCodePrompt, KickAuth, TwitchAuth, TwitchWebSession, VkPlayAuth,
+    YouTubeAuth,
 };
 use crate::net::auth_server::{AuthServerHandle, start_auth_server};
 use crate::net::backend_ws::{BackendClient, ChannelStatusQuery};
@@ -50,8 +55,72 @@ use crate::store::{
 use crate::theme::{ResolvedTheme, clamp_app_font_size, resolve_theme_from_settings};
 
 pub const HOME_TAB_ID: &str = "home";
+pub const KEY_OBS_PROFILES: &str = "obs_remote_profiles_v1";
+pub const KEY_INSTALLED_PLUGINS: &str = "installed_plugins_v1";
+pub const KEY_DONATION_SHARING: &str = "donation_sharing_v1";
+const SECRET_TWIR_UPLOAD_TOKENS: &str = "twir_upload_tokens";
 const FLUSH_INTERVAL: Duration = Duration::from_secs(2);
 const MAX_SIGNALS_PER_TICK: usize = 512;
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ObsConnectionProfile {
+    pub id: String,
+    pub name: String,
+    pub url: String,
+    #[serde(default)]
+    pub has_password: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StreamCategoryResult {
+    pub id: String,
+    pub name: String,
+    pub box_art_url: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct StreamEditorInfo {
+    pub channel_id: String,
+    pub is_live: bool,
+    pub viewers: u64,
+    pub title: String,
+    pub category_id: String,
+    pub category_name: String,
+    pub loading: bool,
+    pub saving: bool,
+    pub last_saved_at: Option<Instant>,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ObsScreenshotKind {
+    Program,
+    Preview,
+    Thumbnail,
+}
+
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct DonationConnectionState {
+    pub connected: bool,
+    pub connecting: bool,
+    pub share_with_viewers: bool,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstalledPluginRecord {
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    pub source: String,
+    pub enabled: bool,
+    #[serde(default)]
+    pub status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
 
 /// A single message row ready for O(1) virtualized rendering — pre-enriched and pre-tokenized
 /// ONCE at ingestion time so `ui.list` never re-tokenizes per frame.
@@ -74,7 +143,6 @@ pub struct ToastNotice {
     pub expires_at: Instant,
 }
 
-#[derive(Debug)]
 pub enum RuntimeSignal {
     PlatformEvent(PlatformRuntimeEvent),
     SevenTvEvent(SevenTvEventOutput),
@@ -135,6 +203,56 @@ pub enum RuntimeSignal {
         text: String,
         is_error: bool,
     },
+    AuthLinkReady {
+        platform: Platform,
+        url: String,
+    },
+    StreamInfoLoaded {
+        platform: Platform,
+        info: StreamEditorInfo,
+    },
+    StreamInfoError {
+        platform: Platform,
+        error: String,
+    },
+    CategorySearchResults {
+        platform: Platform,
+        query: String,
+        items: Vec<StreamCategoryResult>,
+    },
+    StreamInfoSaved {
+        platform: Platform,
+        title: String,
+        category_id: String,
+        category_name: String,
+        result: Result<(), String>,
+    },
+    TwitchPointsSessionUpdated(Result<Option<TwitchWebSession>, String>),
+    TwitchWebSessionUpdated(Result<Option<TwitchWebSession>, String>),
+    TwirUploaderAuthFinished(Result<TwirUploadTokens, String>),
+    ObsConnected {
+        profile_id: String,
+        client: Arc<ObsRemoteClient>,
+        snapshot: Box<ObsRemoteSnapshot>,
+    },
+    ObsConnectFailed {
+        profile_id: String,
+        error: String,
+    },
+    ObsEvent(ObsRemoteEvent),
+    ObsScreenshotReady {
+        kind: ObsScreenshotKind,
+        scene: String,
+        bitmap: cpui::Bitmap,
+    },
+    DonationStatusChanged(DonationStatus),
+    DonationReceived(DonationChatEntry),
+    PluginStarted {
+        id: String,
+        result: Result<(), String>,
+    },
+    PluginEvent(PluginHostEvent),
+    SystemFontsLoaded(Vec<String>),
 }
 
 /// Completed send or upload callback delivered to the UI layer so pane composer state can update.
@@ -148,6 +266,11 @@ pub enum UiRuntimeCallback {
     ImageUploaded {
         pane_id: String,
         image_url: String,
+        deletion_url: Option<String>,
+    },
+    ImageUploadFailed {
+        pane_id: String,
+        error: String,
     },
     DeviceCodeOpened(DeviceCodePrompt),
     DeviceCodeClosed,
@@ -226,6 +349,28 @@ pub struct AppRuntime {
     pub overlay_server: Option<OverlayServerHandle>,
     pub obs_client: Option<Arc<ObsRemoteClient>>,
     pub obs_snapshot: Option<ObsRemoteSnapshot>,
+    pub obs_profiles: Vec<ObsConnectionProfile>,
+    pub obs_connected_profile_id: Option<String>,
+    pub obs_connecting: bool,
+    pub obs_error: Option<String>,
+    pub obs_meters: HashMap<String, Vec<f32>>,
+    pub obs_program_frame: Option<(String, cpui::Bitmap)>,
+    pub obs_preview_frame: Option<(String, cpui::Bitmap)>,
+    pub obs_scene_thumbs: HashMap<String, cpui::Bitmap>,
+    pub obs_last_screenshot_poll: Option<Instant>,
+    pub stream_info_cache: HashMap<Platform, StreamEditorInfo>,
+    pub stream_categories: HashMap<Platform, (String, Vec<StreamCategoryResult>)>,
+    pub donation_states: HashMap<DonationProvider, DonationConnectionState>,
+    donation_handles: HashMap<DonationProvider, DonationConnectorHandle>,
+    pub donation_feed: Vec<DonationChatEntry>,
+    pub twitch_points_session: Option<TwitchWebSession>,
+    pub twitch_web_session: Option<TwitchWebSession>,
+    pub twir_upload_connected: bool,
+    pub installed_plugins: Vec<InstalledPluginRecord>,
+    pub system_fonts: Vec<String>,
+    pub system_fonts_loaded: bool,
+    pub pending_copy_text: Option<String>,
+    twitch_auth_cancel_tx: Option<tokio::sync::watch::Sender<bool>>,
     pub image_uploader: ImageUploaderClient,
     pub translation_client: TranslationClient,
     pub bot_client: BotIntegrationsClient,
@@ -285,7 +430,7 @@ impl AppRuntime {
         );
 
         let db = Database::open(&config.db_path)?;
-        let _ = db.get_or_create_client_secret()?;
+        let client_secret = db.get_or_create_client_secret().ok();
 
         let account_store = AccountStore::new(db.clone());
         let settings_store = SettingsStore::new(db.clone());
@@ -362,8 +507,20 @@ impl AppRuntime {
 
         let cosmetics = CosmeticsRegistry::new(prefs.emote_preferences.clone());
         let seventv_client = SevenTvClient::new(config.endpoints.seventv_api_url.clone());
-        let emote_providers = EmoteProvidersClient::default_client(Some(badge_store.clone()));
-        let avatar_resolver = AvatarResolver::default_resolver();
+        let emote_providers = EmoteProvidersClient::new(
+            config.endpoints.bttv_api_url.clone(),
+            config.endpoints.ffz_api_url.clone(),
+            config.endpoints.twitch_helix_url.clone(),
+            config.endpoints.backend_url.clone(),
+            client_secret.clone(),
+            Some(badge_store.clone()),
+        );
+        let avatar_resolver = AvatarResolver::new(
+            config.endpoints.backend_url.clone(),
+            config.endpoints.twitch_helix_url.clone(),
+            config.endpoints.kick_api_url.clone(),
+            client_secret,
+        );
         let image_cache = ImageCache::new(config.image_cache_dir.clone());
         let paint_cache = PaintCache::default();
         let icon_cache = IconCache::default();
@@ -396,6 +553,50 @@ impl AppRuntime {
         let translation_client = TranslationClient::new();
         let bot_client = BotIntegrationsClient::new();
         let notifications = Arc::new(NotificationDispatcher::new());
+
+        let obs_profiles: Vec<ObsConnectionProfile> = settings_store
+            .load_json_or_default(KEY_OBS_PROFILES)
+            .unwrap_or_default();
+        let installed_plugins: Vec<InstalledPluginRecord> = settings_store
+            .load_json_or_default(KEY_INSTALLED_PLUGINS)
+            .unwrap_or_default();
+        let donation_sharing: HashMap<DonationProvider, bool> = settings_store
+            .load_json_or_default(KEY_DONATION_SHARING)
+            .unwrap_or_default();
+        let mut donation_states = HashMap::new();
+        for provider in DonationProvider::ALL {
+            donation_states.insert(
+                provider,
+                DonationConnectionState {
+                    share_with_viewers: donation_sharing.get(&provider).copied().unwrap_or(false),
+                    ..Default::default()
+                },
+            );
+        }
+        let twitch_points_session = twitch_auth
+            .as_ref()
+            .and_then(|a| a.load_points_session().ok().flatten());
+        let twitch_web_session = twitch_auth
+            .as_ref()
+            .and_then(|a| a.load_web_session().ok().flatten());
+        let twir_upload_connected = db
+            .get_encrypted_secret(SECRET_TWIR_UPLOAD_TOKENS)
+            .ok()
+            .flatten()
+            .is_some();
+
+        let (plugin_ev_tx, mut plugin_ev_rx) = mpsc::unbounded_channel();
+        let plugin_host = Arc::new(PluginHost::new(
+            plugin_ev_tx,
+            Arc::new(|_plugin_id, _action| Ok(None)),
+        ));
+        let tx_plug = ui_tx.clone();
+        let waker_plug = Arc::clone(&waker);
+        tokio_rt.spawn(async move {
+            while let Some(ev) = plugin_ev_rx.recv().await {
+                Self::emit_signal_from_task(&tx_plug, &waker_plug, RuntimeSignal::PluginEvent(ev));
+            }
+        });
 
         let mut runtime = Self {
             config,
@@ -458,11 +659,33 @@ impl AppRuntime {
             overlay_server: None,
             obs_client: None,
             obs_snapshot: None,
+            obs_profiles,
+            obs_connected_profile_id: None,
+            obs_connecting: false,
+            obs_error: None,
+            obs_meters: HashMap::new(),
+            obs_program_frame: None,
+            obs_preview_frame: None,
+            obs_scene_thumbs: HashMap::new(),
+            obs_last_screenshot_poll: None,
+            stream_info_cache: HashMap::new(),
+            stream_categories: HashMap::new(),
+            donation_states,
+            donation_handles: HashMap::new(),
+            donation_feed: Vec::new(),
+            twitch_points_session,
+            twitch_web_session,
+            twir_upload_connected,
+            installed_plugins,
+            system_fonts: Vec::new(),
+            system_fonts_loaded: false,
+            pending_copy_text: None,
+            twitch_auth_cancel_tx: None,
             image_uploader,
             translation_client,
             bot_client,
             notifications,
-            plugin_host: None,
+            plugin_host: Some(plugin_host),
             ui_tx,
             ui_rx,
             waker,
@@ -499,6 +722,10 @@ impl AppRuntime {
         if let Ok(mut guard) = self.waker.lock() {
             *guard = Some(waker);
         }
+    }
+
+    pub fn clone_waker(&self) -> Option<Waker> {
+        self.waker.lock().ok().and_then(|g| g.clone())
     }
 
     fn wake_ui(&self) {
@@ -839,8 +1066,33 @@ impl AppRuntime {
             } => {
                 self.inflight_user_lookups
                     .remove(&(platform, user_id.clone()));
+                let active_badges = cosmetics.badges.clone();
                 self.cosmetics
                     .set_user_cosmetics(platform, &user_id, cosmetics);
+                if self.prefs.emote_preferences.badges && !active_badges.is_empty() {
+                    let rt_handle = self.tokio_rt.handle();
+                    for badge in &active_badges {
+                        if let Some(url) = &badge.image_url {
+                            let _ = self.image_cache.get_or_request(
+                                url,
+                                self.frame_no,
+                                Some(rt_handle),
+                            );
+                        }
+                    }
+                    for deque in self.channel_messages.values_mut() {
+                        for row in deque.iter_mut() {
+                            if row.message.platform == platform && row.message.author.id == user_id
+                            {
+                                for badge in &active_badges {
+                                    if !row.message.author.badges.iter().any(|b| b.id == badge.id) {
+                                        row.message.author.badges.push(badge.clone());
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
             RuntimeSignal::UserProviderBadgesLoaded {
                 platform,
@@ -957,10 +1209,16 @@ impl AppRuntime {
                         .push_back(UiRuntimeCallback::ImageUploaded {
                             pane_id,
                             image_url: upload.image_url,
+                            deletion_url: upload.deletion_url,
                         });
                     self.push_toast("Image uploaded and link inserted".to_string(), false);
                 }
                 Err(err) => {
+                    self.pending_callbacks
+                        .push_back(UiRuntimeCallback::ImageUploadFailed {
+                            pane_id,
+                            error: err.clone(),
+                        });
                     self.push_toast(format!("Image upload failed: {err}"), true);
                 }
             },
@@ -983,6 +1241,250 @@ impl AppRuntime {
             },
             RuntimeSignal::Notice { text, is_error } => {
                 self.push_toast(text, is_error);
+            }
+            RuntimeSignal::AuthLinkReady { platform, url } => {
+                self.pending_copy_text = Some(url);
+                self.push_toast(
+                    format!(
+                        "Copied {} sign-in link to clipboard",
+                        platform.display_name()
+                    ),
+                    false,
+                );
+            }
+            RuntimeSignal::StreamInfoLoaded { platform, info } => {
+                self.stream_info_cache.insert(platform, info);
+            }
+            RuntimeSignal::StreamInfoError { platform, error } => {
+                let entry = self.stream_info_cache.entry(platform).or_default();
+                entry.loading = false;
+                entry.saving = false;
+                entry.error = Some(error);
+            }
+            RuntimeSignal::CategorySearchResults {
+                platform,
+                query,
+                items,
+            } => {
+                self.stream_categories.insert(platform, (query, items));
+            }
+            RuntimeSignal::StreamInfoSaved {
+                platform,
+                title,
+                category_id,
+                category_name,
+                result,
+            } => {
+                let entry = self.stream_info_cache.entry(platform).or_default();
+                entry.saving = false;
+                match result {
+                    Ok(()) => {
+                        entry.title = title;
+                        entry.category_id = category_id;
+                        entry.category_name = category_name;
+                        entry.error = None;
+                        entry.last_saved_at = Some(Instant::now());
+                        self.push_toast(
+                            format!("Updated {} stream info", platform.display_name()),
+                            false,
+                        );
+                    }
+                    Err(err) => {
+                        entry.error = Some(err.clone());
+                        self.push_toast(format!("Failed to update stream: {err}"), true);
+                    }
+                }
+            }
+            RuntimeSignal::TwitchPointsSessionUpdated(res) => {
+                self.pending_device_code = None;
+                self.pending_callbacks
+                    .push_back(UiRuntimeCallback::DeviceCodeClosed);
+                match res {
+                    Ok(session) => {
+                        let connected = session.is_some();
+                        self.twitch_points_session = session;
+                        self.push_toast(
+                            if connected {
+                                "Connected Twitch Channel Points session".to_string()
+                            } else {
+                                "Disconnected Twitch Channel Points session".to_string()
+                            },
+                            false,
+                        );
+                    }
+                    Err(err) => {
+                        self.push_toast(format!("Channel Points session error: {err}"), true);
+                    }
+                }
+            }
+            RuntimeSignal::TwitchWebSessionUpdated(res) => match res {
+                Ok(session) => {
+                    let msg = match &session {
+                        Some(s) => format!("Connected Twitch web session as {}", s.username),
+                        None => "Disconnected Twitch web session".to_string(),
+                    };
+                    self.twitch_web_session = session;
+                    self.push_toast(msg, false);
+                }
+                Err(err) => {
+                    self.push_toast(format!("Twitch web session error: {err}"), true);
+                }
+            },
+            RuntimeSignal::TwirUploaderAuthFinished(res) => match res {
+                Ok(tokens) => {
+                    if let Ok(raw) = serde_json::to_string(&tokens) {
+                        let _ = self
+                            .db
+                            .set_encrypted_secret(SECRET_TWIR_UPLOAD_TOKENS, &raw);
+                    }
+                    self.twir_upload_connected = true;
+                    self.prefs.image_uploader = crate::integrations::twir_image_uploader_settings(
+                        true,
+                        self.prefs.image_uploader.confirm,
+                    );
+                    let _ = self
+                        .settings_store
+                        .save_image_uploader(&self.prefs.image_uploader);
+                    self.push_toast("Connected Twir image uploader".to_string(), false);
+                }
+                Err(err) => {
+                    self.push_toast(format!("Twir uploader sign-in failed: {err}"), true);
+                }
+            },
+            RuntimeSignal::ObsConnected {
+                profile_id,
+                client,
+                snapshot,
+            } => {
+                self.obs_connecting = false;
+                self.obs_error = None;
+                self.obs_client = Some(client);
+                self.obs_snapshot = Some(*snapshot);
+                self.obs_connected_profile_id = Some(profile_id);
+                self.obs_last_screenshot_poll = None;
+                self.push_toast("Connected to OBS Studio".to_string(), false);
+            }
+            RuntimeSignal::ObsConnectFailed {
+                profile_id: _,
+                error,
+            } => {
+                self.obs_connecting = false;
+                self.obs_error = Some(error.clone());
+                self.push_toast(format!("OBS connection failed: {error}"), true);
+            }
+            RuntimeSignal::ObsEvent(ev) => match ev {
+                ObsRemoteEvent::Snapshot(snap) => {
+                    self.obs_snapshot = Some(*snap);
+                }
+                ObsRemoteEvent::VolumeMeters(meters) => {
+                    self.obs_meters = meters;
+                }
+                ObsRemoteEvent::Disconnected(err) => {
+                    self.obs_client = None;
+                    self.obs_connected_profile_id = None;
+                    self.obs_connecting = false;
+                    self.obs_meters.clear();
+                    if let Some(snap) = &mut self.obs_snapshot {
+                        snap.connected = false;
+                        snap.error = err.clone();
+                    }
+                    if let Some(e) = err {
+                        self.obs_error = Some(e);
+                    }
+                }
+            },
+            RuntimeSignal::ObsScreenshotReady {
+                kind,
+                scene,
+                bitmap,
+            } => match kind {
+                ObsScreenshotKind::Program => {
+                    self.obs_program_frame = Some((scene, bitmap));
+                }
+                ObsScreenshotKind::Preview => {
+                    self.obs_preview_frame = Some((scene, bitmap));
+                }
+                ObsScreenshotKind::Thumbnail => {
+                    self.obs_scene_thumbs.insert(scene, bitmap);
+                }
+            },
+            RuntimeSignal::DonationStatusChanged(status) => match status {
+                DonationStatus::Connected(provider) => {
+                    let st = self.donation_states.entry(provider).or_default();
+                    st.connected = true;
+                    st.connecting = false;
+                    st.error = None;
+                    self.push_toast(format!("Connected to {}", provider.label()), false);
+                }
+                DonationStatus::Disconnected { provider, error } => {
+                    let st = self.donation_states.entry(provider).or_default();
+                    st.connected = false;
+                    st.connecting = false;
+                    st.error = error.clone();
+                    self.donation_handles.remove(&provider);
+                    if let Some(err) = error {
+                        self.push_toast(format!("{} disconnected: {err}", provider.label()), true);
+                    }
+                }
+                DonationStatus::CredentialRejected(provider) => {
+                    let st = self.donation_states.entry(provider).or_default();
+                    st.connected = false;
+                    st.connecting = false;
+                    st.error = Some("Credentials rejected".to_string());
+                    self.donation_handles.remove(&provider);
+                    self.push_toast(format!("{} rejected credentials", provider.label()), true);
+                }
+            },
+            RuntimeSignal::DonationReceived(entry) => {
+                self.donation_feed.push(entry);
+                if self.donation_feed.len() > 200 {
+                    let excess = self.donation_feed.len() - 200;
+                    self.donation_feed.drain(0..excess);
+                }
+            }
+            RuntimeSignal::PluginStarted { id, result } => {
+                if let Some(rec) = self.installed_plugins.iter_mut().find(|p| p.id == id) {
+                    match result {
+                        Ok(()) => {
+                            rec.status = "running".to_string();
+                            rec.error = None;
+                        }
+                        Err(err) => {
+                            rec.status = "error".to_string();
+                            rec.error = Some(err);
+                        }
+                    }
+                }
+                let _ = self
+                    .settings_store
+                    .save_json(KEY_INSTALLED_PLUGINS, &self.installed_plugins);
+            }
+            RuntimeSignal::PluginEvent(ev) => match ev {
+                PluginHostEvent::Fatal { plugin_id, error } => {
+                    if let Some(rec) = self
+                        .installed_plugins
+                        .iter_mut()
+                        .find(|p| p.id == plugin_id)
+                    {
+                        rec.status = "error".to_string();
+                        rec.error = Some(error);
+                    }
+                }
+                PluginHostEvent::Exited { plugin_id } => {
+                    if let Some(rec) = self
+                        .installed_plugins
+                        .iter_mut()
+                        .find(|p| p.id == plugin_id)
+                        && rec.status == "running"
+                    {
+                        rec.status = if rec.enabled { "stopped" } else { "disabled" }.to_string();
+                    }
+                }
+                _ => {}
+            },
+            RuntimeSignal::SystemFontsLoaded(fonts) => {
+                self.system_fonts = fonts;
+                self.system_fonts_loaded = true;
             }
         }
     }
@@ -1430,19 +1932,16 @@ impl AppRuntime {
                 let tx = self.ui_tx.clone();
                 let waker = Arc::clone(&self.waker);
                 self.tokio_rt.spawn(async move {
-                    if let Some(cosmetics) =
-                        stv.cached_user_cosmetics(platform, &user_id, false).await
-                    {
-                        Self::emit_signal_from_task(
-                            &tx,
-                            &waker,
-                            RuntimeSignal::UserCosmeticsLoaded {
-                                platform,
-                                user_id: user_id.clone(),
-                                cosmetics,
-                            },
-                        );
-                    }
+                    let cosmetics = stv.fetch_user_cosmetics(platform, &user_id, false).await;
+                    Self::emit_signal_from_task(
+                        &tx,
+                        &waker,
+                        RuntimeSignal::UserCosmeticsLoaded {
+                            platform,
+                            user_id: user_id.clone(),
+                            cosmetics,
+                        },
+                    );
                     if platform == Platform::Twitch {
                         let badges = providers
                             .get_provider_and_community_badges(
@@ -1566,6 +2065,178 @@ impl AppRuntime {
             access_token: tok.access_token,
             client_id,
         })
+    }
+
+    pub fn twitch_helix_credentials(&self) -> Option<TwitchHelixCredentials> {
+        let client_id = self.config.oauth_clients.twitch_client_id.clone()?;
+        let acc = self.active_accounts.get(&Platform::Twitch)?;
+        let tok = self.account_store.get_tokens(&acc.id).ok().flatten()?;
+        Some(TwitchHelixCredentials {
+            access_token: tok.access_token,
+            client_id,
+            user_id: acc.platform_user_id.clone(),
+        })
+    }
+
+    pub fn twitch_web_or_points_session(&self) -> Option<crate::net::auth::TwitchWebSession> {
+        let auth = self.twitch_auth.as_ref()?;
+        auth.load_points_session()
+            .ok()
+            .flatten()
+            .or_else(|| auth.load_web_session().ok().flatten())
+    }
+
+    pub fn twitch_gql_client(
+        &self,
+    ) -> Result<crate::platforms::twitch::TwitchGqlClient, crate::net::error::NetError> {
+        crate::platforms::twitch::TwitchGqlClient::new(self.config.endpoints.twitch_gql_url.clone())
+    }
+
+    pub fn set_user_alias(
+        &mut self,
+        platform: Platform,
+        user_id: &str,
+        alias: &str,
+    ) -> Result<(), String> {
+        let trimmed = alias.trim();
+        if trimmed.is_empty() {
+            return self.remove_user_alias(platform, user_id);
+        }
+        self.alias_store
+            .upsert(platform, user_id, trimmed)
+            .map_err(|e| e.to_string())?;
+        self.user_aliases
+            .insert((platform, user_id.to_string()), trimmed.to_string());
+        Ok(())
+    }
+
+    pub fn remove_user_alias(&mut self, platform: Platform, user_id: &str) -> Result<(), String> {
+        self.alias_store
+            .remove(platform, user_id)
+            .map_err(|e| e.to_string())?;
+        self.user_aliases.remove(&(platform, user_id.to_string()));
+        Ok(())
+    }
+
+    pub fn push_whisper_local(&mut self, whisper: TwitchWhisperEvent) {
+        self.whispers.push(whisper);
+        if self.whispers.len() > 200 {
+            let excess = self.whispers.len() - 200;
+            self.whispers.drain(0..excess);
+        }
+    }
+
+    pub fn tab_history_back(&mut self) {
+        if self.tab_history_pos > 0 {
+            self.tab_history_pos -= 1;
+            if let Some(target) = self.tab_history.get(self.tab_history_pos).cloned() {
+                self.active_tab_id = target.clone();
+                self.tab_unread.remove(&target);
+                self.tab_mentions.remove(&target);
+                self.sync_active_watched_connections();
+            }
+        }
+    }
+
+    pub fn tab_history_forward(&mut self) {
+        if self.tab_history_pos + 1 < self.tab_history.len() {
+            self.tab_history_pos += 1;
+            if let Some(target) = self.tab_history.get(self.tab_history_pos).cloned() {
+                self.active_tab_id = target.clone();
+                self.tab_unread.remove(&target);
+                self.tab_mentions.remove(&target);
+                self.sync_active_watched_connections();
+            }
+        }
+    }
+
+    pub fn step_chat_font_size(&mut self, delta: i16) {
+        let cur = i16::try_from(self.prefs.app_settings.font_size).unwrap_or(14);
+        let next = (cur + delta).clamp(10, 28) as u16;
+        if next != self.prefs.app_settings.font_size {
+            self.prefs.app_settings.font_size = next;
+            self.save_app_settings();
+        }
+    }
+
+    pub fn find_tab_and_panel_for_channel(
+        &self,
+        platform: Platform,
+        channel_id: &str,
+    ) -> Option<(String, String)> {
+        let norm = platform.normalize_channel_id(channel_id);
+        for tab_id in self.all_open_tab_ids() {
+            let Some(layout) = self.tab_layouts.get(&tab_id) else {
+                continue;
+            };
+            for panel in layout.collect_panels() {
+                match panel.content {
+                    PanelContent::Watched {
+                        channel_id: wid, ..
+                    } => {
+                        if let Some(wc) = self.watched_channel_by_id(wid)
+                            && wc.platform == platform
+                            && wc.platform.normalize_channel_id(&wc.channel_slug) == norm
+                        {
+                            return Some((tab_id, panel.id.to_string()));
+                        }
+                    }
+                    PanelContent::Feed { sources } => {
+                        if sources.iter().any(|s| {
+                            self.watched_channel_by_id(&s.channel_id).is_some_and(|wc| {
+                                wc.platform == platform
+                                    && wc.platform.normalize_channel_id(&wc.channel_slug) == norm
+                            })
+                        }) {
+                            return Some((tab_id, panel.id.to_string()));
+                        }
+                    }
+                    PanelContent::Main => {
+                        if self.is_home_channel(platform, &norm) {
+                            return Some((tab_id, panel.id.to_string()));
+                        }
+                    }
+                    PanelContent::Empty => {}
+                }
+            }
+        }
+        None
+    }
+
+    pub fn reconnect_channel(&self, platform: Platform, channel_slug: &str) {
+        if !self.network_enabled {
+            return;
+        }
+        let coord = Arc::clone(&self.coordinator);
+        let slug = channel_slug.to_string();
+        let watched_id = self
+            .watched_channels
+            .iter()
+            .find(|w| {
+                w.platform == platform
+                    && w.platform.normalize_channel_id(&w.channel_slug)
+                        == platform.normalize_channel_id(&slug)
+            })
+            .map(|w| w.id.clone());
+        let active_ids: Vec<String> = self
+            .all_open_tab_ids()
+            .into_iter()
+            .filter_map(|tid| self.tab_layouts.get(&tid))
+            .flat_map(|l| l.active_watched_channel_ids())
+            .collect();
+        self.tokio_rt.spawn(async move {
+            if let Some(wid) = watched_id {
+                let without: Vec<String> = active_ids
+                    .iter()
+                    .filter(|id| id.as_str() != wid)
+                    .cloned()
+                    .collect();
+                let _ = coord.set_active_watched_channels(&without).await;
+                let _ = coord.set_active_watched_channels(&active_ids).await;
+            } else {
+                let _ = coord.connect_home_channel(platform, &slug).await;
+            }
+        });
     }
 
     // ============================================================
@@ -2090,7 +2761,7 @@ impl AppRuntime {
                         coord.badges().set_channel_badges(&norm, ch_badges);
                     }
                     if let Some(auth) = &twitch_auth
-                        && let Ok((ch_emotes, _sub_emotes, global_emotes)) = providers
+                        && let Ok((global_emotes, channel_sub_emotes, _user_emotes)) = providers
                             .fetch_twitch_helix_emotes(auth, Some(bid), None)
                             .await
                     {
@@ -2104,19 +2775,25 @@ impl AppRuntime {
                                 },
                             );
                         }
-                        Self::emit_signal_from_task(
-                            &tx,
-                            &waker,
-                            RuntimeSignal::ChannelEmotesLoaded {
-                                platform,
-                                channel_id: norm.clone(),
-                                provider: EmoteProvider::Twitch,
-                                emotes: ch_emotes,
-                                seven_tv_user_id: None,
-                                emote_set_id: None,
-                                emote_set_name: None,
-                            },
-                        );
+                        let ch_emotes: Vec<crate::model::EmoteCatalogEntry> = channel_sub_emotes
+                            .into_iter()
+                            .map(|entry| entry.entry)
+                            .collect();
+                        if !ch_emotes.is_empty() {
+                            Self::emit_signal_from_task(
+                                &tx,
+                                &waker,
+                                RuntimeSignal::ChannelEmotesLoaded {
+                                    platform,
+                                    channel_id: norm.clone(),
+                                    provider: EmoteProvider::Twitch,
+                                    emotes: ch_emotes,
+                                    seven_tv_user_id: None,
+                                    emote_set_id: None,
+                                    emote_set_name: None,
+                                },
+                            );
+                        }
                     }
                 }
 
@@ -2491,6 +3168,8 @@ impl AppRuntime {
             );
             return;
         };
+        let (cancel_tx, cancel_rx) = tokio::sync::watch::channel(false);
+        self.twitch_auth_cancel_tx = Some(cancel_tx);
         let tx = self.ui_tx.clone();
         let waker = Arc::clone(&self.waker);
         self.tokio_rt.spawn(async move {
@@ -2503,7 +3182,6 @@ impl AppRuntime {
                         &waker,
                         RuntimeSignal::DeviceCodePrompt(prompt),
                     );
-                    let (_cancel_tx, cancel_rx) = tokio::sync::watch::channel(false);
                     let result = auth
                         .complete_device_login(&attempt, Some(cancel_rx))
                         .await
@@ -2523,6 +3201,15 @@ impl AppRuntime {
                 }
             }
         });
+    }
+
+    pub fn cancel_twitch_auth(&mut self) {
+        if let Some(cancel_tx) = self.twitch_auth_cancel_tx.take() {
+            let _ = cancel_tx.send(true);
+        }
+        self.pending_device_code = None;
+        self.pending_callbacks
+            .push_back(UiRuntimeCallback::DeviceCodeClosed);
     }
 
     pub fn start_oauth_login(&mut self, platform: Platform) {
@@ -2658,8 +3345,1387 @@ impl AppRuntime {
             .flatten()
     }
 
+    // ============================================================
+    // PlatformsPanel: Auth Links & Stream Editor (Twitch / Kick)
+    // ============================================================
+
+    pub fn request_oauth_link(&mut self, platform: Platform) {
+        match platform {
+            Platform::Twitch => {
+                let Some(auth) = self.twitch_auth.clone() else {
+                    self.push_toast(
+                        "Twitch auth is not configured (set TWIRCHAT_TWITCH_CLIENT_ID)".to_string(),
+                        true,
+                    );
+                    return;
+                };
+                let (cancel_tx, cancel_rx) = tokio::sync::watch::channel(false);
+                self.twitch_auth_cancel_tx = Some(cancel_tx);
+                let tx = self.ui_tx.clone();
+                let waker = Arc::clone(&self.waker);
+                self.tokio_rt.spawn(async move {
+                    match auth.request_device_code().await {
+                        Ok(attempt) => {
+                            let prompt = attempt.prompt();
+                            Self::emit_signal_from_task(
+                                &tx,
+                                &waker,
+                                RuntimeSignal::AuthLinkReady {
+                                    platform: Platform::Twitch,
+                                    url: prompt.url.clone(),
+                                },
+                            );
+                            Self::emit_signal_from_task(
+                                &tx,
+                                &waker,
+                                RuntimeSignal::DeviceCodePrompt(prompt),
+                            );
+                            let result = auth
+                                .complete_device_login(&attempt, Some(cancel_rx))
+                                .await
+                                .map_err(|e| e.to_string());
+                            Self::emit_signal_from_task(
+                                &tx,
+                                &waker,
+                                RuntimeSignal::DeviceCodeFinished(result),
+                            );
+                        }
+                        Err(err) => Self::emit_signal_from_task(
+                            &tx,
+                            &waker,
+                            RuntimeSignal::Notice {
+                                text: format!("Twitch auth link failed: {err}"),
+                                is_error: true,
+                            },
+                        ),
+                    }
+                });
+            }
+            Platform::YouTube => {
+                let Some(auth) = self.youtube_auth.clone() else {
+                    self.push_toast(
+                        "YouTube OAuth client ID is not configured".to_string(),
+                        true,
+                    );
+                    return;
+                };
+                let tx = self.ui_tx.clone();
+                let waker = Arc::clone(&self.waker);
+                self.tokio_rt.spawn(async move {
+                    match auth.start_auth().await {
+                        Ok((url, _)) => Self::emit_signal_from_task(
+                            &tx,
+                            &waker,
+                            RuntimeSignal::AuthLinkReady {
+                                platform: Platform::YouTube,
+                                url,
+                            },
+                        ),
+                        Err(err) => Self::emit_signal_from_task(
+                            &tx,
+                            &waker,
+                            RuntimeSignal::Notice {
+                                text: format!("YouTube auth link failed: {err}"),
+                                is_error: true,
+                            },
+                        ),
+                    }
+                });
+            }
+            Platform::Kick => {
+                let Some(auth) = self.kick_auth.clone() else {
+                    self.push_toast("Kick OAuth requires TwirChat backend URL".to_string(), true);
+                    return;
+                };
+                let tx = self.ui_tx.clone();
+                let waker = Arc::clone(&self.waker);
+                self.tokio_rt.spawn(async move {
+                    match auth.start_auth().await {
+                        Ok((url, _)) => Self::emit_signal_from_task(
+                            &tx,
+                            &waker,
+                            RuntimeSignal::AuthLinkReady {
+                                platform: Platform::Kick,
+                                url,
+                            },
+                        ),
+                        Err(err) => Self::emit_signal_from_task(
+                            &tx,
+                            &waker,
+                            RuntimeSignal::Notice {
+                                text: format!("Kick auth link failed: {err}"),
+                                is_error: true,
+                            },
+                        ),
+                    }
+                });
+            }
+            Platform::VkPlay => {
+                let Some(auth) = self.vkplay_auth.clone() else {
+                    self.push_toast(
+                        "VK Play OAuth client ID is not configured".to_string(),
+                        true,
+                    );
+                    return;
+                };
+                let tx = self.ui_tx.clone();
+                let waker = Arc::clone(&self.waker);
+                self.tokio_rt.spawn(async move {
+                    match auth.start_auth().await {
+                        Ok((url, _)) => Self::emit_signal_from_task(
+                            &tx,
+                            &waker,
+                            RuntimeSignal::AuthLinkReady {
+                                platform: Platform::VkPlay,
+                                url,
+                            },
+                        ),
+                        Err(err) => Self::emit_signal_from_task(
+                            &tx,
+                            &waker,
+                            RuntimeSignal::Notice {
+                                text: format!("VK Play auth link failed: {err}"),
+                                is_error: true,
+                            },
+                        ),
+                    }
+                });
+            }
+        }
+    }
+
+    pub fn fetch_stream_editor_info(&mut self, platform: Platform) {
+        let Some(account) = self.active_accounts.get(&platform).cloned() else {
+            return;
+        };
+        let twitch_auth = self.twitch_auth_context();
+        let entry = self.stream_info_cache.entry(platform).or_default();
+        entry.loading = true;
+        entry.error = None;
+        entry.channel_id = account.platform_user_id.clone();
+
+        if !self.network_enabled {
+            entry.loading = false;
+            return;
+        }
+
+        let tx = self.ui_tx.clone();
+        let waker = Arc::clone(&self.waker);
+        match platform {
+            Platform::Twitch => {
+                let Some(auth) = twitch_auth else {
+                    entry.loading = false;
+                    return;
+                };
+                let coord = Arc::clone(&self.coordinator);
+                let uid = account.platform_user_id.clone();
+                self.tokio_rt.spawn(async move {
+                    let creds = TwitchHelixCredentials {
+                        access_token: auth.access_token,
+                        client_id: auth.client_id,
+                        user_id: uid.clone(),
+                    };
+                    let (ch_res, st_res) = tokio::join!(
+                        coord
+                            .helix()
+                            .get_channels(&creds, std::slice::from_ref(&uid)),
+                        coord
+                            .helix()
+                            .get_streams(&creds, std::slice::from_ref(&uid)),
+                    );
+                    match ch_res {
+                        Ok(channels) => {
+                            let ch = channels.into_iter().next();
+                            let stream = st_res.ok().and_then(|v| v.into_iter().next());
+                            let info = StreamEditorInfo {
+                                channel_id: uid,
+                                is_live: stream.is_some(),
+                                viewers: stream.as_ref().map(|s| s.viewer_count).unwrap_or(0),
+                                title: stream
+                                    .as_ref()
+                                    .map(|s| s.title.clone())
+                                    .or_else(|| ch.as_ref().map(|c| c.title.clone()))
+                                    .unwrap_or_default(),
+                                category_id: ch
+                                    .as_ref()
+                                    .map(|c| c.game_id.clone())
+                                    .unwrap_or_default(),
+                                category_name: stream
+                                    .as_ref()
+                                    .map(|s| s.game_name.clone())
+                                    .or_else(|| ch.as_ref().map(|c| c.game_name.clone()))
+                                    .unwrap_or_default(),
+                                loading: false,
+                                saving: false,
+                                last_saved_at: None,
+                                error: None,
+                            };
+                            Self::emit_signal_from_task(
+                                &tx,
+                                &waker,
+                                RuntimeSignal::StreamInfoLoaded {
+                                    platform: Platform::Twitch,
+                                    info,
+                                },
+                            );
+                        }
+                        Err(err) => Self::emit_signal_from_task(
+                            &tx,
+                            &waker,
+                            RuntimeSignal::StreamInfoError {
+                                platform: Platform::Twitch,
+                                error: err.to_string(),
+                            },
+                        ),
+                    }
+                });
+            }
+            Platform::Kick => {
+                let Ok(Some(tokens)) = self.account_store.get_tokens(&account.id) else {
+                    entry.loading = false;
+                    return;
+                };
+                let api_url = self
+                    .config
+                    .endpoints
+                    .kick_public_api_url
+                    .trim_end_matches('/')
+                    .to_string();
+                let uid = account.platform_user_id.clone();
+                let slug = account.username.clone();
+                self.tokio_rt.spawn(async move {
+                    let http = reqwest::Client::new();
+                    let url = format!("{api_url}/channels?slug={}", urlencoding::encode(&slug));
+                    match http
+                        .get(&url)
+                        .header("Authorization", format!("Bearer {}", tokens.access_token))
+                        .send()
+                        .await
+                    {
+                        Ok(resp) if resp.status().is_success() => {
+                            let val: serde_json::Value =
+                                resp.json().await.unwrap_or(serde_json::Value::Null);
+                            let ch = val
+                                .get("data")
+                                .and_then(serde_json::Value::as_array)
+                                .and_then(|a| a.first());
+                            let stream = ch.and_then(|c| c.get("stream"));
+                            let cat = ch.and_then(|c| c.get("category"));
+                            let info = StreamEditorInfo {
+                                channel_id: uid,
+                                is_live: stream
+                                    .and_then(|s| s.get("is_live"))
+                                    .and_then(serde_json::Value::as_bool)
+                                    .unwrap_or(false),
+                                viewers: stream
+                                    .and_then(|s| s.get("viewer_count"))
+                                    .and_then(serde_json::Value::as_u64)
+                                    .unwrap_or(0),
+                                title: ch
+                                    .and_then(|c| c.get("stream_title"))
+                                    .and_then(serde_json::Value::as_str)
+                                    .unwrap_or("")
+                                    .to_string(),
+                                category_id: cat
+                                    .and_then(|c| c.get("id"))
+                                    .and_then(|v| {
+                                        v.as_u64()
+                                            .map(|n| n.to_string())
+                                            .or_else(|| v.as_str().map(str::to_string))
+                                    })
+                                    .unwrap_or_default(),
+                                category_name: cat
+                                    .and_then(|c| c.get("name"))
+                                    .and_then(serde_json::Value::as_str)
+                                    .unwrap_or("")
+                                    .to_string(),
+                                loading: false,
+                                saving: false,
+                                last_saved_at: None,
+                                error: None,
+                            };
+                            Self::emit_signal_from_task(
+                                &tx,
+                                &waker,
+                                RuntimeSignal::StreamInfoLoaded {
+                                    platform: Platform::Kick,
+                                    info,
+                                },
+                            );
+                        }
+                        Ok(resp) => Self::emit_signal_from_task(
+                            &tx,
+                            &waker,
+                            RuntimeSignal::StreamInfoError {
+                                platform: Platform::Kick,
+                                error: format!("HTTP {}", resp.status().as_u16()),
+                            },
+                        ),
+                        Err(err) => Self::emit_signal_from_task(
+                            &tx,
+                            &waker,
+                            RuntimeSignal::StreamInfoError {
+                                platform: Platform::Kick,
+                                error: err.to_string(),
+                            },
+                        ),
+                    }
+                });
+            }
+            _ => {
+                entry.loading = false;
+            }
+        }
+    }
+
+    pub fn search_stream_categories(&mut self, platform: Platform, query: String) {
+        let trimmed = query.trim().to_string();
+        if trimmed.is_empty() {
+            self.stream_categories.remove(&platform);
+            return;
+        }
+        if !self.network_enabled {
+            return;
+        }
+        let tx = self.ui_tx.clone();
+        let waker = Arc::clone(&self.waker);
+        match platform {
+            Platform::Twitch => {
+                let Some(auth) = self.twitch_auth_context() else {
+                    return;
+                };
+                let Some(acc) = self.active_accounts.get(&Platform::Twitch).cloned() else {
+                    return;
+                };
+                let coord = Arc::clone(&self.coordinator);
+                self.tokio_rt.spawn(async move {
+                    let creds = TwitchHelixCredentials {
+                        access_token: auth.access_token,
+                        client_id: auth.client_id,
+                        user_id: acc.platform_user_id,
+                    };
+                    if let Ok(cats) = coord.helix().search_categories(&creds, &trimmed).await {
+                        let items = cats
+                            .into_iter()
+                            .map(|c| StreamCategoryResult {
+                                id: c.id,
+                                name: c.name,
+                                box_art_url: (!c.box_art_url.is_empty()).then_some(c.box_art_url),
+                            })
+                            .collect();
+                        Self::emit_signal_from_task(
+                            &tx,
+                            &waker,
+                            RuntimeSignal::CategorySearchResults {
+                                platform: Platform::Twitch,
+                                query: trimmed,
+                                items,
+                            },
+                        );
+                    }
+                });
+            }
+            Platform::Kick => {
+                let Some(acc) = self.active_accounts.get(&Platform::Kick).cloned() else {
+                    return;
+                };
+                let Ok(Some(tokens)) = self.account_store.get_tokens(&acc.id) else {
+                    return;
+                };
+                let api_url = self
+                    .config
+                    .endpoints
+                    .kick_public_api_url
+                    .trim_end_matches('/')
+                    .to_string();
+                self.tokio_rt.spawn(async move {
+                    let http = reqwest::Client::new();
+                    let url = format!("{api_url}/categories?q={}", urlencoding::encode(&trimmed));
+                    if let Ok(resp) = http
+                        .get(&url)
+                        .header("Authorization", format!("Bearer {}", tokens.access_token))
+                        .send()
+                        .await
+                        && resp.status().is_success()
+                        && let Ok(val) = resp.json::<serde_json::Value>().await
+                    {
+                        let items = val
+                            .get("data")
+                            .and_then(serde_json::Value::as_array)
+                            .map(|arr| {
+                                arr.iter()
+                                    .take(10)
+                                    .filter_map(|c| {
+                                        let id = c.get("id").and_then(|v| {
+                                            v.as_u64()
+                                                .map(|n| n.to_string())
+                                                .or_else(|| v.as_str().map(str::to_string))
+                                        })?;
+                                        let name = c.get("name")?.as_str()?.to_string();
+                                        let box_art_url = c
+                                            .get("thumbnail")
+                                            .and_then(serde_json::Value::as_str)
+                                            .map(str::to_string);
+                                        Some(StreamCategoryResult {
+                                            id,
+                                            name,
+                                            box_art_url,
+                                        })
+                                    })
+                                    .collect()
+                            })
+                            .unwrap_or_default();
+                        Self::emit_signal_from_task(
+                            &tx,
+                            &waker,
+                            RuntimeSignal::CategorySearchResults {
+                                platform: Platform::Kick,
+                                query: trimmed,
+                                items,
+                            },
+                        );
+                    }
+                });
+            }
+            _ => {}
+        }
+    }
+
+    pub fn update_stream_info(
+        &mut self,
+        platform: Platform,
+        title: String,
+        category_id: String,
+        category_name: String,
+    ) {
+        let Some(account) = self.active_accounts.get(&platform).cloned() else {
+            self.push_toast("Connect an account first".to_string(), true);
+            return;
+        };
+        let twitch_auth = self.twitch_auth_context();
+        let entry = self.stream_info_cache.entry(platform).or_default();
+        entry.saving = true;
+        entry.error = None;
+        let tx = self.ui_tx.clone();
+        let waker = Arc::clone(&self.waker);
+
+        match platform {
+            Platform::Twitch => {
+                let Some(auth) = twitch_auth else {
+                    entry.saving = false;
+                    self.push_toast("Missing Twitch credentials".to_string(), true);
+                    return;
+                };
+                let coord = Arc::clone(&self.coordinator);
+                let uid = account.platform_user_id.clone();
+                self.tokio_rt.spawn(async move {
+                    let creds = TwitchHelixCredentials {
+                        access_token: auth.access_token,
+                        client_id: auth.client_id,
+                        user_id: uid.clone(),
+                    };
+                    let cat_opt = (!category_id.trim().is_empty()).then_some(category_id.as_str());
+                    let res = coord
+                        .helix()
+                        .update_channel_info(&creds, &uid, Some(&title), cat_opt)
+                        .await
+                        .map_err(|e| e.to_string());
+                    Self::emit_signal_from_task(
+                        &tx,
+                        &waker,
+                        RuntimeSignal::StreamInfoSaved {
+                            platform: Platform::Twitch,
+                            title,
+                            category_id,
+                            category_name,
+                            result: res,
+                        },
+                    );
+                });
+            }
+            Platform::Kick => {
+                let Ok(Some(tokens)) = self.account_store.get_tokens(&account.id) else {
+                    entry.saving = false;
+                    self.push_toast("Missing Kick credentials".to_string(), true);
+                    return;
+                };
+                let api_url = self
+                    .config
+                    .endpoints
+                    .kick_public_api_url
+                    .trim_end_matches('/')
+                    .to_string();
+                self.tokio_rt.spawn(async move {
+                    let http = reqwest::Client::new();
+                    let mut body = serde_json::json!({ "stream_title": title });
+                    if let Ok(cat_num) = category_id.trim().parse::<u64>() {
+                        body["category_id"] = serde_json::json!(cat_num);
+                    }
+                    let url = format!("{api_url}/channels");
+                    let res = match http
+                        .patch(&url)
+                        .header("Authorization", format!("Bearer {}", tokens.access_token))
+                        .json(&body)
+                        .send()
+                        .await
+                    {
+                        Ok(r) if r.status().is_success() => Ok(()),
+                        Ok(r) => Err(format!("HTTP {}", r.status().as_u16())),
+                        Err(e) => Err(e.to_string()),
+                    };
+                    Self::emit_signal_from_task(
+                        &tx,
+                        &waker,
+                        RuntimeSignal::StreamInfoSaved {
+                            platform: Platform::Kick,
+                            title,
+                            category_id,
+                            category_name,
+                            result: res,
+                        },
+                    );
+                });
+            }
+            _ => {
+                entry.saving = false;
+            }
+        }
+    }
+
+    // ============================================================
+    // Settings Persistence, Fonts, Audio, Uploader, Donations, Plugins, Sessions
+    // ============================================================
+
+    pub fn save_all_preferences(&mut self) -> Result<(), String> {
+        let prev_overlay_port = self.overlay_server.as_ref().map(|h| h.port());
+        let saved_app = self
+            .settings_store
+            .save_app_settings(&self.prefs.app_settings)
+            .map_err(|e| e.to_string())?;
+        self.prefs.app_settings = saved_app;
+        self.settings_store
+            .save_chat_rules(&self.prefs.chat_rules)
+            .map_err(|e| e.to_string())?;
+        self.settings_store
+            .save_notifications(&self.prefs.notifications)
+            .map_err(|e| e.to_string())?;
+        self.settings_store
+            .save_emote_preferences(&self.prefs.emote_preferences)
+            .map_err(|e| e.to_string())?;
+        self.settings_store
+            .save_message_similarity(&self.prefs.message_similarity)
+            .map_err(|e| e.to_string())?;
+        self.settings_store
+            .save_moderation_settings(&self.prefs.moderation_settings)
+            .map_err(|e| e.to_string())?;
+        self.settings_store
+            .save_streamer_mode(&self.prefs.streamer_mode)
+            .map_err(|e| e.to_string())?;
+        self.settings_store
+            .save_custom_commands(&self.prefs.custom_commands)
+            .map_err(|e| e.to_string())?;
+        self.settings_store
+            .save_action_bindings(&self.prefs.action_bindings)
+            .map_err(|e| e.to_string())?;
+        self.settings_store
+            .save_player_settings(&self.prefs.player_settings)
+            .map_err(|e| e.to_string())?;
+        self.settings_store
+            .save_chat_logging(&self.prefs.chat_logging)
+            .map_err(|e| e.to_string())?;
+        self.settings_store
+            .save_translation(&self.prefs.translation)
+            .map_err(|e| e.to_string())?;
+        self.settings_store
+            .save_chat_pause(&self.prefs.chat_pause)
+            .map_err(|e| e.to_string())?;
+        self.settings_store
+            .save_image_uploader(&self.prefs.image_uploader)
+            .map_err(|e| e.to_string())?;
+
+        self.resolved_theme = resolve_theme_from_settings(&self.prefs.app_settings);
+        self.theme_dirty = true;
+        self.cosmetics
+            .set_preferences(self.prefs.emote_preferences.clone());
+        self.rebuild_rules_engine();
+
+        if self.network_enabled && prev_overlay_port != Some(self.prefs.app_settings.overlay.port) {
+            self.restart_overlay_server(self.prefs.app_settings.overlay.port);
+        }
+        Ok(())
+    }
+
+    pub fn reload_all_preferences_from_store(&mut self) {
+        if let Ok(loaded) = self.settings_store.load_all() {
+            self.prefs = loaded;
+            self.resolved_theme = resolve_theme_from_settings(&self.prefs.app_settings);
+            self.theme_dirty = true;
+            self.cosmetics
+                .set_preferences(self.prefs.emote_preferences.clone());
+            self.rebuild_rules_engine();
+        }
+        if let Ok(watched) = self.watched_store.find_all() {
+            self.watched_channels = watched;
+        }
+        for tab_id in self.prefs.chat_tabs.open_ids.clone() {
+            if let Ok(layout) = self.settings_store.load_tab_layout(&tab_id) {
+                self.tab_layouts.insert(tab_id, layout);
+            }
+        }
+        self.sync_active_watched_connections();
+    }
+
+    pub fn restart_overlay_server(&mut self, port: u16) {
+        if let Some(old) = self.overlay_server.take() {
+            old.stop();
+        }
+        if !self.network_enabled {
+            return;
+        }
+        match self.tokio_rt.block_on(start_overlay_server(port)) {
+            Ok(handle) => {
+                self.overlay_server = Some(handle);
+                self.push_toast(
+                    format!("OBS overlay server listening on port {port}"),
+                    false,
+                );
+            }
+            Err(err) => {
+                self.push_toast(
+                    format!("Failed to bind OBS overlay port {port}: {err}"),
+                    true,
+                );
+            }
+        }
+    }
+
+    pub fn test_notification_sound(&mut self, custom_path: Option<String>) {
+        let tx = self.ui_tx.clone();
+        let waker = Arc::clone(&self.waker);
+        self.tokio_rt.spawn(async move {
+            let trimmed = custom_path
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            match play_notification_sound(trimmed).await {
+                Ok(()) => Self::emit_signal_from_task(
+                    &tx,
+                    &waker,
+                    RuntimeSignal::Notice {
+                        text: "Played notification sound".to_string(),
+                        is_error: false,
+                    },
+                ),
+                Err(err) => Self::emit_signal_from_task(
+                    &tx,
+                    &waker,
+                    RuntimeSignal::Notice {
+                        text: format!("Sound test failed: {err}"),
+                        is_error: true,
+                    },
+                ),
+            }
+        });
+    }
+
+    pub fn flush_chat_logs(&mut self) {
+        self.flush_persistence();
+        self.push_toast("Flushed pending chat logs".to_string(), false);
+    }
+
+    pub fn clear_favorite_emotes(&mut self) {
+        self.prefs.emote_preferences.favorites.clear();
+        let _ = self
+            .settings_store
+            .save_emote_preferences(&self.prefs.emote_preferences);
+        self.cosmetics
+            .set_preferences(self.prefs.emote_preferences.clone());
+        self.push_toast("Cleared favorite emotes".to_string(), false);
+    }
+
+    pub fn connect_twir_uploader(&mut self) {
+        let uploader = self.image_uploader.clone();
+        let tx = self.ui_tx.clone();
+        let waker = Arc::clone(&self.waker);
+        self.tokio_rt.spawn(async move {
+            match uploader.start_twir_oauth_pkce().await {
+                Ok((auth_url, completion)) => {
+                    let _ = open_external_url(&auth_url).await;
+                    Self::emit_signal_from_task(
+                        &tx,
+                        &waker,
+                        RuntimeSignal::Notice {
+                            text: "Opened Twir uploader sign-in in browser".to_string(),
+                            is_error: false,
+                        },
+                    );
+                    let res = completion.await.map_err(|e| e.to_string());
+                    Self::emit_signal_from_task(
+                        &tx,
+                        &waker,
+                        RuntimeSignal::TwirUploaderAuthFinished(res),
+                    );
+                }
+                Err(err) => Self::emit_signal_from_task(
+                    &tx,
+                    &waker,
+                    RuntimeSignal::TwirUploaderAuthFinished(Err(err.to_string())),
+                ),
+            }
+        });
+    }
+
+    pub fn disconnect_twir_uploader(&mut self) {
+        let _ = self.db.delete_encrypted_secret(SECRET_TWIR_UPLOAD_TOKENS);
+        self.twir_upload_connected = false;
+        self.prefs.image_uploader.provider = crate::model::ImageUploaderProvider::Custom;
+        let _ = self
+            .settings_store
+            .save_image_uploader(&self.prefs.image_uploader);
+        self.push_toast("Disconnected Twir image uploader".to_string(), false);
+    }
+
+    fn translation_key_secret_name(provider: TranslationProvider) -> &'static str {
+        match provider {
+            TranslationProvider::GoogleFree => "translation_key_google_free",
+            TranslationProvider::MicrosoftFree => "translation_key_microsoft_free",
+            TranslationProvider::Deepl => "translation_key_deepl",
+            TranslationProvider::Libretranslate => "translation_key_libretranslate",
+            TranslationProvider::GoogleCloud => "translation_key_google_cloud",
+            TranslationProvider::Azure => "translation_key_azure",
+        }
+    }
+
+    pub fn has_translation_api_key(&self, provider: TranslationProvider) -> bool {
+        self.db
+            .get_encrypted_secret(Self::translation_key_secret_name(provider))
+            .ok()
+            .flatten()
+            .is_some_and(|s| !s.trim().is_empty())
+    }
+
+    pub fn save_translation_api_key(&mut self, provider: TranslationProvider, key: &str) {
+        let trimmed = key.trim();
+        if trimmed.is_empty() {
+            self.push_toast("Clipboard does not contain an API key".to_string(), true);
+            return;
+        }
+        match self
+            .db
+            .set_encrypted_secret(Self::translation_key_secret_name(provider), trimmed)
+        {
+            Ok(()) => self.push_toast("Saved encrypted translation API key".to_string(), false),
+            Err(err) => self.push_toast(format!("Failed to save API key: {err}"), true),
+        }
+    }
+
+    pub fn remove_translation_api_key(&mut self, provider: TranslationProvider) {
+        let _ = self
+            .db
+            .delete_encrypted_secret(Self::translation_key_secret_name(provider));
+        self.push_toast("Removed translation API key".to_string(), false);
+    }
+
+    // ── Twitch Channel Points & Manual Web OAuth Session ────────────────────
+
+    pub fn connect_twitch_points(&mut self) {
+        let Some(auth) = self.twitch_auth.clone() else {
+            self.push_toast("Twitch auth is not configured".to_string(), true);
+            return;
+        };
+        let Some(expected_uid) = self
+            .active_accounts
+            .get(&Platform::Twitch)
+            .map(|a| a.platform_user_id.clone())
+        else {
+            self.push_toast(
+                "Sign in to a Twitch account first before connecting Channel Points".to_string(),
+                true,
+            );
+            return;
+        };
+        let (cancel_tx, cancel_rx) = tokio::sync::watch::channel(false);
+        self.twitch_auth_cancel_tx = Some(cancel_tx);
+        let tx = self.ui_tx.clone();
+        let waker = Arc::clone(&self.waker);
+        self.tokio_rt.spawn(async move {
+            match auth.request_points_device_code().await {
+                Ok(attempt) => {
+                    let prompt = attempt.prompt();
+                    let _ = open_external_url(&prompt.url).await;
+                    Self::emit_signal_from_task(
+                        &tx,
+                        &waker,
+                        RuntimeSignal::DeviceCodePrompt(prompt),
+                    );
+                    let res = auth
+                        .complete_points_device_login(&attempt, &expected_uid, Some(cancel_rx))
+                        .await
+                        .map(Some)
+                        .map_err(|e| e.to_string());
+                    Self::emit_signal_from_task(
+                        &tx,
+                        &waker,
+                        RuntimeSignal::TwitchPointsSessionUpdated(res),
+                    );
+                }
+                Err(err) => Self::emit_signal_from_task(
+                    &tx,
+                    &waker,
+                    RuntimeSignal::TwitchPointsSessionUpdated(Err(err.to_string())),
+                ),
+            }
+        });
+    }
+
+    pub fn disconnect_twitch_points(&mut self) {
+        if let Some(auth) = &self.twitch_auth {
+            let _ = auth.clear_points_session();
+        }
+        self.twitch_points_session = None;
+        self.push_toast(
+            "Disconnected Twitch Channel Points session".to_string(),
+            false,
+        );
+    }
+
+    pub fn set_twitch_web_session_token(&mut self, raw_token: String) {
+        let Some(auth) = self.twitch_auth.clone() else {
+            self.push_toast("Twitch auth is not configured".to_string(), true);
+            return;
+        };
+        let expected_uid = self
+            .active_accounts
+            .get(&Platform::Twitch)
+            .map(|a| a.platform_user_id.clone());
+        let tx = self.ui_tx.clone();
+        let waker = Arc::clone(&self.waker);
+        self.tokio_rt.spawn(async move {
+            let res = auth
+                .save_manual_web_session(&raw_token, expected_uid.as_deref())
+                .await
+                .map(Some)
+                .map_err(|e| e.to_string());
+            Self::emit_signal_from_task(&tx, &waker, RuntimeSignal::TwitchWebSessionUpdated(res));
+        });
+    }
+
+    pub fn disconnect_twitch_web_session(&mut self) {
+        if let Some(auth) = &self.twitch_auth {
+            let _ = auth.clear_web_session();
+        }
+        self.twitch_web_session = None;
+        self.push_toast("Disconnected Twitch web session".to_string(), false);
+    }
+
+    // ── Donations ───────────────────────────────────────────────────────────
+
+    fn donation_secret_name(provider: DonationProvider) -> &'static str {
+        match provider {
+            DonationProvider::DonationAlerts => "donation_cred_donationalerts",
+            DonationProvider::DonatePay => "donation_cred_donatepay",
+            DonationProvider::DonateX => "donation_cred_donatex",
+            DonationProvider::MemeAlerts => "donation_cred_memealerts",
+        }
+    }
+
+    pub fn connect_donation_provider(&mut self, provider: DonationProvider, credential: String) {
+        let trimmed = credential.trim().to_string();
+        if trimmed.is_empty() {
+            self.push_toast(
+                format!("Provide a valid {} token / API key", provider.label()),
+                true,
+            );
+            return;
+        }
+        let _ = self
+            .db
+            .set_encrypted_secret(Self::donation_secret_name(provider), &trimmed);
+        if let Some(old) = self.donation_handles.remove(&provider) {
+            old.stop();
+        }
+        let st = self.donation_states.entry(provider).or_default();
+        st.connecting = true;
+        st.error = None;
+
+        if !self.network_enabled {
+            st.connecting = false;
+            st.connected = true;
+            return;
+        }
+
+        let (don_tx, mut don_rx) = mpsc::unbounded_channel();
+        let (stat_tx, mut stat_rx) = mpsc::unbounded_channel();
+        let handle = {
+            let _guard = self.tokio_rt.enter();
+            spawn_donation_connector(
+                provider,
+                trimmed,
+                DonationEndpoints::default(),
+                don_tx,
+                stat_tx,
+            )
+        };
+        self.donation_handles.insert(provider, handle);
+
+        let tx1 = self.ui_tx.clone();
+        let waker1 = Arc::clone(&self.waker);
+        self.tokio_rt.spawn(async move {
+            while let Some(entry) = don_rx.recv().await {
+                Self::emit_signal_from_task(&tx1, &waker1, RuntimeSignal::DonationReceived(entry));
+            }
+        });
+        let tx2 = self.ui_tx.clone();
+        let waker2 = Arc::clone(&self.waker);
+        self.tokio_rt.spawn(async move {
+            while let Some(stat) = stat_rx.recv().await {
+                Self::emit_signal_from_task(
+                    &tx2,
+                    &waker2,
+                    RuntimeSignal::DonationStatusChanged(stat),
+                );
+            }
+        });
+    }
+
+    pub fn disconnect_donation_provider(&mut self, provider: DonationProvider) {
+        if let Some(handle) = self.donation_handles.remove(&provider) {
+            handle.stop();
+        }
+        let _ = self
+            .db
+            .delete_encrypted_secret(Self::donation_secret_name(provider));
+        let st = self.donation_states.entry(provider).or_default();
+        st.connected = false;
+        st.connecting = false;
+        st.error = None;
+        self.push_toast(format!("Disconnected {}", provider.label()), false);
+    }
+
+    pub fn set_donation_sharing(&mut self, provider: DonationProvider, share: bool) {
+        self.donation_states
+            .entry(provider)
+            .or_default()
+            .share_with_viewers = share;
+        let map: HashMap<DonationProvider, bool> = self
+            .donation_states
+            .iter()
+            .map(|(p, st)| (*p, st.share_with_viewers))
+            .collect();
+        let _ = self.settings_store.save_json(KEY_DONATION_SHARING, &map);
+    }
+
+    // ── Plugins ─────────────────────────────────────────────────────────────
+
+    pub fn install_plugin_from_source(&mut self, source_input: &str) {
+        let trimmed = source_input.trim();
+        if trimmed.is_empty() {
+            self.push_toast(
+                "Enter a local plugin directory or manifest.json path".to_string(),
+                true,
+            );
+            return;
+        }
+        let raw_path = std::path::PathBuf::from(trimmed);
+        let dir = if raw_path.is_file() {
+            raw_path
+                .parent()
+                .map(std::path::Path::to_path_buf)
+                .unwrap_or(raw_path)
+        } else {
+            raw_path
+        };
+        let manifest = match PluginManifest::load_from_dir(&dir) {
+            Ok(m) => m,
+            Err(err) => {
+                self.push_toast(format!("Plugin install failed: {err}"), true);
+                return;
+            }
+        };
+        let record = InstalledPluginRecord {
+            id: manifest.id.clone(),
+            name: manifest.name.clone(),
+            version: manifest.version.clone(),
+            source: dir.to_string_lossy().into_owned(),
+            enabled: true,
+            status: "starting".to_string(),
+            error: None,
+        };
+        if let Some(existing) = self
+            .installed_plugins
+            .iter_mut()
+            .find(|p| p.id == record.id)
+        {
+            *existing = record.clone();
+        } else {
+            self.installed_plugins.push(record.clone());
+        }
+        let _ = self
+            .settings_store
+            .save_json(KEY_INSTALLED_PLUGINS, &self.installed_plugins);
+        self.start_installed_plugin(&record.id);
+    }
+
+    pub fn start_installed_plugin(&mut self, plugin_id: &str) {
+        let Some(rec) = self
+            .installed_plugins
+            .iter_mut()
+            .find(|p| p.id == plugin_id)
+        else {
+            return;
+        };
+        rec.enabled = true;
+        rec.status = "starting".to_string();
+        rec.error = None;
+        let dir = std::path::PathBuf::from(&rec.source);
+        let id = rec.id.clone();
+        let _ = self
+            .settings_store
+            .save_json(KEY_INSTALLED_PLUGINS, &self.installed_plugins);
+
+        let Some(host) = self.plugin_host.clone() else {
+            return;
+        };
+        let tx = self.ui_tx.clone();
+        let waker = Arc::clone(&self.waker);
+        self.tokio_rt.spawn(async move {
+            let res = match PluginManifest::load_from_dir(&dir) {
+                Ok(manifest) => {
+                    let entry = dir.join(&manifest.entry);
+                    let args = vec!["run".to_string(), entry.to_string_lossy().into_owned()];
+                    host.start_plugin(manifest, "bun", &args, Some(&dir))
+                        .await
+                        .map(|_| ())
+                        .map_err(|e| e.to_string())
+                }
+                Err(err) => Err(err.to_string()),
+            };
+            Self::emit_signal_from_task(
+                &tx,
+                &waker,
+                RuntimeSignal::PluginStarted { id, result: res },
+            );
+        });
+    }
+
+    pub fn toggle_plugin_enabled(&mut self, plugin_id: &str) {
+        let currently_enabled = self
+            .installed_plugins
+            .iter()
+            .find(|p| p.id == plugin_id)
+            .is_some_and(|p| p.enabled);
+        if currently_enabled {
+            if let Some(rec) = self
+                .installed_plugins
+                .iter_mut()
+                .find(|p| p.id == plugin_id)
+            {
+                rec.enabled = false;
+                rec.status = "disabled".to_string();
+                rec.error = None;
+            }
+            let _ = self
+                .settings_store
+                .save_json(KEY_INSTALLED_PLUGINS, &self.installed_plugins);
+            if let Some(host) = self.plugin_host.clone() {
+                let id = plugin_id.to_string();
+                self.tokio_rt.spawn(async move {
+                    let _ = host.stop_plugin(&id).await;
+                });
+            }
+        } else {
+            self.start_installed_plugin(plugin_id);
+        }
+    }
+
+    pub fn remove_plugin(&mut self, plugin_id: &str) {
+        if let Some(host) = self.plugin_host.clone() {
+            let id = plugin_id.to_string();
+            self.tokio_rt.spawn(async move {
+                let _ = host.stop_plugin(&id).await;
+            });
+        }
+        self.installed_plugins.retain(|p| p.id != plugin_id);
+        let _ = self
+            .settings_store
+            .save_json(KEY_INSTALLED_PLUGINS, &self.installed_plugins);
+        self.push_toast(format!("Removed plugin {plugin_id}"), false);
+    }
+
+    // ── System Fonts & Updates ──────────────────────────────────────────────
+
+    pub fn refresh_system_fonts(&mut self) {
+        let tx = self.ui_tx.clone();
+        let waker = Arc::clone(&self.waker);
+        self.tokio_rt.spawn(async move {
+            let fonts = discover_system_fonts_blocking().await;
+            Self::emit_signal_from_task(&tx, &waker, RuntimeSignal::SystemFontsLoaded(fonts));
+        });
+    }
+
+    pub fn check_for_updates(&mut self) {
+        if !self.network_enabled {
+            self.push_toast(
+                format!("TwirChat v{} is up to date", env!("CARGO_PKG_VERSION")),
+                false,
+            );
+            return;
+        }
+        let tx = self.ui_tx.clone();
+        let waker = Arc::clone(&self.waker);
+        let current = env!("CARGO_PKG_VERSION").to_string();
+        self.tokio_rt.spawn(async move {
+            let http = reqwest::Client::builder()
+                .timeout(Duration::from_secs(8))
+                .user_agent("TwirChat-CPUI")
+                .build()
+                .unwrap_or_else(|_| reqwest::Client::new());
+            let msg = match http
+                .get("https://api.github.com/repos/Satont/twirchat/releases/latest")
+                .send()
+                .await
+            {
+                Ok(resp) if resp.status().is_success() => {
+                    let val: serde_json::Value =
+                        resp.json().await.unwrap_or(serde_json::Value::Null);
+                    let tag = val
+                        .get("tag_name")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or(&current);
+                    format!("Installed: v{current} · Latest release: {tag}")
+                }
+                _ => format!("Installed version: v{current} (up to date)"),
+            };
+            Self::emit_signal_from_task(
+                &tx,
+                &waker,
+                RuntimeSignal::Notice {
+                    text: msg,
+                    is_error: false,
+                },
+            );
+        });
+    }
+
+    // ── OBS Remote Controller ───────────────────────────────────────────────
+
+    fn obs_password_secret_name(profile_id: &str) -> String {
+        format!("obs_profile_pw_{profile_id}")
+    }
+
+    pub fn save_obs_profiles(&mut self) {
+        let _ = self
+            .settings_store
+            .save_json(KEY_OBS_PROFILES, &self.obs_profiles);
+    }
+
+    pub fn save_obs_profile_password(&self, profile_id: &str, password: &str) {
+        let key = Self::obs_password_secret_name(profile_id);
+        if password.is_empty() {
+            let _ = self.db.delete_encrypted_secret(&key);
+        } else {
+            let _ = self.db.set_encrypted_secret(&key, password);
+        }
+    }
+
+    pub fn load_obs_profile_password(&self, profile_id: &str) -> String {
+        self.db
+            .get_encrypted_secret(&Self::obs_password_secret_name(profile_id))
+            .ok()
+            .flatten()
+            .unwrap_or_default()
+    }
+
+    pub fn delete_obs_profile(&mut self, profile_id: &str) {
+        if self.obs_connected_profile_id.as_deref() == Some(profile_id) {
+            self.disconnect_obs();
+        }
+        let _ = self
+            .db
+            .delete_encrypted_secret(&Self::obs_password_secret_name(profile_id));
+        self.obs_profiles.retain(|p| p.id != profile_id);
+        self.save_obs_profiles();
+    }
+
+    pub fn connect_obs_profile(&mut self, profile_id: String, url: String, password: String) {
+        self.disconnect_obs();
+        self.obs_connecting = true;
+        self.obs_error = None;
+        let tx = self.ui_tx.clone();
+        let waker = Arc::clone(&self.waker);
+        self.tokio_rt.spawn(async move {
+            let (ev_tx, mut ev_rx) = mpsc::unbounded_channel();
+            let tx_ev = tx.clone();
+            let waker_ev = Arc::clone(&waker);
+            tokio::spawn(async move {
+                while let Some(ev) = ev_rx.recv().await {
+                    Self::emit_signal_from_task(&tx_ev, &waker_ev, RuntimeSignal::ObsEvent(ev));
+                }
+            });
+            match ObsRemoteClient::connect(&url, &password, true, ev_tx).await {
+                Ok(client) => {
+                    let client = Arc::new(client);
+                    match client.refresh_snapshot().await {
+                        Ok(snap) => Self::emit_signal_from_task(
+                            &tx,
+                            &waker,
+                            RuntimeSignal::ObsConnected {
+                                profile_id,
+                                client,
+                                snapshot: Box::new(snap),
+                            },
+                        ),
+                        Err(err) => Self::emit_signal_from_task(
+                            &tx,
+                            &waker,
+                            RuntimeSignal::ObsConnectFailed {
+                                profile_id,
+                                error: err.to_string(),
+                            },
+                        ),
+                    }
+                }
+                Err(err) => Self::emit_signal_from_task(
+                    &tx,
+                    &waker,
+                    RuntimeSignal::ObsConnectFailed {
+                        profile_id,
+                        error: err.to_string(),
+                    },
+                ),
+            }
+        });
+    }
+
+    pub fn disconnect_obs(&mut self) {
+        self.obs_client = None;
+        self.obs_snapshot = None;
+        self.obs_connected_profile_id = None;
+        self.obs_connecting = false;
+        self.obs_meters.clear();
+        self.obs_program_frame = None;
+        self.obs_preview_frame = None;
+        self.obs_scene_thumbs.clear();
+        self.obs_last_screenshot_poll = None;
+    }
+
+    pub fn spawn_obs_task<F>(&self, label: &'static str, op: F)
+    where
+        F: FnOnce(
+                Arc<ObsRemoteClient>,
+            ) -> std::pin::Pin<
+                Box<
+                    dyn std::future::Future<Output = Result<(), crate::integrations::ObsError>>
+                        + Send,
+                >,
+            > + Send
+            + 'static,
+    {
+        let Some(client) = self.obs_client.clone() else {
+            return;
+        };
+        let tx = self.ui_tx.clone();
+        let waker = Arc::clone(&self.waker);
+        self.tokio_rt.spawn(async move {
+            match op(Arc::clone(&client)).await {
+                Ok(()) => {
+                    let _ = client.refresh_snapshot().await;
+                }
+                Err(err) => Self::emit_signal_from_task(
+                    &tx,
+                    &waker,
+                    RuntimeSignal::Notice {
+                        text: format!("OBS {label} failed: {err}"),
+                        is_error: true,
+                    },
+                ),
+            }
+        });
+    }
+
+    pub fn poll_obs_live_data(&mut self, fetch_thumbs_for: Vec<String>) {
+        let Some(client) = self.obs_client.clone() else {
+            return;
+        };
+        let Some(snap) = self.obs_snapshot.as_ref() else {
+            return;
+        };
+        if !snap.connected {
+            return;
+        }
+        let now = Instant::now();
+        if self
+            .obs_last_screenshot_poll
+            .is_some_and(|last| now.saturating_duration_since(last) < Duration::from_secs(1))
+        {
+            return;
+        }
+        self.obs_last_screenshot_poll = Some(now);
+
+        let program_scene = snap.program_scene.clone();
+        let preview_scene = if snap.studio_mode {
+            Some(snap.preview_scene.clone())
+        } else {
+            None
+        };
+        let tx = self.ui_tx.clone();
+        let waker = Arc::clone(&self.waker);
+        self.tokio_rt.spawn(async move {
+            let _ = client.refresh_snapshot().await;
+            if !program_scene.is_empty()
+                && let Ok(bmp) = client
+                    .get_source_screenshot(&program_scene, "jpeg", 640)
+                    .await
+            {
+                Self::emit_signal_from_task(
+                    &tx,
+                    &waker,
+                    RuntimeSignal::ObsScreenshotReady {
+                        kind: ObsScreenshotKind::Program,
+                        scene: program_scene,
+                        bitmap: bmp,
+                    },
+                );
+            }
+            if let Some(prev) = preview_scene
+                && !prev.is_empty()
+                && let Ok(bmp) = client.get_source_screenshot(&prev, "jpeg", 640).await
+            {
+                Self::emit_signal_from_task(
+                    &tx,
+                    &waker,
+                    RuntimeSignal::ObsScreenshotReady {
+                        kind: ObsScreenshotKind::Preview,
+                        scene: prev,
+                        bitmap: bmp,
+                    },
+                );
+            }
+            for thumb_scene in fetch_thumbs_for.into_iter().take(6) {
+                if let Ok(bmp) = client
+                    .get_source_screenshot(&thumb_scene, "jpeg", 192)
+                    .await
+                {
+                    Self::emit_signal_from_task(
+                        &tx,
+                        &waker,
+                        RuntimeSignal::ObsScreenshotReady {
+                            kind: ObsScreenshotKind::Thumbnail,
+                            scene: thumb_scene,
+                            bitmap: bmp,
+                        },
+                    );
+                }
+            }
+        });
+    }
+
     pub fn shutdown(&mut self) {
         self.flush_persistence();
+        self.disconnect_obs();
+        for (_, handle) in self.donation_handles.drain() {
+            handle.stop();
+        }
         if let Some(stv) = self.seventv_events.take() {
             stv.shutdown();
         }
@@ -2670,6 +4736,43 @@ impl AppRuntime {
             overlay.stop();
         }
     }
+}
+
+/// Discovers installed OS font families using `fc-list : family` on Linux.
+pub async fn discover_system_fonts_blocking() -> Vec<String> {
+    let output = tokio::process::Command::new("fc-list")
+        .args([":", "family"])
+        .output()
+        .await;
+    match output {
+        Ok(out) if out.status.success() => {
+            parse_fc_list_families(&String::from_utf8_lossy(&out.stdout))
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// Parses and deduplicates sorted font family names from `fc-list : family` output.
+pub fn parse_fc_list_families(raw: &str) -> Vec<String> {
+    let mut seen = HashSet::new();
+    let mut list = Vec::new();
+    for line in raw.lines() {
+        for part in line.split(',') {
+            let trimmed = part.trim();
+            if trimmed.is_empty()
+                || trimmed.eq_ignore_ascii_case("inter")
+                || trimmed.eq_ignore_ascii_case("manrope")
+            {
+                continue;
+            }
+            let key = trimmed.to_ascii_lowercase();
+            if seen.insert(key) {
+                list.push(trimmed.to_string());
+            }
+        }
+    }
+    list.sort_by_key(|a| a.to_ascii_lowercase());
+    list
 }
 
 impl Drop for AppRuntime {

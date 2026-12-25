@@ -99,13 +99,38 @@ pub fn app_window_icon() -> Result<Bitmap, AssetError> {
 }
 
 pub fn provider_logo_bitmap(provider: EmoteProvider) -> Option<Bitmap> {
-    static SEVENTV: OnceLock<Option<Bitmap>> = OnceLock::new();
+    provider_logo_bitmap_for_theme(provider, false)
+}
+
+pub fn provider_logo_bitmap_for_theme(provider: EmoteProvider, is_light: bool) -> Option<Bitmap> {
+    static SEVENTV_LIGHT: OnceLock<Option<Bitmap>> = OnceLock::new();
+    static SEVENTV_DARK: OnceLock<Option<Bitmap>> = OnceLock::new();
     static BTTV: OnceLock<Option<Bitmap>> = OnceLock::new();
     static FFZ: OnceLock<Option<Bitmap>> = OnceLock::new();
     match provider {
-        EmoteProvider::SevenTv => SEVENTV
-            .get_or_init(|| Bitmap::from_png(SEVENTV_LOGO_PNG).ok())
-            .clone(),
+        EmoteProvider::SevenTv => {
+            if is_light {
+                SEVENTV_LIGHT
+                    .get_or_init(|| Bitmap::from_png(SEVENTV_LOGO_PNG).ok())
+                    .clone()
+            } else {
+                SEVENTV_DARK
+                    .get_or_init(|| {
+                        let img = image::load_from_memory(SEVENTV_LOGO_PNG).ok()?.to_rgba8();
+                        let (w, h) = img.dimensions();
+                        let mut rgba = img.into_raw();
+                        for px in rgba.chunks_exact_mut(4) {
+                            if px[3] > 0 {
+                                px[0] = 255;
+                                px[1] = 255;
+                                px[2] = 255;
+                            }
+                        }
+                        Bitmap::from_rgba(w, h, rgba)
+                    })
+                    .clone()
+            }
+        }
         EmoteProvider::Bttv => BTTV
             .get_or_init(|| Bitmap::from_png(BTTV_LOGO_PNG).ok())
             .clone(),

@@ -1,0 +1,1222 @@
+use std::path::PathBuf;
+
+use cpui::{Color, CursorIcon, Ui};
+
+use crate::assets::UiIcon;
+use crate::model::{
+    APP_FONT_SIZE_DEFAULT, APP_FONT_SIZE_MAX, APP_FONT_SIZE_MIN, CHAT_FONT_INHERIT, CustomPalette,
+    Language, TabStyle, ThemeMode, ThemePreset, ThemeSelection,
+};
+use crate::runtime::AppRuntime;
+use crate::store::{
+    ChatterinoImportCategory, ChatterinoImportMode, ChatterinoImportSource,
+    apply_chatterino_import, discover_chatterino_sources, inspect_chatterino_source,
+};
+use crate::theme::color::parse_color;
+use crate::theme::presets::find_preset;
+use crate::theme::{all_presets, dark_theme, resolve_theme_from_settings};
+use crate::ui::settings::{FontPickerTarget, SettingsUiState, settings_row, settings_section_card};
+use crate::ui::state::ModalKind;
+use crate::ui::widgets::{
+    ActionButtonVariant, action_button, form_input, hairline_h, slider_bar, switch_toggle,
+    toggle_group, ui_icon,
+};
+
+fn default_custom_palette() -> CustomPalette {
+    CustomPalette {
+        background: "#17161c".to_string(),
+        surface: "#1c1b22".to_string(),
+        text: "#ecebf1".to_string(),
+        muted: "#9896a8".to_string(),
+        accent: "#a78bfa".to_string(),
+        link: None,
+        system_text: None,
+        tab_background: None,
+        active_tab_background: None,
+        chat_header_background: None,
+        chat_input_background: None,
+    }
+}
+
+pub fn font_display_label(setting: &str, is_chat: bool) -> (String, &'static str) {
+    let t = setting.trim();
+    if is_chat && (t.is_empty() || t.eq_ignore_ascii_case(CHAT_FONT_INHERIT)) {
+        return ("Same as app".to_string(), "Inherited");
+    }
+    if t.is_empty() || t.eq_ignore_ascii_case("inter") {
+        return ("Inter".to_string(), "Bundled");
+    }
+    if t.eq_ignore_ascii_case("manrope") {
+        return ("Manrope".to_string(), "Bundled");
+    }
+    if t.eq_ignore_ascii_case("system") {
+        return ("System UI".to_string(), "Default");
+    }
+    (t.to_string(), "System")
+}
+
+/// Category 1: General (Appearance + All 42 Theme Presets + Custom 11-Field Palette + Fonts + Updates).
+pub fn render_general_category(
+    ui: &mut Ui<'_>,
+    runtime: &mut AppRuntime,
+    settings_ui: &mut SettingsUiState,
+    active_modal: &mut ModalKind,
+    dirty: bool,
+    narrow: bool,
+) {
+    let theme = runtime.resolved_theme;
+    let mut open_font: Option<(FontPickerTarget, String)> = None;
+    let mut check_updates = false;
+
+    let draft = settings_ui.ensure_draft(&runtime.prefs);
+    let app = &mut draft.app_settings;
+
+    // Section 1: Appearance
+    settings_section_card(
+        ui,
+        &mut runtime.icon_cache,
+        &theme,
+        Some(UiIcon::Brush),
+        "Appearance",
+        dirty,
+        narrow,
+        |ui, icon_cache| {
+            // Language
+            settings_row(
+                ui,
+                &theme,
+                "Language",
+                Some("Interface language (English or Russian)"),
+                narrow,
+                |ui| {
+                    toggle_group(
+                        ui,
+                        &theme,
+                        &mut app.language,
+                        &[(Language::En, "English"), (Language::Ru, "Русский")],
+                    );
+                },
+            );
+            hairline_h(ui, theme.border);
+
+            // Show OBS Remote button in nav
+            settings_row(
+                ui,
+                &theme,
+                "Show OBS Remote button in navigation",
+                Some("Pin the OBS Studio remote controller tab in the top navigation bar"),
+                narrow,
+                |ui| {
+                    switch_toggle(ui, &theme, &mut app.show_obs_remote_button, false);
+                },
+            );
+            hairline_h(ui, theme.border);
+
+            // Tab style
+            settings_row(
+                ui,
+                &theme,
+                "Tab style",
+                Some("Standard channel tabs or compact low-height tabs"),
+                narrow,
+                |ui| {
+                    toggle_group(
+                        ui,
+                        &theme,
+                        &mut app.tab_style,
+                        &[(TabStyle::Normal, "Normal"), (TabStyle::Compact, "Compact")],
+                    );
+                },
+            );
+            hairline_h(ui, theme.border);
+
+            // Extend wrapped tabs
+            settings_row(
+                ui,
+                &theme,
+                "Extend wrapped tabs",
+                Some("Stretch channel tabs to fill available width when tabs wrap across rows"),
+                narrow,
+                |ui| {
+                    switch_toggle(ui, &theme, &mut app.extend_wrapped_tabs, false);
+                },
+            );
+            hairline_h(ui, theme.border);
+
+            // Theme selector (Dark/Light mode toggle + all 42 presets + Custom)
+            ui.column().w_fill().py(8).gap(10).children(|ui| {
+                ui.row()
+                    .w_fill()
+                    .justify_between()
+                    .items_center()
+                    .children(|ui| {
+                        ui.column().gap(2).children(|ui| {
+                            ui.text("Theme")
+                                .text_size(14)
+                                .font_medium()
+                                .text_color(theme.text);
+                            ui.text("42 built-in presets (with dual Dark/Light palettes) plus full custom palette")
+                                .text_size(11)
+                                .text_color(theme.text2);
+                        });
+                        let has_dual_mode = match app.theme {
+                            ThemeSelection::Preset(p) => find_preset(p).light.is_some(),
+                            ThemeSelection::Custom => false,
+                        };
+                        if has_dual_mode {
+                            toggle_group(
+                                ui,
+                                &theme,
+                                &mut app.theme_mode,
+                                &[(ThemeMode::Dark, "Dark"), (ThemeMode::Light, "Light")],
+                            );
+                        }
+                    });
+
+                // Responsive wrap grid of all 42 presets + Custom
+                ui.flow().w_fill().gap(8).children(|ui| {
+                    for preset in all_presets() {
+                        let selected = app.theme == ThemeSelection::Preset(preset.id);
+                        let spec = match app.theme_mode {
+                            ThemeMode::Light => preset.light.unwrap_or(preset.dark),
+                            ThemeMode::Dark => preset.dark,
+                        };
+                        let swatches = [
+                            parse_color(spec.background).unwrap_or(theme.bg),
+                            parse_color(spec.surface).unwrap_or(theme.surface),
+                            parse_color(spec.text).unwrap_or(theme.text),
+                            parse_color(spec.muted).unwrap_or(theme.text2),
+                            parse_color(spec.accent).unwrap_or(theme.accent.primary),
+                        ];
+                        let (_, card_r) = ui
+                            .column()
+                            .w(122)
+                            .p(8)
+                            .gap(6)
+                            .rounded(7)
+                            .bg(if selected {
+                                theme.accent.tint12
+                            } else {
+                                theme.surface2
+                            })
+                            .border(
+                                1,
+                                if selected {
+                                    theme.accent.primary
+                                } else {
+                                    theme.border
+                                },
+                            )
+                            .hover(|s| s.border(1, theme.accent.primary))
+                            .children_with_response(|ui| {
+                                ui.row()
+                                    .w_fill()
+                                    .h(13)
+                                    .rounded(4)
+                                    .overflow_hidden()
+                                    .children(|ui| {
+                                        for c in swatches {
+                                            ui.row().fill().h(13).bg(c);
+                                        }
+                                    });
+                                ui.row()
+                                    .w_fill()
+                                    .justify_between()
+                                    .items_center()
+                                    .children(|ui| {
+                                        ui.text(preset.label)
+                                            .text_size(11)
+                                            .font_medium()
+                                            .text_color(theme.text)
+                                            .truncate();
+                                        if selected {
+                                            ui_icon(
+                                                ui,
+                                                icon_cache,
+                                                UiIcon::Check,
+                                                12.0,
+                                                theme.accent.primary,
+                                            );
+                                        } else if preset.id == ThemePreset::NewYear {
+                                            ui.text("*")
+                                                .text_size(11)
+                                                .font_bold()
+                                                .text_color(Color::hex(0xD84B4B));
+                                        }
+                                    });
+                            });
+                        if card_r.hovered() {
+                            ui.set_cursor(CursorIcon::Pointer);
+                        }
+                        if card_r.clicked() {
+                            app.theme = ThemeSelection::Preset(preset.id);
+                        }
+                    }
+
+                    // Custom theme card
+                    let is_custom = app.theme == ThemeSelection::Custom;
+                    let preview_pal = app
+                        .custom_palette
+                        .clone()
+                        .unwrap_or_else(default_custom_palette);
+                    let custom_swatches = [
+                        parse_color(&preview_pal.background).unwrap_or(dark_theme().bg),
+                        parse_color(&preview_pal.surface).unwrap_or(dark_theme().surface),
+                        parse_color(&preview_pal.text).unwrap_or(dark_theme().text),
+                        parse_color(&preview_pal.muted).unwrap_or(dark_theme().text2),
+                        parse_color(&preview_pal.accent).unwrap_or(dark_theme().accent.primary),
+                    ];
+                    let (_, custom_r) = ui
+                        .column()
+                        .w(122)
+                        .p(8)
+                        .gap(6)
+                        .rounded(7)
+                        .bg(if is_custom {
+                            theme.accent.tint12
+                        } else {
+                            theme.surface2
+                        })
+                        .border(
+                            1,
+                            if is_custom {
+                                theme.accent.primary
+                            } else {
+                                theme.border
+                            },
+                        )
+                        .hover(|s| s.border(1, theme.accent.primary))
+                        .children_with_response(|ui| {
+                            ui.row()
+                                .w_fill()
+                                .h(13)
+                                .rounded(4)
+                                .overflow_hidden()
+                                .children(|ui| {
+                                    for c in custom_swatches {
+                                        ui.row().fill().h(13).bg(c);
+                                    }
+                                });
+                            ui.row()
+                                .w_fill()
+                                .justify_between()
+                                .items_center()
+                                .children(|ui| {
+                                    ui.text("Custom")
+                                        .text_size(11)
+                                        .font_bold()
+                                        .text_color(theme.text);
+                                    if is_custom {
+                                        ui_icon(
+                                            ui,
+                                            icon_cache,
+                                            UiIcon::Check,
+                                            12.0,
+                                            theme.accent.primary,
+                                        );
+                                    }
+                                });
+                        });
+                    if custom_r.hovered() {
+                        ui.set_cursor(CursorIcon::Pointer);
+                    }
+                    if custom_r.clicked() {
+                        app.theme = ThemeSelection::Custom;
+                        if app.custom_palette.is_none() {
+                            app.custom_palette = Some(default_custom_palette());
+                        }
+                    }
+                });
+
+                // Custom 11-field hex/hex8 palette editor
+                if app.theme == ThemeSelection::Custom {
+                    let pal = app
+                        .custom_palette
+                        .get_or_insert_with(default_custom_palette);
+                    ui.column()
+                        .w_fill()
+                        .p(12)
+                        .gap(10)
+                        .rounded(10)
+                        .bg(theme.surface2)
+                        .border(1, theme.border)
+                        .children(|ui| {
+                            ui.row()
+                                .w_fill()
+                                .justify_between()
+                                .items_center()
+                                .children(|ui| {
+                                    ui.text("Custom Palette (hex / #rrggbbaa)")
+                                        .text_size(12)
+                                        .font_semibold()
+                                        .text_color(theme.text);
+                                    if action_button(
+                                        ui,
+                                        &theme,
+                                        "Reset to Dark",
+                                        ActionButtonVariant::Default,
+                                        false,
+                                    )
+                                    .clicked()
+                                    {
+                                        *pal = default_custom_palette();
+                                    }
+                                });
+
+                            // 5 required fields
+                            ui.text("Required tokens")
+                                .text_size(11)
+                                .font_semibold()
+                                .text_color(theme.text2);
+                            ui.flow().w_fill().gap(8).children(|ui| {
+                                render_palette_field(
+                                    ui,
+                                    &theme,
+                                    "Background",
+                                    &mut pal.background,
+                                    "#17161c",
+                                );
+                                render_palette_field(
+                                    ui,
+                                    &theme,
+                                    "Surface",
+                                    &mut pal.surface,
+                                    "#1c1b22",
+                                );
+                                render_palette_field(ui, &theme, "Text", &mut pal.text, "#ecebf1");
+                                render_palette_field(
+                                    ui,
+                                    &theme,
+                                    "Muted",
+                                    &mut pal.muted,
+                                    "#9896a8",
+                                );
+                                render_palette_field(
+                                    ui,
+                                    &theme,
+                                    "Accent",
+                                    &mut pal.accent,
+                                    "#a78bfa",
+                                );
+                            });
+
+                            // 6 optional / inherited fields
+                            ui.text("Optional overrides (blank = inherited, supports #rrggbbaa)")
+                                .text_size(11)
+                                .font_semibold()
+                                .text_color(theme.text2);
+                            ui.flow().w_fill().gap(8).children(|ui| {
+                                render_opt_palette_field(ui, &theme, "Link", &mut pal.link);
+                                render_opt_palette_field(
+                                    ui,
+                                    &theme,
+                                    "System text",
+                                    &mut pal.system_text,
+                                );
+                                render_opt_palette_field(
+                                    ui,
+                                    &theme,
+                                    "Tab background",
+                                    &mut pal.tab_background,
+                                );
+                                render_opt_palette_field(
+                                    ui,
+                                    &theme,
+                                    "Active tab bg",
+                                    &mut pal.active_tab_background,
+                                );
+                                render_opt_palette_field(
+                                    ui,
+                                    &theme,
+                                    "Chat header bg",
+                                    &mut pal.chat_header_background,
+                                );
+                                render_opt_palette_field(
+                                    ui,
+                                    &theme,
+                                    "Chat input bg",
+                                    &mut pal.chat_input_background,
+                                );
+                            });
+                        });
+                }
+            });
+            hairline_h(ui, theme.border);
+
+            // Application Font (FontPicker trigger)
+            let (app_font_label, app_font_kind) = font_display_label(&app.font_family, false);
+            settings_row(
+                ui,
+                &theme,
+                "Application font",
+                Some("Font used for navigation, headers, settings and modals"),
+                narrow,
+                |ui| {
+                    ui.row().gap(6).items_center().children(|ui| {
+                        let (_, pick_r) = ui
+                            .row()
+                            .px(10)
+                            .py(6)
+                            .gap(8)
+                            .rounded(7)
+                            .bg(theme.surface2)
+                            .border(1, theme.border)
+                            .hover(|s| s.border(1, theme.accent.primary))
+                            .items_center()
+                            .children_with_response(|ui| {
+                                ui_icon(ui, icon_cache, UiIcon::Type, 14.0, theme.text2);
+                                ui.text(&app_font_label)
+                                    .text_size(12)
+                                    .font_medium()
+                                    .text_color(theme.text);
+                                ui.row()
+                                    .px(6)
+                                    .py(1)
+                                    .rounded(4)
+                                    .bg(theme.fill)
+                                    .children(|ui| {
+                                        ui.text(app_font_kind)
+                                            .text_size(10)
+                                            .text_color(theme.text2);
+                                    });
+                            });
+                        if pick_r.hovered() {
+                            ui.set_cursor(CursorIcon::Pointer);
+                        }
+                        if pick_r.clicked() {
+                            open_font = Some((FontPickerTarget::AppFont, app.font_family.clone()));
+                        }
+                        if !app.font_family.eq_ignore_ascii_case("inter")
+                            && action_button(ui, &theme, "Reset", ActionButtonVariant::Ghost, false)
+                                .clicked()
+                        {
+                            app.font_family = "inter".to_string();
+                        }
+                    });
+                },
+            );
+            hairline_h(ui, theme.border);
+
+            // Application Font Size (11..20px slider + - / + / Reset)
+            settings_row(
+                ui,
+                &theme,
+                "Application font size",
+                Some("Base UI text scale from 11px to 20px"),
+                narrow,
+                |ui| {
+                    ui.row().gap(8).items_center().children(|ui| {
+                        let minus_r = ui
+                            .row()
+                            .size(26, 26)
+                            .rounded(6)
+                            .bg(theme.fill)
+                            .border(1, theme.border)
+                            .hover(|s| s.bg(theme.fill_hover))
+                            .center()
+                            .children_with_response(|ui| {
+                                ui.text("-")
+                                    .text_size(14)
+                                    .font_bold()
+                                    .text_color(theme.text);
+                            })
+                            .1;
+                        if minus_r.hovered() {
+                            ui.set_cursor(CursorIcon::Pointer);
+                        }
+                        if minus_r.clicked() && app.app_font_size > APP_FONT_SIZE_MIN {
+                            app.app_font_size -= 1;
+                        }
+
+                        let mut sz = f32::from(app.app_font_size);
+                        if slider_bar(
+                            ui,
+                            &theme,
+                            &mut sz,
+                            f32::from(APP_FONT_SIZE_MIN),
+                            f32::from(APP_FONT_SIZE_MAX),
+                            130.0,
+                        ) {
+                            app.app_font_size = sz.round() as u16;
+                        }
+
+                        let plus_r = ui
+                            .row()
+                            .size(26, 26)
+                            .rounded(6)
+                            .bg(theme.fill)
+                            .border(1, theme.border)
+                            .hover(|s| s.bg(theme.fill_hover))
+                            .center()
+                            .children_with_response(|ui| {
+                                ui.text("+")
+                                    .text_size(14)
+                                    .font_bold()
+                                    .text_color(theme.text);
+                            })
+                            .1;
+                        if plus_r.hovered() {
+                            ui.set_cursor(CursorIcon::Pointer);
+                        }
+                        if plus_r.clicked() && app.app_font_size < APP_FONT_SIZE_MAX {
+                            app.app_font_size += 1;
+                        }
+
+                        ui.text(format!("{}px", app.app_font_size))
+                            .text_size(12)
+                            .font_semibold()
+                            .text_color(theme.text);
+
+                        if app.app_font_size != APP_FONT_SIZE_DEFAULT
+                            && action_button(ui, &theme, "Reset", ActionButtonVariant::Ghost, false)
+                                .clicked()
+                        {
+                            app.app_font_size = APP_FONT_SIZE_DEFAULT;
+                        }
+                    });
+                },
+            );
+            hairline_h(ui, theme.border);
+
+            // Chat Font (FontPicker trigger)
+            let (chat_font_label, chat_font_kind) = font_display_label(&app.chat_font_family, true);
+            settings_row(
+                ui,
+                &theme,
+                "Chat font",
+                Some("Override font family used inside chat message rows"),
+                narrow,
+                |ui| {
+                    ui.row().gap(6).items_center().children(|ui| {
+                        let (_, pick_r) = ui
+                            .row()
+                            .px(10)
+                            .py(6)
+                            .gap(8)
+                            .rounded(7)
+                            .bg(theme.surface2)
+                            .border(1, theme.border)
+                            .hover(|s| s.border(1, theme.accent.primary))
+                            .items_center()
+                            .children_with_response(|ui| {
+                                ui_icon(ui, icon_cache, UiIcon::Type, 14.0, theme.text2);
+                                ui.text(&chat_font_label)
+                                    .text_size(12)
+                                    .font_medium()
+                                    .text_color(theme.text);
+                                ui.row()
+                                    .px(6)
+                                    .py(1)
+                                    .rounded(4)
+                                    .bg(theme.fill)
+                                    .children(|ui| {
+                                        ui.text(chat_font_kind)
+                                            .text_size(10)
+                                            .text_color(theme.text2);
+                                    });
+                            });
+                        if pick_r.hovered() {
+                            ui.set_cursor(CursorIcon::Pointer);
+                        }
+                        if pick_r.clicked() {
+                            open_font =
+                                Some((FontPickerTarget::ChatFont, app.chat_font_family.clone()));
+                        }
+                        if !app.chat_font_family.eq_ignore_ascii_case(CHAT_FONT_INHERIT)
+                            && action_button(ui, &theme, "Reset", ActionButtonVariant::Ghost, false)
+                                .clicked()
+                        {
+                            app.chat_font_family = CHAT_FONT_INHERIT.to_string();
+                        }
+                    });
+                },
+            );
+            hairline_h(ui, theme.border);
+
+            // Typography Preview cards (live preview of draft theme + font sizes)
+            let preview_theme = resolve_theme_from_settings(app);
+            ui.row().w_fill().gap(10).py(6).children(|ui| {
+                ui.column()
+                    .fill()
+                    .p(12)
+                    .gap(4)
+                    .rounded(8)
+                    .bg(preview_theme.surface)
+                    .border(1, preview_theme.border)
+                    .children(|ui| {
+                        ui.text(format!("UI · {}px ({app_font_label})", app.app_font_size))
+                            .text_size(11)
+                            .font_semibold()
+                            .text_color(preview_theme.accent.primary);
+                        ui.text("TwirChat Desktop Interface")
+                            .text_size(f32::from(app.app_font_size))
+                            .font_semibold()
+                            .text_color(preview_theme.text);
+                        ui.text("Panels, dialogs, tabs and menus adapt smoothly.")
+                            .text_size(12)
+                            .text_color(preview_theme.text2);
+                    });
+
+                ui.column()
+                    .fill()
+                    .p(12)
+                    .gap(4)
+                    .rounded(8)
+                    .bg(preview_theme.bg)
+                    .border(1, preview_theme.border)
+                    .children(|ui| {
+                        ui.text(format!("Chat · {}px ({chat_font_label})", app.font_size))
+                            .text_size(11)
+                            .font_semibold()
+                            .text_color(preview_theme.accent.primary);
+                        ui.flow().w_fill().gap(5).items_center().children(|ui| {
+                            ui.text("21:42")
+                                .text_size(11)
+                                .text_color(preview_theme.text2);
+                            ui.text("pixelpanda:")
+                                .text_size(f32::from(app.font_size))
+                                .font_semibold()
+                                .text_color(preview_theme.accent.primary);
+                            ui.text("Clean readable chat typography!")
+                                .text_size(f32::from(app.font_size))
+                                .text_color(preview_theme.text);
+                        });
+                    });
+            });
+        },
+    );
+
+    // Section 2: Updates
+    settings_section_card(
+        ui,
+        &mut runtime.icon_cache,
+        &theme,
+        Some(UiIcon::Refresh),
+        "Updates",
+        false,
+        narrow,
+        |ui, _| {
+            settings_row(
+                ui,
+                &theme,
+                "Installed version",
+                Some("Check GitHub Releases for newer TwirChat builds"),
+                narrow,
+                |ui| {
+                    ui.row().gap(8).items_center().children(|ui| {
+                        ui.row()
+                            .px(10)
+                            .py(4)
+                            .rounded(999)
+                            .bg(theme.surface2)
+                            .border(1, theme.border)
+                            .children(|ui| {
+                                ui.text(format!("v{}", env!("CARGO_PKG_VERSION")))
+                                    .text_size(12)
+                                    .font_semibold()
+                                    .text_color(theme.text);
+                            });
+                        if action_button(
+                            ui,
+                            &theme,
+                            "Check now",
+                            ActionButtonVariant::Default,
+                            false,
+                        )
+                        .clicked()
+                        {
+                            check_updates = true;
+                        }
+                    });
+                },
+            );
+            hairline_h(ui, theme.border);
+            settings_row(
+                ui,
+                &theme,
+                "Auto check on startup",
+                Some("Automatically check for updates when TwirChat starts"),
+                narrow,
+                |ui| {
+                    switch_toggle(ui, &theme, &mut app.auto_check_updates, false);
+                },
+            );
+        },
+    );
+
+    if let Some((target, current_val)) = open_font {
+        settings_ui.open_font_picker(target, &current_val);
+        if !runtime.system_fonts_loaded {
+            runtime.refresh_system_fonts();
+        }
+        *active_modal = ModalKind::FontPicker;
+    }
+    if check_updates {
+        runtime.check_for_updates();
+    }
+}
+
+fn render_palette_field(
+    ui: &mut Ui<'_>,
+    theme: &crate::theme::ResolvedTheme,
+    label: &str,
+    value: &mut String,
+    placeholder: &str,
+) {
+    ui.column().w(138).gap(4).children(|ui| {
+        ui.text(label).text_size(11).text_color(theme.text2);
+        ui.row().w_fill().gap(6).items_center().children(|ui| {
+            let swatch = parse_color(value).unwrap_or(theme.surface);
+            ui.row()
+                .size(16, 16)
+                .rounded(4)
+                .bg(swatch)
+                .border(1, theme.hairline);
+            form_input(ui, theme, value, placeholder);
+        });
+    });
+}
+
+fn render_opt_palette_field(
+    ui: &mut Ui<'_>,
+    theme: &crate::theme::ResolvedTheme,
+    label: &str,
+    value: &mut Option<String>,
+) {
+    let mut buf = value.clone().unwrap_or_default();
+    ui.column().w(138).gap(4).children(|ui| {
+        ui.text(label).text_size(11).text_color(theme.text2);
+        ui.row().w_fill().gap(6).items_center().children(|ui| {
+            let swatch = parse_color(&buf).unwrap_or(Color::hex(0x000000).alpha(0.0));
+            ui.row()
+                .size(16, 16)
+                .rounded(4)
+                .bg(swatch)
+                .border(1, theme.hairline);
+            if form_input(ui, theme, &mut buf, "inherit").changed() {
+                let t = buf.trim().to_string();
+                *value = (!t.is_empty()).then_some(t);
+            }
+        });
+    });
+}
+
+/// Category 2: Import (Full Chatterino / Fork Importer).
+pub fn render_import_category(
+    ui: &mut Ui<'_>,
+    runtime: &mut AppRuntime,
+    settings_ui: &mut SettingsUiState,
+    narrow: bool,
+) {
+    let theme = runtime.resolved_theme;
+    let ch = &mut settings_ui.chatterino;
+
+    // Auto-discover Chatterino / Fork installations on first visit.
+    if !ch.scanned_once {
+        ch.scanned_once = true;
+        if let Some(home) = dirs::home_dir() {
+            ch.detected_sources = discover_chatterino_sources(&home);
+        }
+    }
+
+    let mut inspect_source: Option<ChatterinoImportSource> = None;
+    let mut do_rescan = false;
+    let mut do_apply = false;
+    let mut do_paste_clipboard = false;
+
+    settings_section_card(
+        ui,
+        &mut runtime.icon_cache,
+        &theme,
+        Some(UiIcon::Download),
+        "Chatterino / Fork Importer",
+        false,
+        narrow,
+        |ui, _| {
+            ui.text("Import settings, highlights, ignores, filters, custom commands, moderation buttons, and channel tabs from Chatterino2, Chatterino7, Dankerino, Leafyrino, Moltorino, or Homies.")
+                .text_size(12)
+                .text_color(theme.text2);
+
+            // Source mode toggle: Folder / File vs Paste JSON
+            ui.row()
+                .w_fill()
+                .justify_between()
+                .items_center()
+                .children(|ui| {
+                    toggle_group(
+                        ui,
+                        &theme,
+                        &mut ch.paste_mode,
+                        &[(false, "Folder / File"), (true, "Paste JSON")],
+                    );
+                    if !ch.paste_mode
+                        && action_button(ui, &theme, "Rescan", ActionButtonVariant::Default, false)
+                            .clicked()
+                    {
+                        do_rescan = true;
+                    }
+                });
+
+            if !ch.paste_mode {
+                // Detected installations list
+                if ch.detected_sources.is_empty() {
+                    ui.text("No local Chatterino installations auto-detected. Enter a folder or file path below.")
+                        .text_size(12)
+                        .text_color(theme.text2);
+                } else {
+                    ui.column().w_fill().gap(6).children(|ui| {
+                        ui.text("Detected installations")
+                            .text_size(12)
+                            .font_semibold()
+                            .text_color(theme.text2);
+                        for src in &ch.detected_sources {
+                            ui.row()
+                                .w_fill()
+                                .p(10)
+                                .gap(10)
+                                .rounded(8)
+                                .bg(theme.surface2)
+                                .border(1, theme.border)
+                                .justify_between()
+                                .items_center()
+                                .children(|ui| {
+                                    ui.column().fill().gap(3).children(|ui| {
+                                        ui.row().gap(6).items_center().children(|ui| {
+                                            ui.text(&src.client_label)
+                                                .text_size(13)
+                                                .font_semibold()
+                                                .text_color(theme.text);
+                                            for (present, chip) in [
+                                                (src.files.settings, "settings.json"),
+                                                (src.files.commands, "commands.json"),
+                                                (src.files.window_layout, "window-layout.json"),
+                                            ] {
+                                                if present {
+                                                    ui.row()
+                                                        .px(6)
+                                                        .py(1)
+                                                        .rounded(4)
+                                                        .bg(theme.fill)
+                                                        .children(|ui| {
+                                                            ui.text(chip)
+                                                                .text_size(10)
+                                                                .text_color(theme.text2);
+                                                        });
+                                                }
+                                            }
+                                        });
+                                        ui.text(src.settings_dir.to_string_lossy().as_ref())
+                                            .text_size(11)
+                                            .text_color(theme.text2)
+                                            .truncate();
+                                    });
+                                    if action_button(
+                                        ui,
+                                        &theme,
+                                        "Inspect",
+                                        ActionButtonVariant::Accent,
+                                        false,
+                                    )
+                                    .clicked()
+                                    {
+                                        ch.path_input =
+                                            src.settings_dir.to_string_lossy().into_owned();
+                                        inspect_source = Some(ChatterinoImportSource::Path(
+                                            src.settings_dir.clone(),
+                                        ));
+                                    }
+                                });
+                        }
+                    });
+                }
+
+                // Custom path input + Inspect
+                ui.row().w_fill().gap(8).items_center().children(|ui| {
+                    ui.row().fill().children(|ui| {
+                        let r = form_input(
+                            ui,
+                            &theme,
+                            &mut ch.path_input,
+                            "/home/user/.local/share/chatterino2/Settings",
+                        );
+                        if r.submitted() && !ch.path_input.trim().is_empty() {
+                            inspect_source = Some(ChatterinoImportSource::Path(PathBuf::from(
+                                ch.path_input.trim(),
+                            )));
+                        }
+                    });
+                    let disabled = ch.path_input.trim().is_empty();
+                    if action_button(ui, &theme, "Inspect", ActionButtonVariant::Accent, disabled)
+                        .clicked()
+                        && !disabled
+                    {
+                        inspect_source = Some(ChatterinoImportSource::Path(PathBuf::from(
+                            ch.path_input.trim(),
+                        )));
+                    }
+                });
+            } else {
+                // Paste JSON mode
+                ui.column().w_fill().gap(8).children(|ui| {
+                    ui.textarea(&mut ch.json_input)
+                        .placeholder("Paste Chatterino settings.json, commands.json, or window-layout.json...")
+                        .multiline(5)
+                        .max_rows(8)
+                        .w_fill();
+                    ui.row().gap(8).children(|ui| {
+                        if action_button(
+                            ui,
+                            &theme,
+                            "Paste clipboard",
+                            ActionButtonVariant::Default,
+                            false,
+                        )
+                        .clicked()
+                        {
+                            do_paste_clipboard = true;
+                        }
+                        let disabled = ch.json_input.trim().is_empty();
+                        if action_button(
+                            ui,
+                            &theme,
+                            "Inspect JSON",
+                            ActionButtonVariant::Accent,
+                            disabled,
+                        )
+                        .clicked()
+                            && !disabled
+                        {
+                            inspect_source = Some(ChatterinoImportSource::Json {
+                                json: ch.json_input.clone(),
+                                label: Some("Pasted JSON".to_string()),
+                            });
+                        }
+                    });
+                });
+            }
+
+            if let Some(err) = &ch.error {
+                ui.text(err).text_size(12).text_color(theme.danger_text);
+            }
+            if let Some(msg) = &ch.status_message {
+                ui.text(msg).text_size(12).text_color(theme.success_text);
+            }
+
+            // Dry-run preview panel
+            if let Some(parsed) = &ch.parsed {
+                hairline_h(ui, theme.border);
+                ui.column()
+                    .w_fill()
+                    .p(14)
+                    .gap(10)
+                    .rounded(10)
+                    .bg(theme.surface2)
+                    .border(1, theme.border)
+                    .children(|ui| {
+                        ui.row()
+                            .w_fill()
+                            .justify_between()
+                            .items_center()
+                            .children(|ui| {
+                                ui.column().gap(2).children(|ui| {
+                                    ui.row().gap(8).items_center().children(|ui| {
+                                        ui.text("Dry-Run Preview")
+                                            .text_size(14)
+                                            .font_semibold()
+                                            .text_color(theme.text);
+                                        ui.row()
+                                            .px(7)
+                                            .py(2)
+                                            .rounded(999)
+                                            .bg(theme.accent.tint15)
+                                            .children(|ui| {
+                                                ui.text(&parsed.preview.client_label)
+                                                    .text_size(11)
+                                                    .font_semibold()
+                                                    .text_color(theme.link);
+                                            });
+                                    });
+                                    ui.text(&parsed.preview.source_label)
+                                        .text_size(11)
+                                        .text_color(theme.text2)
+                                        .truncate();
+                                });
+                                toggle_group(
+                                    ui,
+                                    &theme,
+                                    &mut ch.mode,
+                                    &[
+                                        (ChatterinoImportMode::Merge, "Merge"),
+                                        (ChatterinoImportMode::Replace, "Replace"),
+                                    ],
+                                );
+                            });
+
+                        ui.row().gap(8).children(|ui| {
+                            if action_button(
+                                ui,
+                                &theme,
+                                "Select all",
+                                ActionButtonVariant::Ghost,
+                                false,
+                            )
+                            .clicked()
+                            {
+                                for c in &parsed.preview.categories {
+                                    if c.available {
+                                        ch.selected.insert(c.id);
+                                    }
+                                }
+                            }
+                            if action_button(
+                                ui,
+                                &theme,
+                                "Select none",
+                                ActionButtonVariant::Ghost,
+                                false,
+                            )
+                            .clicked()
+                            {
+                                ch.selected.clear();
+                            }
+                        });
+
+                        for cat in &parsed.preview.categories {
+                            let mut checked = ch.selected.contains(&cat.id);
+                            let label = chatterino_category_label(cat.id);
+                            let detail = if cat.details.is_empty() {
+                                "Not found in source".to_string()
+                            } else {
+                                cat.details.join(" · ")
+                            };
+                            ui.row()
+                                .w_fill()
+                                .p(8)
+                                .rounded(7)
+                                .bg(theme.surface)
+                                .border(1, theme.border)
+                                .justify_between()
+                                .items_center()
+                                .opacity(if cat.available { 1.0 } else { 0.45 })
+                                .children(|ui| {
+                                    ui.column().fill().gap(2).children(|ui| {
+                                        ui.row().gap(6).items_center().children(|ui| {
+                                            ui.text(label)
+                                                .text_size(13)
+                                                .font_medium()
+                                                .text_color(theme.text);
+                                            if cat.available {
+                                                ui.text(format!("({})", cat.item_count))
+                                                    .text_size(11)
+                                                    .font_semibold()
+                                                    .text_color(theme.accent.primary);
+                                            }
+                                        });
+                                        ui.text(detail).text_size(11).text_color(theme.text2);
+                                    });
+                                    if cat.available
+                                        && switch_toggle(ui, &theme, &mut checked, true)
+                                    {
+                                        if checked {
+                                            ch.selected.insert(cat.id);
+                                        } else {
+                                            ch.selected.remove(&cat.id);
+                                        }
+                                    }
+                                });
+                        }
+
+                        let count = ch.selected.len();
+                        ui.row()
+                            .w_fill()
+                            .justify_between()
+                            .items_center()
+                            .pt(4)
+                            .children(|ui| {
+                                ui.text("Credentials & OAuth tokens are never imported.")
+                                    .text_size(11)
+                                    .text_color(theme.text2);
+                                if action_button(
+                                    ui,
+                                    &theme,
+                                    &format!(
+                                        "Import {count} {}",
+                                        if count == 1 { "category" } else { "categories" }
+                                    ),
+                                    ActionButtonVariant::Accent,
+                                    count == 0,
+                                )
+                                .clicked()
+                                    && count > 0
+                                {
+                                    do_apply = true;
+                                }
+                            });
+                    });
+            }
+        },
+    );
+
+    if do_paste_clipboard && let Some(clip) = ui.clipboard_text() {
+        settings_ui.chatterino.json_input = clip;
+    }
+    if do_rescan && let Some(home) = dirs::home_dir() {
+        settings_ui.chatterino.detected_sources = discover_chatterino_sources(&home);
+    }
+    if let Some(source) = inspect_source {
+        match inspect_chatterino_source(&source) {
+            Ok(parsed) => {
+                settings_ui.chatterino.selected.clear();
+                for c in &parsed.preview.categories {
+                    if c.available {
+                        settings_ui.chatterino.selected.insert(c.id);
+                    }
+                }
+                settings_ui.chatterino.parsed = Some(parsed);
+                settings_ui.chatterino.error = None;
+                settings_ui.chatterino.status_message = None;
+            }
+            Err(err) => {
+                settings_ui.chatterino.error = Some(err.to_string());
+                settings_ui.chatterino.parsed = None;
+            }
+        }
+    }
+    if do_apply {
+        let cats: Vec<ChatterinoImportCategory> =
+            settings_ui.chatterino.selected.iter().copied().collect();
+        let mode = settings_ui.chatterino.mode;
+        if let Some(parsed) = settings_ui.chatterino.parsed.as_ref() {
+            match apply_chatterino_import(&runtime.db, parsed, &cats, mode) {
+                Ok(res) => {
+                    runtime.reload_all_preferences_from_store();
+                    settings_ui.discard_draft(&runtime.prefs);
+                    let total_items: usize = res.counts.values().sum();
+                    let msg = format!(
+                        "Imported {} items across {} categories",
+                        total_items,
+                        res.imported_categories.len()
+                    );
+                    settings_ui.chatterino.status_message = Some(msg.clone());
+                    settings_ui.chatterino.error = None;
+                    runtime.push_toast(msg, false);
+                }
+                Err(err) => {
+                    settings_ui.chatterino.error = Some(err.to_string());
+                }
+            }
+        }
+    }
+}
+
+fn chatterino_category_label(cat: ChatterinoImportCategory) -> &'static str {
+    match cat {
+        ChatterinoImportCategory::Appearance => "Appearance",
+        ChatterinoImportCategory::Moderation => "Moderation Buttons",
+        ChatterinoImportCategory::Rules => "Highlights, Ignores & Filters",
+        ChatterinoImportCategory::Commands => "Custom Commands",
+        ChatterinoImportCategory::Emotes => "Emotes & Cosmetics",
+        ChatterinoImportCategory::Similarity => "Local R9K Similarity",
+        ChatterinoImportCategory::Channels => "Channels & Split Tabs",
+    }
+}

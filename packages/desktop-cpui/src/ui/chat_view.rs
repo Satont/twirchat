@@ -4,6 +4,9 @@ use crate::assets::UiIcon;
 use crate::domain::{FilterContext, SearchDetails};
 use crate::model::{ChatTheme, PanelContent};
 use crate::runtime::{AppRuntime, EnrichedChatRow, HOME_TAB_ID, channel_buffer_key};
+use crate::ui::drawers_modals::{
+    ChatThreadTarget, render_chat_thread_drawer, render_whisper_thread_drawer,
+};
 use crate::ui::message_row::{RowAction, render_message_row};
 use crate::ui::pane_header::resolve_panel_channel;
 use crate::ui::state::{ActiveMainView, MessageMenuTarget, ModalKind, ReplyTarget, UiState};
@@ -62,7 +65,17 @@ pub fn render_chat_view(
     }
 
     // Filter rows by ignore/hidden, mentions-only, in-pane search, and saved pane filters.
-    let (mentions_only, search_active, has_pane_filters, is_paused, scroll_to_end_next) = {
+    let (
+        mentions_only,
+        search_active,
+        has_pane_filters,
+        is_paused,
+        scroll_to_end_next,
+        scroll_to_top_next,
+        scroll_page_delta,
+        scroll_to_message_id,
+        revealed_message_id,
+    ) = {
         let pane = ui_state.pane_mut(panel_id);
         let total = raw_rows.len();
         if pane.is_paused() {
@@ -84,7 +97,17 @@ pub fn render_chat_view(
                 .is_some_and(|v| !v.is_empty()),
             pane.is_paused(),
             pane.scroll_to_end_next,
+            pane.scroll_to_top_next,
+            pane.scroll_page_delta,
+            pane.scroll_to_message_id.take(),
+            pane.revealed_message_id.clone(),
         )
+    };
+
+    let all_rows_snapshot = if ui_state.pane_mut(panel_id).open_thread.is_some() {
+        raw_rows.clone()
+    } else {
+        Vec::new()
     };
 
     let visible_rows: Vec<EnrichedChatRow> = raw_rows
@@ -160,6 +183,7 @@ pub fn render_chat_view(
                 is_feed,
                 pane_mod_mode,
                 copied_row_key,
+                revealed_message_id.as_deref(),
             ) {
                 pending_actions.push(action);
             }
@@ -167,6 +191,22 @@ pub fn render_chat_view(
 
         if scroll_to_end_next {
             ui.scroll_to_end(&list_resp);
+        } else if scroll_to_top_next {
+            ui.set_scroll_offset(&list_resp, 0.0);
+        } else if let Some(target_mid) = scroll_to_message_id.as_deref()
+            && let Some(idx) = visible_rows.iter().position(|r| r.message.id == target_mid)
+        {
+            ui.scroll_to_row(&list_resp, idx);
+        } else if scroll_page_delta != 0 {
+            let cur = ui.scroll_offset(&list_resp);
+            let step = ui
+                .scroll_metrics(&list_resp)
+                .map(|m| (m.viewport * 0.8).max(160.0))
+                .unwrap_or(280.0);
+            ui.set_scroll_offset(
+                &list_resp,
+                (cur + step * f32::from(scroll_page_delta)).max(0.0),
+            );
         }
         list_is_at_end = ui.is_scrolled_to_end(&list_resp);
 
@@ -212,12 +252,18 @@ pub fn render_chat_view(
                 resume_clicked = true;
             }
         }
+
+        // Pane-anchored ChatThreadPanel & WhisperThreadPanel drawers (bottom-right)
+        render_chat_thread_drawer(ui, runtime, ui_state, panel_id, &all_rows_snapshot);
+        render_whisper_thread_drawer(ui, runtime, ui_state, panel_id);
     });
 
     // Update scroll/pause state.
     {
         let pane = ui_state.pane_mut(panel_id);
         pane.scroll_to_end_next = false;
+        pane.scroll_to_top_next = false;
+        pane.scroll_page_delta = 0;
         if resume_clicked {
             pane.manual_paused = false;
             pane.scroll_paused = false;
@@ -277,6 +323,27 @@ pub fn render_chat_view(
             }
             RowAction::OpenLink(url) => {
                 runtime.open_url_in_browser(url);
+            }
+            RowAction::OpenThread(msg) => {
+                if let Some(rep) = &msg.reply {
+                    let root_id = rep
+                        .thread_root_message_id
+                        .clone()
+                        .unwrap_or_else(|| rep.parent_message_id.clone());
+                    let pane = ui_state.pane_mut(panel_id);
+                    pane.open_whisper = None;
+                    pane.open_thread = Some(ChatThreadTarget {
+                        root_message_id: root_id,
+                        parent_message_id: rep.parent_message_id.clone(),
+                        parent_author_name: rep.parent_author.display_name.clone(),
+                        parent_text_preview: rep.parent_message_text.clone(),
+                        channel_id: msg.channel_id.clone(),
+                        platform: msg.platform,
+                    });
+                }
+            }
+            RowAction::OpenImagePreview(url) => {
+                ui_state.dialogs_ui.image_preview_window = Some(url);
             }
             RowAction::ToggleFavoriteEmote(entry) => {
                 runtime.toggle_favorite_emote(entry);

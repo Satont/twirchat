@@ -1,6 +1,6 @@
 use cpui::{Align, Color, CursorIcon, Key, Place, Response, Scrollbar, Side, Ui};
 
-use crate::assets::{UiIcon, provider_logo_bitmap};
+use crate::assets::{UiIcon, provider_logo_bitmap_for_theme};
 use crate::cosmetics::EmotePickerSectionKind;
 use crate::model::{EmoteProvider, Platform};
 use crate::runtime::AppRuntime;
@@ -279,21 +279,23 @@ fn render_section_rail_icon(
             ui_icon(ui, icon_cache, UiIcon::Globe, 18.0, fg);
         }
         EmotePickerSectionKind::SevenTv => {
-            if let Some(bmp) = provider_logo_bitmap(EmoteProvider::SevenTv) {
+            if let Some(bmp) =
+                provider_logo_bitmap_for_theme(EmoteProvider::SevenTv, theme.is_light)
+            {
                 ui.image(&bmp).size(20, 20);
             } else {
                 ui.text("7TV").text_size(10).font_bold().text_color(fg);
             }
         }
         EmotePickerSectionKind::Bttv => {
-            if let Some(bmp) = provider_logo_bitmap(EmoteProvider::Bttv) {
+            if let Some(bmp) = provider_logo_bitmap_for_theme(EmoteProvider::Bttv, theme.is_light) {
                 ui.image(&bmp).size(20, 20);
             } else {
                 ui.text("BTTV").text_size(9).font_bold().text_color(fg);
             }
         }
         EmotePickerSectionKind::Ffz => {
-            if let Some(bmp) = provider_logo_bitmap(EmoteProvider::Ffz) {
+            if let Some(bmp) = provider_logo_bitmap_for_theme(EmoteProvider::Ffz, theme.is_light) {
                 ui.image(&bmp).size(20, 20);
             } else {
                 ui.text("FFZ").text_size(10).font_bold().text_color(fg);

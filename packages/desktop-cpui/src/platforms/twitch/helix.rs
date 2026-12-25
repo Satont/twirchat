@@ -20,6 +20,10 @@ pub struct HelixUser {
     #[serde(default)]
     pub profile_image_url: String,
     #[serde(default)]
+    pub offline_image_url: String,
+    #[serde(default)]
+    pub broadcaster_type: String,
+    #[serde(default)]
     pub description: String,
     #[serde(default)]
     pub created_at: String,
@@ -1142,6 +1146,20 @@ impl TwitchHelixClient {
         Ok(env.data.into_iter().next())
     }
 
+    pub async fn get_channel_followers_total(
+        &self,
+        creds: &TwitchHelixCredentials,
+        broadcaster_id: &str,
+    ) -> Result<u64, NetError> {
+        let path = format!(
+            "/channels/followers?broadcaster_id={}&first=1",
+            urlencoding::encode(broadcaster_id)
+        );
+        let env: DataEnvelope<HelixFollowRelation> =
+            self.request_json(Method::GET, &path, creds, None).await?;
+        Ok(env.total.unwrap_or(env.data.len() as u64))
+    }
+
     pub async fn check_user_subscription(
         &self,
         creds: &TwitchHelixCredentials,
@@ -1345,6 +1363,40 @@ impl TwitchHelixClient {
         let env: DataEnvelope<HelixCustomReward> =
             self.request_json(Method::GET, &path, creds, None).await?;
         Ok(env.data)
+    }
+
+    pub async fn update_custom_reward(
+        &self,
+        creds: &TwitchHelixCredentials,
+        broadcaster_id: &str,
+        reward_id: &str,
+        is_paused: Option<bool>,
+        is_enabled: Option<bool>,
+    ) -> Result<HelixCustomReward, NetError> {
+        let path = format!(
+            "/channel_points/custom_rewards?broadcaster_id={}&id={}",
+            urlencoding::encode(broadcaster_id),
+            urlencoding::encode(reward_id)
+        );
+        let mut body = serde_json::Map::new();
+        if let Some(p) = is_paused {
+            body.insert("is_paused".to_string(), serde_json::json!(p));
+        }
+        if let Some(e) = is_enabled {
+            body.insert("is_enabled".to_string(), serde_json::json!(e));
+        }
+        let env: DataEnvelope<HelixCustomReward> = self
+            .request_json(
+                Method::PATCH,
+                &path,
+                creds,
+                Some(&serde_json::Value::Object(body)),
+            )
+            .await?;
+        env.data
+            .into_iter()
+            .next()
+            .ok_or_else(|| NetError::Protocol("empty custom reward response".to_string()))
     }
 
     pub async fn get_reward_redemptions(

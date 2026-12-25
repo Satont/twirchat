@@ -3,6 +3,7 @@ use cpui::{Color, CursorIcon, Ui};
 use crate::assets::UiIcon;
 use crate::model::StreamerMode;
 use crate::runtime::AppRuntime;
+use crate::ui::settings_view::request_main_view_switch;
 use crate::ui::state::{ActiveMainView, ModalKind, UiState};
 use crate::ui::widgets::{hairline_v, ui_icon};
 
@@ -25,7 +26,12 @@ pub fn render_app_navigation(ui: &mut Ui<'_>, runtime: &mut AppRuntime, ui_state
             None,
             false,
         ) {
-            ui_state.main_view = ActiveMainView::Chat;
+            request_main_view_switch(
+                runtime,
+                &mut ui_state.main_view,
+                &mut ui_state.settings_ui,
+                ActiveMainView::Chat,
+            );
         }
 
         // 2. Platforms (with green connected count badge when > 0)
@@ -40,7 +46,12 @@ pub fn render_app_navigation(ui: &mut Ui<'_>, runtime: &mut AppRuntime, ui_state
             count_badge,
             false,
         ) {
-            ui_state.main_view = ActiveMainView::Platforms;
+            request_main_view_switch(
+                runtime,
+                &mut ui_state.main_view,
+                &mut ui_state.settings_ui,
+                ActiveMainView::Platforms,
+            );
         }
 
         // 3. Settings (with red 6x6 StreamerModeDot when active)
@@ -54,7 +65,12 @@ pub fn render_app_navigation(ui: &mut Ui<'_>, runtime: &mut AppRuntime, ui_state
             None,
             streamer_mode_on,
         ) {
-            ui_state.main_view = ActiveMainView::Settings;
+            request_main_view_switch(
+                runtime,
+                &mut ui_state.main_view,
+                &mut ui_state.settings_ui,
+                ActiveMainView::Settings,
+            );
         }
 
         // 4. Optional OBS Remote
@@ -70,7 +86,12 @@ pub fn render_app_navigation(ui: &mut Ui<'_>, runtime: &mut AppRuntime, ui_state
                 false,
             )
         {
-            ui_state.main_view = ActiveMainView::ObsRemote;
+            request_main_view_switch(
+                runtime,
+                &mut ui_state.main_view,
+                &mut ui_state.settings_ui,
+                ActiveMainView::ObsRemote,
+            );
         }
 
         // Vertical divider (1x18px)

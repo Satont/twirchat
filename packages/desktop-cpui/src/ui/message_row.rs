@@ -7,10 +7,12 @@ use crate::domain::RenderToken;
 use crate::model::{
     ChatTheme, EmoteCatalogEntry, FeedSourceIndicator, MessageKind, ModerationAction,
     ModerationButtonConfig, NormalizedChatMessage, NoticeKind, Platform, SevenTvSystemAction,
+    StreamerMode,
 };
 use crate::runtime::{AppRuntime, EnrichedChatRow};
 use crate::theme::ResolvedTheme;
 use crate::theme::color::{color_to_hex, hex_mix, parse_color};
+use crate::ui::drawers_modals::extract_image_preview_urls;
 use crate::ui::widgets::{
     avatar_circle, format_author_name, format_timestamp, hairline_h, platform_icon,
     resolve_author_color, ui_icon,
@@ -30,6 +32,8 @@ pub enum RowAction {
     },
     OpenUserCard(NormalizedChatMessage),
     OpenLink(String),
+    OpenThread(NormalizedChatMessage),
+    OpenImagePreview(String),
     ToggleFavoriteEmote(EmoteCatalogEntry),
     Moderate {
         message: NormalizedChatMessage,
@@ -54,6 +58,7 @@ pub fn render_message_row(
     is_feed: bool,
     pane_mod_mode: bool,
     copied_row_key: Option<(u64, Instant)>,
+    revealed_message_id: Option<&str>,
 ) -> Option<RowAction> {
     let theme = runtime.resolved_theme;
     let settings = &runtime.prefs.app_settings;
@@ -134,24 +139,30 @@ pub fn render_message_row(
             is_feed,
             pane_mod_mode,
             copied_row_key,
+            revealed_message_id,
         );
     }
 
-    // 6. Standard Modern or Compact row
-    let mut action = render_standard_message_row(
-        ui,
-        runtime,
-        row,
-        show_platform_context,
-        is_feed,
-        pane_mod_mode,
-        copied_row_key,
-        false,
-    );
-    if show_borders {
-        hairline_h(ui, theme.divider);
-    }
-    action.take()
+    // 6. Standard Modern or Compact row (wrapped in a single full-width column so `ui.list`
+    //    never places the row and its bottom hairline side-by-side).
+    let mut action = None;
+    ui.column().w_fill().children(|ui| {
+        action = render_standard_message_row(
+            ui,
+            runtime,
+            row,
+            show_platform_context,
+            is_feed,
+            pane_mod_mode,
+            copied_row_key,
+            revealed_message_id,
+            false,
+        );
+        if show_borders {
+            hairline_h(ui, theme.divider);
+        }
+    });
+    action
 }
 
 fn render_automod_row(
@@ -423,6 +434,7 @@ fn render_announcement_row(
     is_feed: bool,
     pane_mod_mode: bool,
     copied_row_key: Option<(u64, Instant)>,
+    revealed_message_id: Option<&str>,
 ) -> Option<RowAction> {
     let theme = runtime.resolved_theme;
     let accent = match color_name.to_ascii_lowercase().as_str() {
@@ -460,6 +472,7 @@ fn render_announcement_row(
                 is_feed,
                 pane_mod_mode,
                 copied_row_key,
+                revealed_message_id,
                 true,
             );
         });
@@ -475,6 +488,7 @@ fn render_standard_message_row(
     is_feed: bool,
     pane_mod_mode: bool,
     copied_row_key: Option<(u64, Instant)>,
+    revealed_message_id: Option<&str>,
     inside_announcement: bool,
 ) -> Option<RowAction> {
     let theme = runtime.resolved_theme;
@@ -500,7 +514,7 @@ fn render_standard_message_row(
         Color::hex(0x000000).alpha(0.0)
     } else if is_first_msg {
         let bg_hex = color_to_hex(theme.bg);
-        parse_color(&hex_mix("#fcd34d", &bg_hex, 0.15)).unwrap_or(Color::hex(0x393223))
+        parse_color(&hex_mix(&bg_hex, "#fcd34d", 0.15)).unwrap_or(Color::hex(0x393223))
     } else if row.classification.highlighted {
         if let Some(rule_hex) = row.classification.color.as_deref() {
             parse_color(rule_hex)
@@ -558,9 +572,26 @@ fn render_standard_message_row(
         outer = outer.opacity(row_opacity);
     }
 
+    let is_revealed = revealed_message_id == Some(row.message.id.as_str());
+    let hide_thumbnails = runtime.prefs.streamer_mode.mode == StreamerMode::On
+        && runtime.prefs.streamer_mode.hide_link_thumbnails;
+    let preview_urls = if settings.show_chat_image_previews && !hide_thumbnails && !is_moderated {
+        extract_image_preview_urls(&row.message.text)
+    } else {
+        Vec::new()
+    };
+
     let (_, row_resp) = outer.children_with_response(|ui| {
-        // Optional 2px platform color left stripe (Home / Feed panes)
-        if show_stripe {
+        // Revealed target message 2px left accent bar (from SearchAllChats jump)
+        if is_revealed {
+            ui.column()
+                .absolute()
+                .left(0)
+                .inset_y(0)
+                .w(2)
+                .bg(theme.accent.primary);
+        } else if show_stripe {
+            // Optional 2px platform color left stripe (Home / Feed panes)
             let p_color = theme
                 .platform_colors
                 .for_platform(row.message.platform)
@@ -573,8 +604,9 @@ fn render_standard_message_row(
             ui.column().w_fill().py(4).px(12).gap(2).children(|ui| {
                 if let Some(reply) = &row.message.reply
                     && !is_moderated
+                    && render_reply_preview(ui, &mut runtime.icon_cache, &theme, reply, font_size)
                 {
-                    render_reply_preview(ui, &mut runtime.icon_cache, &theme, reply, font_size);
+                    action = Some(RowAction::OpenThread(row.message.clone()));
                 }
 
                 ui.flow()
@@ -680,6 +712,12 @@ fn render_standard_message_row(
                         .text_size((font_size * 0.88).round())
                         .text_color(theme.text2);
                 }
+                if !preview_urls.is_empty()
+                    && let Some(url) =
+                        render_inline_image_previews(ui, runtime, &theme, &preview_urls)
+                {
+                    action = Some(RowAction::OpenImagePreview(url));
+                }
                 if let Some(mod_out) = &row.moderation {
                     render_moderation_tombstone_label(ui, &theme, mod_out, font_size);
                 }
@@ -737,11 +775,18 @@ fn render_standard_message_row(
                 .pr(14)
                 .gap(2)
                 .children(|ui| {
-                    // 1. Optional ReplyPreview
+                    // 1. Optional ReplyPreview (clickable to open ChatThreadPanel)
                     if let Some(reply) = &row.message.reply
                         && !is_moderated
+                        && render_reply_preview(
+                            ui,
+                            &mut runtime.icon_cache,
+                            &theme,
+                            reply,
+                            font_size,
+                        )
                     {
-                        render_reply_preview(ui, &mut runtime.icon_cache, &theme, reply, font_size);
+                        action = Some(RowAction::OpenThread(row.message.clone()));
                     }
 
                     // 2. Author header row
@@ -828,6 +873,12 @@ fn render_standard_message_row(
                         ui.text(format!("↳ {tr}"))
                             .text_size((font_size * 0.88).round())
                             .text_color(theme.text2);
+                    }
+                    if !preview_urls.is_empty()
+                        && let Some(url) =
+                            render_inline_image_previews(ui, runtime, &theme, &preview_urls)
+                    {
+                        action = Some(RowAction::OpenImagePreview(url));
                     }
                     if let Some(mod_out) = &row.moderation {
                         render_moderation_tombstone_label(ui, &theme, mod_out, font_size);
@@ -979,15 +1030,19 @@ fn render_reply_preview(
     theme: &ResolvedTheme,
     reply: &crate::model::ReplyReference,
     font_size: f32,
-) {
+) -> bool {
     let sub_sz = (font_size * 0.8).round().max(10.0);
     let snippet: String = reply.parent_message_text.chars().take(80).collect();
-    ui.row()
+    let (_, resp) = ui
+        .row()
         .w_fill()
         .gap(4)
+        .py(1)
+        .rounded(4)
+        .hover(|s| s.bg(theme.fill))
         .items_center()
         .overflow_hidden()
-        .children(|ui| {
+        .children_with_response(|ui| {
             ui_icon(ui, icon_cache, UiIcon::Reply, 12.0, theme.text2);
             ui.text(&reply.parent_author.display_name)
                 .text_size(sub_sz)
@@ -1000,6 +1055,61 @@ fn render_reply_preview(
                 .truncate()
                 .w_fill();
         });
+    if resp.hovered() {
+        ui.set_cursor(CursorIcon::Pointer);
+    }
+    resp.clicked()
+}
+
+/// Renders up to 2 clickable `244×164` letterboxed inline image preview thumbnails below links.
+fn render_inline_image_previews(
+    ui: &mut Ui<'_>,
+    runtime: &mut AppRuntime,
+    theme: &ResolvedTheme,
+    urls: &[String],
+) -> Option<String> {
+    let mut clicked: Option<String> = None;
+    let frame_no = runtime.frame_no;
+    let rt_handle = runtime.tokio_rt.handle().clone();
+
+    ui.flow().w_fill().mt(4).gap(8).children(|ui| {
+        for url in urls.iter().take(2) {
+            let cached = runtime
+                .image_cache
+                .get_or_request(url, frame_no, Some(&rt_handle));
+            let (_, thumb_resp) = ui
+                .row()
+                .size(244, 164)
+                .rounded(5)
+                .bg(Color::hex(0x0A0A0D))
+                .border(1, theme.border)
+                .hover(|s| s.border(1, theme.accent.primary))
+                .center()
+                .overflow_hidden()
+                .children_with_response(|ui| {
+                    if let Some((bmp, aspect)) = &cached {
+                        let mut w = 242.0f32;
+                        let mut h = w / aspect.max(0.1);
+                        if h > 162.0 {
+                            h = 162.0;
+                            w = h * aspect.max(0.1);
+                        }
+                        ui.image(bmp).size(w.round(), h.round());
+                    } else {
+                        ui.text("Loading image…")
+                            .text_size(11)
+                            .text_color(theme.text2);
+                    }
+                });
+            if thumb_resp.hovered() {
+                ui.set_cursor(CursorIcon::Pointer);
+            }
+            if thumb_resp.clicked() {
+                clicked = Some(url.clone());
+            }
+        }
+    });
+    clicked
 }
 
 fn render_feed_chip(
@@ -1263,23 +1373,23 @@ fn render_author_name_widget(
                 .paint_cache
                 .get_or_render(label, p, &font_family, font_size, scale)
     {
-        let resp = ui
-            .image(&painted.bitmap)
-            .size(painted.logical_w, painted.logical_h)
-            .response();
+        let (_, resp) = ui.row().children_with_response(|ui| {
+            ui.image(&painted.bitmap)
+                .size(painted.logical_w, painted.logical_h);
+        });
         if resp.hovered() {
             ui.set_cursor(CursorIcon::Pointer);
         }
         return resp.clicked();
     }
 
-    let resp = ui
-        .text(label)
-        .text_size(font_size)
-        .font_bold()
-        .line_height(line_h)
-        .text_color(author_color)
-        .response();
+    let (_, resp) = ui.row().children_with_response(|ui| {
+        ui.text(label)
+            .text_size(font_size)
+            .font_bold()
+            .line_height(line_h)
+            .text_color(author_color);
+    });
     if resp.hovered() {
         ui.set_cursor(CursorIcon::Pointer);
     }
@@ -1311,12 +1421,12 @@ fn render_token_flow_children(
                     .text_color(text_color);
             }
             RenderToken::Link { text, url } => {
-                let resp = ui
-                    .text(text)
-                    .text_size(font_size)
-                    .line_height(line_h)
-                    .text_color(theme.link)
-                    .response();
+                let (_, resp) = ui.row().children_with_response(|ui| {
+                    ui.text(text)
+                        .text_size(font_size)
+                        .line_height(line_h)
+                        .text_color(theme.link);
+                });
                 if resp.hovered() {
                     ui.set_cursor(CursorIcon::Pointer);
                 }

@@ -846,6 +846,31 @@ fn render_pane_more_menu(
             {
                 action = Some(PaneMenuAction::History);
             }
+            if watched_ch.is_some_and(|w| w.platform == Platform::Twitch)
+                && menu_item_row(
+                    ui,
+                    &mut runtime.icon_cache,
+                    &theme,
+                    Some(UiIcon::Sparkle),
+                    "Twitch activities",
+                    false,
+                )
+                .clicked()
+            {
+                action = Some(PaneMenuAction::Activities);
+            }
+            if menu_item_row(
+                ui,
+                &mut runtime.icon_cache,
+                &theme,
+                Some(UiIcon::Reply),
+                "Whispers",
+                false,
+            )
+            .clicked()
+            {
+                action = Some(PaneMenuAction::Whispers);
+            }
             if menu_item_row(
                 ui,
                 &mut runtime.icon_cache,
@@ -960,6 +985,18 @@ fn render_pane_more_menu(
                 ui,
                 &mut runtime.icon_cache,
                 &theme,
+                Some(UiIcon::Code),
+                "Diagnostics",
+                false,
+            )
+            .clicked()
+            {
+                action = Some(PaneMenuAction::Diagnostics);
+            }
+            if menu_item_row(
+                ui,
+                &mut runtime.icon_cache,
+                &theme,
                 Some(UiIcon::Trash),
                 "Clear messages",
                 false,
@@ -1002,6 +1039,19 @@ fn render_pane_more_menu(
                     platform: watched_ch.map(|w| w.platform),
                     channel_id: watched_ch.map(|w| w.channel_slug.clone()),
                 };
+            }
+            PaneMenuAction::Activities => {
+                if let Some(wc) = watched_ch {
+                    ui_state.modal = ModalKind::TwitchActivities {
+                        channel_id: wc.channel_slug.clone(),
+                    };
+                }
+            }
+            PaneMenuAction::Whispers => {
+                ui_state.modal = ModalKind::Whispers;
+            }
+            PaneMenuAction::Diagnostics => {
+                ui_state.modal = ModalKind::Diagnostics;
             }
             PaneMenuAction::Chatters => {
                 if let Some(wc) = watched_ch {
@@ -1064,6 +1114,9 @@ enum PaneMenuAction {
     Search,
     Filters,
     History,
+    Activities,
+    Whispers,
+    Diagnostics,
     Chatters,
     Moderation,
     SplitRight,

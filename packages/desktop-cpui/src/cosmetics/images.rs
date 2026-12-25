@@ -752,6 +752,14 @@ impl ImageCache {
         }
     }
 
+    pub fn stats(&self) -> (usize, usize, usize) {
+        (
+            self.entries.len(),
+            self.avatars.len(),
+            self.inflight_images.len() + self.inflight_avatars.len(),
+        )
+    }
+
     fn schedule_image_fetch(&mut self, url: &str, handle: &tokio::runtime::Handle) {
         if self.inflight_images.contains(url) || !is_http_or_https(url) {
             return;
