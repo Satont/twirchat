@@ -46,6 +46,8 @@ const DONATEX_CALLBACK_PATH: &str = "/auth/donatex/callback";
 const DONATEX_SCOPE: &str = "offline_access donations.subscribe";
 const DONATEX_REQUIRED_SCOPE: &str = "donations.subscribe";
 
+const STREAMLABS_WS: &str = "wss://sockets.streamlabs.com/socket.io/";
+
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 const OAUTH_REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(5 * 60);
@@ -136,6 +138,9 @@ pub enum DonationCredential {
     DonatePay {
         api_key: String,
     },
+    Streamlabs {
+        socket_token: String,
+    },
     DonateX {
         access_token: String,
         refresh_token: Option<String>,
@@ -155,6 +160,7 @@ impl DonationCredential {
             DonationCredential::DonatePay { .. } => DonationProvider::DonatePay,
             DonationCredential::DonateX { .. } => DonationProvider::DonateX,
             DonationCredential::MemeAlerts { .. } => DonationProvider::MemeAlerts,
+            DonationCredential::Streamlabs { .. } => DonationProvider::Streamlabs,
         }
     }
 
@@ -164,6 +170,7 @@ impl DonationCredential {
             | DonationCredential::DonateX { access_token, .. }
             | DonationCredential::MemeAlerts { access_token, .. } => access_token,
             DonationCredential::DonatePay { api_key } => api_key,
+            DonationCredential::Streamlabs { socket_token } => socket_token,
         }
     }
 
@@ -173,9 +180,9 @@ impl DonationCredential {
             | DonationCredential::MemeAlerts { refresh_token, .. } => refresh_token
                 .as_deref()
                 .is_some_and(|s| !s.trim().is_empty()),
-            DonationCredential::DonationAlerts { .. } | DonationCredential::DonatePay { .. } => {
-                false
-            }
+            DonationCredential::DonationAlerts { .. }
+            | DonationCredential::DonatePay { .. }
+            | DonationCredential::Streamlabs { .. } => false,
         }
     }
 
@@ -185,9 +192,9 @@ impl DonationCredential {
             | DonationCredential::MemeAlerts { refresh_token, .. } => {
                 refresh_token.as_deref().filter(|s| !s.trim().is_empty())
             }
-            DonationCredential::DonationAlerts { .. } | DonationCredential::DonatePay { .. } => {
-                None
-            }
+            DonationCredential::DonationAlerts { .. }
+            | DonationCredential::DonatePay { .. }
+            | DonationCredential::Streamlabs { .. } => None,
         }
     }
 
@@ -196,7 +203,7 @@ impl DonationCredential {
             DonationCredential::DonationAlerts { expires_at_ms, .. }
             | DonationCredential::DonateX { expires_at_ms, .. }
             | DonationCredential::MemeAlerts { expires_at_ms, .. } => *expires_at_ms,
-            DonationCredential::DonatePay { .. } => None,
+            DonationCredential::DonatePay { .. } | DonationCredential::Streamlabs { .. } => None,
         }
     }
 
@@ -217,6 +224,17 @@ impl DonationCredential {
             }
             return Ok(DonationCredential::DonatePay {
                 api_key: trimmed.to_string(),
+            });
+        }
+
+        if provider == DonationProvider::Streamlabs {
+            if trimmed.len() > 4096 || trimmed.chars().any(char::is_whitespace) {
+                return Err(DonationError::InvalidCredential(
+                    "Invalid Streamlabs Socket API token".to_string(),
+                ));
+            }
+            return Ok(DonationCredential::Streamlabs {
+                socket_token: trimmed.to_string(),
             });
         }
 
@@ -258,7 +276,7 @@ impl DonationCredential {
                     refresh_token,
                     expires_at_ms,
                 }),
-                DonationProvider::DonatePay => unreachable!(),
+                DonationProvider::DonatePay | DonationProvider::Streamlabs => unreachable!(),
             };
         }
 
@@ -283,7 +301,7 @@ impl DonationCredential {
                 refresh_token: None,
                 expires_at_ms: None,
             },
-            DonationProvider::DonatePay => unreachable!(),
+            DonationProvider::DonatePay | DonationProvider::Streamlabs => unreachable!(),
         })
     }
 
@@ -291,6 +309,7 @@ impl DonationCredential {
     pub fn serialize_for_storage(&self) -> String {
         match self {
             DonationCredential::DonatePay { api_key } => api_key.clone(),
+            DonationCredential::Streamlabs { socket_token } => socket_token.clone(),
             DonationCredential::DonationAlerts {
                 access_token,
                 expires_at_ms,
@@ -647,7 +666,93 @@ pub fn normalize_donation(
                 timestamp_ms: received_at_ms,
             })
         }
+        DonationProvider::Streamlabs => normalize_streamlabs_donations(payload, received_at_ms)
+            .into_iter()
+            .next(),
     }
+}
+
+/// Normalizes a Streamlabs Socket API `event` payload, supporting multi-item `message` batches.
+pub fn normalize_streamlabs_donations(
+    publication: &Value,
+    received_at_ms: i64,
+) -> Vec<DonationChatEntry> {
+    let owned_payload;
+    let payload = if let Some(s) = publication.as_str() {
+        let Ok(parsed) = serde_json::from_str::<Value>(s) else {
+            return Vec::new();
+        };
+        owned_payload = parsed;
+        &owned_payload
+    } else {
+        publication
+    };
+
+    if payload.get("type").and_then(Value::as_str) != Some("donation") {
+        return Vec::new();
+    }
+    if let Some(target) = payload
+        .get("for")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        && target != "streamlabs"
+    {
+        return Vec::new();
+    }
+    let Some(items) = payload.get("message").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    let event_id = parse_provider_id(payload.get("event_id"));
+    let multi = items.len() > 1;
+
+    let mut out = Vec::with_capacity(items.len());
+    for (index, item) in items.iter().enumerate() {
+        let Some(amount) = parse_amount(item.get("amount")) else {
+            continue;
+        };
+        let Some(currency) = parse_currency(item.get("currency")) else {
+            continue;
+        };
+        let id = parse_provider_id(item.get("id"))
+            .or_else(|| parse_provider_id(item.get("_id")))
+            .or_else(|| {
+                event_id.as_ref().map(|eid| {
+                    if multi {
+                        format!("{eid}:{index}")
+                    } else {
+                        eid.clone()
+                    }
+                })
+            });
+        let Some(id) = id else {
+            continue;
+        };
+        let username = item
+            .get("name")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .or_else(|| {
+                item.get("from")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+            })
+            .map(|s| s.chars().take(500).collect())
+            .unwrap_or_else(|| "Anonymous".to_string());
+        let message = parse_message_text(item.get("message"));
+        out.push(DonationChatEntry {
+            provider: DonationProvider::Streamlabs,
+            id,
+            username,
+            amount,
+            currency,
+            message,
+            timestamp_ms: received_at_ms,
+        });
+    }
+    out
 }
 
 #[derive(Debug, Clone)]
@@ -661,6 +766,7 @@ pub struct DonationEndpoints {
     pub memealerts_ws: String,
     pub donatex_hub: String,
     pub donatex_connect_base: String,
+    pub streamlabs_ws: String,
 }
 
 impl Default for DonationEndpoints {
@@ -675,6 +781,7 @@ impl Default for DonationEndpoints {
             memealerts_ws: MEMEALERTS_WS.to_string(),
             donatex_hub: DONATEX_HUB.to_string(),
             donatex_connect_base: DONATEX_CONNECT_BASE.to_string(),
+            streamlabs_ws: STREAMLABS_WS.to_string(),
         }
     }
 }
@@ -814,6 +921,9 @@ where
             }
             DonationProvider::DonatePay => Err(DonationError::OAuthFailed(
                 "DonatePay uses an API key rather than browser OAuth.".to_string(),
+            )),
+            DonationProvider::Streamlabs => Err(DonationError::OAuthFailed(
+                "Streamlabs uses a Socket API token rather than browser OAuth.".to_string(),
             )),
         };
 
@@ -1091,6 +1201,16 @@ where
     let http = crate::net::http::shared_no_redirect_http_client();
 
     match provider {
+        DonationProvider::Streamlabs => {
+            run_streamlabs_socketio_loop(
+                &endpoints.streamlabs_ws,
+                credential,
+                donation_tx,
+                &on_connected,
+                shutdown_rx,
+            )
+            .await
+        }
         DonationProvider::DonatePay => {
             let profile_url = format!(
                 "{}/v1/user?access_token={}",
@@ -1619,6 +1739,214 @@ where
                             }
                         }
                     }
+                    _ => {}
+                }
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SocketIoPhase {
+    Opening,
+    Connecting,
+    Connected,
+}
+
+fn is_socketio_auth_error(payload: &str) -> bool {
+    let lower = payload.to_ascii_lowercase();
+    lower.contains("auth") || lower.contains("token") || lower.contains("unauthorized")
+}
+
+/// Connects to Streamlabs Socket API using Engine.IO v3 + Socket.IO v2 directly over WebSocket
+/// (`?token=<token>&EIO=3&transport=websocket`).
+async fn run_streamlabs_socketio_loop<C>(
+    ws_url: &str,
+    socket_token: &str,
+    donation_tx: &mpsc::UnboundedSender<DonationChatEntry>,
+    on_connected: &C,
+    mut shutdown_rx: watch::Receiver<bool>,
+) -> Result<(), DonationError>
+where
+    C: Fn() + Send + Sync,
+{
+    let mut parsed =
+        Url::parse(ws_url).map_err(|e| DonationError::InvalidResponse(e.to_string()))?;
+    parsed
+        .query_pairs_mut()
+        .append_pair("token", socket_token)
+        .append_pair("EIO", "3")
+        .append_pair("transport", "websocket");
+
+    let ws_req = parsed
+        .as_str()
+        .into_client_request()
+        .map_err(|e| DonationError::WebSocket(e.to_string()))?;
+    let Some((ws_stream, _)) = select_or_shutdown(&mut shutdown_rx, async {
+        connect_async(ws_req)
+            .await
+            .map_err(|e| DonationError::WebSocket(e.to_string()))
+    })
+    .await?
+    else {
+        return Ok(());
+    };
+    let (mut ws_sink, mut ws_read) = ws_stream.split();
+
+    let mut phase = SocketIoPhase::Opening;
+    let mut ping_interval = Duration::from_secs(25);
+    let mut ping_timeout = Duration::from_secs(20);
+    let mut handshake_deadline = Some(TokioInstant::now() + HANDSHAKE_TIMEOUT);
+    let mut next_ping: Option<TokioInstant> = None;
+    let mut pong_deadline: Option<TokioInstant> = None;
+
+    loop {
+        let next_deadline = [handshake_deadline, next_ping, pong_deadline]
+            .into_iter()
+            .flatten()
+            .min();
+        let sleep_fut = async {
+            match next_deadline {
+                Some(t) => tokio::time::sleep_until(t).await,
+                None => std::future::pending::<()>().await,
+            }
+        };
+
+        tokio::select! {
+            _ = shutdown_rx.changed() => {
+                if *shutdown_rx.borrow() {
+                    let _ = ws_sink.close().await;
+                    return Ok(());
+                }
+            }
+            () = sleep_fut => {
+                let now = TokioInstant::now();
+                if handshake_deadline.is_some_and(|t| now >= t) {
+                    let _ = ws_sink.close().await;
+                    return Err(DonationError::WebSocket("Streamlabs WebSocket handshake timed out.".to_string()));
+                }
+                if pong_deadline.is_some_and(|t| now >= t) {
+                    let _ = ws_sink.close().await;
+                    return Err(DonationError::WebSocket("Streamlabs WebSocket heartbeat timed out.".to_string()));
+                }
+                if next_ping.is_some_and(|t| now >= t) {
+                    next_ping = None;
+                    ws_sink
+                        .send(WsMessage::Text("2".into()))
+                        .await
+                        .map_err(|e| DonationError::WebSocket(e.to_string()))?;
+                    pong_deadline = Some(TokioInstant::now() + ping_timeout);
+                }
+            }
+            msg = ws_read.next() => {
+                let Some(msg) = msg else {
+                    return Err(DonationError::WebSocket("Streamlabs WebSocket disconnected.".to_string()));
+                };
+                let frame = match msg.map_err(|e| DonationError::WebSocket(e.to_string()))? {
+                    WsMessage::Text(t) => t,
+                    WsMessage::Close(_) => {
+                        return Err(DonationError::WebSocket("Streamlabs WebSocket closed.".to_string()));
+                    }
+                    WsMessage::Ping(p) => {
+                        let _ = ws_sink.send(WsMessage::Pong(p)).await;
+                        continue;
+                    }
+                    _ => continue,
+                };
+                if frame.len() > 1_048_576 {
+                    return Err(DonationError::WebSocket("Streamlabs WebSocket frame too large.".to_string()));
+                }
+                let mut chars = frame.chars();
+                let Some(engine_type) = chars.next() else {
+                    continue;
+                };
+                let body = chars.as_str();
+                match engine_type {
+                    '0' => {
+                        if phase != SocketIoPhase::Opening {
+                            continue;
+                        }
+                        let open: Value = serde_json::from_str(body)
+                            .map_err(|e| DonationError::WebSocket(e.to_string()))?;
+                        let pi = open
+                            .get("pingInterval")
+                            .and_then(Value::as_u64)
+                            .filter(|&v| v > 0 && v <= 300_000)
+                            .ok_or_else(|| DonationError::WebSocket("invalid pingInterval".to_string()))?;
+                        let pt = open
+                            .get("pingTimeout")
+                            .and_then(Value::as_u64)
+                            .filter(|&v| v > 0 && v <= 300_000)
+                            .ok_or_else(|| DonationError::WebSocket("invalid pingTimeout".to_string()))?;
+                        ping_interval = Duration::from_millis(pi);
+                        ping_timeout = Duration::from_millis(pt);
+                        phase = SocketIoPhase::Connecting;
+                        next_ping = Some(TokioInstant::now() + ping_interval);
+                        pong_deadline = None;
+                    }
+                    '1' => {
+                        return Err(DonationError::WebSocket("Streamlabs WebSocket disconnected.".to_string()));
+                    }
+                    '2' => {
+                        ws_sink
+                            .send(WsMessage::Text("3".into()))
+                            .await
+                            .map_err(|e| DonationError::WebSocket(e.to_string()))?;
+                    }
+                    '3' => {
+                        if phase != SocketIoPhase::Opening {
+                            pong_deadline = None;
+                            next_ping = Some(TokioInstant::now() + ping_interval);
+                        }
+                    }
+                    '4' => {
+                        let mut bchars = body.chars();
+                        let Some(socket_type) = bchars.next() else {
+                            continue;
+                        };
+                        let payload = bchars.as_str();
+                        match socket_type {
+                            '0' => {
+                                if phase != SocketIoPhase::Connecting {
+                                    continue;
+                                }
+                                handshake_deadline = None;
+                                phase = SocketIoPhase::Connected;
+                                on_connected();
+                            }
+                            '1' => {
+                                return Err(DonationError::WebSocket(
+                                    "Streamlabs WebSocket disconnected.".to_string(),
+                                ));
+                            }
+                            '4' => {
+                                if is_socketio_auth_error(payload) {
+                                    return Err(DonationError::CredentialRejected(
+                                        DonationProvider::Streamlabs,
+                                    ));
+                                }
+                                return Err(DonationError::WebSocket(
+                                    "Streamlabs WebSocket rejected the connection.".to_string(),
+                                ));
+                            }
+                            '2' => {
+                                if phase != SocketIoPhase::Connected {
+                                    continue;
+                                }
+                                if let Ok(Value::Array(items)) = serde_json::from_str::<Value>(payload)
+                                    && items.first().and_then(Value::as_str) == Some("event")
+                                    && let Some(event_data) = items.get(1)
+                                {
+                                    let now_ms = Utc::now().timestamp_millis();
+                                    for entry in normalize_streamlabs_donations(event_data, now_ms) {
+                                        let _ = donation_tx.send(entry);
+                                    }
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                    '6' => {}
                     _ => {}
                 }
             }

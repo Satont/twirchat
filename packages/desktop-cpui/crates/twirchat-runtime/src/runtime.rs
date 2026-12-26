@@ -24,19 +24,20 @@ use crate::domain::{
 use crate::domain::{format_author_name, format_timestamp};
 use crate::i18n::tr;
 use crate::integrations::{
-    BotIntegrationsClient, BotProvider, ChatImagePreviewCache, ClipboardUploadImage,
-    DonationChatEntry, DonationConnectorHandle, DonationCredential, DonationEndpoints,
-    DonationProvider, DonationStatus, DonationSupervisorConfig, ImageUploadResult,
-    ImageUploaderClient, ImageUploaderError, NotificationContext, NotificationDispatcher,
-    ObsRemoteClient, ObsRemoteEvent, ObsRemoteSnapshot, OverlayServerHandle, PluginChannel,
-    PluginCommandInput, PluginHost, PluginHostAction, PluginHostEvent, PluginManifest,
-    PluginRegistration, PluginTransportMessage, REMOTE_UPDATE_INTERVAL, ResolvedChatPreview,
-    ScannedPlugin, TranslationClient, TranslationRequest, TranslationResult, TwirNowPlayingTrack,
-    TwirUploadTokens, build_plugin_http_client, collect_clipboard_upload_images, compare_semver,
-    delete_donation_credential, detect_raster_image, download_remote_plugin,
-    extract_candidate_preview_urls, install_local_plugin_package, install_remote_plugin_package,
-    load_donation_sharing, load_saved_donation_credential, open_external_url,
-    play_notification_sound, read_remote_plugin_manifest, remote_manifest_url,
+    BotIntegrationsClient, BotProvider, ChannelBotPresence, ChatImagePreviewCache,
+    ClipboardUploadImage, DonationChatEntry, DonationConnectorHandle, DonationCredential,
+    DonationEndpoints, DonationProvider, DonationStatus, DonationSupervisorConfig,
+    ImageUploadResult, ImageUploaderClient, ImageUploaderError, NotificationContext,
+    NotificationDispatcher, ObsRemoteClient, ObsRemoteEvent, ObsRemoteSnapshot,
+    OverlayServerHandle, PluginChannel, PluginCommandInput, PluginHost, PluginHostAction,
+    PluginHostEvent, PluginManifest, PluginRegistration, PluginTransportMessage,
+    REMOTE_UPDATE_INTERVAL, ResolvedChatPreview, ScannedPlugin, TranslationClient,
+    TranslationRequest, TranslationResult, TwirNowPlayingTrack, TwirUploadTokens,
+    build_plugin_http_client, collect_clipboard_upload_images, compare_semver,
+    delete_donation_credential, detect_active_bots_from_logins, detect_raster_image,
+    download_remote_plugin, extract_candidate_preview_urls, install_local_plugin_package,
+    install_remote_plugin_package, load_donation_sharing, load_saved_donation_credential,
+    open_external_url, play_notification_sound, read_remote_plugin_manifest, remote_manifest_url,
     remove_plugin_package, revoke_donatex_token, save_donation_credential, save_donation_sharing,
     scan_installed_plugins, spawn_oauth_donation_connector, spawn_supervised_donation_connector,
     stage_remote_plugin_update, start_overlay_server, write_plugin_enabled_marker,
@@ -6464,12 +6465,46 @@ impl AppRuntime {
         let tx = self.ui_tx.clone();
         let waker = Arc::clone(&self.waker);
         let bot_client = self.bot_client.clone();
-        let twir_enabled = self.prefs.app_settings.twir_integration_enabled;
-        let jeetbot_enabled = self.prefs.app_settings.jeetbot_integration_enabled;
-        let fossabot_enabled = self.prefs.app_settings.fossabot_integration_enabled;
-        let nightbot_enabled = self.prefs.app_settings.nightbot_integration_enabled;
-        let potat_enabled = self.prefs.app_settings.potat_integration_enabled;
-        let supibot_enabled = self.prefs.app_settings.supibot_integration_enabled;
+        let twir_enabled = self
+            .prefs
+            .app_settings
+            .is_bot_integration_enabled(BotProvider::Twir.to_source());
+        let enabled_twitch_bots: Vec<BotProvider> = if platform == Platform::Twitch {
+            [
+                BotProvider::Jeetbot,
+                BotProvider::Fossabot,
+                BotProvider::Nightbot,
+                BotProvider::Streamlabs,
+                BotProvider::StreamElements,
+                BotProvider::Potat,
+                BotProvider::Supibot,
+            ]
+            .into_iter()
+            .filter(|provider| {
+                self.prefs
+                    .app_settings
+                    .is_bot_integration_enabled(provider.to_source())
+            })
+            .collect()
+        } else {
+            Vec::new()
+        };
+        let seen_bot_sources = if platform == Platform::Twitch {
+            let key = channel_buffer_key(platform, &norm);
+            self.recent_authors
+                .get(&key)
+                .map(|authors| {
+                    detect_active_bots_from_logins(authors.iter().map(|a| {
+                        a.username
+                            .as_deref()
+                            .filter(|s| !s.is_empty())
+                            .unwrap_or(a.display_name.as_str())
+                    }))
+                })
+                .unwrap_or_default()
+        } else {
+            HashSet::new()
+        };
         let active_twitch_uid = self
             .active_accounts
             .get(&Platform::Twitch)
@@ -6664,14 +6699,16 @@ impl AppRuntime {
                 }
             }
 
-            // Public & private bot commands across all 6 enabled providers (Twir works on Twitch,
-            // Kick, and YouTube; Jeetbot/Fossabot/Nightbot/Potat/Supibot run on Twitch).
+            // Public & private bot commands across all enabled providers (Twir works on Twitch,
+            // Kick, and YouTube; Jeetbot/Fossabot/Nightbot/Streamlabs/StreamElements/Potat/Supibot
+            // run on Twitch and are gated by live channel bot presence when known).
             let mut merged_cmds = Vec::new();
             let push_bot_entries =
                 |dst: &mut Vec<PrefixedBotCommand>,
                  entries: Vec<crate::integrations::BotCommandEntry>| {
                     for e in entries {
                         dst.push(PrefixedBotCommand {
+                            source: e.provider.to_source(),
                             prefix: e.prefix,
                             name: e.name,
                             description: e.description,
@@ -6696,78 +6733,38 @@ impl AppRuntime {
                     .await;
                 push_bot_entries(&mut merged_cmds, entries);
             }
-            if platform == Platform::Twitch {
-                if jeetbot_enabled {
-                    let entries = bot_client
-                        .fetch_bot_commands(
-                            BotProvider::Jeetbot,
-                            platform,
-                            &norm,
-                            broadcaster_id.as_deref(),
-                            active_twitch_uid.as_deref(),
-                        )
-                        .await;
-                    push_bot_entries(&mut merged_cmds, entries);
+            if platform == Platform::Twitch && !enabled_twitch_bots.is_empty() {
+                let mut presence = bot_client.fetch_twitch_channel_active_bots(&norm).await;
+                if let ChannelBotPresence::Known(ref mut active) = presence {
+                    active.extend(seen_bot_sources);
                 }
-                if fossabot_enabled {
+                for provider in enabled_twitch_bots {
+                    if !presence.allows(provider.to_source()) {
+                        continue;
+                    }
+                    let uid = (provider == BotProvider::Jeetbot)
+                        .then_some(active_twitch_uid.as_deref())
+                        .flatten();
                     let entries = bot_client
                         .fetch_bot_commands(
-                            BotProvider::Fossabot,
+                            provider,
                             platform,
                             &norm,
                             broadcaster_id.as_deref(),
-                            None,
-                        )
-                        .await;
-                    push_bot_entries(&mut merged_cmds, entries);
-                }
-                if nightbot_enabled {
-                    let entries = bot_client
-                        .fetch_bot_commands(
-                            BotProvider::Nightbot,
-                            platform,
-                            &norm,
-                            broadcaster_id.as_deref(),
-                            None,
-                        )
-                        .await;
-                    push_bot_entries(&mut merged_cmds, entries);
-                }
-                if potat_enabled {
-                    let entries = bot_client
-                        .fetch_bot_commands(
-                            BotProvider::Potat,
-                            platform,
-                            &norm,
-                            broadcaster_id.as_deref(),
-                            None,
-                        )
-                        .await;
-                    push_bot_entries(&mut merged_cmds, entries);
-                }
-                if supibot_enabled {
-                    let entries = bot_client
-                        .fetch_bot_commands(
-                            BotProvider::Supibot,
-                            platform,
-                            &norm,
-                            broadcaster_id.as_deref(),
-                            None,
+                            uid,
                         )
                         .await;
                     push_bot_entries(&mut merged_cmds, entries);
                 }
             }
-            if !merged_cmds.is_empty() {
-                Self::emit_signal_from_task(
-                    &tx,
-                    &waker,
-                    RuntimeSignal::BotCommandsLoaded {
-                        channel_key: channel_buffer_key(platform, &norm),
-                        commands: merged_cmds,
-                    },
-                );
-            }
+            Self::emit_signal_from_task(
+                &tx,
+                &waker,
+                RuntimeSignal::BotCommandsLoaded {
+                    channel_key: channel_buffer_key(platform, &norm),
+                    commands: merged_cmds,
+                },
+            );
         });
     }
 
@@ -9072,7 +9069,7 @@ impl AppRuntime {
             }
             DonationProvider::DonateX => self.config.oauth_clients.donatex_client_id.is_some(),
             DonationProvider::MemeAlerts => self.backend.is_some(),
-            DonationProvider::DonatePay => false,
+            DonationProvider::DonatePay | DonationProvider::Streamlabs => false,
         }
     }
 

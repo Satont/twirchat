@@ -8,6 +8,7 @@ export const DONATION_BRAND_ACCENTS: Record<DonationProvider, string> = {
   donatepay: '#44AB4F',
   donatex: '#B45CFF',
   memealerts: '#EA612B',
+  streamlabs: '#80F5D2',
 }
 
 // GPUI rasterizes an SVG <img> at its intrinsic size and shrinks that bitmap to the box, which
@@ -59,6 +60,12 @@ const brandMarks = {
     png: `data:image/png;base64,${marks.memeAlertsPngBase64}`,
     plate: '#FFF0DD',
     scale: 0.79,
+  },
+  // https://streamlabs.com
+  streamlabs: {
+    svg: marks.streamlabsSvg,
+    plate: '#09161D',
+    scale: 0.68,
   },
 } satisfies Record<DonationProvider, BrandMark>
 

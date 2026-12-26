@@ -2470,3 +2470,238 @@ fn kick_badge_sync_svg_rasterization_and_offscreen_trim() {
     assert!(final_freed > 0);
     assert_eq!(paint_cache.memory_bytes(), 0);
 }
+
+#[test]
+fn streamlabs_donations_normalize_single_and_multi_item_batches() {
+    use twirchat_cpui::integrations::normalize_streamlabs_donations;
+
+    let single = normalize_donation(
+        DonationProvider::Streamlabs,
+        &json!({
+            "type": "donation",
+            "event_id": "evt_single",
+            "message": [
+                {
+                    "id": "",
+                    "_id": "mongo_123",
+                    "name": "Alice",
+                    "amount": 12.5,
+                    "currency": "usd",
+                    "message": "gg!"
+                }
+            ]
+        }),
+        2_000,
+    )
+    .expect("single streamlabs donation");
+    assert_eq!(single.provider, DonationProvider::Streamlabs);
+    assert_eq!(single.id, "mongo_123");
+    assert_eq!(single.username, "Alice");
+    assert_eq!(single.amount, "12.5");
+    assert_eq!(single.currency, "USD");
+    assert_eq!(single.message, "gg!");
+
+    let batch = normalize_streamlabs_donations(
+        &json!({
+            "type": "donation",
+            "event_id": "evt_batch",
+            "message": [
+                {
+                    "id": "",
+                    "name": "Bob",
+                    "amount": "5",
+                    "currency": "EUR",
+                    "message": "first"
+                },
+                {
+                    "id": "",
+                    "name": "Carol",
+                    "amount": "10",
+                    "currency": "EUR",
+                    "message": "second"
+                }
+            ]
+        }),
+        2_001,
+    );
+    assert_eq!(batch.len(), 2);
+    assert_eq!(batch[0].id, "evt_batch:0");
+    assert_eq!(batch[1].id, "evt_batch:1");
+    assert_eq!(batch[0].username, "Bob");
+    assert_eq!(batch[1].username, "Carol");
+
+    // Non-donation events must be ignored.
+    let ignored = normalize_streamlabs_donations(
+        &json!({
+            "type": "follow",
+            "event_id": "evt_follow",
+            "message": [{ "name": "Follower" }]
+        }),
+        2_002,
+    );
+    assert!(ignored.is_empty());
+}
+
+#[test]
+fn streamlabs_cloudbot_and_streamelements_parsers_and_bot_presence() {
+    use twirchat_cpui::assets::{bot_brand_bitmap, donation_brand_bitmap};
+    use twirchat_cpui::domain::BotCommandSource;
+    use twirchat_cpui::integrations::{
+        ChannelBotPresence, is_streamlabs_cloudbot_enabled, parse_streamelements_channel_id,
+        parse_streamelements_commands, parse_streamlabs_commands, parse_streamlabs_user_token,
+        parse_twitch_chatters_presence,
+    };
+
+    // Streamlabs user token requires Twitch primary_account ownership.
+    assert_eq!(
+        parse_streamlabs_user_token(
+            &json!({
+                "token": "abc123",
+                "primary_account": { "type": "twitch_account", "username": "Satont" }
+            }),
+            "satont"
+        ),
+        Some("abc123".to_string())
+    );
+    assert_eq!(
+        parse_streamlabs_user_token(
+            &json!({
+                "token": "abc123",
+                "primary_account": { "type": "youtube_account", "username": "satont" }
+            }),
+            "satont"
+        ),
+        None
+    );
+    assert_eq!(
+        parse_streamlabs_user_token(
+            &json!({
+                "token": "abc123",
+                "primary_account": { "type": "twitch_account", "username": "someoneelse" }
+            }),
+            "satont"
+        ),
+        None
+    );
+
+    assert!(is_streamlabs_cloudbot_enabled(
+        &json!({ "enabled": true, "commands": true })
+    ));
+    assert!(!is_streamlabs_cloudbot_enabled(
+        &json!({ "enabled": true, "commands": false })
+    ));
+    assert!(!is_streamlabs_cloudbot_enabled(
+        &json!({ "enabled": false, "commands": true })
+    ));
+
+    let sl_cmds = parse_streamlabs_commands(&json!([
+        { "command": "!discord", "permission": { "level": 1 } },
+        { "command": "!DISCORD", "permission": { "level": 1 } },
+        { "command": "!modonly", "permission": { "level": 8 } },
+        { "command": "!points", "static_permission": { "level": 3 } },
+        { "command": "noprefix", "permission": { "level": 1 } },
+        { "command": "!bad cmd", "permission": { "level": 1 } }
+    ]));
+    let sl_names: Vec<&str> = sl_cmds.iter().map(|c| c.name.as_str()).collect();
+    assert_eq!(sl_names, vec!["discord", "points"]);
+
+    // StreamElements channel verification + public commands + aliases.
+    assert_eq!(
+        parse_streamelements_channel_id(
+            &json!({
+                "_id": "5f1a2b3c4d5e6f7a8b9c0d1e",
+                "provider": "twitch",
+                "username": "Satont"
+            }),
+            "satont"
+        ),
+        Some("5f1a2b3c4d5e6f7a8b9c0d1e".to_string())
+    );
+    assert_eq!(
+        parse_streamelements_channel_id(
+            &json!({
+                "_id": "not-24-hex",
+                "provider": "twitch",
+                "username": "satont"
+            }),
+            "satont"
+        ),
+        None
+    );
+
+    let se_cmds = parse_streamelements_commands(&json!([
+        {
+            "command": "socials",
+            "aliases": ["twitter", "Socials"],
+            "accessLevel": 100,
+            "enabled": true,
+            "enabledOnline": true,
+            "enabledOffline": false,
+            "hidden": false
+        },
+        {
+            "command": "modcmd",
+            "aliases": [],
+            "accessLevel": 500,
+            "enabled": true,
+            "enabledOnline": true,
+            "enabledOffline": true,
+            "hidden": false
+        },
+        {
+            "command": "disabled",
+            "aliases": [],
+            "accessLevel": 100,
+            "enabled": false,
+            "enabledOnline": true,
+            "enabledOffline": true,
+            "hidden": false
+        }
+    ]));
+    assert_eq!(se_cmds.len(), 2);
+    assert_eq!(se_cmds[0].name, "socials");
+    assert_eq!(se_cmds[0].alias_for, None);
+    assert_eq!(se_cmds[1].name, "twitter");
+    assert_eq!(se_cmds[1].alias_for.as_deref(), Some("socials"));
+
+    // Bot presence detection & fail-open behavior.
+    let known = parse_twitch_chatters_presence(&json!({
+        "data": {
+            "chatters": [
+                { "login": "viewer1" },
+                { "login": "StreamElements" },
+                { "login": "nightbot" }
+            ]
+        }
+    }));
+    assert!(known.allows(BotCommandSource::Twir));
+    assert!(known.allows(BotCommandSource::StreamElements));
+    assert!(known.allows(BotCommandSource::Nightbot));
+    assert!(!known.allows(BotCommandSource::Streamlabs));
+    assert!(!known.allows(BotCommandSource::Fossabot));
+
+    let offline = parse_twitch_chatters_presence(&json!({
+        "data": { "chatters": [] }
+    }));
+    assert_eq!(offline, ChannelBotPresence::Unknown);
+    assert!(offline.allows(BotCommandSource::Streamlabs));
+    assert!(offline.allows(BotCommandSource::StreamElements));
+
+    // Brand marks decode for Streamlabs donations and all 8 bots.
+    assert!(donation_brand_bitmap(DonationProvider::Streamlabs).is_some());
+    for source in [
+        BotCommandSource::Twir,
+        BotCommandSource::Jeetbot,
+        BotCommandSource::Fossabot,
+        BotCommandSource::Nightbot,
+        BotCommandSource::Streamlabs,
+        BotCommandSource::StreamElements,
+        BotCommandSource::Potat,
+        BotCommandSource::Supibot,
+    ] {
+        assert!(
+            bot_brand_bitmap(source).is_some(),
+            "missing icon for {source:?}"
+        );
+    }
+}

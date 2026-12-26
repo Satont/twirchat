@@ -43,6 +43,7 @@ test('relays a shared donation to other clients watching a chat the streamer own
   relay.setIdentities('streamer', [{ platform: 'twitch', accessToken: 'streamer' }])
 
   expect(await relay.share('streamer', donation('1'))).toBe(1)
+  expect(await relay.share('streamer', donation('2', 'streamlabs'))).toBe(1)
   expect(sent).toEqual([
     {
       client: 'viewer',
@@ -50,6 +51,14 @@ test('relays a shared donation to other clients watching a chat the streamer own
         type: 'shared_donation',
         channel: { platform: 'twitch', channel: 'streamer' },
         donation: donation('1'),
+      },
+    },
+    {
+      client: 'viewer',
+      message: {
+        type: 'shared_donation',
+        channel: { platform: 'twitch', channel: 'streamer' },
+        donation: donation('2', 'streamlabs'),
       },
     },
   ])

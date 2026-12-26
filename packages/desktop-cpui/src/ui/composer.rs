@@ -274,16 +274,17 @@ pub fn render_composer(
 
     // Build autocomplete suggestions for current draft BEFORE rendering input so Up/Down/Tab/Enter
     // can intercept keys cleanly. Suppress while browsing history or manually dismissed.
-    let (current_draft, suppress_autocomplete) = {
+    let (current_draft, suppress_autocomplete, bot_filter) = {
         let pane = ui_state.pane_mut(panel_id);
         (
             pane.composer.text.clone(),
             pane.composer.history_index.is_some() || pane.autocomplete_dismissed || modal_open,
+            pane.autocomplete_bot_filter,
         )
     };
     let parsed_tok = parse_token(&current_draft);
-    let suggestions = if suppress_autocomplete {
-        Vec::new()
+    let autocomplete_result = if suppress_autocomplete {
+        crate::ui::autocomplete::AutocompleteSuggestionsResult::default()
     } else {
         build_autocomplete_suggestions(
             runtime,
@@ -292,8 +293,10 @@ pub fn render_composer(
             &target_channel_slug,
             buffer_key.as_deref().unwrap_or(HOME_TAB_ID),
             sender_account.as_ref().map(|a| a.platform_user_id.as_str()),
+            bot_filter,
         )
     };
+    let suggestions = &autocomplete_result.suggestions;
     let has_suggestions = !suggestions.is_empty();
 
     let was_focused = ui.local((panel_id, "composer_focused"), || false);
@@ -341,6 +344,7 @@ pub fn render_composer(
                 let pane = ui_state.pane_mut(panel_id);
                 pane.autocomplete_dismissed = true;
                 pane.autocomplete_selected = 0;
+                pane.autocomplete_bot_filter = None;
             }
         } else {
             let is_single_line = !current_draft.contains('\n');
@@ -376,6 +380,7 @@ pub fn render_composer(
         pane.composer.edit(next);
         pane.autocomplete_selected = 0;
         pane.autocomplete_dismissed = false;
+        pane.autocomplete_bot_filter = None;
         pane.bare_tab_cycle = None;
         pane.move_caret_to_end_next = true;
     }
@@ -1200,8 +1205,14 @@ pub fn render_composer(
         && has_suggestions
         && !modal_open
         && let Some(frame_resp) = &composer_frame_resp_opt
-        && let Some(clicked_idx) =
-            render_autocomplete_popup(ui, runtime, ui_state, panel_id, frame_resp, &suggestions)
+        && let Some(clicked_idx) = render_autocomplete_popup(
+            ui,
+            runtime,
+            ui_state,
+            panel_id,
+            frame_resp,
+            &autocomplete_result,
+        )
         && let Some(chosen) = suggestions.get(clicked_idx)
     {
         let next = replace_token(&ui_state.pane_mut(panel_id).composer.text, chosen);
@@ -1209,6 +1220,7 @@ pub fn render_composer(
         pane.composer.edit(next);
         pane.autocomplete_selected = 0;
         pane.autocomplete_dismissed = false;
+        pane.autocomplete_bot_filter = None;
         pane.focus_composer_next = true;
         pane.move_caret_to_end_next = true;
     }

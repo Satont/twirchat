@@ -14,6 +14,7 @@ use tiny_skia::{Pixmap, Transform};
 pub use fonts::{INTER_VARIABLE_TTF, MANROPE_VARIABLE_TTF, build_font_set};
 pub use icons_svg::UiIcon;
 
+use crate::domain::BotCommandSource;
 use crate::model::DonationProvider;
 use crate::model::EmoteProvider;
 use crate::theme::color::color_to_rgba_u32;
@@ -25,6 +26,7 @@ pub const FFZ_LOGO_PNG: &[u8] = include_bytes!("../../../../assets/ffz_logo.png"
 
 const DONATION_BRAND_MARKS_JSON: &str =
     include_str!("../../../../assets/donation-brand-marks.json");
+const BOT_BRAND_MARKS_JSON: &str = include_str!("../../../../assets/bot-brand-marks.json");
 const KICK_BADGE_ICONS_JSON: &str = include_str!("../../../../assets/kick-badge-icons.json");
 const EMOJI_SHORTCODES_JSON: &str = include_str!("../../../../assets/emoji-shortcodes.json");
 
@@ -47,6 +49,29 @@ pub struct DonationBrandMarks {
     pub donate_pay_svg: String,
     pub donate_x_svg: String,
     pub meme_alerts_png_base64: String,
+    #[serde(default)]
+    pub streamlabs_svg: String,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BotBrandMarks {
+    #[serde(default)]
+    pub twir_svg: String,
+    #[serde(default)]
+    pub streamlabs_svg: String,
+    #[serde(default)]
+    pub nightbot_svg: String,
+    #[serde(default)]
+    pub stream_elements_png_base64: String,
+    #[serde(default)]
+    pub fossabot_png_base64: String,
+    #[serde(default)]
+    pub jeetbot_png_base64: String,
+    #[serde(default)]
+    pub supibot_png_base64: String,
+    #[serde(default)]
+    pub potat_png_base64: String,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -63,8 +88,20 @@ pub fn donation_brand_marks() -> &'static DonationBrandMarks {
             donate_pay_svg: String::new(),
             donate_x_svg: String::new(),
             meme_alerts_png_base64: String::new(),
+            streamlabs_svg: String::new(),
         })
     })
+}
+
+pub fn bot_brand_marks() -> &'static BotBrandMarks {
+    static MARKS: OnceLock<BotBrandMarks> = OnceLock::new();
+    MARKS.get_or_init(|| serde_json::from_str(BOT_BRAND_MARKS_JSON).unwrap_or_default())
+}
+
+fn decode_base64_png_bitmap(raw: &str) -> Option<Bitmap> {
+    let payload = raw.split_once(',').map_or(raw, |(_, b)| b);
+    let bytes = BASE64.decode(payload.trim()).ok()?;
+    Bitmap::from_png(&bytes).ok()
 }
 
 /// Returns the cached 64×64 rasterized brand mark bitmap for a donation provider.
@@ -73,6 +110,7 @@ pub fn donation_brand_bitmap(provider: DonationProvider) -> Option<Bitmap> {
     static DP: OnceLock<Option<Bitmap>> = OnceLock::new();
     static DX: OnceLock<Option<Bitmap>> = OnceLock::new();
     static MA: OnceLock<Option<Bitmap>> = OnceLock::new();
+    static SL: OnceLock<Option<Bitmap>> = OnceLock::new();
     let marks = donation_brand_marks();
     match provider {
         DonationProvider::DonationAlerts => DA
@@ -85,15 +123,65 @@ pub fn donation_brand_bitmap(provider: DonationProvider) -> Option<Bitmap> {
             .get_or_init(|| rasterize_color_svg(&marks.donate_x_svg, 64, 64).ok())
             .clone(),
         DonationProvider::MemeAlerts => MA
-            .get_or_init(|| {
-                let raw = marks
-                    .meme_alerts_png_base64
-                    .split_once(',')
-                    .map_or(marks.meme_alerts_png_base64.as_str(), |(_, b)| b);
-                let bytes = BASE64.decode(raw.trim()).ok()?;
-                Bitmap::from_png(&bytes).ok()
-            })
+            .get_or_init(|| decode_base64_png_bitmap(&marks.meme_alerts_png_base64))
             .clone(),
+        DonationProvider::Streamlabs => SL
+            .get_or_init(|| rasterize_color_svg(&marks.streamlabs_svg, 64, 64).ok())
+            .clone(),
+    }
+}
+
+/// Returns the cached 32×32 brand mark bitmap for a bot command source.
+pub fn bot_brand_bitmap(source: BotCommandSource) -> Option<Bitmap> {
+    static TWIR: OnceLock<Option<Bitmap>> = OnceLock::new();
+    static JEET: OnceLock<Option<Bitmap>> = OnceLock::new();
+    static FOSSA: OnceLock<Option<Bitmap>> = OnceLock::new();
+    static NIGHT: OnceLock<Option<Bitmap>> = OnceLock::new();
+    static SL: OnceLock<Option<Bitmap>> = OnceLock::new();
+    static SE: OnceLock<Option<Bitmap>> = OnceLock::new();
+    static POTAT: OnceLock<Option<Bitmap>> = OnceLock::new();
+    static SUPI: OnceLock<Option<Bitmap>> = OnceLock::new();
+    let marks = bot_brand_marks();
+    match source {
+        BotCommandSource::Twir => TWIR
+            .get_or_init(|| rasterize_color_svg(&marks.twir_svg, 32, 32).ok())
+            .clone(),
+        BotCommandSource::Jeetbot => JEET
+            .get_or_init(|| decode_base64_png_bitmap(&marks.jeetbot_png_base64))
+            .clone(),
+        BotCommandSource::Fossabot => FOSSA
+            .get_or_init(|| decode_base64_png_bitmap(&marks.fossabot_png_base64))
+            .clone(),
+        BotCommandSource::Nightbot => NIGHT
+            .get_or_init(|| rasterize_color_svg(&marks.nightbot_svg, 32, 32).ok())
+            .clone(),
+        BotCommandSource::Streamlabs => SL
+            .get_or_init(|| rasterize_color_svg(&marks.streamlabs_svg, 32, 32).ok())
+            .clone(),
+        BotCommandSource::StreamElements => SE
+            .get_or_init(|| decode_base64_png_bitmap(&marks.stream_elements_png_base64))
+            .clone(),
+        BotCommandSource::Potat => POTAT
+            .get_or_init(|| decode_base64_png_bitmap(&marks.potat_png_base64))
+            .clone(),
+        BotCommandSource::Supibot => SUPI
+            .get_or_init(|| decode_base64_png_bitmap(&marks.supibot_png_base64))
+            .clone(),
+    }
+}
+
+pub const fn bot_brand_plate_hex(source: BotCommandSource) -> Option<u32> {
+    match source {
+        BotCommandSource::Nightbot => Some(0x2563EB),
+        BotCommandSource::Streamlabs => Some(0x09161D),
+        _ => None,
+    }
+}
+
+pub const fn bot_brand_icon_scale(source: BotCommandSource) -> f32 {
+    match source {
+        BotCommandSource::Nightbot | BotCommandSource::Streamlabs => 0.78,
+        _ => 1.0,
     }
 }
 
