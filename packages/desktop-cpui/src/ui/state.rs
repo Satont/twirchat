@@ -11,6 +11,7 @@ use crate::model::{
     AppSettings, DockSide, Language, NormalizedChatMessage, Platform, SplitDirection,
 };
 use crate::runtime::EnrichedChatRow;
+use crate::ui::autoscroll::ChatAutoscrollState;
 use crate::ui::drawers_modals::{
     ChatThreadTarget, ComposerImageUploadState, DialogsUiState, WhisperTarget,
 };
@@ -233,6 +234,8 @@ pub struct UiState {
     pub divider_drag: Option<DividerDragState>,
     pub tab_drag: Option<TabDragState>,
     pub pane_drag: Option<PaneDragState>,
+    pub autoscroll: Option<ChatAutoscrollState>,
+    pub autoscroll_consumed_frame: bool,
     pub tab_context_menu: Option<TabContextMenuState>,
     pub message_menu: Option<MessageMenuTarget>,
     pub registered_fonts: RegisteredFonts,
@@ -284,6 +287,8 @@ impl Default for UiState {
             divider_drag: None,
             tab_drag: None,
             pane_drag: None,
+            autoscroll: None,
+            autoscroll_consumed_frame: false,
             tab_context_menu: None,
             message_menu: None,
             registered_fonts: RegisteredFonts::default(),
@@ -338,6 +343,12 @@ impl UiState {
         self.panes.entry(pane_id.to_string()).or_default()
     }
 
+    pub fn is_autoscroll_active_for(&self, pane_id: &str) -> bool {
+        self.autoscroll
+            .as_ref()
+            .is_some_and(|state| state.pane_id == pane_id)
+    }
+
     pub fn open_add_channel(
         &mut self,
         target_panel_id: Option<String>,
@@ -384,6 +395,7 @@ impl UiState {
     }
 
     pub fn close_popups(&mut self) {
+        self.autoscroll = None;
         self.tab_context_menu = None;
         self.message_menu = None;
         for pane in self.panes.values_mut() {

@@ -11,6 +11,7 @@ use crate::i18n::{resume_live_pill, tr};
 use crate::model::{ChatTheme, NoticeKind, PanelContent};
 use crate::runtime::{AppRuntime, EnrichedChatRow, HOME_TAB_ID, channel_buffer_key};
 use crate::theme::clamp_app_font_size;
+use crate::ui::autoscroll::step_pane_autoscroll;
 use crate::ui::drawers_modals::{
     ChatThreadTarget, render_chat_thread_drawer, render_whisper_thread_drawer,
 };
@@ -126,11 +127,13 @@ pub fn render_chat_view(
     let show_twitch_join_part = runtime.effective_app_settings().show_twitch_join_part;
 
     let selection_paused = selection::is_pane_selection_paused(panel_id);
+    let autoscroll_active_here = ui_state.is_autoscroll_active_for(panel_id);
 
     let (
         mentions_only,
         search_active,
         search_query_rev,
+        pane_or_selection_paused,
         is_paused,
         scroll_to_end_next,
         scroll_to_top_next,
@@ -141,7 +144,8 @@ pub fn render_chat_view(
         cache_hit,
     ) = {
         let pane = ui_state.pane_mut(panel_id);
-        let paused_now = pane.is_paused() || selection_paused;
+        let pane_or_selection_paused = pane.is_paused() || selection_paused;
+        let paused_now = pane_or_selection_paused || autoscroll_active_here;
         if paused_now {
             if raw_total > pane.last_seen_total {
                 pane.missed_while_paused += raw_total - pane.last_seen_total;
@@ -177,6 +181,7 @@ pub fn render_chat_view(
             pane.mentions_only,
             search_active,
             pane.search_query_rev,
+            pane_or_selection_paused,
             paused_now,
             pane.scroll_to_end_next,
             pane.scroll_to_top_next,
@@ -320,6 +325,8 @@ pub fn render_chat_view(
         || ui_state.tab_context_menu.is_some()
         || pane_has_popup;
     let message_menu_open = ui_state.message_menu.is_some();
+    let autoscroll_blocks_selection =
+        ui_state.autoscroll.is_some() || ui_state.autoscroll_consumed_frame;
 
     let sel_fmt = selection::SelectionRowFormat {
         compact: !modern,
@@ -339,7 +346,7 @@ pub fn render_chat_view(
         &sel_fmt,
         theme.accent.primary.alpha(0.35),
         runtime.prefs.chat_pause.double_click_links,
-        popup_or_modal_open,
+        popup_or_modal_open || autoscroll_blocks_selection,
         message_menu_open,
     );
 
@@ -422,33 +429,65 @@ pub fn render_chat_view(
                 .bg(theme.scrollbar);
         }
 
-        if edge_scroll_delta.abs() > 0.01 {
-            let cur = ui.scroll_offset(&list_resp);
-            ui.set_scroll_offset(&list_resp, (cur + edge_scroll_delta).max(0.0));
-            ui.request_repaint();
-        } else if scroll_to_end_next {
-            ui.scroll_to_end(&list_resp);
-        } else if scroll_to_top_next {
-            ui.set_scroll_offset(&list_resp, 0.0);
-        } else if let Some(target_mid) = scroll_to_message_id.as_deref()
-            && let Some(idx) = visible_rows.iter().position(|r| r.message.id == target_mid)
-        {
-            ui.scroll_to_row(&list_resp, idx);
-        } else if scroll_page_delta != 0 {
-            let cur = ui.scroll_offset(&list_resp);
-            let step = ui
-                .scroll_metrics(&list_resp)
-                .map(|m| (m.viewport * 0.8).max(160.0))
-                .unwrap_or(280.0);
-            ui.set_scroll_offset(
-                &list_resp,
-                (cur + step * f32::from(scroll_page_delta)).max(0.0),
-            );
+        let over_link = ui.input().pointer.is_some_and(|(px, py)| {
+            sel_ctx.frame_units.iter().any(|u| {
+                u.is_link
+                    && u.rect.w > 0.0
+                    && u.rect.h > 0.0
+                    && px >= u.rect.x
+                    && px <= u.rect.x + u.rect.w
+                    && py >= u.rect.y
+                    && py <= u.rect.y + u.rect.h
+            })
+        });
+        let autoscroll_blocked = popup_or_modal_open
+            || message_menu_open
+            || ui_state.divider_drag.is_some()
+            || ui_state.tab_drag.is_some()
+            || ui_state.pane_drag.is_some();
+        let autoscroll_outcome = step_pane_autoscroll(
+            ui,
+            ui_state,
+            panel_id,
+            &list_resp,
+            &sel_ctx.frame_excluded,
+            over_link,
+            autoscroll_blocked,
+        );
+
+        if autoscroll_outcome.active {
+            list_is_at_end = autoscroll_outcome
+                .scrolled_at_end
+                .unwrap_or_else(|| ui.is_scrolled_to_end(&list_resp));
+        } else {
+            if edge_scroll_delta.abs() > 0.01 {
+                let cur = ui.scroll_offset(&list_resp);
+                ui.set_scroll_offset(&list_resp, (cur + edge_scroll_delta).max(0.0));
+                ui.request_repaint();
+            } else if scroll_to_end_next {
+                ui.scroll_to_end(&list_resp);
+            } else if scroll_to_top_next {
+                ui.set_scroll_offset(&list_resp, 0.0);
+            } else if let Some(target_mid) = scroll_to_message_id.as_deref()
+                && let Some(idx) = visible_rows.iter().position(|r| r.message.id == target_mid)
+            {
+                ui.scroll_to_row(&list_resp, idx);
+            } else if scroll_page_delta != 0 {
+                let cur = ui.scroll_offset(&list_resp);
+                let step = ui
+                    .scroll_metrics(&list_resp)
+                    .map(|m| (m.viewport * 0.8).max(160.0))
+                    .unwrap_or(280.0);
+                ui.set_scroll_offset(
+                    &list_resp,
+                    (cur + step * f32::from(scroll_page_delta)).max(0.0),
+                );
+            }
+            list_is_at_end = ui.is_scrolled_to_end(&list_resp);
         }
-        list_is_at_end = ui.is_scrolled_to_end(&list_resp);
 
         // Floating Paused / Resume live chat pill (`ref-paused-reply-picker.png`).
-        if is_paused || !list_is_at_end {
+        if pane_or_selection_paused || !list_is_at_end {
             let label = resume_live_pill(lang, missed);
             let (_, pill_resp) = ui
                 .row()
@@ -493,7 +532,10 @@ pub fn render_chat_view(
             panel_id,
             sel_ctx,
             list_resp.rect(),
-            popup_or_modal_open || message_menu_open,
+            popup_or_modal_open
+                || message_menu_open
+                || ui_state.autoscroll.is_some()
+                || ui_state.autoscroll_consumed_frame,
         );
 
         // Pane-anchored ChatThreadPanel & WhisperThreadPanel drawers (bottom-right)
