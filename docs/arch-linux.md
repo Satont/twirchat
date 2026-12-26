@@ -4,8 +4,9 @@ Every stable TwirChat GitHub Release includes Arch Linux and portable Linux x86_
 the AppImage, and updates the AUR `twirchat-bin` package automatically when AUR publishing is
 configured:
 
-- **AUR (`twirchat-bin`)** — prebuilt binary package (`provides=('twirchat')`,
-  `conflicts=('twirchat')`) updated from each stable GitHub Release.
+- **AUR ([`twirchat-bin`](https://aur.archlinux.org/pkgbase/twirchat-bin))** — prebuilt binary
+  package (`provides=('twirchat')`, `conflicts=('twirchat')`) updated from each stable GitHub
+  Release.
 - **`PKGBUILD`** — ready-to-build Arch `PKGBUILD` for `twirchat-bin`, pinned to the release version
   and SHA-256 checksum of the portable archive (`makepkg -si`).
 - **`dev.twirchat.app-linux-x64.pkg.tar.zst`** — prebuilt `pacman` package (`pkgname = twirchat-bin`)
