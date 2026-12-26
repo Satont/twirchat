@@ -731,6 +731,26 @@ pub struct AppSettings {
     pub self_ping: SelfPingConfig,
 }
 
+impl AppSettings {
+    pub const fn is_bot_integration_enabled(
+        &self,
+        source: crate::domain::BotCommandSource,
+    ) -> bool {
+        match source {
+            crate::domain::BotCommandSource::Twir => self.twir_integration_enabled,
+            crate::domain::BotCommandSource::Jeetbot => self.jeetbot_integration_enabled,
+            crate::domain::BotCommandSource::Fossabot => self.fossabot_integration_enabled,
+            crate::domain::BotCommandSource::Nightbot => self.nightbot_integration_enabled,
+            crate::domain::BotCommandSource::Streamlabs => self.streamlabs_integration_enabled,
+            crate::domain::BotCommandSource::StreamElements => {
+                self.stream_elements_integration_enabled
+            }
+            crate::domain::BotCommandSource::Potat => self.potat_integration_enabled,
+            crate::domain::BotCommandSource::Supibot => self.supibot_integration_enabled,
+        }
+    }
+}
+
 impl Default for AppSettings {
     fn default() -> Self {
         Self {

@@ -409,6 +409,36 @@ pub fn derive_backend_ws_url(backend_url: &str) -> String {
     }
 }
 
+/// Parses simple `.env` `KEY=VALUE` lines (ignoring blank lines and `#` comments,
+/// stripping optional `export ` prefixes and matching surrounding quotes).
+pub fn parse_dotenv(contents: &str) -> std::collections::HashMap<String, String> {
+    let mut map = std::collections::HashMap::new();
+    for raw_line in contents.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let line = line.strip_prefix("export ").map_or(line, str::trim_start);
+        let Some((raw_key, raw_val)) = line.split_once('=') else {
+            continue;
+        };
+        let key = raw_key.trim();
+        if key.is_empty() {
+            continue;
+        }
+        let val = raw_val.trim();
+        let unquoted = if (val.starts_with('"') && val.ends_with('"') && val.len() >= 2)
+            || (val.starts_with('\'') && val.ends_with('\'') && val.len() >= 2)
+        {
+            &val[1..val.len() - 1]
+        } else {
+            val
+        };
+        map.insert(key.to_string(), unquoted.to_string());
+    }
+    map
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;
@@ -533,34 +563,4 @@ mod tests {
         assert_eq!(parsed.get("EMPTY").map(String::as_str), Some(""));
         assert!(!parsed.contains_key("INVALID_LINE"));
     }
-}
-
-/// Parses simple `.env` `KEY=VALUE` lines (ignoring blank lines and `#` comments,
-/// stripping optional `export ` prefixes and matching surrounding quotes).
-pub fn parse_dotenv(contents: &str) -> std::collections::HashMap<String, String> {
-    let mut map = std::collections::HashMap::new();
-    for raw_line in contents.lines() {
-        let line = raw_line.trim();
-        if line.is_empty() || line.starts_with('#') {
-            continue;
-        }
-        let line = line.strip_prefix("export ").map_or(line, str::trim_start);
-        let Some((raw_key, raw_val)) = line.split_once('=') else {
-            continue;
-        };
-        let key = raw_key.trim();
-        if key.is_empty() {
-            continue;
-        }
-        let val = raw_val.trim();
-        let unquoted = if (val.starts_with('"') && val.ends_with('"') && val.len() >= 2)
-            || (val.starts_with('\'') && val.ends_with('\'') && val.len() >= 2)
-        {
-            &val[1..val.len() - 1]
-        } else {
-            val
-        };
-        map.insert(key.to_string(), unquoted.to_string());
-    }
-    map
 }

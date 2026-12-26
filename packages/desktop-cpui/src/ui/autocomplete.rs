@@ -28,32 +28,19 @@ pub struct AutocompleteSuggestionsResult {
 
 fn enabled_bot_command_sources(runtime: &AppRuntime) -> Vec<BotCommandSource> {
     let app = &runtime.prefs.app_settings;
-    let mut sources = Vec::new();
-    if app.twir_integration_enabled {
-        sources.push(BotCommandSource::Twir);
-    }
-    if app.jeetbot_integration_enabled {
-        sources.push(BotCommandSource::Jeetbot);
-    }
-    if app.fossabot_integration_enabled {
-        sources.push(BotCommandSource::Fossabot);
-    }
-    if app.nightbot_integration_enabled {
-        sources.push(BotCommandSource::Nightbot);
-    }
-    if app.streamlabs_integration_enabled {
-        sources.push(BotCommandSource::Streamlabs);
-    }
-    if app.stream_elements_integration_enabled {
-        sources.push(BotCommandSource::StreamElements);
-    }
-    if app.potat_integration_enabled {
-        sources.push(BotCommandSource::Potat);
-    }
-    if app.supibot_integration_enabled {
-        sources.push(BotCommandSource::Supibot);
-    }
-    sources
+    [
+        BotCommandSource::Twir,
+        BotCommandSource::Jeetbot,
+        BotCommandSource::Fossabot,
+        BotCommandSource::Nightbot,
+        BotCommandSource::Streamlabs,
+        BotCommandSource::StreamElements,
+        BotCommandSource::Potat,
+        BotCommandSource::Supibot,
+    ]
+    .into_iter()
+    .filter(|&source| app.is_bot_integration_enabled(source))
+    .collect()
 }
 
 /// Computes live autocomplete suggestions for `@mention`, `:emote`, `/command`, or `!bot-cmd`.

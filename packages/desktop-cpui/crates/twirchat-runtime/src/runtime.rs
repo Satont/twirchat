@@ -6465,14 +6465,30 @@ impl AppRuntime {
         let tx = self.ui_tx.clone();
         let waker = Arc::clone(&self.waker);
         let bot_client = self.bot_client.clone();
-        let twir_enabled = self.prefs.app_settings.twir_integration_enabled;
-        let jeetbot_enabled = self.prefs.app_settings.jeetbot_integration_enabled;
-        let fossabot_enabled = self.prefs.app_settings.fossabot_integration_enabled;
-        let nightbot_enabled = self.prefs.app_settings.nightbot_integration_enabled;
-        let streamlabs_enabled = self.prefs.app_settings.streamlabs_integration_enabled;
-        let stream_elements_enabled = self.prefs.app_settings.stream_elements_integration_enabled;
-        let potat_enabled = self.prefs.app_settings.potat_integration_enabled;
-        let supibot_enabled = self.prefs.app_settings.supibot_integration_enabled;
+        let twir_enabled = self
+            .prefs
+            .app_settings
+            .is_bot_integration_enabled(BotProvider::Twir.to_source());
+        let enabled_twitch_bots: Vec<BotProvider> = if platform == Platform::Twitch {
+            [
+                BotProvider::Jeetbot,
+                BotProvider::Fossabot,
+                BotProvider::Nightbot,
+                BotProvider::Streamlabs,
+                BotProvider::StreamElements,
+                BotProvider::Potat,
+                BotProvider::Supibot,
+            ]
+            .into_iter()
+            .filter(|provider| {
+                self.prefs
+                    .app_settings
+                    .is_bot_integration_enabled(provider.to_source())
+            })
+            .collect()
+        } else {
+            Vec::new()
+        };
         let seen_bot_sources = if platform == Platform::Twitch {
             let key = channel_buffer_key(platform, &norm);
             self.recent_authors
@@ -6717,105 +6733,28 @@ impl AppRuntime {
                     .await;
                 push_bot_entries(&mut merged_cmds, entries);
             }
-            if platform == Platform::Twitch {
-                let any_twitch_bot_enabled = jeetbot_enabled
-                    || fossabot_enabled
-                    || nightbot_enabled
-                    || streamlabs_enabled
-                    || stream_elements_enabled
-                    || potat_enabled
-                    || supibot_enabled;
-                if any_twitch_bot_enabled {
-                    let mut presence = bot_client.fetch_twitch_channel_active_bots(&norm).await;
-                    if let ChannelBotPresence::Known(ref mut active) = presence {
-                        active.extend(seen_bot_sources);
+            if platform == Platform::Twitch && !enabled_twitch_bots.is_empty() {
+                let mut presence = bot_client.fetch_twitch_channel_active_bots(&norm).await;
+                if let ChannelBotPresence::Known(ref mut active) = presence {
+                    active.extend(seen_bot_sources);
+                }
+                for provider in enabled_twitch_bots {
+                    if !presence.allows(provider.to_source()) {
+                        continue;
                     }
-                    if jeetbot_enabled && presence.allows(BotProvider::Jeetbot.to_source()) {
-                        let entries = bot_client
-                            .fetch_bot_commands(
-                                BotProvider::Jeetbot,
-                                platform,
-                                &norm,
-                                broadcaster_id.as_deref(),
-                                active_twitch_uid.as_deref(),
-                            )
-                            .await;
-                        push_bot_entries(&mut merged_cmds, entries);
-                    }
-                    if fossabot_enabled && presence.allows(BotProvider::Fossabot.to_source()) {
-                        let entries = bot_client
-                            .fetch_bot_commands(
-                                BotProvider::Fossabot,
-                                platform,
-                                &norm,
-                                broadcaster_id.as_deref(),
-                                None,
-                            )
-                            .await;
-                        push_bot_entries(&mut merged_cmds, entries);
-                    }
-                    if nightbot_enabled && presence.allows(BotProvider::Nightbot.to_source()) {
-                        let entries = bot_client
-                            .fetch_bot_commands(
-                                BotProvider::Nightbot,
-                                platform,
-                                &norm,
-                                broadcaster_id.as_deref(),
-                                None,
-                            )
-                            .await;
-                        push_bot_entries(&mut merged_cmds, entries);
-                    }
-                    if streamlabs_enabled && presence.allows(BotProvider::Streamlabs.to_source()) {
-                        let entries = bot_client
-                            .fetch_bot_commands(
-                                BotProvider::Streamlabs,
-                                platform,
-                                &norm,
-                                broadcaster_id.as_deref(),
-                                None,
-                            )
-                            .await;
-                        push_bot_entries(&mut merged_cmds, entries);
-                    }
-                    if stream_elements_enabled
-                        && presence.allows(BotProvider::StreamElements.to_source())
-                    {
-                        let entries = bot_client
-                            .fetch_bot_commands(
-                                BotProvider::StreamElements,
-                                platform,
-                                &norm,
-                                broadcaster_id.as_deref(),
-                                None,
-                            )
-                            .await;
-                        push_bot_entries(&mut merged_cmds, entries);
-                    }
-                    if potat_enabled && presence.allows(BotProvider::Potat.to_source()) {
-                        let entries = bot_client
-                            .fetch_bot_commands(
-                                BotProvider::Potat,
-                                platform,
-                                &norm,
-                                broadcaster_id.as_deref(),
-                                None,
-                            )
-                            .await;
-                        push_bot_entries(&mut merged_cmds, entries);
-                    }
-                    if supibot_enabled && presence.allows(BotProvider::Supibot.to_source()) {
-                        let entries = bot_client
-                            .fetch_bot_commands(
-                                BotProvider::Supibot,
-                                platform,
-                                &norm,
-                                broadcaster_id.as_deref(),
-                                None,
-                            )
-                            .await;
-                        push_bot_entries(&mut merged_cmds, entries);
-                    }
+                    let uid = (provider == BotProvider::Jeetbot)
+                        .then_some(active_twitch_uid.as_deref())
+                        .flatten();
+                    let entries = bot_client
+                        .fetch_bot_commands(
+                            provider,
+                            platform,
+                            &norm,
+                            broadcaster_id.as_deref(),
+                            uid,
+                        )
+                        .await;
+                    push_bot_entries(&mut merged_cmds, entries);
                 }
             }
             Self::emit_signal_from_task(
