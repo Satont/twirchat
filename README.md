@@ -163,23 +163,38 @@ Download the package for your platform and `SHA256SUMS` from the
 [latest release](https://github.com/Satont/twirchat/releases/latest). Compare the package's SHA-256
 checksum with its entry before running it.
 
-| Platform            | Package and requirements                                                                                                                                                                                                   |
-| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Linux x64           | AppImage (`chmod +x` and run; self-updating via Velopack), Arch Linux `.pkg.tar.zst` (`pacman`), or portable `.tar.gz`. Requires glibc 2.35+ (CPU-rendered; no GPU/Vulkan required; FUSE 2 only needed to mount AppImage). |
-| Windows x64         | Run the Setup `.exe`. Use `Get-FileHash -Algorithm SHA256 <file>` to check it in PowerShell.                                                                                                                               |
-| macOS Apple Silicon | Run the `.pkg` or install `TwirChat.app` from the archive. Requires macOS 13+ on Apple Silicon (arm64). Check with `shasum -a 256 <file>`.                                                                                 |
+| Platform            | Package and requirements                                                                                                                                                                                                                                                                                |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Linux x64           | AUR [`twirchat-bin`](https://aur.archlinux.org/pkgbase/twirchat-bin) (Arch Linux), AppImage (`chmod +x` and run; self-updating via Velopack), Arch `.pkg.tar.zst` (`pacman`), or portable `.tar.gz`. Requires glibc 2.35+ (CPU-rendered; no GPU/Vulkan required; FUSE 2 only needed to mount AppImage). |
+| Windows x64         | Run the Setup `.exe`. Use `Get-FileHash -Algorithm SHA256 <file>` to check it in PowerShell.                                                                                                                                                                                                            |
+| macOS Apple Silicon | Run the `.pkg` or install `TwirChat.app` from the archive. Requires macOS 13+ on Apple Silicon (arm64). Check with `shasum -a 256 <file>`.                                                                                                                                                              |
+
+### Arch Linux (AUR)
+
+Install [`twirchat-bin`](https://aur.archlinux.org/pkgbase/twirchat-bin) from the AUR using your
+preferred AUR helper:
+
+```bash
+yay -S twirchat-bin
+# or
+paru -S twirchat-bin
+```
+
+Subsequent system updates (`yay -Syu` / `paru -Syu`) upgrade `twirchat-bin` automatically whenever a
+new stable release is published. For `makepkg`, prebuilt `.pkg.tar.zst`, portable `.tar.gz`, and
+migrating from AppImage, see the [Arch Linux install and update guide](docs/arch-linux.md).
+
+### Checksums and updates
 
 On Linux, run `sha256sum --check --ignore-missing SHA256SUMS` in the download directory. The
 [Linux install script](scripts/install-linux.sh) checks the AppImage and adds a launcher to your
-application menu. On Arch Linux (or if you prefer not to use AppImage), see the
-[Arch Linux install and update guide](docs/arch-linux.md) for the AUR `twirchat-bin` package,
-`PKGBUILD` (`makepkg -si`), `.pkg.tar.zst`, and portable `.tar.gz` instructions.
+application menu.
 
 Packaged Velopack builds (AppImage, Windows `.exe`, macOS `.pkg`) can download updates in the app
 and apply them on restart. Keep the Linux AppImage in a writable directory for updates. Arch
-`.pkg.tar.zst` and portable `.tar.gz` builds update outside the app via `pacman` or by replacing the
-extracted files. If you're switching from the old desktop distribution, back up `~/.twirchat` and
-install the current package manually once. See the
+(AUR / `.pkg.tar.zst`) and portable `.tar.gz` builds update outside the app via your AUR helper,
+`pacman`, or by replacing the extracted files. If you're switching from the old desktop
+distribution, back up `~/.twirchat` and install the current package manually once. See the
 [release guide](docs/releasing.md#install-and-update) for package signing and update details.
 
 ### Diagnostic logs
