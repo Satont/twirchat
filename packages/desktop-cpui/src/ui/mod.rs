@@ -1,4 +1,5 @@
 pub mod autocomplete;
+pub mod autoscroll;
 pub mod chat_view;
 pub mod composer;
 pub mod drawers_modals;
@@ -829,6 +830,13 @@ impl cpui::App for TwirChatApp {
             .image_cache
             .advance_animations(now, self.runtime.frame_no);
 
+        autoscroll::begin_autoscroll_frame(
+            ui,
+            &mut self.ui_state,
+            &self.runtime.active_tab_id,
+            &self.last_active_tab_id,
+        );
+
         self.handle_global_shortcuts(ui);
 
         let theme = self.runtime.resolved_theme;
@@ -928,6 +936,7 @@ impl cpui::App for TwirChatApp {
             &mut self.ui_state.main_view,
             &mut self.ui_state.settings_ui,
         );
+        autoscroll::render_autoscroll_overlay(ui, &mut self.ui_state, &self.runtime.resolved_theme);
 
         // 4. Global top-center ChatNotice toast (matches GPUIX `App.tsx:ChatNotice`)
         let mut dismiss_toast = false;
@@ -947,6 +956,7 @@ impl cpui::App for TwirChatApp {
                 && self.ui_state.main_view != ActiveMainView::Chat)
         {
             crate::ui::chat_view::selection::clear_active_selection();
+            self.ui_state.autoscroll = None;
             self.last_active_tab_id = self.runtime.active_tab_id.clone();
             self.last_main_view = self.ui_state.main_view;
         } else if self.ui_state.main_view != self.last_main_view {
