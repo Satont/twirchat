@@ -823,22 +823,24 @@ pub fn render_user_card_dialog(
                 .overflow_hidden()
                 .children_with_response(|ui| {
                     // Top bar with Pin + Close buttons
-                    ui.row()
-                        .w_fill()
-                        .px(16)
-                        .py(10)
-                        .justify_between()
-                        .items_center()
-                        .children(|ui| {
-                            ui.row().gap(8).items_center().children(|ui| {
+                    ui.stack().w_fill().px(16).py(10).children(|ui| {
+                        ui.row()
+                            .w_fill()
+                            .min_h(26)
+                            .justify_center()
+                            .items_center()
+                            .gap(8)
+                            .children(|ui| {
                                 platform_icon(ui, &mut runtime.icon_cache, &theme, platform, 15.0);
-                                ui.text(match lang {
-                                    Language::En => format!("User Card — #{channel_id}"),
-                                    Language::Ru => format!("Профиль пользователя — #{channel_id}"),
-                                })
-                                .text_size(13)
-                                .font_semibold()
-                                .text_color(theme.text);
+                                let channel_name = channel_id.to_uppercase();
+                                let window_title = match lang {
+                                    Language::En => format!("User Card @{channel_name}"),
+                                    Language::Ru => format!("Профиль пользователя @{channel_name}"),
+                                };
+                                ui.text(window_title)
+                                    .text_size(13)
+                                    .font_semibold()
+                                    .text_color(theme.text);
                                 if pinned {
                                     ui.row()
                                         .px(6)
@@ -853,7 +855,13 @@ pub fn render_user_card_dialog(
                                         });
                                 }
                             });
-                            ui.row().gap(4).items_center().children(|ui| {
+                        ui.row()
+                            .w_fill()
+                            .min_h(26)
+                            .justify_end()
+                            .items_center()
+                            .gap(4)
+                            .children(|ui| {
                                 if icon_button(
                                     ui,
                                     &mut runtime.icon_cache,
@@ -895,7 +903,7 @@ pub fn render_user_card_dialog(
                                     dismissed = true;
                                 }
                             });
-                        });
+                    });
                     hairline_h(ui, theme.border);
 
                     // Hero UserCardHeader (`rounded(16)`)
@@ -1101,8 +1109,8 @@ fn render_user_card_hero_header(
             .children(|ui| {
                 // Banner image overlay if available
                 if let Some(bmp) = &banner_bmp {
-                    ui.row().absolute().inset(0).opacity(0.38).children(|ui| {
-                        ui.image(bmp).size(banner_w.max(200.0), 140.0);
+                    ui.row().absolute().inset(0).opacity(0.85).children(|ui| {
+                        ui.image(bmp).size(banner_w.max(200.0), 180.0);
                     });
                 }
 
@@ -1144,7 +1152,7 @@ fn render_user_card_hero_header(
                                 .children(|ui| {
                                     ui.row()
                                         .px(10)
-                                        .py(3)
+                                        .py(8)
                                         .gap(6)
                                         .rounded(12)
                                         .bg(Color::hex(0x000000).alpha(0.55))
@@ -1155,7 +1163,7 @@ fn render_user_card_hero_header(
                                                 .text_size(20)
                                                 .font_bold()
                                                 .text_color(Color::hex(0xFFFFFF));
-                                            for badge in badges.iter().take(8) {
+                                            for badge in badges.iter() {
                                                 render_user_card_badge_tile(
                                                     ui, runtime, theme, badge, 20.0,
                                                 );
@@ -1165,7 +1173,7 @@ fn render_user_card_hero_header(
                                     let (_, open_btn) = ui
                                         .row()
                                         .px(12)
-                                        .py(6)
+                                        .py(8)
                                         .gap(6)
                                         .rounded(10)
                                         .bg(Color::hex(0x000000).alpha(0.45))
@@ -1197,7 +1205,7 @@ fn render_user_card_hero_header(
                             ui.flow().w_fill().gap(6).items_center().children(|ui| {
                                 ui.row()
                                     .px(10)
-                                    .py(3)
+                                    .py(8)
                                     .rounded(12)
                                     .bg(Color::hex(0x000000).alpha(0.55))
                                     .border(1, Color::hex(0xFFFFFF).alpha(0.26))
@@ -1429,7 +1437,7 @@ fn render_profile_tab(
                     // Followers
                     let followers_str = card
                         .follower_count
-                        .map(|n| format!("{n} ({})", format_viewer_count(n)))
+                        .map(|n| format!("{}", format_viewer_count(n)))
                         .unwrap_or_else(|| "—".to_string());
                     profile_detail_row(
                         ui,
@@ -1662,22 +1670,19 @@ fn render_profile_tab(
         .as_ref()
         .map(|h| h.user.created_at.as_str())
         .filter(|s| !s.is_empty())
-        .map(format_age_from_iso)
+        .map(|iso| format_age_from_iso(iso, lang))
         .unwrap_or_else(|| tr(lang, "Unavailable", "Недоступно").to_string());
     let follow_age = card
         .helix_info
         .as_ref()
         .and_then(|h| h.followed_at.as_deref())
-        .map(format_age_from_iso)
+        .map(|iso| format_age_from_iso(iso, lang))
         .unwrap_or_else(|| tr(lang, "Not following", "Не отслеживает").to_string());
     let resolved_sub_months = card
         .sub_months
         .or_else(|| find_user_sub_months(runtime, platform, user_id, username));
     let sub_duration = resolved_sub_months
-        .map(|m| match lang {
-            Language::En => format!("{m} months"),
-            Language::Ru => format!("{m} мес."),
-        })
+        .map(|m| format_sub_months(m, lang))
         .or_else(|| {
             card.helix_info.as_ref().and_then(|h| {
                 h.subscription_tier.as_deref().map(|tier| {
@@ -1708,7 +1713,10 @@ fn render_profile_tab(
                 Language::Ru => format!("{m} мес."),
             })
         })
-        .unwrap_or_else(|| "—".to_string());
+        .unwrap_or_else(|| match lang {
+            Language::En => "User not subscribe yet".to_string(),
+            Language::Ru => "Пользователь не был подписан на канал".to_string(),
+        });
 
     ui.column()
         .w_fill()
@@ -1731,15 +1739,19 @@ fn render_profile_tab(
                     .text_size(11)
                     .font_bold()
                     .text_color(theme.text2);
-                    if action_button(
+                    if icon_button(
                         ui,
-                        theme,
-                        tr(lang, "Refresh", "Обновить"),
-                        ActionButtonVariant::Default,
+                        &mut runtime.icon_cache,
+                        &theme,
+                        UiIcon::Refresh,
+                        24.0,
+                        14.0,
+                        6.0,
+                        false,
                         card.loading_metadata,
+                        Some(tr(lang, "Refresh", "Обновить")),
                     )
                     .clicked()
-                        && !card.loading_metadata
                     {
                         *trigger_refresh = true;
                     }
@@ -3142,7 +3154,6 @@ fn collect_user_badges(
                         out.push(b.clone());
                     }
                 }
-                break;
             }
         }
     }
@@ -3240,6 +3251,40 @@ fn format_sub_tier(tier: &str) -> &str {
     }
 }
 
+fn format_sub_months(months: u32, lang: Language) -> String {
+    let month_in_year = 12;
+    if months > month_in_year {
+        let years = months / month_in_year;
+        let rem = months % month_in_year;
+        match lang {
+            Language::En => {
+                if rem == 0 {
+                    format!("{years} year(s)")
+                } else {
+                    format!("{years} year(s) {rem} month(s)")
+                }
+            }
+            Language::Ru => {
+                if rem == 0 {
+                    format!("{years} г.")
+                } else {
+                    format!("{years} г. {rem} мес.")
+                }
+            }
+        }
+    } else if months > 1 && month_in_year < 12 {
+        match lang {
+            Language::En => format!("{months} months"),
+            Language::Ru => format!("{months} мес."),
+        }
+    } else {
+        match lang {
+            Language::En => format!("{months} month"),
+            Language::Ru => format!("{months} месяц"),
+        }
+    }
+}
+
 fn capitalize_first(s: &str) -> String {
     let mut chars = s.chars();
     match chars.next() {
@@ -3248,7 +3293,7 @@ fn capitalize_first(s: &str) -> String {
     }
 }
 
-pub fn format_age_from_iso(iso: &str) -> String {
+pub fn format_age_from_iso(iso: &str, lang: Language) -> String {
     let Ok(parsed) = DateTime::parse_from_rfc3339(iso) else {
         return iso.to_string();
     };
@@ -3259,13 +3304,21 @@ pub fn format_age_from_iso(iso: &str) -> String {
     let years = total_days / 365;
     let months = (total_days % 365) / 30;
     let days = (total_days % 365) % 30;
-    let date_part = then.format("%Y-%m-%d").to_string();
-    if years > 0 {
-        format!("{years}y {months}mo ({date_part})")
-    } else if months > 0 {
-        format!("{months}mo {days}d ({date_part})")
-    } else {
-        format!("{days}d ({date_part})")
+    let date_part = then.format("%d-%m-%Y").to_string();
+
+    match (years > 0, months > 0) {
+        (true, _) => match lang {
+            Language::En => format!("{years}y {months}mo before (created {date_part})"),
+            Language::Ru => format!("{years} г. {months} мес. назад (создан {date_part})"),
+        },
+        (false, true) => match lang {
+            Language::En => format!("{months}mo {days}d before (created {date_part})"),
+            Language::Ru => format!("{months} мес. {days} дн. назад (создан {date_part})"),
+        },
+        (false, false) => match lang {
+            Language::En => format!("{days}d (created {date_part})"),
+            Language::Ru => format!("{days} дн. назад (создан {date_part})"),
+        },
     }
 }
 

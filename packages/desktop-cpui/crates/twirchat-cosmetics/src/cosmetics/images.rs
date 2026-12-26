@@ -1201,10 +1201,12 @@ enum ImageJobOutput {
 enum CompletedJob {
     Image {
         url: String,
+        limit: ImageSizeLimit,
         result: Result<ImageJobOutput, String>,
     },
     HoverPreview {
         url: String,
+        limit: ImageSizeLimit,
         result: Result<ImageJobOutput, String>,
     },
     AnimatedWake {
@@ -1224,6 +1226,7 @@ enum CachedEntry {
         aspect_ratio: f32,
         last_drawn_frame: u64,
         last_used_seq: u64,
+        size_limit: ImageSizeLimit,
     },
     Animated {
         anim: Box<StreamingAnimatedImage>,
@@ -1458,7 +1461,7 @@ impl ImageCache {
         now: Instant,
     ) -> Result<(), ImagePipelineError> {
         let decoded = decode_image_bytes(bytes, now, 48)?;
-        self.insert_decoded_inline(url.into(), decoded);
+        self.insert_decoded_inline(url.into(), decoded, ImageSizeLimit::Badge);
         Ok(())
     }
 
@@ -1471,7 +1474,7 @@ impl ImageCache {
         now: Instant,
     ) -> Result<(), ImagePipelineError> {
         let decoded = decode_image_bytes_with_limit(bytes, now, limit)?;
-        self.insert_decoded_inline(url.into(), decoded);
+        self.insert_decoded_inline(url.into(), decoded, limit);
         Ok(())
     }
 
@@ -1485,12 +1488,16 @@ impl ImageCache {
         let decoded = decode_image_bytes_with_limit(bytes, now, ImageSizeLimit::EmoteHover)?;
         let key = url.into();
         self.failed_urls.remove(&key);
-        let entry = self.make_cached_entry(decoded);
+        let entry = self.make_cached_entry(decoded, ImageSizeLimit::EmoteHover);
         self.insert_hover_entry(key, entry);
         Ok(())
     }
 
-    fn make_cached_entry(&mut self, decoded: DecodedImage) -> CachedEntry {
+    fn make_cached_entry(
+        &mut self,
+        decoded: DecodedImage,
+        size_limit: ImageSizeLimit,
+    ) -> CachedEntry {
         let frame_no = self.current_frame_no;
         let seq = self.next_seq();
         match decoded {
@@ -1502,6 +1509,7 @@ impl ImageCache {
                 aspect_ratio,
                 last_drawn_frame: frame_no,
                 last_used_seq: seq,
+                size_limit,
             },
             DecodedImage::Animated(mut anim) => {
                 anim.last_drawn_frame = frame_no;
@@ -1513,9 +1521,14 @@ impl ImageCache {
         }
     }
 
-    fn insert_decoded_inline(&mut self, key: String, decoded: DecodedImage) {
+    fn insert_decoded_inline(
+        &mut self,
+        key: String,
+        decoded: DecodedImage,
+        size_limit: ImageSizeLimit,
+    ) {
         self.failed_urls.remove(&key);
-        let entry = self.make_cached_entry(decoded);
+        let entry = self.make_cached_entry(decoded, size_limit);
         self.insert_entry(key, entry);
     }
 
@@ -1557,7 +1570,7 @@ impl ImageCache {
         let now = Instant::now();
         while let Ok(job) = self.rx.try_recv() {
             match job {
-                CompletedJob::Image { url, result } => {
+                CompletedJob::Image { url, limit, result } => {
                     self.inflight_images.remove(&url);
                     let frame_no = self.current_frame_no;
                     match result {
@@ -1566,16 +1579,24 @@ impl ImageCache {
                             aspect_ratio,
                         }) => {
                             self.failed_urls.remove(&url);
-                            let seq = self.next_seq();
-                            self.insert_entry(
-                                url,
-                                CachedEntry::Static {
-                                    bitmap,
-                                    aspect_ratio,
-                                    last_drawn_frame: frame_no,
-                                    last_used_seq: seq,
-                                },
-                            );
+                            let dominated = matches!(self.entries.get(&url), Some(CachedEntry::Static { size_limit: existing, .. }) if {
+                                let (ew, eh) = existing.max_dimensions();
+                                let (nw, nh) = limit.max_dimensions();
+                                ew >= nw && eh >= nh
+                            });
+                            if !dominated {
+                                let seq = self.next_seq();
+                                self.insert_entry(
+                                    url,
+                                    CachedEntry::Static {
+                                        bitmap,
+                                        aspect_ratio,
+                                        last_drawn_frame: frame_no,
+                                        last_used_seq: seq,
+                                        size_limit: limit,
+                                    },
+                                );
+                            }
                             count += 1;
                         }
                         Ok(ImageJobOutput::Animated(init)) => {
@@ -1597,7 +1618,7 @@ impl ImageCache {
                         }
                     }
                 }
-                CompletedJob::HoverPreview { url, result } => {
+                CompletedJob::HoverPreview { url, limit, result } => {
                     self.inflight_hovers.remove(&url);
                     let frame_no = self.current_frame_no;
                     match result {
@@ -1606,16 +1627,24 @@ impl ImageCache {
                             aspect_ratio,
                         }) => {
                             self.failed_urls.remove(&url);
-                            let seq = self.next_seq();
-                            self.insert_hover_entry(
-                                url,
-                                CachedEntry::Static {
-                                    bitmap,
-                                    aspect_ratio,
-                                    last_drawn_frame: frame_no,
-                                    last_used_seq: seq,
-                                },
-                            );
+                            let dominated = matches!(self.hover_entries.get(&url), Some(CachedEntry::Static { size_limit: existing, .. }) if {
+                                let (ew, eh) = existing.max_dimensions();
+                                let (nw, nh) = limit.max_dimensions();
+                                ew >= nw && eh >= nh
+                            });
+                            if !dominated {
+                                let seq = self.next_seq();
+                                self.insert_hover_entry(
+                                    url,
+                                    CachedEntry::Static {
+                                        bitmap,
+                                        aspect_ratio,
+                                        last_drawn_frame: frame_no,
+                                        last_used_seq: seq,
+                                        size_limit: limit,
+                                    },
+                                );
+                            }
                             count += 1;
                         }
                         Ok(ImageJobOutput::Animated(init)) => {
@@ -1719,6 +1748,7 @@ impl ImageCache {
                         aspect_ratio,
                         last_drawn_frame,
                         last_used_seq,
+                        size_limit: _,
                     } => {
                         *last_drawn_frame = current_frame_no;
                         *last_used_seq = seq;
@@ -1811,10 +1841,17 @@ impl ImageCache {
                         aspect_ratio,
                         last_drawn_frame,
                         last_used_seq,
+                        size_limit: stored_limit,
                     } => {
-                        *last_drawn_frame = current_frame_no;
-                        *last_used_seq = seq;
-                        Some((bitmap.clone(), *aspect_ratio))
+                        let (sw, sh) = stored_limit.max_dimensions();
+                        let (rw, rh) = limit.max_dimensions();
+                        if rw > sw || rh > sh {
+                            None
+                        } else {
+                            *last_drawn_frame = current_frame_no;
+                            *last_used_seq = seq;
+                            Some((bitmap.clone(), *aspect_ratio))
+                        }
                     }
                     CachedEntry::Animated {
                         anim,
@@ -1831,10 +1868,12 @@ impl ImageCache {
                         Some((bmp, aspect))
                     }
                 };
-                if let (Some((path, wake_limit)), Some(handle)) = (wake_disk_info, runtime) {
-                    self.schedule_animated_wake(url, path, wake_limit, handle);
+                if let Some(result) = out {
+                    if let (Some((path, wake_limit)), Some(handle)) = (wake_disk_info, runtime) {
+                        self.schedule_animated_wake(url, path, wake_limit, handle);
+                    }
+                    return Some(result);
                 }
-                return out;
             }
         }
 
@@ -1856,6 +1895,7 @@ impl ImageCache {
                         aspect_ratio: 1.0,
                         last_drawn_frame: current_frame_no,
                         last_used_seq: seq,
+                        size_limit: ImageSizeLimit::Badge,
                     },
                 );
                 return Some((bitmap, 1.0));
@@ -2198,6 +2238,7 @@ impl ImageCache {
             let is_ok = result.is_ok();
             let _ = tx.send(CompletedJob::Image {
                 url: url_owned,
+                limit,
                 result,
             });
             // Never wake the UI thread for failed fetches (404s, network errors, invalid images).
@@ -2240,6 +2281,7 @@ impl ImageCache {
             let is_ok = result.is_ok();
             let _ = tx.send(CompletedJob::HoverPreview {
                 url: url_owned,
+                limit: ImageSizeLimit::EmoteHover,
                 result,
             });
             if is_ok {
