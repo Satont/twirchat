@@ -77,6 +77,7 @@ pub struct LoadedUserCardMetadata {
     pub sub_months: Option<u32>,
     pub seventv: Option<SevenTvUserCosmetics>,
     pub is_followed: Option<bool>,
+    pub twitch_badges: Vec<ChatBadge>,
     pub error: Option<String>,
 }
 
@@ -110,6 +111,7 @@ pub struct UserCardUiState {
     pub sub_months: Option<u32>,
     pub seventv: Option<SevenTvUserCosmetics>,
     pub is_followed: Option<bool>,
+    pub twitch_badges: Vec<ChatBadge>,
     pub is_blocked: bool,
 
     // Alias & Notes tab state
@@ -153,6 +155,7 @@ impl Default for UserCardUiState {
             sub_months: None,
             seventv: None,
             is_followed: None,
+            twitch_badges: Vec::new(),
             is_blocked: false,
             alias_draft: String::new(),
             alias_error: None,
@@ -227,6 +230,11 @@ impl UserCardUiState {
                     }
                     if loaded.is_followed.is_some() {
                         self.is_followed = loaded.is_followed;
+                    }
+                    if !loaded.twitch_badges.is_empty()
+                        || loaded.request_key.platform == Platform::Twitch
+                    {
+                        self.twitch_badges = loaded.twitch_badges;
                     }
                 }
                 UserCardAsyncEvent::ActionFinished { message, is_error } => {
@@ -327,6 +335,7 @@ impl UserCardUiState {
                 .cosmetics
                 .get_user_cosmetics(key.platform, &key.user_id);
             self.is_followed = None;
+            self.twitch_badges.clear();
             self.is_blocked = false;
             self.alias_error = None;
             self.notes_error = None;
@@ -645,6 +654,12 @@ impl UserCardUiState {
                 }
             }
 
+            let twitch_badges = if req_key.platform == Platform::Twitch {
+                fetch_twitch_earned_badges_unofficial(&req_key.username, &req_key.channel_id).await
+            } else {
+                Vec::new()
+            };
+
             let seventv = if let Some(uid) = resolved_uid.as_deref()
                 && matches!(req_key.platform, Platform::Twitch | Platform::Kick)
             {
@@ -664,6 +679,7 @@ impl UserCardUiState {
                     sub_months,
                     seventv,
                     is_followed,
+                    twitch_badges,
                     error,
                 },
             )));
@@ -799,13 +815,19 @@ pub fn render_user_card_dialog(
     let current_alias = runtime
         .user_alias(platform, &effective_uid)
         .map(str::to_string);
-    let merged_badges = collect_user_badges(
+    let mut merged_badges = ui_state.dialogs_ui.user_card.twitch_badges.clone();
+    let mut seen_badge_ids: HashSet<String> = merged_badges.iter().map(|b| b.id.clone()).collect();
+    for badge in collect_user_badges(
         runtime,
         platform,
         &effective_uid,
         &effective_login,
         ui_state.dialogs_ui.user_card.seventv.as_ref(),
-    );
+    ) {
+        if seen_badge_ids.insert(badge.id.clone()) {
+            merged_badges.push(badge);
+        }
+    }
 
     ui.overlay(Place::Fill)
         .fill()
@@ -823,22 +845,24 @@ pub fn render_user_card_dialog(
                 .overflow_hidden()
                 .children_with_response(|ui| {
                     // Top bar with Pin + Close buttons
-                    ui.row()
-                        .w_fill()
-                        .px(16)
-                        .py(10)
-                        .justify_between()
-                        .items_center()
-                        .children(|ui| {
-                            ui.row().gap(8).items_center().children(|ui| {
+                    ui.stack().w_fill().px(16).py(10).children(|ui| {
+                        ui.row()
+                            .w_fill()
+                            .min_h(26)
+                            .justify_center()
+                            .items_center()
+                            .gap(8)
+                            .children(|ui| {
                                 platform_icon(ui, &mut runtime.icon_cache, &theme, platform, 15.0);
-                                ui.text(match lang {
-                                    Language::En => format!("User Card — #{channel_id}"),
-                                    Language::Ru => format!("Профиль пользователя — #{channel_id}"),
-                                })
-                                .text_size(13)
-                                .font_semibold()
-                                .text_color(theme.text);
+                                let channel_name = channel_id.to_uppercase();
+                                let window_title = match lang {
+                                    Language::En => format!("User Card @{channel_name}"),
+                                    Language::Ru => format!("Профиль пользователя @{channel_name}"),
+                                };
+                                ui.text(window_title)
+                                    .text_size(13)
+                                    .font_semibold()
+                                    .text_color(theme.text);
                                 if pinned {
                                     ui.row()
                                         .px(6)
@@ -853,7 +877,13 @@ pub fn render_user_card_dialog(
                                         });
                                 }
                             });
-                            ui.row().gap(4).items_center().children(|ui| {
+                        ui.row()
+                            .w_fill()
+                            .min_h(26)
+                            .justify_end()
+                            .items_center()
+                            .gap(4)
+                            .children(|ui| {
                                 if icon_button(
                                     ui,
                                     &mut runtime.icon_cache,
@@ -895,7 +925,7 @@ pub fn render_user_card_dialog(
                                     dismissed = true;
                                 }
                             });
-                        });
+                    });
                     hairline_h(ui, theme.border);
 
                     // Hero UserCardHeader (`rounded(16)`)
@@ -1101,8 +1131,8 @@ fn render_user_card_hero_header(
             .children(|ui| {
                 // Banner image overlay if available
                 if let Some(bmp) = &banner_bmp {
-                    ui.row().absolute().inset(0).opacity(0.38).children(|ui| {
-                        ui.image(bmp).size(banner_w.max(200.0), 140.0);
+                    ui.row().absolute().inset(0).opacity(0.85).children(|ui| {
+                        ui.image(bmp).size(banner_w.max(200.0), 180.0);
                     });
                 }
 
@@ -1144,7 +1174,7 @@ fn render_user_card_hero_header(
                                 .children(|ui| {
                                     ui.row()
                                         .px(10)
-                                        .py(3)
+                                        .py(8)
                                         .gap(6)
                                         .rounded(12)
                                         .bg(Color::hex(0x000000).alpha(0.55))
@@ -1155,7 +1185,7 @@ fn render_user_card_hero_header(
                                                 .text_size(20)
                                                 .font_bold()
                                                 .text_color(Color::hex(0xFFFFFF));
-                                            for badge in badges.iter().take(8) {
+                                            for badge in badges.iter() {
                                                 render_user_card_badge_tile(
                                                     ui, runtime, theme, badge, 20.0,
                                                 );
@@ -1165,7 +1195,7 @@ fn render_user_card_hero_header(
                                     let (_, open_btn) = ui
                                         .row()
                                         .px(12)
-                                        .py(6)
+                                        .py(8)
                                         .gap(6)
                                         .rounded(10)
                                         .bg(Color::hex(0x000000).alpha(0.45))
@@ -1197,7 +1227,7 @@ fn render_user_card_hero_header(
                             ui.flow().w_fill().gap(6).items_center().children(|ui| {
                                 ui.row()
                                     .px(10)
-                                    .py(3)
+                                    .py(8)
                                     .rounded(12)
                                     .bg(Color::hex(0x000000).alpha(0.55))
                                     .border(1, Color::hex(0xFFFFFF).alpha(0.26))
@@ -1429,7 +1459,7 @@ fn render_profile_tab(
                     // Followers
                     let followers_str = card
                         .follower_count
-                        .map(|n| format!("{n} ({})", format_viewer_count(n)))
+                        .map(|n| format!("{n}"))
                         .unwrap_or_else(|| "—".to_string());
                     profile_detail_row(
                         ui,
@@ -1662,22 +1692,19 @@ fn render_profile_tab(
         .as_ref()
         .map(|h| h.user.created_at.as_str())
         .filter(|s| !s.is_empty())
-        .map(format_age_from_iso)
+        .map(|iso| format_age_from_iso(iso, lang))
         .unwrap_or_else(|| tr(lang, "Unavailable", "Недоступно").to_string());
     let follow_age = card
         .helix_info
         .as_ref()
         .and_then(|h| h.followed_at.as_deref())
-        .map(format_age_from_iso)
+        .map(|iso| format_age_from_iso(iso, lang))
         .unwrap_or_else(|| tr(lang, "Not following", "Не отслеживает").to_string());
     let resolved_sub_months = card
         .sub_months
         .or_else(|| find_user_sub_months(runtime, platform, user_id, username));
     let sub_duration = resolved_sub_months
-        .map(|m| match lang {
-            Language::En => format!("{m} months"),
-            Language::Ru => format!("{m} мес."),
-        })
+        .map(|m| format_sub_months(m, lang))
         .or_else(|| {
             card.helix_info.as_ref().and_then(|h| {
                 h.subscription_tier.as_deref().map(|tier| {
@@ -1708,7 +1735,10 @@ fn render_profile_tab(
                 Language::Ru => format!("{m} мес."),
             })
         })
-        .unwrap_or_else(|| "—".to_string());
+        .unwrap_or_else(|| match lang {
+            Language::En => "User not subscribe yet".to_string(),
+            Language::Ru => "Пользователь не был подписан на канал".to_string(),
+        });
 
     ui.column()
         .w_fill()
@@ -1731,15 +1761,19 @@ fn render_profile_tab(
                     .text_size(11)
                     .font_bold()
                     .text_color(theme.text2);
-                    if action_button(
+                    if icon_button(
                         ui,
-                        theme,
-                        tr(lang, "Refresh", "Обновить"),
-                        ActionButtonVariant::Default,
+                        &mut runtime.icon_cache,
+                        &theme,
+                        UiIcon::Refresh,
+                        24.0,
+                        14.0,
+                        6.0,
+                        false,
                         card.loading_metadata,
+                        Some(tr(lang, "Refresh", "Обновить")),
                     )
                     .clicked()
-                        && !card.loading_metadata
                     {
                         *trigger_refresh = true;
                     }
@@ -3116,6 +3150,130 @@ fn metadata_tile(
         });
 }
 
+async fn fetch_twitch_earned_badges_unofficial(
+    username: &str,
+    channel_slug: &str,
+) -> Vec<ChatBadge> {
+    // Twitch web ViewerCard persisted operation (anonymous), same approach as PR #238.
+    const VIEWER_CARD_HASH: &str =
+        "80c53fe04c79a6414484104ea573c28d6a8436e031a235fc6908de63f51c74fd";
+    const TWITCH_WEB_CLIENT_ID: &str = "kimne78kx3ncx6brgo4mv6wki5h1ko";
+
+    fn normalize_login(value: &str) -> Option<String> {
+        let login = value.trim().to_ascii_lowercase();
+        if login.is_empty()
+            || login.len() > 25
+            || !login.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        {
+            return None;
+        }
+        if login.chars().all(|c| c.is_ascii_digit()) {
+            return None;
+        }
+        Some(login)
+    }
+
+    let Some(user) = normalize_login(username) else {
+        return Vec::new();
+    };
+    let channel = normalize_login(channel_slug).unwrap_or_else(|| user.clone());
+
+    let body = serde_json::json!([{
+        "operationName": "ViewerCard",
+        "variables": {
+            "channelLogin": channel,
+            "hasChannelID": false,
+            "giftRecipientLogin": user,
+            "isViewerBadgeCollectionEnabled": true,
+            "withStandardGifting": true,
+            "badgeSourceChannelLogin": channel,
+        },
+        "extensions": {
+            "persistedQuery": {
+                "version": 1,
+                "sha256Hash": VIEWER_CARD_HASH
+            }
+        }
+    }]);
+
+    let client = crate::net::http::shared_http_client();
+    let Ok(resp) = client
+        .post("https://gql.twitch.tv/gql")
+        .header("Client-Id", TWITCH_WEB_CLIENT_ID)
+        .header("Content-Type", "application/json")
+        .timeout(std::time::Duration::from_secs(10))
+        .json(&body)
+        .send()
+        .await
+    else {
+        return Vec::new();
+    };
+    if !resp.status().is_success() {
+        return Vec::new();
+    }
+    let Ok(json) = resp.json::<serde_json::Value>().await else {
+        return Vec::new();
+    };
+
+    let Some(items) = json
+        .get(0)
+        .and_then(|v| v.get("data"))
+        .and_then(|v| v.get("channelViewer"))
+        .and_then(|v| v.get("earnedBadges"))
+        .and_then(|v| v.as_array())
+    else {
+        return Vec::new();
+    };
+
+    let mut out = Vec::with_capacity(items.len());
+    let mut seen: HashSet<String> = HashSet::new();
+    for item in items {
+        let Some(set_id) = item
+            .get("setID")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+        else {
+            continue;
+        };
+        let Some(version) = item
+            .get("version")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+        else {
+            continue;
+        };
+        let Some(title) = item
+            .get("title")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+        else {
+            continue;
+        };
+        let id = format!("twitch:{set_id}/{version}");
+        if !seen.insert(id.clone()) {
+            continue;
+        }
+        let description = item
+            .get("description")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        let image_url = item
+            .get("image2x")
+            .and_then(|v| v.as_str())
+            .filter(|s| s.starts_with("https://"))
+            .map(str::to_owned);
+        out.push(ChatBadge {
+            id,
+            badge_type: "twitch".to_string(),
+            text: title.to_string(),
+            description,
+            image_url,
+        });
+    }
+    out
+}
+
 fn collect_user_badges(
     runtime: &AppRuntime,
     platform: Platform,
@@ -3142,7 +3300,6 @@ fn collect_user_badges(
                         out.push(b.clone());
                     }
                 }
-                break;
             }
         }
     }
@@ -3240,6 +3397,40 @@ fn format_sub_tier(tier: &str) -> &str {
     }
 }
 
+fn format_sub_months(months: u32, lang: Language) -> String {
+    let month_in_year = 12;
+    if months > month_in_year {
+        let years = months / month_in_year;
+        let rem = months % month_in_year;
+        match lang {
+            Language::En => {
+                if rem == 0 {
+                    format!("{years} year(s)")
+                } else {
+                    format!("{years} year(s) {rem} month(s)")
+                }
+            }
+            Language::Ru => {
+                if rem == 0 {
+                    format!("{years} г.")
+                } else {
+                    format!("{years} г. {rem} мес.")
+                }
+            }
+        }
+    } else if months > 1 && month_in_year < 12 {
+        match lang {
+            Language::En => format!("{months} months"),
+            Language::Ru => format!("{months} мес."),
+        }
+    } else {
+        match lang {
+            Language::En => format!("{months} month"),
+            Language::Ru => format!("{months} месяц"),
+        }
+    }
+}
+
 fn capitalize_first(s: &str) -> String {
     let mut chars = s.chars();
     match chars.next() {
@@ -3248,7 +3439,7 @@ fn capitalize_first(s: &str) -> String {
     }
 }
 
-pub fn format_age_from_iso(iso: &str) -> String {
+pub fn format_age_from_iso(iso: &str, lang: Language) -> String {
     let Ok(parsed) = DateTime::parse_from_rfc3339(iso) else {
         return iso.to_string();
     };
@@ -3259,13 +3450,21 @@ pub fn format_age_from_iso(iso: &str) -> String {
     let years = total_days / 365;
     let months = (total_days % 365) / 30;
     let days = (total_days % 365) % 30;
-    let date_part = then.format("%Y-%m-%d").to_string();
-    if years > 0 {
-        format!("{years}y {months}mo ({date_part})")
-    } else if months > 0 {
-        format!("{months}mo {days}d ({date_part})")
-    } else {
-        format!("{days}d ({date_part})")
+    let date_part = then.format("%d-%m-%Y").to_string();
+
+    match (years > 0, months > 0) {
+        (true, _) => match lang {
+            Language::En => format!("{years}y {months}mo before (created {date_part})"),
+            Language::Ru => format!("{years} г. {months} мес. назад (создан {date_part})"),
+        },
+        (false, true) => match lang {
+            Language::En => format!("{months}mo {days}d before (created {date_part})"),
+            Language::Ru => format!("{months} мес. {days} дн. назад (создан {date_part})"),
+        },
+        (false, false) => match lang {
+            Language::En => format!("{days}d (created {date_part})"),
+            Language::Ru => format!("{days} дн. назад (создан {date_part})"),
+        },
     }
 }
 
