@@ -77,6 +77,7 @@ pub struct LoadedUserCardMetadata {
     pub sub_months: Option<u32>,
     pub seventv: Option<SevenTvUserCosmetics>,
     pub is_followed: Option<bool>,
+    pub twitch_badges: Vec<ChatBadge>,
     pub error: Option<String>,
 }
 
@@ -110,6 +111,7 @@ pub struct UserCardUiState {
     pub sub_months: Option<u32>,
     pub seventv: Option<SevenTvUserCosmetics>,
     pub is_followed: Option<bool>,
+    pub twitch_badges: Vec<ChatBadge>,
     pub is_blocked: bool,
 
     // Alias & Notes tab state
@@ -153,6 +155,7 @@ impl Default for UserCardUiState {
             sub_months: None,
             seventv: None,
             is_followed: None,
+            twitch_badges: Vec::new(),
             is_blocked: false,
             alias_draft: String::new(),
             alias_error: None,
@@ -227,6 +230,11 @@ impl UserCardUiState {
                     }
                     if loaded.is_followed.is_some() {
                         self.is_followed = loaded.is_followed;
+                    }
+                    if !loaded.twitch_badges.is_empty()
+                        || loaded.request_key.platform == Platform::Twitch
+                    {
+                        self.twitch_badges = loaded.twitch_badges;
                     }
                 }
                 UserCardAsyncEvent::ActionFinished { message, is_error } => {
@@ -327,6 +335,7 @@ impl UserCardUiState {
                 .cosmetics
                 .get_user_cosmetics(key.platform, &key.user_id);
             self.is_followed = None;
+            self.twitch_badges.clear();
             self.is_blocked = false;
             self.alias_error = None;
             self.notes_error = None;
@@ -645,6 +654,12 @@ impl UserCardUiState {
                 }
             }
 
+            let twitch_badges = if req_key.platform == Platform::Twitch {
+                fetch_twitch_earned_badges_unofficial(&req_key.username, &req_key.channel_id).await
+            } else {
+                Vec::new()
+            };
+
             let seventv = if let Some(uid) = resolved_uid.as_deref()
                 && matches!(req_key.platform, Platform::Twitch | Platform::Kick)
             {
@@ -664,6 +679,7 @@ impl UserCardUiState {
                     sub_months,
                     seventv,
                     is_followed,
+                    twitch_badges,
                     error,
                 },
             )));
@@ -799,13 +815,19 @@ pub fn render_user_card_dialog(
     let current_alias = runtime
         .user_alias(platform, &effective_uid)
         .map(str::to_string);
-    let merged_badges = collect_user_badges(
+    let mut merged_badges = ui_state.dialogs_ui.user_card.twitch_badges.clone();
+    let mut seen_badge_ids: HashSet<String> = merged_badges.iter().map(|b| b.id.clone()).collect();
+    for badge in collect_user_badges(
         runtime,
         platform,
         &effective_uid,
         &effective_login,
         ui_state.dialogs_ui.user_card.seventv.as_ref(),
-    );
+    ) {
+        if seen_badge_ids.insert(badge.id.clone()) {
+            merged_badges.push(badge);
+        }
+    }
 
     ui.overlay(Place::Fill)
         .fill()
@@ -1437,7 +1459,7 @@ fn render_profile_tab(
                     // Followers
                     let followers_str = card
                         .follower_count
-                        .map(|n| format!("{}", format_viewer_count(n)))
+                        .map(|n| format!("{n}"))
                         .unwrap_or_else(|| "—".to_string());
                     profile_detail_row(
                         ui,
@@ -3126,6 +3148,130 @@ fn metadata_tile(
                 .text_color(theme.text)
                 .truncate();
         });
+}
+
+async fn fetch_twitch_earned_badges_unofficial(
+    username: &str,
+    channel_slug: &str,
+) -> Vec<ChatBadge> {
+    // Twitch web ViewerCard persisted operation (anonymous), same approach as PR #238.
+    const VIEWER_CARD_HASH: &str =
+        "80c53fe04c79a6414484104ea573c28d6a8436e031a235fc6908de63f51c74fd";
+    const TWITCH_WEB_CLIENT_ID: &str = "kimne78kx3ncx6brgo4mv6wki5h1ko";
+
+    fn normalize_login(value: &str) -> Option<String> {
+        let login = value.trim().to_ascii_lowercase();
+        if login.is_empty()
+            || login.len() > 25
+            || !login.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        {
+            return None;
+        }
+        if login.chars().all(|c| c.is_ascii_digit()) {
+            return None;
+        }
+        Some(login)
+    }
+
+    let Some(user) = normalize_login(username) else {
+        return Vec::new();
+    };
+    let channel = normalize_login(channel_slug).unwrap_or_else(|| user.clone());
+
+    let body = serde_json::json!([{
+        "operationName": "ViewerCard",
+        "variables": {
+            "channelLogin": channel,
+            "hasChannelID": false,
+            "giftRecipientLogin": user,
+            "isViewerBadgeCollectionEnabled": true,
+            "withStandardGifting": true,
+            "badgeSourceChannelLogin": channel,
+        },
+        "extensions": {
+            "persistedQuery": {
+                "version": 1,
+                "sha256Hash": VIEWER_CARD_HASH
+            }
+        }
+    }]);
+
+    let client = crate::net::http::shared_http_client();
+    let Ok(resp) = client
+        .post("https://gql.twitch.tv/gql")
+        .header("Client-Id", TWITCH_WEB_CLIENT_ID)
+        .header("Content-Type", "application/json")
+        .timeout(std::time::Duration::from_secs(10))
+        .json(&body)
+        .send()
+        .await
+    else {
+        return Vec::new();
+    };
+    if !resp.status().is_success() {
+        return Vec::new();
+    }
+    let Ok(json) = resp.json::<serde_json::Value>().await else {
+        return Vec::new();
+    };
+
+    let Some(items) = json
+        .get(0)
+        .and_then(|v| v.get("data"))
+        .and_then(|v| v.get("channelViewer"))
+        .and_then(|v| v.get("earnedBadges"))
+        .and_then(|v| v.as_array())
+    else {
+        return Vec::new();
+    };
+
+    let mut out = Vec::with_capacity(items.len());
+    let mut seen: HashSet<String> = HashSet::new();
+    for item in items {
+        let Some(set_id) = item
+            .get("setID")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+        else {
+            continue;
+        };
+        let Some(version) = item
+            .get("version")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+        else {
+            continue;
+        };
+        let Some(title) = item
+            .get("title")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+        else {
+            continue;
+        };
+        let id = format!("twitch:{set_id}/{version}");
+        if !seen.insert(id.clone()) {
+            continue;
+        }
+        let description = item
+            .get("description")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        let image_url = item
+            .get("image2x")
+            .and_then(|v| v.as_str())
+            .filter(|s| s.starts_with("https://"))
+            .map(str::to_owned);
+        out.push(ChatBadge {
+            id,
+            badge_type: "twitch".to_string(),
+            text: title.to_string(),
+            description,
+            image_url,
+        });
+    }
+    out
 }
 
 fn collect_user_badges(
