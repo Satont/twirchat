@@ -108,7 +108,11 @@ pub fn render_chat_view(
     };
 
     // Default logged-out startup empty state on Home (`ref-default-startup.png`).
-    if is_home && runtime.accounts.is_empty() && raw_total == 0 {
+    if is_home
+        && runtime.accounts.is_empty()
+        && runtime.prefs.home_plugin_channels.is_empty()
+        && raw_total == 0
+    {
         render_home_empty_state(ui, runtime, ui_state);
         return;
     }

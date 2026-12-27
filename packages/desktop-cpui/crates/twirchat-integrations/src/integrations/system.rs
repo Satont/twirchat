@@ -599,20 +599,46 @@ const WINDOWS_STREAMING_PROCESSES: &[&str] = &[
     "streamlabsdesktop.exe",
 ];
 
-pub fn has_streaming_process_name(names: &[String], is_windows: bool) -> bool {
+pub fn is_streaming_process_name(raw: &str, is_windows: bool) -> bool {
     let targets = if is_windows {
         WINDOWS_STREAMING_PROCESSES
     } else {
         UNIX_STREAMING_PROCESSES
     };
-    names.iter().any(|raw| {
-        let low = raw.trim().to_ascii_lowercase();
-        targets.iter().any(|t| low == *t)
-    })
+    let trimmed = raw.trim();
+    targets
+        .iter()
+        .any(|target| trimmed.eq_ignore_ascii_case(target))
+}
+
+pub fn has_streaming_process_name(names: &[String], is_windows: bool) -> bool {
+    names
+        .iter()
+        .any(|raw| is_streaming_process_name(raw, is_windows))
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn extract_unix_process_name(raw_bytes: &[u8]) -> Option<std::borrow::Cow<'_, str>> {
+    let mut bytes = raw_bytes.split(|&b| b == 0).next().unwrap_or(raw_bytes);
+    while bytes.last() == Some(&b'/') {
+        bytes = &bytes[..bytes.len() - 1];
+    }
+    let basename = bytes.rsplit(|&b| b == b'/').next().unwrap_or(bytes);
+    if basename.is_empty() {
+        return None;
+    }
+    Some(String::from_utf8_lossy(basename))
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn decode_windows_utf16_nul(buf: &[u16]) -> String {
+    let nul = buf.iter().position(|&u| u == 0).unwrap_or(buf.len());
+    String::from_utf16_lossy(&buf[..nul])
 }
 
 /// Detects whether a known streaming/broadcasting process (OBS, Streamlabs, Twitch Studio,
-/// XSplit, PRISM, vMix) is currently running on the host OS without blocking the UI thread.
+/// XSplit, PRISM, vMix) is currently running on the host OS without blocking the UI thread
+/// or spawning external helper processes.
 pub async fn detect_streaming_process_running() -> bool {
     tokio::task::spawn_blocking(detect_streaming_process_blocking)
         .await
@@ -624,59 +650,183 @@ fn detect_streaming_process_blocking() -> bool {
     let Ok(entries) = std::fs::read_dir("/proc") else {
         return false;
     };
-    let mut names = Vec::new();
     for entry in entries.flatten() {
         let fname = entry.file_name();
         let s = fname.to_string_lossy();
         if !s.bytes().all(|b| b.is_ascii_digit()) {
             continue;
         }
-        if let Ok(comm) = std::fs::read_to_string(entry.path().join("comm")) {
-            let trimmed = comm.trim();
-            if !trimmed.is_empty() {
-                names.push(trimmed.to_string());
-            }
+        if let Ok(comm) = std::fs::read_to_string(entry.path().join("comm"))
+            && is_streaming_process_name(&comm, false)
+        {
+            return true;
         }
     }
-    has_streaming_process_name(&names, false)
+    false
 }
 
 #[cfg(target_os = "macos")]
 fn detect_streaming_process_blocking() -> bool {
-    let Ok(out) = std::process::Command::new("ps")
-        .args(["-A", "-o", "comm="])
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
+    use std::ffi::{c_int, c_void};
+
+    // Query running processes in-process via `libproc` (re-exported by `libSystem`)
+    // instead of spawning `ps` every 10 seconds.
+    unsafe extern "C" {
+        fn proc_listallpids(buffer: *mut c_void, buffersize: c_int) -> c_int;
+        fn proc_pidpath(pid: c_int, buffer: *mut c_void, buffersize: u32) -> c_int;
+        fn proc_name(pid: c_int, buffer: *mut c_void, buffersize: u32) -> c_int;
+    }
+
+    const PROC_PIDPATHINFO_MAXSIZE: usize = 4096;
+    const PROC_NAME_BUF_SIZE: usize = 256;
+
+    // SAFETY: Passing null/0 queries the current process count from `libproc`.
+    let count = unsafe { proc_listallpids(std::ptr::null_mut(), 0) };
+    if count <= 0 {
+        return false;
+    }
+
+    let capacity = (count as usize).saturating_add(64);
+    let mut pids = vec![0 as c_int; capacity];
+    let Ok(byte_len) = c_int::try_from(pids.len().saturating_mul(std::mem::size_of::<c_int>()))
     else {
         return false;
     };
-    let text = String::from_utf8_lossy(&out.stdout);
-    let names: Vec<String> = text
-        .lines()
-        .filter_map(|line| std::path::Path::new(line.trim()).file_name())
-        .map(|n| n.to_string_lossy().into_owned())
-        .collect();
-    has_streaming_process_name(&names, false)
+
+    // SAFETY: `pids` is valid for `byte_len` bytes and properly aligned for `c_int`.
+    let filled = unsafe { proc_listallpids(pids.as_mut_ptr().cast::<c_void>(), byte_len) };
+    if filled <= 0 {
+        return false;
+    }
+
+    let pid_count = (filled as usize).min(pids.len());
+    let mut path_buf = [0u8; PROC_PIDPATHINFO_MAXSIZE];
+    let mut name_buf = [0u8; PROC_NAME_BUF_SIZE];
+
+    for &pid in &pids[..pid_count] {
+        if pid <= 0 {
+            continue;
+        }
+
+        // SAFETY: `path_buf` is valid for `PROC_PIDPATHINFO_MAXSIZE` bytes.
+        let path_len = unsafe {
+            proc_pidpath(
+                pid,
+                path_buf.as_mut_ptr().cast::<c_void>(),
+                PROC_PIDPATHINFO_MAXSIZE as u32,
+            )
+        };
+        if path_len > 0 {
+            let slice = &path_buf[..(path_len as usize).min(path_buf.len())];
+            if let Some(name) = extract_unix_process_name(slice)
+                && is_streaming_process_name(&name, false)
+            {
+                return true;
+            }
+            continue;
+        }
+
+        // SAFETY: `name_buf` is valid for `PROC_NAME_BUF_SIZE` bytes.
+        let name_len = unsafe {
+            proc_name(
+                pid,
+                name_buf.as_mut_ptr().cast::<c_void>(),
+                PROC_NAME_BUF_SIZE as u32,
+            )
+        };
+        if name_len > 0 {
+            let slice = &name_buf[..(name_len as usize).min(name_buf.len())];
+            if let Some(name) = extract_unix_process_name(slice)
+                && is_streaming_process_name(&name, false)
+            {
+                return true;
+            }
+        }
+    }
+
+    false
 }
 
 #[cfg(target_os = "windows")]
 fn detect_streaming_process_blocking() -> bool {
-    let Ok(out) = std::process::Command::new("tasklist")
-        .args(["/FO", "CSV", "/NH"])
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-    else {
+    use std::ffi::c_void;
+
+    type Handle = *mut c_void;
+    const TH32CS_SNAPPROCESS: u32 = 0x0000_0002;
+    const MAX_PATH: usize = 260;
+
+    // Fields mandated by the Win32 `PROCESSENTRY32W` ABI layout.
+    #[allow(dead_code)]
+    #[repr(C)]
+    struct ProcessEntry32W {
+        dw_size: u32,
+        cnt_usage: u32,
+        th32_process_id: u32,
+        th32_default_heap_id: usize,
+        th32_module_id: u32,
+        cnt_threads: u32,
+        th32_parent_process_id: u32,
+        pc_pri_class_base: i32,
+        dw_flags: u32,
+        sz_exe_file: [u16; MAX_PATH],
+    }
+
+    // Query running processes in-process via Toolhelp32 instead of spawning `tasklist.exe`
+    // every 10 seconds (which flashed a console window under `windows_subsystem = "windows"`).
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn CreateToolhelp32Snapshot(dw_flags: u32, th32_process_id: u32) -> Handle;
+        fn Process32FirstW(h_snapshot: Handle, lppe: *mut ProcessEntry32W) -> i32;
+        fn Process32NextW(h_snapshot: Handle, lppe: *mut ProcessEntry32W) -> i32;
+        fn CloseHandle(h_object: Handle) -> i32;
+    }
+
+    struct SnapshotGuard(Handle);
+    impl Drop for SnapshotGuard {
+        fn drop(&mut self) {
+            // SAFETY: `self.0` is a valid snapshot handle returned by `CreateToolhelp32Snapshot`.
+            unsafe {
+                CloseHandle(self.0);
+            }
+        }
+    }
+
+    // SAFETY: `CreateToolhelp32Snapshot` takes a snapshot flag bitmask and PID (0 for all).
+    let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
+    let invalid_handle = std::ptr::without_provenance_mut::<c_void>(usize::MAX);
+    if snapshot.is_null() || snapshot == invalid_handle {
+        return false;
+    }
+    let _guard = SnapshotGuard(snapshot);
+
+    let Ok(entry_size) = u32::try_from(std::mem::size_of::<ProcessEntry32W>()) else {
         return false;
     };
-    let text = String::from_utf8_lossy(&out.stdout);
-    let names: Vec<String> = text
-        .lines()
-        .filter_map(|line| line.split(',').next())
-        .map(|s| s.trim().trim_matches('"').to_string())
-        .collect();
-    has_streaming_process_name(&names, true)
+    let mut entry = ProcessEntry32W {
+        dw_size: entry_size,
+        cnt_usage: 0,
+        th32_process_id: 0,
+        th32_default_heap_id: 0,
+        th32_module_id: 0,
+        cnt_threads: 0,
+        th32_parent_process_id: 0,
+        pc_pri_class_base: 0,
+        dw_flags: 0,
+        sz_exe_file: [0u16; MAX_PATH],
+    };
+
+    // SAFETY: `snapshot` is valid and `entry.dw_size` is initialized to `size_of::<ProcessEntry32W>()`.
+    let mut ok = unsafe { Process32FirstW(snapshot, &mut entry) };
+    while ok != 0 {
+        let name = decode_windows_utf16_nul(&entry.sz_exe_file);
+        if is_streaming_process_name(&name, true) {
+            return true;
+        }
+        // SAFETY: `snapshot` and `entry` remain valid across iteration steps.
+        ok = unsafe { Process32NextW(snapshot, &mut entry) };
+    }
+
+    false
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
@@ -686,7 +836,10 @@ fn detect_streaming_process_blocking() -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::has_streaming_process_name;
+    use super::{
+        decode_windows_utf16_nul, extract_unix_process_name, has_streaming_process_name,
+        is_streaming_process_name,
+    };
 
     #[test]
     fn detects_streaming_process_names_across_os() {
@@ -707,5 +860,38 @@ mod tests {
             true
         ));
         assert!(!has_streaming_process_name(&["notepad.exe".into()], true));
+    }
+
+    #[test]
+    fn extracts_macos_process_name_from_libproc_buffers() {
+        let obs_path = b"/Applications/OBS.app/Contents/MacOS/OBS\0trailing";
+        let obs_name = extract_unix_process_name(obs_path).expect("obs name");
+        assert_eq!(obs_name, "OBS");
+        assert!(is_streaming_process_name(&obs_name, false));
+
+        let sl_path = b"/Applications/Streamlabs Desktop.app/Contents/MacOS/Streamlabs Desktop\0";
+        let sl_name = extract_unix_process_name(sl_path).expect("streamlabs name");
+        assert_eq!(sl_name, "Streamlabs Desktop");
+        assert!(is_streaming_process_name(&sl_name, false));
+
+        let plain_name = b"Twitch Studio\0\0";
+        let ts_name = extract_unix_process_name(plain_name).expect("twitch studio name");
+        assert_eq!(ts_name, "Twitch Studio");
+        assert!(is_streaming_process_name(&ts_name, false));
+
+        assert!(extract_unix_process_name(b"\0ignored").is_none());
+        assert!(extract_unix_process_name(b"/").is_none());
+    }
+
+    #[test]
+    fn decodes_windows_utf16_process_names() {
+        let mut buf = [0u16; 32];
+        for (slot, unit) in buf.iter_mut().zip("obs64.exe".encode_utf16()) {
+            *slot = unit;
+        }
+        buf[12] = u16::from(b'X'); // Garbage after NUL must be ignored.
+        let decoded = decode_windows_utf16_nul(&buf);
+        assert_eq!(decoded, "obs64.exe");
+        assert!(is_streaming_process_name(&decoded, true));
     }
 }

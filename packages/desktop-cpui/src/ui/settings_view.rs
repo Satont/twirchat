@@ -37,6 +37,7 @@ mod tests {
             image_uploader: Default::default(),
             skipped_update_sha256: None,
             home_composer_disabled_platforms: Vec::new(),
+            home_plugin_channels: Vec::new(),
         }
     }
 

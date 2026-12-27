@@ -1,6 +1,7 @@
 export type PlatformId = 'twitch' | 'kick' | 'vkplay' | 'youtube'
 export type OsId = 'linux' | 'windows' | 'macos'
 export type LinuxPackageId = 'appimage' | 'arch' | 'portable'
+export type AurHelperId = 'yay' | 'paru'
 
 export interface DesignTokenItem {
   name: string
@@ -81,6 +82,16 @@ export interface BotIntegrationItem {
 
 export const RELEASES_URL = '#download'
 export const TWIR_APP_URL = 'https://twir.app'
+export const AUR_PACKAGE_NAME = 'twirchat-bin'
+export const AUR_PACKAGE_URL = 'https://aur.archlinux.org/pkgbase/twirchat-bin'
+export const ARCH_GUIDE_URL = 'https://github.com/Satont/twirchat/blob/main/docs/arch-linux.md'
+
+export const AUR_HELPER_IDS: AurHelperId[] = ['yay', 'paru']
+
+export const AUR_HELPER_COMMANDS: Record<AurHelperId, string> = {
+  yay: `yay -S ${AUR_PACKAGE_NAME}`,
+  paru: `paru -S ${AUR_PACKAGE_NAME}`,
+}
 
 export const DOWNLOAD_URLS = {
   linux:
@@ -399,7 +410,7 @@ export const DOWNLOAD_TARGETS: DownloadTarget[] = [
     requirements: [
       'glibc 2.35 or newer',
       'CPU-rendered (no GPU required)',
-      'AppImage, Arch .pkg.tar.zst & .tar.gz',
+      'AppImage, Arch (AUR / .pkg.tar.zst) & .tar.gz',
     ],
     ctaLabel: 'Download AppImage',
     href: DOWNLOAD_URLS.linux,

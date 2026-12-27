@@ -253,14 +253,27 @@ pub fn render_add_channel_modal(
 ) {
     let theme = runtime.resolved_theme;
     let lang = ui_state.effective_language(&runtime.prefs.app_settings);
-    let title = match (&target_panel_id, split_direction) {
-        (Some(_), Some(_)) => tr(
+    let add_to_home_mode = ui_state.add_channel_to_home && target_panel_id.is_none();
+    let is_protected_target = target_panel_id.as_deref().is_some_and(|pid| {
+        split_direction.is_none()
+            && runtime.is_protected_home_main_panel(&runtime.active_tab_id, pid)
+    });
+    let title = if add_to_home_mode {
+        tr(
             lang,
-            "Split Pane With Channel",
-            "Разделить панель с каналом",
-        ),
-        (Some(_), None) => tr(lang, "Change Pane Channel", "Сменить канал панели"),
-        _ => tr(lang, "Add Channel", "Добавить канал"),
+            "Add Plugin Channel to My Channels",
+            "Добавить канал плагина в «Мои каналы»",
+        )
+    } else {
+        match (&target_panel_id, split_direction) {
+            (Some(_), Some(_)) => tr(
+                lang,
+                "Split Pane With Channel",
+                "Разделить панель с каналом",
+            ),
+            (Some(_), None) => tr(lang, "Change Pane Channel", "Сменить канал панели"),
+            _ => tr(lang, "Add Channel", "Добавить канал"),
+        }
     };
 
     let mut submit = false;
@@ -327,6 +340,7 @@ pub fn render_add_channel_modal(
                         if r.clicked() {
                             ui_state.add_channel_platform = plat;
                             ui_state.add_channel_plugin_transport = None;
+                            ui_state.add_channel_to_home = false;
                             ui_state.add_channel_error = None;
                         }
                     }
@@ -469,6 +483,60 @@ pub fn render_add_channel_modal(
                     }
                 });
 
+                if ui_state.add_channel_plugin_transport.is_some() && target_panel_id.is_none() {
+                    let checked = ui_state.add_channel_to_home;
+                    let (_, home_toggle_resp) = ui
+                        .row()
+                        .w_fill()
+                        .py(6)
+                        .px(8)
+                        .gap(8)
+                        .rounded(6)
+                        .bg(if checked {
+                            theme.accent.tint15
+                        } else {
+                            theme.fill
+                        })
+                        .hover(|s| s.bg(theme.fill_hover))
+                        .items_center()
+                        .children_with_response(|ui| {
+                            ui.row()
+                                .size(16, 16)
+                                .rounded(4)
+                                .bg(if checked {
+                                    theme.accent.primary
+                                } else {
+                                    theme.bg
+                                })
+                                .border(1, theme.border)
+                                .center()
+                                .children(|ui| {
+                                    if checked {
+                                        ui_icon(
+                                            ui,
+                                            icon_cache,
+                                            UiIcon::Check,
+                                            11.0,
+                                            theme.accent.on_primary,
+                                        );
+                                    }
+                                });
+                            ui.text(tr(
+                                lang,
+                                "Add directly to My channels",
+                                "Добавить сразу в «Мои каналы»",
+                            ))
+                            .text_size(12)
+                            .text_color(theme.text);
+                        });
+                    if home_toggle_resp.hovered() {
+                        ui.set_cursor(CursorIcon::Pointer);
+                    }
+                    if home_toggle_resp.clicked() {
+                        ui_state.add_channel_to_home = !ui_state.add_channel_to_home;
+                    }
+                }
+
                 if ui_state.add_channel_platform == Platform::YouTube {
                     ui.text(tr(
                         lang,
@@ -491,16 +559,20 @@ pub fn render_add_channel_modal(
                     .items_center()
                     .gap(8)
                     .children(|ui| {
-                        if action_button(
-                            ui,
-                            &theme,
-                            tr(lang, "Create combined feed", "Создать общую ленту"),
-                            ActionButtonVariant::Default,
-                            false,
-                        )
-                        .clicked()
-                        {
-                            open_feed_modal = true;
+                        if !add_to_home_mode && !is_protected_target {
+                            if action_button(
+                                ui,
+                                &theme,
+                                tr(lang, "Create combined feed", "Создать общую ленту"),
+                                ActionButtonVariant::Default,
+                                false,
+                            )
+                            .clicked()
+                            {
+                                open_feed_modal = true;
+                            }
+                        } else {
+                            ui.spacer();
                         }
                         if action_button(
                             ui,
@@ -520,8 +592,12 @@ pub fn render_add_channel_modal(
 
     if open_feed_modal {
         let pid = target_panel_id.unwrap_or_default();
+        ui_state.add_channel_to_home = false;
         ui_state.dialogs_ui.feed_sources.reset_for_panel(&pid);
-        ui_state.modal = ModalKind::FeedSources { panel_id: pid };
+        ui_state.modal = ModalKind::FeedSources {
+            panel_id: pid,
+            split_direction,
+        };
         return;
     }
 
@@ -542,6 +618,7 @@ pub fn render_add_channel_modal(
                         Ok(wc) => {
                             let _ =
                                 runtime.split_pane(&pid, dir, PanelContent::watched(wc.id, None));
+                            ui_state.add_channel_to_home = false;
                             ui_state.modal = ModalKind::None;
                         }
                         Err(err) => ui_state.add_channel_error = Some(err),
@@ -555,7 +632,30 @@ pub fn render_add_channel_modal(
                         false,
                         Some(&pid),
                     ) {
-                        Ok(_) => ui_state.modal = ModalKind::None,
+                        Ok(_) => {
+                            ui_state.add_channel_to_home = false;
+                            ui_state.modal = ModalKind::None;
+                        }
+                        Err(err) => ui_state.add_channel_error = Some(err),
+                    }
+                }
+                (None, _) if ui_state.add_channel_to_home => {
+                    match runtime.add_plugin_watched_channel(
+                        &plugin_platform,
+                        &transport_name,
+                        &slug,
+                        false,
+                        None,
+                    ) {
+                        Ok(wc) => match runtime.add_home_plugin_channel(&wc.id) {
+                            Ok(()) => {
+                                runtime.select_tab(HOME_TAB_ID);
+                                ui_state.main_view = ActiveMainView::Chat;
+                                ui_state.add_channel_to_home = false;
+                                ui_state.modal = ModalKind::None;
+                            }
+                            Err(err) => ui_state.add_channel_error = Some(err),
+                        },
                         Err(err) => ui_state.add_channel_error = Some(err),
                     }
                 }
@@ -569,6 +669,7 @@ pub fn render_add_channel_modal(
                     ) {
                         Ok(_) => {
                             ui_state.main_view = ActiveMainView::Chat;
+                            ui_state.add_channel_to_home = false;
                             ui_state.modal = ModalKind::None;
                         }
                         Err(err) => ui_state.add_channel_error = Some(err),
@@ -613,6 +714,7 @@ pub fn render_add_channel_modal(
             }
         }
     } else if dismissed || cancel {
+        ui_state.add_channel_to_home = false;
         ui_state.modal = ModalKind::None;
     }
 }
@@ -659,11 +761,13 @@ pub fn render_feed_sources_modal(
     runtime: &mut AppRuntime,
     ui_state: &mut UiState,
     panel_id: &str,
+    split_direction: Option<SplitDirection>,
 ) {
     let theme = runtime.resolved_theme;
     let lang = ui_state.effective_language(&runtime.prefs.app_settings);
     let (_, win_h) = ui.window_size();
     let is_creating_new_tab = panel_id.is_empty();
+    let is_splitting = !panel_id.is_empty() && split_direction.is_some();
 
     if ui_state
         .dialogs_ui
@@ -673,7 +777,7 @@ pub fn render_feed_sources_modal(
         != Some(panel_id)
     {
         ui_state.dialogs_ui.feed_sources.initialized_for_panel = Some(panel_id.to_string());
-        ui_state.dialogs_ui.feed_sources.selected_ids = if is_creating_new_tab {
+        ui_state.dialogs_ui.feed_sources.selected_ids = if is_creating_new_tab || is_splitting {
             Vec::new()
         } else {
             runtime
@@ -695,7 +799,11 @@ pub fn render_feed_sources_modal(
     }
 
     let watched = runtime.watched_channels.clone();
-    let min_required = if is_creating_new_tab { 2 } else { 1 };
+    let min_required = if is_creating_new_tab || is_splitting {
+        2
+    } else {
+        1
+    };
     let mut save = false;
     let mut cancel = false;
     let mut inline_add_submit = false;
@@ -704,7 +812,7 @@ pub fn render_feed_sources_modal(
         ui,
         &theme,
         440.0,
-        if is_creating_new_tab {
+        if is_creating_new_tab || is_splitting {
             tr(lang, "Create Combined Feed", "Создать общую ленту")
         } else {
             tr(lang, "Edit Feed Sources", "Источники общей ленты")
@@ -894,7 +1002,13 @@ pub fn render_feed_sources_modal(
                                                     .text_color(theme.text)
                                                     .truncate()
                                                     .w_fill();
-                                                ui.text(wc.platform.display_name())
+                                                ui.text(
+                                                    wc.transport_name
+                                                        .as_deref()
+                                                        .unwrap_or_else(|| {
+                                                            wc.platform.display_name()
+                                                        }),
+                                                )
                                                     .text_size(11)
                                                     .text_color(theme.text2);
                                                 ui.row()
@@ -971,7 +1085,7 @@ pub fn render_feed_sources_modal(
                             if action_button(
                                 ui,
                                 &theme,
-                                if is_creating_new_tab {
+                                if is_creating_new_tab || is_splitting {
                                     tr(lang, "Create feed", "Создать ленту")
                                 } else {
                                     tr(lang, "Save sources", "Сохранить источники")
@@ -1045,14 +1159,12 @@ pub fn render_feed_sources_modal(
             runtime.rebuild_tab_channel_index();
             runtime.select_tab(&new_tab_id);
             ui_state.main_view = ActiveMainView::Chat;
-        } else {
-            runtime
-                .active_layout_mut()
-                .root
-                .replace_panel(panel_id, next_content);
-            runtime.persist_active_layout();
-            runtime.rebuild_tab_channel_index();
-            runtime.sync_active_watched_connections();
+        } else if let Some(dir) = split_direction {
+            if let Err(err) = runtime.split_pane(panel_id, dir, next_content) {
+                runtime.push_toast(err, true);
+            }
+        } else if let Err(err) = runtime.replace_pane_content(panel_id, next_content) {
+            runtime.push_toast(err, true);
         }
         ui_state.dialogs_ui.feed_sources.initialized_for_panel = None;
         ui_state.modal = ModalKind::None;

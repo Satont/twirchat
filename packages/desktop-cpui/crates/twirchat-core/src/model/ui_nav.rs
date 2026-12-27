@@ -125,6 +125,7 @@ pub enum ModalKind {
     },
     FeedSources {
         panel_id: String,
+        split_direction: Option<SplitDirection>,
     },
     TabSelector,
     SearchAllChats,

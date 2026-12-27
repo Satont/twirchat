@@ -8,8 +8,8 @@ use crate::domain::sanitize_display_text;
 use crate::i18n::{combined_feed_title, live_viewers_badge, search_matches_count, tr};
 use crate::integrations::TwirNowPlayingTrack;
 use crate::model::{
-    ChatHeaderAction, Language, PanelContent, Platform, SplitDirection, StreamStatus,
-    WatchedChannel,
+    ChatHeaderAction, Language, PanelContent, Platform, PlatformStatus, SplitDirection,
+    StreamStatus, WatchedChannel,
 };
 use crate::net::http::now_unix_ms;
 use crate::platforms::events::PinnedChatMessage;
@@ -366,6 +366,7 @@ pub fn render_pane_header_and_subbars(
     let mut toggle_sender_menu = false;
     let mut start_pane_drag: Option<(f32, f32)> = None;
     let mut open_modal: Option<ModalKind> = None;
+    let mut move_plugin_to_home: Option<String> = None;
     let mut more_btn_resp: Option<cpui::Response> = None;
 
     let header_bg = theme
@@ -419,71 +420,104 @@ pub fn render_pane_header_and_subbars(
                         match content {
                             PanelContent::Watched { .. } => {
                                 if let Some(wc) = &watched_ch {
-                                    let is_live = stream_status.as_ref().is_some_and(|s| s.is_live);
-                                    let dot_color = if is_live {
-                                        theme.semantic.success
-                                    } else {
-                                        theme.text2
-                                    };
-                                    ui.row().size(7, 7).rounded_full().bg(dot_color);
-
-                                    if let Some(status) = &stream_status
-                                        && status.is_live
-                                    {
-                                        if !hide_viewers && let Some(viewers) = status.viewer_count
-                                        {
-                                            ui.text("·")
-                                                .text_size(11)
-                                                .text_color(theme.text2.alpha(0.6));
-                                            ui.text(live_viewers_badge(lang, viewers))
-                                                .text_size(11)
-                                                .font_semibold()
-                                                .text_color(theme.semantic.success);
-                                        }
-                                        if let Some(cat) = status
-                                            .category_name
+                                    if wc.is_plugin_transport() {
+                                        let conn_status = runtime
+                                            .connection_states
+                                            .get(&wc.id)
+                                            .map(|state| state.status)
+                                            .unwrap_or(PlatformStatus::Disconnected);
+                                        let dot_color = match conn_status {
+                                            PlatformStatus::Connected => theme.semantic.success,
+                                            PlatformStatus::Connecting => theme.semantic.warning,
+                                            PlatformStatus::Error => theme.semantic.error,
+                                            PlatformStatus::Disconnected => theme.text2,
+                                        };
+                                        ui.row().size(7, 7).rounded_full().bg(dot_color);
+                                        if let Some(tname) = wc
+                                            .transport_name
                                             .as_deref()
+                                            .map(str::trim)
                                             .filter(|s| !s.is_empty())
                                         {
+                                            ui.text(tname).text_size(11).text_color(theme.text2);
                                             ui.text("·")
                                                 .text_size(11)
                                                 .text_color(theme.text2.alpha(0.6));
-                                            ui.row().max_w(200).children(|ui| {
-                                                ui.text(cat)
-                                                    .text_size(11)
-                                                    .text_color(theme.text2)
-                                                    .truncate();
-                                            });
                                         }
-                                        if !status.title.is_empty() {
-                                            ui.text("·")
-                                                .text_size(11)
-                                                .text_color(theme.text2.alpha(0.6));
-                                            let (_, title_resp) = ui
-                                                .row()
-                                                .w_fill()
-                                                .overflow_hidden()
-                                                .children_with_response(|ui| {
-                                                    ui.text(&status.title)
-                                                        .text_size(11)
-                                                        .text_color(theme.text2)
-                                                        .truncate()
-                                                        .w_fill();
-                                                });
-                                            ui.tooltip(&title_resp, &status.title);
-                                        }
-                                    } else {
-                                        ui.text(tr(lang, "Offline", "Не в сети"))
-                                            .text_size(11)
-                                            .text_color(theme.text2);
-                                        ui.text("·")
-                                            .text_size(11)
-                                            .text_color(theme.text2.alpha(0.6));
                                         ui.text(&wc.display_name)
                                             .text_size(11)
                                             .font_medium()
-                                            .text_color(theme.text2)
+                                            .text_color(theme.text)
                                             .truncate();
+                                    } else {
+                                        let is_live =
+                                            stream_status.as_ref().is_some_and(|s| s.is_live);
+                                        let dot_color = if is_live {
+                                            theme.semantic.success
+                                        } else {
+                                            theme.text2
+                                        };
+                                        ui.row().size(7, 7).rounded_full().bg(dot_color);
+
+                                        if let Some(status) = &stream_status
+                                            && status.is_live
+                                        {
+                                            if !hide_viewers
+                                                && let Some(viewers) = status.viewer_count
+                                            {
+                                                ui.text("·")
+                                                    .text_size(11)
+                                                    .text_color(theme.text2.alpha(0.6));
+                                                ui.text(live_viewers_badge(lang, viewers))
+                                                    .text_size(11)
+                                                    .font_semibold()
+                                                    .text_color(theme.semantic.success);
+                                            }
+                                            if let Some(cat) = status
+                                                .category_name
+                                                .as_deref()
+                                                .filter(|s| !s.is_empty())
+                                            {
+                                                ui.text("·")
+                                                    .text_size(11)
+                                                    .text_color(theme.text2.alpha(0.6));
+                                                ui.row().max_w(200).children(|ui| {
+                                                    ui.text(cat)
+                                                        .text_size(11)
+                                                        .text_color(theme.text2)
+                                                        .truncate();
+                                                });
+                                            }
+                                            if !status.title.is_empty() {
+                                                ui.text("·")
+                                                    .text_size(11)
+                                                    .text_color(theme.text2.alpha(0.6));
+                                                let (_, title_resp) = ui
+                                                    .row()
+                                                    .w_fill()
+                                                    .overflow_hidden()
+                                                    .children_with_response(|ui| {
+                                                        ui.text(&status.title)
+                                                            .text_size(11)
+                                                            .text_color(theme.text2)
+                                                            .truncate()
+                                                            .w_fill();
+                                                    });
+                                                ui.tooltip(&title_resp, &status.title);
+                                            }
+                                        } else {
+                                            ui.text(tr(lang, "Offline", "Не в сети"))
+                                                .text_size(11)
+                                                .text_color(theme.text2);
+                                            ui.text("·")
+                                                .text_size(11)
+                                                .text_color(theme.text2.alpha(0.6));
+                                            ui.text(&wc.display_name)
+                                                .text_size(11)
+                                                .font_medium()
+                                                .text_color(theme.text2)
+                                                .truncate();
+                                        }
                                     }
 
                                     if is_read_only {
@@ -497,6 +531,35 @@ pub fn render_pane_header_and_subbars(
                                                     .text_size(11)
                                                     .text_color(theme.text2);
                                             });
+                                    }
+
+                                    if wc.is_plugin_transport()
+                                        && !runtime.is_home_plugin_channel(&wc.id)
+                                    {
+                                        let (_, move_resp) = ui
+                                            .row()
+                                            .px(7)
+                                            .py(2)
+                                            .rounded(10)
+                                            .bg(theme.accent.tint15)
+                                            .border(1, theme.accent.tint45)
+                                            .hover(|s| s.bg(theme.accent.tint25))
+                                            .children_with_response(|ui| {
+                                                ui.text(tr(
+                                                    lang,
+                                                    "Move to My channels",
+                                                    "В «Мои каналы»",
+                                                ))
+                                                .text_size(11)
+                                                .font_medium()
+                                                .text_color(theme.accent.light);
+                                            });
+                                        if move_resp.hovered() {
+                                            ui.set_cursor(CursorIcon::Pointer);
+                                        }
+                                        if move_resp.clicked() {
+                                            move_plugin_to_home = Some(wc.id.clone());
+                                        }
                                     }
 
                                     if let Some(acc) = &custom_pane_account {
@@ -844,6 +907,12 @@ pub fn render_pane_header_and_subbars(
     if let Some(m) = open_modal {
         ui_state.modal = m;
     }
+    if let Some(wid) = move_plugin_to_home {
+        let active_tab = runtime.active_tab_id.clone();
+        if let Err(err) = runtime.move_plugin_channel_to_home(&wid, &active_tab, panel_id) {
+            runtime.push_toast(err, true);
+        }
+    }
 
     // Anchored More dropdown menu
     if ui_state.pane_mut(panel_id).more_menu_open
@@ -854,6 +923,7 @@ pub fn render_pane_header_and_subbars(
             runtime,
             ui_state,
             panel_id,
+            content,
             &anchor,
             &pinned_actions,
             watched_ch.as_ref(),
@@ -1586,6 +1656,7 @@ fn render_pane_more_menu(
     runtime: &mut AppRuntime,
     ui_state: &mut UiState,
     panel_id: &str,
+    content: &PanelContent,
     anchor: &cpui::Response,
     pinned_actions: &[ChatHeaderAction],
     watched_ch: Option<&WatchedChannel>,
@@ -1595,6 +1666,20 @@ fn render_pane_more_menu(
 ) {
     let theme = runtime.resolved_theme;
     let lang = ui_state.effective_language(&runtime.prefs.app_settings);
+    let is_protected_main = runtime.is_protected_home_main_panel(&runtime.active_tab_id, panel_id);
+    let is_home_main = matches!(content, PanelContent::Main);
+    let is_plugin_watched = watched_ch.is_some_and(WatchedChannel::is_plugin_transport);
+    let plugin_in_home = watched_ch.is_some_and(|wc| runtime.is_home_plugin_channel(&wc.id));
+    let home_plugin_channels = if is_home_main {
+        runtime.home_plugin_channels()
+    } else {
+        Vec::new()
+    };
+    let plugin_transports = if is_home_main {
+        runtime.available_plugin_transports()
+    } else {
+        Vec::new()
+    };
     let (_, win_h) = ui.window_size();
     let overlay_max_h = (win_h - 32.0).clamp(120.0, 440.0);
     let scroll_max_h = (win_h - 42.0).clamp(110.0, 430.0);
@@ -1789,29 +1874,106 @@ fn render_pane_more_menu(
                     {
                         action = Some(PaneMenuAction::SplitDown);
                     }
-                    if menu_item_row(
-                        ui,
-                        &mut runtime.icon_cache,
-                        &theme,
-                        Some(UiIcon::Edit),
-                        tr(lang, "Change channel", "Сменить канал"),
-                        false,
-                    )
-                    .clicked()
+                    if !is_protected_main
+                        && menu_item_row(
+                            ui,
+                            &mut runtime.icon_cache,
+                            &theme,
+                            Some(UiIcon::Edit),
+                            tr(lang, "Change channel", "Сменить канал"),
+                            false,
+                        )
+                        .clicked()
                     {
                         action = Some(PaneMenuAction::ChangeChannel);
                     }
-                    if menu_item_row(
-                        ui,
-                        &mut runtime.icon_cache,
-                        &theme,
-                        Some(UiIcon::List),
-                        tr(lang, "Combine channels", "Объединить каналы"),
-                        false,
-                    )
-                    .clicked()
+                    if !is_protected_main
+                        && menu_item_row(
+                            ui,
+                            &mut runtime.icon_cache,
+                            &theme,
+                            Some(UiIcon::List),
+                            tr(lang, "Combine channels", "Объединить каналы"),
+                            false,
+                        )
+                        .clicked()
                     {
                         action = Some(PaneMenuAction::CombineChannels);
+                    }
+                    if let Some(wc) = watched_ch
+                        && is_plugin_watched
+                    {
+                        if plugin_in_home {
+                            if menu_item_row(
+                                ui,
+                                &mut runtime.icon_cache,
+                                &theme,
+                                Some(UiIcon::Close),
+                                tr(lang, "Remove from My channels", "Убрать из «Моих каналов»"),
+                                false,
+                            )
+                            .clicked()
+                            {
+                                action = Some(PaneMenuAction::RemoveHomePlugin(wc.id.clone()));
+                            }
+                        } else if menu_item_row(
+                            ui,
+                            &mut runtime.icon_cache,
+                            &theme,
+                            Some(UiIcon::Home),
+                            tr(lang, "Move to My channels", "Переместить в «Мои каналы»"),
+                            false,
+                        )
+                        .clicked()
+                        {
+                            action = Some(PaneMenuAction::MovePluginToHome(wc.id.clone()));
+                        }
+                    }
+
+                    if is_home_main
+                        && (!plugin_transports.is_empty() || !home_plugin_channels.is_empty())
+                    {
+                        ui.row()
+                            .my(3)
+                            .w_fill()
+                            .children(|ui| hairline_h(ui, theme.border));
+                        if !plugin_transports.is_empty()
+                            && menu_item_row(
+                                ui,
+                                &mut runtime.icon_cache,
+                                &theme,
+                                Some(UiIcon::Plus),
+                                tr(lang, "Add plugin channel...", "Добавить канал плагина..."),
+                                false,
+                            )
+                            .clicked()
+                        {
+                            action = Some(PaneMenuAction::AddHomePlugin);
+                        }
+                        for wc in &home_plugin_channels {
+                            let name = match wc.transport_name.as_deref().map(str::trim) {
+                                Some(tname) if !tname.is_empty() => {
+                                    format!("{} ({tname})", wc.display_name)
+                                }
+                                _ => wc.display_name.clone(),
+                            };
+                            let label = match lang {
+                                Language::En => format!("Remove {name}"),
+                                Language::Ru => format!("Убрать {name}"),
+                            };
+                            if menu_item_row(
+                                ui,
+                                &mut runtime.icon_cache,
+                                &theme,
+                                Some(UiIcon::Close),
+                                &label,
+                                false,
+                            )
+                            .clicked()
+                            {
+                                action = Some(PaneMenuAction::RemoveHomePlugin(wc.id.clone()));
+                            }
+                        }
                     }
 
                     ui.row()
@@ -1820,6 +1982,7 @@ fn render_pane_more_menu(
                         .children(|ui| hairline_h(ui, theme.border));
 
                     if watched_ch.is_some()
+                        && !is_plugin_watched
                         && menu_item_row(
                             ui,
                             &mut runtime.icon_cache,
@@ -1833,6 +1996,7 @@ fn render_pane_more_menu(
                         action = Some(PaneMenuAction::ReloadEmotes);
                     }
                     if watched_ch.is_some()
+                        && !is_plugin_watched
                         && menu_item_row(
                             ui,
                             &mut runtime.icon_cache,
@@ -1870,6 +2034,7 @@ fn render_pane_more_menu(
                         action = Some(PaneMenuAction::ClearMessages);
                     }
                     if total_panels > 1
+                        && !is_protected_main
                         && menu_item_row(
                             ui,
                             &mut runtime.icon_cache,
@@ -1947,9 +2112,32 @@ fn render_pane_more_menu(
                 ui_state.open_add_channel(Some(panel_id.to_string()), None);
             }
             PaneMenuAction::CombineChannels => {
+                ui_state.dialogs_ui.feed_sources.reset_for_panel(panel_id);
                 ui_state.modal = ModalKind::FeedSources {
                     panel_id: panel_id.to_string(),
+                    split_direction: None,
                 };
+            }
+            PaneMenuAction::AddHomePlugin => {
+                if let Some((plugin_platform, _plugin_id, transport_name, _can_send)) =
+                    plugin_transports.first()
+                {
+                    ui_state.open_add_home_plugin_channel(
+                        plugin_platform.clone(),
+                        transport_name.clone(),
+                    );
+                }
+            }
+            PaneMenuAction::MovePluginToHome(wid) => {
+                let active_tab = runtime.active_tab_id.clone();
+                if let Err(err) = runtime.move_plugin_channel_to_home(&wid, &active_tab, panel_id) {
+                    runtime.push_toast(err, true);
+                }
+            }
+            PaneMenuAction::RemoveHomePlugin(wid) => {
+                if let Err(err) = runtime.remove_home_plugin_channel(&wid) {
+                    runtime.push_toast(err, true);
+                }
             }
             PaneMenuAction::ReloadEmotes => {
                 if let Some(wc) = watched_ch {
@@ -1994,6 +2182,9 @@ enum PaneMenuAction {
     SplitDown,
     ChangeChannel,
     CombineChannels,
+    AddHomePlugin,
+    MovePluginToHome(String),
+    RemoveHomePlugin(String),
     ReloadEmotes,
     OpenInBrowser,
     ClearMessages,

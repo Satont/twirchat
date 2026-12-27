@@ -41,6 +41,8 @@ pub const LEGACY_SECRET_IMAGE_UPLOADER: &str = "image-uploader";
 pub const LEGACY_SECRET_IMAGE_UPLOADER_TWIR: &str = "image-uploader:twir";
 pub const LEGACY_KEY_IMAGE_UPLOADER_TWIR_PREFS: &str = "image-uploader:twir-preferences";
 pub const KEY_HOME_COMPOSER_DISABLED_PLATFORMS: &str = "gpuix_ui_ui.homeComposerDisabledPlatforms";
+pub const KEY_HOME_PLUGIN_CHANNELS: &str = "gpuix_ui_chat.homePluginChannels";
+pub const MAX_HOME_PLUGIN_CHANNELS: usize = 32;
 pub const KEY_WINDOW_SESSION: &str = "desktop_windows_v1";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -356,6 +358,7 @@ pub struct AllPreferences {
     pub image_uploader: ImageUploaderSettings,
     pub skipped_update_sha256: Option<String>,
     pub home_composer_disabled_platforms: Vec<Platform>,
+    pub home_plugin_channels: Vec<String>,
 }
 
 #[derive(Clone)]
@@ -744,6 +747,37 @@ impl SettingsStore {
         self.save_json(KEY_HOME_COMPOSER_DISABLED_PLATFORMS, &deduped)
     }
 
+    pub fn load_home_plugin_channels(&self) -> Result<Vec<String>, StoreError> {
+        let raw: Vec<String> = self.load_json_or_default(KEY_HOME_PLUGIN_CHANNELS)?;
+        let mut deduped = Vec::with_capacity(raw.len().min(MAX_HOME_PLUGIN_CHANNELS));
+        for id in raw {
+            let trimmed = id.trim();
+            if trimmed.is_empty() || deduped.iter().any(|existing| existing == trimmed) {
+                continue;
+            }
+            deduped.push(trimmed.to_string());
+            if deduped.len() >= MAX_HOME_PLUGIN_CHANNELS {
+                break;
+            }
+        }
+        Ok(deduped)
+    }
+
+    pub fn save_home_plugin_channels(&self, ids: &[String]) -> Result<(), StoreError> {
+        let mut deduped = Vec::with_capacity(ids.len().min(MAX_HOME_PLUGIN_CHANNELS));
+        for id in ids {
+            let trimmed = id.trim();
+            if trimmed.is_empty() || deduped.iter().any(|existing| existing == trimmed) {
+                continue;
+            }
+            deduped.push(trimmed.to_string());
+            if deduped.len() >= MAX_HOME_PLUGIN_CHANNELS {
+                break;
+            }
+        }
+        self.save_json(KEY_HOME_PLUGIN_CHANNELS, &deduped)
+    }
+
     pub fn load_all(&self) -> Result<AllPreferences, StoreError> {
         Ok(AllPreferences {
             app_settings: self.load_app_settings()?,
@@ -764,20 +798,24 @@ impl SettingsStore {
             image_uploader: self.load_image_uploader()?,
             skipped_update_sha256: self.load_skipped_update_sha256()?,
             home_composer_disabled_platforms: self.load_home_composer_disabled_platforms()?,
+            home_plugin_channels: self.load_home_plugin_channels()?,
         })
     }
 
     pub fn load_tab_layout(&self, tab_id: &str) -> Result<WatchedChannelsLayout, StoreError> {
         let key = format!("{KEY_WATCHED_TAB_LAYOUT_PREFIX}{tab_id}");
         if let Some(raw) = self.get_raw(&key)?
-            && let Ok(parsed) = serde_json::from_str::<WatchedChannelsLayout>(&raw)
+            && let Ok(mut parsed) = serde_json::from_str::<WatchedChannelsLayout>(&raw)
             && parsed.validate().is_ok()
         {
+            if tab_id == "home" && parsed.ensure_home_main_panel() {
+                self.save_tab_layout(tab_id, &parsed)?;
+            }
             return Ok(parsed);
         }
-        let known_watched = WatchedChannelStore::new(self.db.clone())
-            .find_by_id(tab_id)?
-            .is_some();
+        let watched_store = WatchedChannelStore::new(self.db.clone());
+        let known_watched = watched_store.find_by_id(tab_id)?.is_some()
+            || watched_store.find_plugin_channel_by_id(tab_id)?.is_some();
         let default_layout = WatchedChannelsLayout::default_for_tab(
             tab_id,
             known_watched,
@@ -795,6 +833,11 @@ impl SettingsStore {
         layout
             .validate()
             .map_err(|e| StoreError::InvalidData(e.to_string()))?;
+        if tab_id == "home" && !layout.contains_main_panel() {
+            return Err(StoreError::InvalidData(
+                "Home tab layout must contain a My channels panel".to_string(),
+            ));
+        }
         let now = Utc::now().timestamp_millis();
         let mut with_meta = layout.clone();
         with_meta.meta = Some(LayoutMeta {
@@ -1137,6 +1180,21 @@ impl WatchedChannelStore {
             plugin_platform: Some(plugin_platform.to_string()),
             transport_name: Some(transport_name.to_string()),
         })
+    }
+
+    pub fn find_plugin_channel_by_id(
+        &self,
+        id: &str,
+    ) -> Result<Option<WatchedChannel>, StoreError> {
+        let conn = self.db.lock()?;
+        conn.query_row(
+            "SELECT id, platform, channel_slug, transport_name, created_at
+             FROM plugin_watched_channels WHERE id = ?1",
+            [id],
+            map_plugin_watched_channel_row,
+        )
+        .optional()
+        .map_err(StoreError::from)
     }
 
     pub fn remove_plugin_channel(&self, id: &str) -> Result<(), StoreError> {

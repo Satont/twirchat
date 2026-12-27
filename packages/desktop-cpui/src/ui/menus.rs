@@ -863,9 +863,10 @@ pub fn render_active_modal(ui: &mut Ui<'_>, runtime: &mut AppRuntime, ui_state: 
             platform,
             channel_id,
         } => render_chat_history_panel(ui, runtime, ui_state, platform, channel_id.as_deref()),
-        ModalKind::FeedSources { panel_id } => {
-            render_feed_sources_modal(ui, runtime, ui_state, &panel_id)
-        }
+        ModalKind::FeedSources {
+            panel_id,
+            split_direction,
+        } => render_feed_sources_modal(ui, runtime, ui_state, &panel_id, split_direction),
         ModalKind::Chatters {
             platform,
             channel_id,

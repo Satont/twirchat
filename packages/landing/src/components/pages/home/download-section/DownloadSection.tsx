@@ -12,6 +12,7 @@ import {
 } from '@/data/landing'
 import { useDownloadCooldown } from '@/hooks/app/useDownloadCooldown'
 
+import { ArchAurBanner } from './ArchAurBanner'
 import { DownloadOsIcon } from './DownloadOsIcon'
 
 export function DownloadSection() {
@@ -122,6 +123,8 @@ export function DownloadSection() {
             )
           })}
         </div>
+
+        <ArchAurBanner />
       </div>
     </section>
   )
