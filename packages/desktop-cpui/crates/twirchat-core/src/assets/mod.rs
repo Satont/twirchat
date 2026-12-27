@@ -106,68 +106,76 @@ fn decode_base64_png_bitmap(raw: &str) -> Option<Bitmap> {
 
 /// Returns the cached 64×64 rasterized brand mark bitmap for a donation provider.
 pub fn donation_brand_bitmap(provider: DonationProvider) -> Option<Bitmap> {
-    static DA: OnceLock<Option<Bitmap>> = OnceLock::new();
-    static DP: OnceLock<Option<Bitmap>> = OnceLock::new();
-    static DX: OnceLock<Option<Bitmap>> = OnceLock::new();
-    static MA: OnceLock<Option<Bitmap>> = OnceLock::new();
-    static SL: OnceLock<Option<Bitmap>> = OnceLock::new();
-    let marks = donation_brand_marks();
-    match provider {
-        DonationProvider::DonationAlerts => DA
-            .get_or_init(|| rasterize_color_svg(&marks.donation_alerts_svg, 64, 64).ok())
-            .clone(),
-        DonationProvider::DonatePay => DP
-            .get_or_init(|| rasterize_color_svg(&marks.donate_pay_svg, 64, 64).ok())
-            .clone(),
-        DonationProvider::DonateX => DX
-            .get_or_init(|| rasterize_color_svg(&marks.donate_x_svg, 64, 64).ok())
-            .clone(),
-        DonationProvider::MemeAlerts => MA
-            .get_or_init(|| decode_base64_png_bitmap(&marks.meme_alerts_png_base64))
-            .clone(),
-        DonationProvider::Streamlabs => SL
-            .get_or_init(|| rasterize_color_svg(&marks.streamlabs_svg, 64, 64).ok())
-            .clone(),
-    }
+    static CACHE: OnceLock<HashMap<DonationProvider, Option<Bitmap>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| {
+        let marks = donation_brand_marks();
+        HashMap::from([
+            (
+                DonationProvider::DonationAlerts,
+                rasterize_color_svg(&marks.donation_alerts_svg, 64, 64).ok(),
+            ),
+            (
+                DonationProvider::DonatePay,
+                rasterize_color_svg(&marks.donate_pay_svg, 64, 64).ok(),
+            ),
+            (
+                DonationProvider::DonateX,
+                rasterize_color_svg(&marks.donate_x_svg, 64, 64).ok(),
+            ),
+            (
+                DonationProvider::MemeAlerts,
+                decode_base64_png_bitmap(&marks.meme_alerts_png_base64),
+            ),
+            (
+                DonationProvider::Streamlabs,
+                rasterize_color_svg(&marks.streamlabs_svg, 64, 64).ok(),
+            ),
+        ])
+    });
+    cache.get(&provider).cloned().flatten()
 }
 
 /// Returns the cached 32×32 brand mark bitmap for a bot command source.
 pub fn bot_brand_bitmap(source: BotCommandSource) -> Option<Bitmap> {
-    static TWIR: OnceLock<Option<Bitmap>> = OnceLock::new();
-    static JEET: OnceLock<Option<Bitmap>> = OnceLock::new();
-    static FOSSA: OnceLock<Option<Bitmap>> = OnceLock::new();
-    static NIGHT: OnceLock<Option<Bitmap>> = OnceLock::new();
-    static SL: OnceLock<Option<Bitmap>> = OnceLock::new();
-    static SE: OnceLock<Option<Bitmap>> = OnceLock::new();
-    static POTAT: OnceLock<Option<Bitmap>> = OnceLock::new();
-    static SUPI: OnceLock<Option<Bitmap>> = OnceLock::new();
-    let marks = bot_brand_marks();
-    match source {
-        BotCommandSource::Twir => TWIR
-            .get_or_init(|| rasterize_color_svg(&marks.twir_svg, 32, 32).ok())
-            .clone(),
-        BotCommandSource::Jeetbot => JEET
-            .get_or_init(|| decode_base64_png_bitmap(&marks.jeetbot_png_base64))
-            .clone(),
-        BotCommandSource::Fossabot => FOSSA
-            .get_or_init(|| decode_base64_png_bitmap(&marks.fossabot_png_base64))
-            .clone(),
-        BotCommandSource::Nightbot => NIGHT
-            .get_or_init(|| rasterize_color_svg(&marks.nightbot_svg, 32, 32).ok())
-            .clone(),
-        BotCommandSource::Streamlabs => SL
-            .get_or_init(|| rasterize_color_svg(&marks.streamlabs_svg, 32, 32).ok())
-            .clone(),
-        BotCommandSource::StreamElements => SE
-            .get_or_init(|| decode_base64_png_bitmap(&marks.stream_elements_png_base64))
-            .clone(),
-        BotCommandSource::Potat => POTAT
-            .get_or_init(|| decode_base64_png_bitmap(&marks.potat_png_base64))
-            .clone(),
-        BotCommandSource::Supibot => SUPI
-            .get_or_init(|| decode_base64_png_bitmap(&marks.supibot_png_base64))
-            .clone(),
-    }
+    static CACHE: OnceLock<HashMap<BotCommandSource, Option<Bitmap>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| {
+        let marks = bot_brand_marks();
+        HashMap::from([
+            (
+                BotCommandSource::Twir,
+                rasterize_color_svg(&marks.twir_svg, 32, 32).ok(),
+            ),
+            (
+                BotCommandSource::Jeetbot,
+                decode_base64_png_bitmap(&marks.jeetbot_png_base64),
+            ),
+            (
+                BotCommandSource::Fossabot,
+                decode_base64_png_bitmap(&marks.fossabot_png_base64),
+            ),
+            (
+                BotCommandSource::Nightbot,
+                rasterize_color_svg(&marks.nightbot_svg, 32, 32).ok(),
+            ),
+            (
+                BotCommandSource::Streamlabs,
+                rasterize_color_svg(&marks.streamlabs_svg, 32, 32).ok(),
+            ),
+            (
+                BotCommandSource::StreamElements,
+                decode_base64_png_bitmap(&marks.stream_elements_png_base64),
+            ),
+            (
+                BotCommandSource::Potat,
+                decode_base64_png_bitmap(&marks.potat_png_base64),
+            ),
+            (
+                BotCommandSource::Supibot,
+                decode_base64_png_bitmap(&marks.supibot_png_base64),
+            ),
+        ])
+    });
+    cache.get(&source).cloned().flatten()
 }
 
 pub const fn bot_brand_plate_hex(source: BotCommandSource) -> Option<u32> {
