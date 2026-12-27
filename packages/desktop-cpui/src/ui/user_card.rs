@@ -1111,11 +1111,11 @@ fn render_user_card_hero_header(
     let hero_gradient = Gradient::linear(135.0, gradient_from, gradient_to);
     let rt_handle = runtime.tokio_rt.handle().clone();
     let frame_no = runtime.frame_no;
+
     let banner_bmp = banner_url.and_then(|url| {
         runtime
             .image_cache
-            .get_or_request(url, frame_no, Some(&rt_handle))
-            .map(|(b, _)| b)
+            .get_or_request_full_preview(url, frame_no, Some(&rt_handle))
     });
     let plat_color = theme.platform_colors.for_platform(platform);
 
@@ -1130,10 +1130,19 @@ fn render_user_card_hero_header(
             .overflow_hidden()
             .children(|ui| {
                 // Banner image overlay if available
-                if let Some(bmp) = &banner_bmp {
-                    ui.row().absolute().inset(0).opacity(0.85).children(|ui| {
-                        ui.image(bmp).size(banner_w.max(200.0), 180.0);
-                    });
+                if let Some((bmp, aspect)) = &banner_bmp {
+                    let w = banner_w.max(200.0);
+                    let h = w / aspect.max(0.01) * 0.3;
+                    ui.column()
+                        .absolute()
+                        .inset(0)
+                        .justify_center()
+                        .items_center()
+                        .overflow_hidden()
+                        .opacity(0.85)
+                        .children(|ui| {
+                            ui.image(bmp).size(w, h);
+                        });
                 }
 
                 // Foreground content
@@ -1166,7 +1175,7 @@ fn render_user_card_hero_header(
                         // Identity column
                         ui.column().w_fill().gap(7).children(|ui| {
                             // Top row: Display name + merged 20x20 badges pill + Open channel
-                            ui.row()
+                            ui.flow()
                                 .w_fill()
                                 .justify_between()
                                 .items_center()
@@ -1185,7 +1194,7 @@ fn render_user_card_hero_header(
                                                 .text_size(20)
                                                 .font_bold()
                                                 .text_color(Color::hex(0xFFFFFF));
-                                            for badge in badges.iter() {
+                                            for badge in badges.iter().take(4) {
                                                 render_user_card_badge_tile(
                                                     ui, runtime, theme, badge, 20.0,
                                                 );
@@ -1195,7 +1204,7 @@ fn render_user_card_hero_header(
                                     let (_, open_btn) = ui
                                         .row()
                                         .px(12)
-                                        .py(8)
+                                        .py(12)
                                         .gap(6)
                                         .rounded(10)
                                         .bg(Color::hex(0x000000).alpha(0.45))
@@ -1393,12 +1402,30 @@ fn render_profile_tab(
             ui.row()
                 .w_fill()
                 .justify_between()
+                .pl(4)
                 .items_center()
                 .children(|ui| {
-                    ui.text(tr(lang, "PROFILE DETAILS", "ДАННЫЕ ПРОФИЛЯ"))
-                        .text_size(11)
-                        .font_bold()
-                        .text_color(theme.text2);
+                    ui.row().items_center().gap(6).children(|ui| {
+                        ui.row()
+                            .size(24, 24)
+                            .rounded(6)
+                            .bg(theme.accent.deep)
+                            .justify_center()
+                            .center()
+                            .children(|ui| {
+                                ui_icon(
+                                    ui,
+                                    &mut runtime.icon_cache,
+                                    UiIcon::Users,
+                                    13.0,
+                                    theme.accent.on_deep,
+                                );
+                            });
+                        ui.text(tr(lang, "PROFILE DETAILS", "ДАННЫЕ ПРОФИЛЯ"))
+                            .text_size(14)
+                            .font_bold()
+                            .text_color(theme.accent.light);
+                    });
                     if card.loading_metadata {
                         ui.text(tr(lang, "Loading…", "Загрузка…"))
                             .text_size(11)
@@ -1406,14 +1433,16 @@ fn render_profile_tab(
                     }
                 });
 
-            if let Some(bio) = card
-                .helix_info
-                .as_ref()
-                .map(|h| h.user.description.trim())
-                .filter(|s| !s.is_empty())
-            {
-                ui.text(bio).text_size(12).text_color(theme.text);
-            }
+            ui.row().w_fill().pl(4).items_start().children(|ui| {
+                if let Some(bio) = card
+                    .helix_info
+                    .as_ref()
+                    .map(|h| h.user.description.trim())
+                    .filter(|s| !s.is_empty())
+                {
+                    ui.text(bio).text_size(12).text_color(theme.text);
+                }
+            });
 
             // Details table
             ui.column()
@@ -1588,13 +1617,32 @@ fn render_profile_tab(
                 .children(|ui| {
                     ui.row()
                         .w_fill()
+                        .pl(4)
                         .justify_between()
                         .items_center()
                         .children(|ui| {
-                            ui.text(tr(lang, "7TV COSMETICS", "КОСМЕТИКА 7TV"))
-                                .text_size(11)
-                                .font_bold()
-                                .text_color(theme.text2);
+                            ui.row().gap(4).children(|ui| {
+                                ui.row()
+                                    .size(24, 24)
+                                    .rounded(6)
+                                    .bg(theme.accent.deep)
+                                    .justify_center()
+                                    .center()
+                                    .mr(2)
+                                    .children(|ui| {
+                                        ui_icon(
+                                            ui,
+                                            &mut runtime.icon_cache,
+                                            UiIcon::Brush,
+                                            13.0,
+                                            theme.accent.on_deep,
+                                        );
+                                    });
+                                ui.text(tr(lang, "7TV COSMETICS", "КОСМЕТИКА 7TV"))
+                                    .text_size(14)
+                                    .font_bold()
+                                    .text_color(theme.accent.light);
+                            });
                             if let Some(stv_uid) = &stv.seven_tv_user_id
                                 && action_button(
                                     ui,
@@ -1674,10 +1722,30 @@ fn render_profile_tab(
             .bg(theme.surface)
             .border(1, theme.hairline)
             .children(|ui| {
-                ui.text(format!("TWITCH BADGES ({})", twitch_badges.len()))
-                    .text_size(11)
-                    .font_bold()
-                    .text_color(theme.text2);
+                ui.row().pl(4).gap(4).items_center().children(|ui| {
+                    ui.row()
+                        .size(24, 24)
+                        .rounded(6)
+                        .bg(theme.accent.deep)
+                        .justify_center()
+                        .center()
+                        .mr(2)
+                        .children(|ui| {
+                            ui_icon(
+                                ui,
+                                &mut runtime.icon_cache,
+                                UiIcon::Twitch,
+                                13.0,
+                                theme.accent.on_deep,
+                            );
+                        });
+                    ui.row().children(|ui| {
+                        ui.text(format!("TWITCH BADGES ({})", twitch_badges.len()))
+                            .text_size(14)
+                            .font_bold()
+                            .text_color(theme.accent.light);
+                    });
+                });
                 ui.flow().w_fill().gap(8).items_center().children(|ui| {
                     for badge in twitch_badges {
                         render_user_card_badge_tile(ui, runtime, theme, badge, 24.0);
@@ -1751,16 +1819,35 @@ fn render_profile_tab(
             ui.row()
                 .w_fill()
                 .justify_between()
+                .pl(4)
                 .items_center()
                 .children(|ui| {
-                    ui.text(tr(
-                        lang,
-                        "ACCOUNT & CHANNEL METADATA",
-                        "ДАННЫЕ АККАУНТА И КАНАЛА",
-                    ))
-                    .text_size(11)
-                    .font_bold()
-                    .text_color(theme.text2);
+                    ui.row().gap(2).children(|ui| {
+                        ui.row()
+                            .size(24, 24)
+                            .rounded(6)
+                            .bg(theme.accent.deep)
+                            .justify_center()
+                            .center()
+                            .mr(2)
+                            .children(|ui| {
+                                ui_icon(
+                                    ui,
+                                    &mut runtime.icon_cache,
+                                    UiIcon::List,
+                                    13.0,
+                                    theme.accent.on_deep,
+                                );
+                            });
+                        ui.text(tr(
+                            lang,
+                            "ACCOUNT & CHANNEL METADATA",
+                            "ДАННЫЕ АККАУНТА И КАНАЛА",
+                        ))
+                        .text_size(14)
+                        .font_bold()
+                        .text_color(theme.accent.light);
+                    });
                     if icon_button(
                         ui,
                         &mut runtime.icon_cache,
