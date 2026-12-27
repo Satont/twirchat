@@ -406,13 +406,12 @@ impl UserCardUiState {
             let mut error: Option<String> = None;
             let mut is_followed: Option<bool> = None;
             let mut viewer_can_moderate = false;
-            if let Some(c) = creds.as_ref() {
-                if !req_key.channel_id.is_empty()
+            if let Some(c) = creds.as_ref()
+                && !req_key.channel_id.is_empty()
                     && c.user_id.eq_ignore_ascii_case(&req_key.channel_id)
                 {
                     viewer_can_moderate = true;
                 }
-            }
 
             if req_key.platform == Platform::Twitch
                 && let Some(c) = creds.clone()
@@ -2073,7 +2072,7 @@ fn render_actions_tab(
                 section_header(
                     ui,
                     &mut runtime.icon_cache,
-                    &theme,
+                    theme,
                     UiIcon::Sparkle,
                     tr(lang, "QUICK ACTIONS", "БЫСТРЫЕ ДЕЙСТВИЯ"),
                 );
@@ -2147,21 +2146,21 @@ fn render_actions_tab(
                 };
                 if narrow {
                     ui.column().w_fill().gap(6).children(|ui| {
-                        render_copy_id(ui, runtime, &theme);
-                        render_copy_username(ui, runtime, &theme);
-                        render_ignore_hl(ui, runtime, &theme, &mut toggle_ignore_hl);
+                        render_copy_id(ui, runtime, theme);
+                        render_copy_username(ui, runtime, theme);
+                        render_ignore_hl(ui, runtime, theme, &mut toggle_ignore_hl);
                     });
                 } else {
                     ui.column().w_fill().gap(6).children(|ui| {
                         ui.grid_cols(2).w_fill().gap(6).children(|ui| {
                             ui.column().w_fill().children(|ui| {
-                                render_copy_id(ui, runtime, &theme);
+                                render_copy_id(ui, runtime, theme);
                             });
                             ui.column().w_fill().children(|ui| {
-                                render_copy_username(ui, runtime, &theme);
+                                render_copy_username(ui, runtime, theme);
                             });
                         });
-                        render_ignore_hl(ui, runtime, &theme, &mut toggle_ignore_hl);
+                        render_ignore_hl(ui, runtime, theme, &mut toggle_ignore_hl);
                     });
                 }
             });
@@ -2178,7 +2177,7 @@ fn render_actions_tab(
                 section_header(
                     ui,
                     &mut runtime.icon_cache,
-                    &theme,
+                    theme,
                     UiIcon::Users,
                     tr(lang, "USER RELATIONSHIP", "ВЗАИМОДЕЙСТВИЕ"),
                 );
@@ -2279,21 +2278,21 @@ fn render_actions_tab(
                     };
                 if narrow {
                     ui.column().w_fill().gap(6).children(|ui| {
-                        render_block_btn(ui, runtime, &theme, &mut trigger_block);
-                        render_follow_btn(ui, runtime, &theme, &mut trigger_follow);
-                        render_whisper_btn(ui, runtime, &theme, open_whisper_drawer);
+                        render_block_btn(ui, runtime, theme, &mut trigger_block);
+                        render_follow_btn(ui, runtime, theme, &mut trigger_follow);
+                        render_whisper_btn(ui, runtime, theme, open_whisper_drawer);
                     });
                 } else {
                     ui.column().w_fill().gap(6).children(|ui| {
                         ui.grid_cols(2).w_fill().gap(6).children(|ui| {
                             ui.column().w_fill().children(|ui| {
-                                render_block_btn(ui, runtime, &theme, &mut trigger_block);
+                                render_block_btn(ui, runtime, theme, &mut trigger_block);
                             });
                             ui.column().w_fill().children(|ui| {
-                                render_follow_btn(ui, runtime, &theme, &mut trigger_follow);
+                                render_follow_btn(ui, runtime, theme, &mut trigger_follow);
                             });
                         });
-                        render_whisper_btn(ui, runtime, &theme, open_whisper_drawer);
+                        render_whisper_btn(ui, runtime, theme, open_whisper_drawer);
                     });
                 }
             });
@@ -2317,7 +2316,7 @@ fn render_actions_tab(
                 section_header(
                     ui,
                     &mut runtime.icon_cache,
-                    &theme,
+                    theme,
                     UiIcon::Ban,
                     tr(lang, "MODERATION", "МОДЕРАЦИЯ"),
                 );
@@ -2888,7 +2887,7 @@ fn render_alias_and_notes_tab(
             section_header(
                 ui,
                 &mut runtime.icon_cache,
-                &theme,
+                theme,
                 UiIcon::Pencil,
                 tr(lang, "CUSTOM USER ALIAS", "СВОЙ ПСЕВДОНИМ"),
             );
@@ -2969,7 +2968,7 @@ fn render_alias_and_notes_tab(
             section_header(
                 ui,
                 &mut runtime.icon_cache,
-                &theme,
+                theme,
                 UiIcon::Edit,
                 tr(lang, "PERSONAL NOTES", "ЛИЧНЫЕ ЗАМЕТКИ"),
             );
@@ -3205,7 +3204,7 @@ fn render_history_tab(
                             && action_button_with_icon(
                                 ui,
                                 &mut runtime.icon_cache,
-                                &theme,
+                                theme,
                                 UiIcon::Clock,
                                 tr(lang, "Load older", "Загрузить ещё"),
                                 ActionButtonVariant::Default,
@@ -3219,7 +3218,7 @@ fn render_history_tab(
                         if action_button_with_icon(
                             ui,
                             &mut runtime.icon_cache,
-                            &theme,
+                            theme,
                             UiIcon::Refresh,
                             tr(lang, "Refresh", "Обновить"),
                             ActionButtonVariant::Default,
