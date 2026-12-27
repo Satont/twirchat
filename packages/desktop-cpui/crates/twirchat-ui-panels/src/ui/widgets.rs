@@ -90,7 +90,7 @@ pub fn action_button(
         ),
     };
 
-    let mut box_el = ui.row().px(12).py(6).gap(6).rounded(7).bg(bg).center();
+    let mut box_el = ui.row().px(12).py(8).gap(6).rounded(7).bg(bg).center();
     if let Some(bc) = border_color {
         box_el = box_el.border(1, bc);
     }
