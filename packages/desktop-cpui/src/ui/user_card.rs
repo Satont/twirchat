@@ -1851,7 +1851,7 @@ fn render_profile_tab(
                     if icon_button(
                         ui,
                         &mut runtime.icon_cache,
-                        &theme,
+                        theme,
                         UiIcon::Refresh,
                         24.0,
                         14.0,
