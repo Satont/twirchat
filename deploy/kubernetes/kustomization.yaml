@@ -22,4 +22,4 @@ images:
   - name: ghcr.io/satont/twirchat/backend
     newTag: 1.28.6
   - name: ghcr.io/satont/twirchat/landing
-    newTag: 1.28.6
+    newTag: main-a604bcbcac36
