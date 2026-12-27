@@ -61,6 +61,7 @@ pub struct TextInput<'v> {
     min_text: f32,
     /// In `Context::input_highlights`.
     highlights: Range<u32>,
+    scrollbar: Scrollbar,
 }
 
 /// A text input's caret and selection, read with [`Ui::text_selection`].
@@ -234,6 +235,7 @@ impl<'a> Ui<'a> {
             },
             size: Size::Medium,
             min_text: 0.0,
+            scrollbar: Scrollbar::Hover,
         };
         Element::new(self, input)
     }
@@ -388,6 +390,12 @@ impl Element<'_, '_, TextInput<'_>> {
     /// ```
     pub fn max_rows(self, rows: u32) -> Self {
         self.with(|i| i.max_rows = Some(rows))
+    }
+
+    /// Scrollbar visibility for multiline inputs.
+    pub fn scrollbar(mut self, show: Scrollbar) -> Self {
+        self.spec().scrollbar = show;
+        self
     }
 
     /// Shows the text in the monospace font, as code, paths and logs are.
@@ -626,6 +634,7 @@ impl Widget for TextInput<'_> {
             size: control,
             min_text,
             highlights,
+            scrollbar,
         } = self;
         let rows = if password { None } else { rows };
         let id = ui.next_id(Kind::Input);
@@ -1085,10 +1094,10 @@ impl Widget for TextInput<'_> {
         // Before its scrollbars, which lie over it and take their own presses.
         ui.interactive(id, node);
         if multiline {
-            ui.scrollbar(id, state, corner, Scrollbar::Hover);
+            ui.scrollbar(id, state, corner, scrollbar);
         }
         if let (Some(x), Some(x_state)) = (sideways, x_state) {
-            ui.scrollbar(x, x_state, corner, Scrollbar::Hover);
+            ui.scrollbar(x, x_state, corner, scrollbar);
         }
         ui.ctx.tree.close();
         // Only an editable input asks for the IME and soft keyboard; read-only text is still

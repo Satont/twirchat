@@ -66,6 +66,19 @@ pub fn action_button(
     variant: ActionButtonVariant,
     disabled: bool,
 ) -> Response {
+    action_button_with_padding(ui, theme, label, variant, disabled, 12.0, 8.0)
+}
+
+/// Same as [`action_button`] with explicit horizontal/vertical padding.
+pub fn action_button_with_padding(
+    ui: &mut Ui<'_>,
+    theme: &ResolvedTheme,
+    label: &str,
+    variant: ActionButtonVariant,
+    disabled: bool,
+    pad_x: f32,
+    pad_y: f32,
+) -> Response {
     let (bg, hover_bg, fg, border_color) = match variant {
         ActionButtonVariant::Default => {
             (theme.fill, theme.fill_hover, theme.text, Some(theme.border))
@@ -90,7 +103,14 @@ pub fn action_button(
         ),
     };
 
-    let mut box_el = ui.row().px(12).py(8).gap(6).rounded(7).bg(bg).center();
+    let mut box_el = ui
+        .row()
+        .px(pad_x)
+        .py(pad_y)
+        .gap(6)
+        .rounded(7)
+        .bg(bg)
+        .center();
     if let Some(bc) = border_color {
         box_el = box_el.border(1, bc);
     }

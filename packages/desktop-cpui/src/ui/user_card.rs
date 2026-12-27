@@ -13,7 +13,7 @@ use crate::model::{
     ChatBadge, IgnoreAction, IgnoreRule, IgnoreTarget, Language, ModerationAction,
     NormalizedChatMessage, Platform,
 };
-use crate::net::BackendUserCardMetadataRequest;
+use crate::net::{BackendUserCardMetadataRequest, BackendUserProfileNameHistory};
 use crate::platforms::twitch::{HelixStream, HelixUser, HelixUserCardInfo};
 use crate::runtime::AppRuntime;
 use crate::store::{ChatHistoryCursor, ChatHistoryQuery};
@@ -22,8 +22,9 @@ use crate::theme::color::{color_to_hex, parse_color, readable_color_on};
 use crate::ui::drawers_modals::WhisperTarget;
 use crate::ui::state::{ModalKind, UiState};
 use crate::ui::widgets::{
-    ActionButtonVariant, action_button, avatar_circle, clicked_outside_rects, format_timestamp,
-    format_viewer_count, hairline_h, icon_button, platform_icon, ui_icon,
+    ActionButtonVariant, action_button, action_button_with_padding, avatar_circle,
+    clicked_outside_rects, format_timestamp, format_viewer_count, hairline_h, icon_button,
+    platform_icon, ui_icon,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -78,6 +79,9 @@ pub struct LoadedUserCardMetadata {
     pub seventv: Option<SevenTvUserCosmetics>,
     pub is_followed: Option<bool>,
     pub twitch_badges: Vec<ChatBadge>,
+    pub viewer_can_moderate: bool,
+    pub name_history: Vec<BackendUserProfileNameHistory>,
+    pub last_live: Option<String>,
     pub error: Option<String>,
 }
 
@@ -113,6 +117,9 @@ pub struct UserCardUiState {
     pub is_followed: Option<bool>,
     pub twitch_badges: Vec<ChatBadge>,
     pub is_blocked: bool,
+    pub viewer_can_moderate: bool,
+    pub name_history: Vec<BackendUserProfileNameHistory>,
+    pub last_live: Option<String>,
 
     // Alias & Notes tab state
     pub alias_draft: String,
@@ -121,6 +128,7 @@ pub struct UserCardUiState {
     pub notes_saved: String,
     pub notes_preview_mode: bool,
     pub notes_error: Option<String>,
+    pub notes_input_resp: Option<cpui::Response>,
 
     // Actions & Moderation tab state
     pub warn_reason: String,
@@ -157,12 +165,16 @@ impl Default for UserCardUiState {
             is_followed: None,
             twitch_badges: Vec::new(),
             is_blocked: false,
+            viewer_can_moderate: false,
+            name_history: Vec::new(),
+            last_live: None,
             alias_draft: String::new(),
             alias_error: None,
             notes_draft: String::new(),
             notes_saved: String::new(),
             notes_preview_mode: false,
             notes_error: None,
+            notes_input_resp: None,
             warn_reason: String::new(),
             warn_dropdown_open: false,
             custom_timeout_secs: "600".to_string(),
@@ -218,6 +230,9 @@ impl UserCardUiState {
                     self.follower_count = loaded.follower_count;
                     self.channel_roles = loaded.channel_roles;
                     self.sub_months = loaded.sub_months;
+                    self.viewer_can_moderate = loaded.viewer_can_moderate;
+                    self.name_history = loaded.name_history;
+                    self.last_live = loaded.last_live;
                     if let Some(stv) = loaded.seventv {
                         if !self.resolved_user_id.is_empty() {
                             runtime.cosmetics.set_user_cosmetics(
@@ -337,6 +352,9 @@ impl UserCardUiState {
             self.is_followed = None;
             self.twitch_badges.clear();
             self.is_blocked = false;
+            self.viewer_can_moderate = false;
+            self.name_history.clear();
+            self.last_live = None;
             self.alias_error = None;
             self.notes_error = None;
             self.notes_preview_mode = false;
@@ -399,6 +417,15 @@ impl UserCardUiState {
             let mut sub_months: Option<u32> = None;
             let mut error: Option<String> = None;
             let mut is_followed: Option<bool> = None;
+            let mut viewer_can_moderate = false;
+            let mut name_history: Vec<BackendUserProfileNameHistory> = Vec::new();
+            let mut last_live: Option<String> = None;
+            if let Some(c) = creds.as_ref()
+                && !req_key.channel_id.is_empty()
+                    && c.user_id.eq_ignore_ascii_case(&req_key.channel_id)
+                {
+                    viewer_can_moderate = true;
+                }
 
             if req_key.platform == Platform::Twitch
                 && let Some(c) = creds.clone()
@@ -448,6 +475,13 @@ impl UserCardUiState {
                         if let Ok(total) = followers_res {
                             follower_count = Some(total);
                         }
+                        if broadcaster_id.as_deref() == Some(c.user_id.as_str())
+                            || mods_res
+                                .as_ref()
+                                .is_some_and(|list| list.iter().any(|u| u.user_id == c.user_id))
+                        {
+                            viewer_can_moderate = true;
+                        }
                         if broadcaster_id.as_deref() == Some(uid.as_str()) {
                             channel_roles.push("BROADCASTER".to_string());
                         }
@@ -476,7 +510,7 @@ impl UserCardUiState {
             if helix_info.is_none()
                 && matches!(req_key.platform, Platform::Twitch | Platform::Kick)
             {
-                if let Some(be) = backend {
+                if let Some(ref be) = backend {
                     let mut fallback_twitch_user = None;
                     if resolved_uid.is_none()
                         && req_key.platform == Platform::Twitch
@@ -564,6 +598,12 @@ impl UserCardUiState {
                             }
                             if let Some(col) = profile.color.filter(|s| !s.is_empty()) {
                                 chat_color = Some(col);
+                            }
+                            if !profile.name_history.is_empty() {
+                                name_history = profile.name_history;
+                            }
+                            if let Some(ll) = profile.last_live.filter(|s| !s.is_empty()) {
+                                last_live = Some(ll);
                             }
                             if let Some(followers) = profile.followers {
                                 follower_count = Some(followers);
@@ -654,11 +694,23 @@ impl UserCardUiState {
                 }
             }
 
-            let twitch_badges = if req_key.platform == Platform::Twitch {
-                fetch_twitch_earned_badges_unofficial(&req_key.username, &req_key.channel_id).await
+            let (twitch_badges, twitch_banner) = if req_key.platform == Platform::Twitch {
+                tokio::join!(
+                    fetch_twitch_earned_badges_unofficial(&req_key.username, &req_key.channel_id),
+                    fetch_twitch_banner_unofficial(
+                        &req_key.username,
+                        resolved_uid.as_deref().unwrap_or(&req_key.user_id),
+                    ),
+                )
             } else {
-                Vec::new()
+                (Vec::new(), None)
             };
+
+            if let Some(banner) = twitch_banner
+                && let Some(info) = helix_info.as_mut()
+            {
+                info.user.offline_image_url = banner;
+            }
 
             let seventv = if let Some(uid) = resolved_uid.as_deref()
                 && matches!(req_key.platform, Platform::Twitch | Platform::Kick)
@@ -667,6 +719,32 @@ impl UserCardUiState {
             } else {
                 None
             };
+
+            if (name_history.is_empty() || last_live.is_none())
+                && matches!(req_key.platform, Platform::Twitch | Platform::Kick)
+                && let Some(be) = backend.as_ref()
+            {
+                let lookup = resolved_uid
+                    .as_deref()
+                    .unwrap_or(&req_key.username)
+                    .trim()
+                    .to_string();
+                if !lookup.is_empty() {
+                    let channel_slug = (!req_key.channel_id.is_empty())
+                        .then_some(req_key.channel_id.as_str());
+                    if let Ok(profile) = be
+                        .fetch_user_profile(req_key.platform, &lookup, channel_slug)
+                        .await
+                    {
+                        if name_history.is_empty() && !profile.name_history.is_empty() {
+                            name_history = profile.name_history;
+                        }
+                        if last_live.is_none() {
+                            last_live = profile.last_live.filter(|s| !s.is_empty());
+                        }
+                    }
+                }
+            }
 
             let _ = tx.send(UserCardAsyncEvent::MetadataLoaded(Box::new(
                 LoadedUserCardMetadata {
@@ -680,6 +758,9 @@ impl UserCardUiState {
                     seventv,
                     is_followed,
                     twitch_badges,
+                    viewer_can_moderate,
+                    name_history,
+                    last_live,
                     error,
                 },
             )));
@@ -815,8 +896,15 @@ pub fn render_user_card_dialog(
     let current_alias = runtime
         .user_alias(platform, &effective_uid)
         .map(str::to_string);
-    let mut merged_badges = ui_state.dialogs_ui.user_card.twitch_badges.clone();
-    let mut seen_badge_ids: HashSet<String> = merged_badges.iter().map(|b| b.id.clone()).collect();
+    let mut merged_badges: Vec<ChatBadge> = ui_state
+        .dialogs_ui
+        .user_card
+        .twitch_badges
+        .clone()
+        .into_iter()
+        .filter(should_show_user_card_badge)
+        .collect();
+    let mut seen_badge_keys: HashSet<String> = merged_badges.iter().map(badge_dedup_key).collect();
     for badge in collect_user_badges(
         runtime,
         platform,
@@ -824,7 +912,7 @@ pub fn render_user_card_dialog(
         &effective_login,
         ui_state.dialogs_ui.user_card.seventv.as_ref(),
     ) {
-        if seen_badge_ids.insert(badge.id.clone()) {
+        if should_show_user_card_badge(&badge) && seen_badge_keys.insert(badge_dedup_key(&badge)) {
             merged_badges.push(badge);
         }
     }
@@ -971,73 +1059,78 @@ pub fn render_user_card_dialog(
                         );
                     }
 
-                    // Scrollable Tab Content Body
-                    ui.scroll()
-                        .fill()
-                        .scrollbar(Scrollbar::Auto)
-                        .children(|ui| {
-                            ui.column().w_fill().px(16).pb(16).gap(14).children(
-                                |ui| match ui_state.dialogs_ui.user_card.active_tab {
-                                    UserCardTab::Profile => {
-                                        render_profile_tab(
-                                            ui,
-                                            runtime,
-                                            &mut ui_state.dialogs_ui.user_card,
-                                            &theme,
-                                            lang,
-                                            platform,
-                                            &effective_uid,
-                                            &effective_login,
-                                            chat_color_hex.as_deref(),
-                                            &merged_badges,
-                                            &mut trigger_refresh,
-                                            &mut open_seventv_url,
-                                        );
-                                    }
-                                    UserCardTab::Actions => {
-                                        render_actions_tab(
-                                            ui,
-                                            runtime,
-                                            &mut ui_state.dialogs_ui.user_card,
-                                            &theme,
-                                            lang,
-                                            platform,
-                                            &effective_uid,
-                                            &effective_login,
-                                            &effective_display,
-                                            channel_id,
-                                            avatar_url.as_deref(),
-                                            &mut open_whisper_drawer,
-                                        );
-                                    }
-                                    UserCardTab::Notes => {
-                                        render_alias_and_notes_tab(
-                                            ui,
-                                            runtime,
-                                            &mut ui_state.dialogs_ui.user_card,
-                                            &theme,
-                                            lang,
-                                            platform,
-                                            &effective_uid,
-                                            &effective_display,
-                                        );
-                                    }
-                                    UserCardTab::History => {
-                                        render_history_tab(
-                                            ui,
-                                            runtime,
-                                            &mut ui_state.dialogs_ui.user_card,
-                                            &theme,
-                                            lang,
-                                            platform,
-                                            &effective_uid,
-                                            &effective_login,
-                                            channel_id,
-                                        );
-                                    }
-                                },
+                    // Tab Content Body
+                    let active_tab = ui_state.dialogs_ui.user_card.active_tab;
+                    if active_tab == UserCardTab::History {
+                        ui.column().fill().px(16).pb(16).gap(14).children(|ui| {
+                            render_history_tab(
+                                ui,
+                                runtime,
+                                &mut ui_state.dialogs_ui.user_card,
+                                &theme,
+                                lang,
+                                platform,
+                                &effective_uid,
+                                &effective_login,
+                                channel_id,
                             );
                         });
+                    } else {
+                        ui.scroll()
+                            .fill()
+                            .scrollbar(Scrollbar::Auto)
+                            .children(|ui| {
+                                ui.column().w_fill().px(16).pb(16).gap(14).children(|ui| {
+                                    match active_tab {
+                                        UserCardTab::Profile => {
+                                            render_profile_tab(
+                                                ui,
+                                                runtime,
+                                                &mut ui_state.dialogs_ui.user_card,
+                                                &theme,
+                                                lang,
+                                                platform,
+                                                &effective_uid,
+                                                &effective_login,
+                                                chat_color_hex.as_deref(),
+                                                &merged_badges,
+                                                &mut trigger_refresh,
+                                                &mut open_seventv_url,
+                                            );
+                                        }
+                                        UserCardTab::Actions => {
+                                            render_actions_tab(
+                                                ui,
+                                                runtime,
+                                                &mut ui_state.dialogs_ui.user_card,
+                                                &theme,
+                                                lang,
+                                                platform,
+                                                &effective_uid,
+                                                &effective_login,
+                                                &effective_display,
+                                                channel_id,
+                                                avatar_url.as_deref(),
+                                                &mut open_whisper_drawer,
+                                            );
+                                        }
+                                        UserCardTab::Notes => {
+                                            render_alias_and_notes_tab(
+                                                ui,
+                                                runtime,
+                                                &mut ui_state.dialogs_ui.user_card,
+                                                &theme,
+                                                lang,
+                                                platform,
+                                                &effective_uid,
+                                                &effective_display,
+                                            );
+                                        }
+                                        UserCardTab::History => {}
+                                    }
+                                });
+                            });
+                    }
                 });
 
             if !pinned && clicked_outside_rects(ui, &[card_resp.rect()]) {
@@ -1131,8 +1224,14 @@ fn render_user_card_hero_header(
             .children(|ui| {
                 // Banner image overlay if available
                 if let Some((bmp, aspect)) = &banner_bmp {
-                    let w = banner_w.max(200.0);
-                    let h = w / aspect.max(0.01) * 0.3;
+                    let box_w = banner_w.max(200.0);
+                    let box_h = (140.0_f32 + (800.0 - box_w).max(0.0) * 0.25).clamp(140.0, 260.0);
+                    let aspect = aspect.max(0.01);
+                    let (w, h) = if box_w / box_h > aspect {
+                        (box_w, box_w / aspect)
+                    } else {
+                        (box_h * aspect, box_h)
+                    };
                     ui.column()
                         .absolute()
                         .inset(0)
@@ -1181,7 +1280,7 @@ fn render_user_card_hero_header(
                                 .items_center()
                                 .gap(10)
                                 .children(|ui| {
-                                    ui.row()
+                                    ui.flow()
                                         .px(10)
                                         .py(8)
                                         .gap(6)
@@ -1234,45 +1333,47 @@ fn render_user_card_hero_header(
 
                             // Handle pill + Platform pill + Alias pill
                             ui.flow().w_fill().gap(6).items_center().children(|ui| {
-                                ui.row()
-                                    .px(10)
-                                    .py(8)
-                                    .rounded(12)
-                                    .bg(Color::hex(0x000000).alpha(0.55))
-                                    .border(1, Color::hex(0xFFFFFF).alpha(0.26))
-                                    .children(|ui| {
-                                        ui.text(format!("@{username}"))
-                                            .text_size(13)
-                                            .font_bold()
-                                            .text_color(Color::hex(0xFFFFFF));
-                                    });
+                                ui.column().gap(6).children(|ui| {
+                                    ui.row()
+                                        .px(10)
+                                        .py(8)
+                                        .rounded(12)
+                                        .bg(Color::hex(0x000000).alpha(0.55))
+                                        .border(1, Color::hex(0xFFFFFF).alpha(0.26))
+                                        .children(|ui| {
+                                            ui.text(format!("@{username}"))
+                                                .text_size(13)
+                                                .font_bold()
+                                                .text_color(Color::hex(0xFFFFFF));
+                                        });
 
-                                let plat_fg = if platform == Platform::Kick {
-                                    Color::hex(0x000000)
-                                } else {
-                                    Color::hex(0xFFFFFF)
-                                };
-                                ui.row()
-                                    .min_h(22)
-                                    .px(8)
-                                    .py(2)
-                                    .gap(4)
-                                    .rounded_full()
-                                    .bg(plat_color)
-                                    .items_center()
-                                    .children(|ui| {
-                                        ui_icon(
-                                            ui,
-                                            &mut runtime.icon_cache,
-                                            UiIcon::for_platform(platform),
-                                            11.0,
-                                            plat_fg,
-                                        );
-                                        ui.text(platform.display_name().to_uppercase())
-                                            .text_size(10)
-                                            .font_bold()
-                                            .text_color(plat_fg);
-                                    });
+                                    let plat_fg = if platform == Platform::Kick {
+                                        Color::hex(0x000000)
+                                    } else {
+                                        Color::hex(0xFFFFFF)
+                                    };
+                                    ui.row()
+                                        .min_h(22)
+                                        .px(8)
+                                        .py(2)
+                                        .gap(4)
+                                        .rounded_full()
+                                        .bg(plat_color)
+                                        .items_center()
+                                        .children(|ui| {
+                                            ui_icon(
+                                                ui,
+                                                &mut runtime.icon_cache,
+                                                UiIcon::for_platform(platform),
+                                                11.0,
+                                                plat_fg,
+                                            );
+                                            ui.text(platform.display_name().to_uppercase())
+                                                .text_size(10)
+                                                .font_bold()
+                                                .text_color(plat_fg);
+                                        });
+                                });
 
                                 if let Some(al) = alias.filter(|s| !s.is_empty()) {
                                     ui.row()
@@ -1307,7 +1408,9 @@ fn render_user_card_tabs(
     lang: Language,
     active_tab: &mut UserCardTab,
 ) {
-    ui.row()
+    let (win_w, _) = ui.window_size();
+    let tab_min_w = if win_w < 760.0 { 320.0 } else { 140.0 };
+    ui.flow()
         .w_fill()
         .p(4)
         .gap(4)
@@ -1324,6 +1427,7 @@ fn render_user_card_tabs(
                 };
                 let mut tab_el = ui
                     .row()
+                    .min_w(tab_min_w)
                     .w_fill()
                     .min_h(34)
                     .px(10)
@@ -1410,6 +1514,7 @@ fn render_profile_tab(
                             .size(24, 24)
                             .rounded(6)
                             .bg(theme.accent.deep)
+                            .shadow(10.0, 0.0, theme.accent.primary.alpha(0.45))
                             .justify_center()
                             .center()
                             .children(|ui| {
@@ -1427,9 +1532,7 @@ fn render_profile_tab(
                             .text_color(theme.accent.light);
                     });
                     if card.loading_metadata {
-                        ui.text(tr(lang, "Loading…", "Загрузка…"))
-                            .text_size(11)
-                            .text_color(theme.link);
+                        ui.skeleton().w(72.0).h(12.0).rounded(6.0);
                     }
                 });
 
@@ -1441,6 +1544,11 @@ fn render_profile_tab(
                     .filter(|s| !s.is_empty())
                 {
                     ui.text(bio).text_size(12).text_color(theme.text);
+                } else if card.loading_metadata {
+                    ui.column().w_fill().gap(6).children(|ui| {
+                        ui.skeleton().w_fill().h(12.0);
+                        ui.skeleton().w(220.0).h(12.0);
+                    });
                 }
             });
 
@@ -1452,52 +1560,89 @@ fn render_profile_tab(
                 .border(1, theme.hairline)
                 .children(|ui| {
                     // Live status
-                    let live_value = if let Some(s) = &card.stream {
-                        match lang {
-                            Language::En => format!(
-                                "LIVE · {} viewers · {} — {}",
-                                format_viewer_count(s.viewer_count),
-                                s.game_name,
-                                s.title
-                            ),
-                            Language::Ru => format!(
-                                "В ЭФИРЕ · {} на стриме · {} — {}",
-                                format_viewer_count(s.viewer_count),
-                                s.game_name,
-                                s.title
-                            ),
-                        }
+                    if card.loading_metadata && card.stream.is_none() && card.helix_info.is_none() {
+                        profile_detail_row_skeleton(
+                            ui,
+                            theme,
+                            tr(lang, "Live status", "Статус эфира"),
+                        );
                     } else {
-                        tr(lang, "Offline", "Не в сети").to_string()
-                    };
-                    let live_color = if card.stream.is_some() {
-                        theme.success_text
-                    } else {
-                        theme.text2
-                    };
-                    profile_detail_row(
-                        ui,
-                        theme,
-                        tr(lang, "Live status", "Статус эфира"),
-                        &live_value,
-                        live_color,
-                        None,
-                    );
+                        let live_value = if let Some(s) = &card.stream {
+                            match lang {
+                                Language::En => format!(
+                                    "LIVE · {} viewers · {}",
+                                    format_viewer_count(s.viewer_count),
+                                    s.title
+                                ),
+                                Language::Ru => format!(
+                                    "В ЭФИРЕ · {} на стриме · {}",
+                                    format_viewer_count(s.viewer_count),
+                                    s.title
+                                ),
+                            }
+                        } else {
+                            tr(lang, "Offline", "Не в сети").to_string()
+                        };
+                        let live_color = if card.stream.is_some() {
+                            theme.success_text
+                        } else {
+                            theme.text2
+                        };
+                        profile_detail_row(
+                            ui,
+                            theme,
+                            tr(lang, "Live status", "Статус эфира"),
+                            &live_value,
+                            live_color,
+                            None,
+                        );
+                    }
                     hairline_h(ui, theme.hairline);
 
                     // Followers
-                    let followers_str = card
-                        .follower_count
-                        .map(|n| format!("{n}"))
-                        .unwrap_or_else(|| "—".to_string());
-                    profile_detail_row(
-                        ui,
-                        theme,
-                        tr(lang, "Followers", "Фолловеры"),
-                        &followers_str,
-                        theme.text,
-                        None,
-                    );
+                    if card.loading_metadata && card.follower_count.is_none() {
+                        profile_detail_row_skeleton(ui, theme, tr(lang, "Followers", "Фолловеры"));
+                    } else {
+                        let followers_str = card
+                            .follower_count
+                            .map(|n| format!("{n}"))
+                            .unwrap_or_else(|| "—".to_string());
+                        profile_detail_row(
+                            ui,
+                            theme,
+                            tr(lang, "Followers", "Фолловеры"),
+                            &followers_str,
+                            theme.text,
+                            None,
+                        );
+                    }
+                    hairline_h(ui, theme.hairline);
+
+                    // Latest archived stream
+                    if card.loading_metadata
+                        && card.last_live.is_none()
+                        && card.helix_info.is_none()
+                    {
+                        profile_detail_row_skeleton(
+                            ui,
+                            theme,
+                            tr(lang, "Latest archived stream", "Последний стрим (архив)"),
+                        );
+                    } else {
+                        let last_live = card
+                            .last_live
+                            .as_deref()
+                            .map(format_short_date)
+                            .unwrap_or_else(|| "—".to_string());
+                        profile_detail_row(
+                            ui,
+                            theme,
+                            tr(lang, "Latest archived stream", "Последний стрим (архив)"),
+                            &last_live,
+                            theme.text,
+                            None,
+                        );
+                    }
                     hairline_h(ui, theme.hairline);
 
                     // Chat color hex + copy button
@@ -1566,37 +1711,56 @@ fn render_profile_tab(
                     hairline_h(ui, theme.hairline);
 
                     // Broadcaster type
-                    let btype = card
-                        .helix_info
-                        .as_ref()
-                        .map(|h| h.user.broadcaster_type.as_str())
-                        .filter(|s| !s.is_empty())
-                        .map(capitalize_first)
-                        .unwrap_or_else(|| tr(lang, "Regular", "Обычный").to_string());
-                    profile_detail_row(
-                        ui,
-                        theme,
-                        tr(lang, "Broadcaster type", "Тип канала"),
-                        &btype,
-                        theme.text,
-                        None,
-                    );
+                    if card.loading_metadata && card.helix_info.is_none() {
+                        profile_detail_row_skeleton(
+                            ui,
+                            theme,
+                            tr(lang, "Broadcaster type", "Тип канала"),
+                        );
+                    } else {
+                        let btype = card
+                            .helix_info
+                            .as_ref()
+                            .map(|h| h.user.broadcaster_type.as_str())
+                            .filter(|s| !s.is_empty())
+                            .map(capitalize_first)
+                            .unwrap_or_else(|| tr(lang, "Regular", "Обычный").to_string());
+                        profile_detail_row(
+                            ui,
+                            theme,
+                            tr(lang, "Broadcaster type", "Тип канала"),
+                            &btype,
+                            theme.text,
+                            None,
+                        );
+                    }
                     hairline_h(ui, theme.hairline);
 
                     // Channel roles
-                    let roles_str = if card.channel_roles.is_empty() {
-                        tr(lang, "Viewer", "Зритель").to_string()
+                    if card.loading_metadata
+                        && card.channel_roles.is_empty()
+                        && card.helix_info.is_none()
+                    {
+                        profile_detail_row_skeleton(
+                            ui,
+                            theme,
+                            tr(lang, "Channel roles", "Роли в канале"),
+                        );
                     } else {
-                        card.channel_roles.join(", ")
-                    };
-                    profile_detail_row(
-                        ui,
-                        theme,
-                        tr(lang, "Channel roles", "Роли в канале"),
-                        &roles_str,
-                        theme.text,
-                        None,
-                    );
+                        let roles_str = if card.channel_roles.is_empty() {
+                            tr(lang, "Viewer", "Зритель").to_string()
+                        } else {
+                            card.channel_roles.join(", ")
+                        };
+                        profile_detail_row(
+                            ui,
+                            theme,
+                            tr(lang, "Channel roles", "Роли в канале"),
+                            &roles_str,
+                            theme.text,
+                            None,
+                        );
+                    }
                 });
         });
 
@@ -1626,6 +1790,7 @@ fn render_profile_tab(
                                     .size(24, 24)
                                     .rounded(6)
                                     .bg(theme.accent.deep)
+                                    .shadow(10.0, 0.0, theme.accent.primary.alpha(0.45))
                                     .justify_center()
                                     .center()
                                     .mr(2)
@@ -1708,12 +1873,87 @@ fn render_profile_tab(
         }
     }
 
-    // 3. Twitch Badge Grid
+    // 3. Name history
+    if matches!(platform, Platform::Twitch | Platform::Kick) {
+        ui.column()
+            .w_fill()
+            .p(14)
+            .gap(10)
+            .rounded(12)
+            .bg(theme.surface)
+            .border(1, theme.hairline)
+            .children(|ui| {
+                section_header(
+                    ui,
+                    &mut runtime.icon_cache,
+                    theme,
+                    UiIcon::Clock,
+                    tr(lang, "NAME HISTORY", "ИСТОРИЯ ИМЁН"),
+                );
+
+                if card.loading_metadata && card.name_history.is_empty() {
+                    ui.column().w_fill().gap(4).children(|ui| {
+                        for _ in 0..2 {
+                            ui.row()
+                                .w_fill()
+                                .px(10)
+                                .py(6)
+                                .rounded(8)
+                                .bg(theme.surface2)
+                                .justify_between()
+                                .items_center()
+                                .children(|ui| {
+                                    ui.skeleton().w(140.0).h(14.0);
+                                    ui.skeleton().w(120.0).h(12.0);
+                                });
+                        }
+                    });
+                } else if card.name_history.is_empty() {
+                    ui.text(tr(lang, "No name history", "История имён пуста"))
+                        .text_size(12)
+                        .text_color(theme.text2);
+                } else {
+                    ui.column().w_fill().gap(4).children(|ui| {
+                        for entry in &card.name_history {
+                            let first = entry
+                                .first_seen
+                                .as_deref()
+                                .map(format_short_date)
+                                .unwrap_or_else(|| "?".to_string());
+                            let last = entry
+                                .last_seen
+                                .as_deref()
+                                .map(format_short_date)
+                                .unwrap_or_else(|| "?".to_string());
+                            ui.row()
+                                .w_fill()
+                                .px(10)
+                                .py(6)
+                                .rounded(8)
+                                .bg(theme.surface2)
+                                .justify_between()
+                                .items_center()
+                                .children(|ui| {
+                                    ui.text(&entry.login)
+                                        .text_size(14)
+                                        .font_semibold()
+                                        .text_color(theme.text);
+                                    ui.text(format!("{first} – {last}"))
+                                        .text_size(14)
+                                        .text_color(theme.text2);
+                                });
+                        }
+                    });
+                }
+            });
+    }
+
+    // 4. Twitch Badge Grid
     let twitch_badges: Vec<&ChatBadge> = merged_badges
         .iter()
         .filter(|b| b.badge_type != "seventv")
         .collect();
-    if platform == Platform::Twitch && !twitch_badges.is_empty() {
+    if platform == Platform::Twitch && (!twitch_badges.is_empty() || card.loading_metadata) {
         ui.column()
             .w_fill()
             .p(14)
@@ -1727,6 +1967,7 @@ fn render_profile_tab(
                         .size(24, 24)
                         .rounded(6)
                         .bg(theme.accent.deep)
+                        .shadow(10.0, 0.0, theme.accent.primary.alpha(0.45))
                         .justify_center()
                         .center()
                         .mr(2)
@@ -1740,17 +1981,37 @@ fn render_profile_tab(
                             );
                         });
                     ui.row().children(|ui| {
-                        ui.text(format!("TWITCH BADGES ({})", twitch_badges.len()))
+                        let label = if twitch_badges.is_empty() && card.loading_metadata {
+                            tr(lang, "TWITCH BADGES", "БЕЙДЖИ TWITCH").to_string()
+                        } else {
+                            format!(
+                                "{} ({})",
+                                tr(lang, "TWITCH BADGES", "БЕЙДЖИ TWITCH"),
+                                twitch_badges.len()
+                            )
+                        };
+                        ui.text(label)
                             .text_size(14)
                             .font_bold()
                             .text_color(theme.accent.light);
                     });
                 });
-                ui.flow().w_fill().gap(8).items_center().children(|ui| {
-                    for badge in twitch_badges {
-                        render_user_card_badge_tile(ui, runtime, theme, badge, 24.0);
-                    }
-                });
+                ui.flow()
+                    .w_fill()
+                    .ml(4)
+                    .gap(8)
+                    .items_center()
+                    .children(|ui| {
+                        if twitch_badges.is_empty() && card.loading_metadata {
+                            for _ in 0..6 {
+                                ui.skeleton().w(24.0).h(24.0).rounded(4.0);
+                            }
+                        } else {
+                            for badge in twitch_badges {
+                                render_user_card_badge_tile(ui, runtime, theme, badge, 24.0);
+                            }
+                        }
+                    });
             });
     }
 
@@ -1760,13 +2021,13 @@ fn render_profile_tab(
         .as_ref()
         .map(|h| h.user.created_at.as_str())
         .filter(|s| !s.is_empty())
-        .map(|iso| format_age_from_iso(iso, lang))
+        .map(|iso| format_age_from_iso(iso, DateLabelKind::AccountCreated, lang))
         .unwrap_or_else(|| tr(lang, "Unavailable", "Недоступно").to_string());
     let follow_age = card
         .helix_info
         .as_ref()
         .and_then(|h| h.followed_at.as_deref())
-        .map(|iso| format_age_from_iso(iso, lang))
+        .map(|iso| format_age_from_iso(iso, DateLabelKind::FollowStarted, lang))
         .unwrap_or_else(|| tr(lang, "Not following", "Не отслеживает").to_string());
     let resolved_sub_months = card
         .sub_months
@@ -1827,6 +2088,7 @@ fn render_profile_tab(
                             .size(24, 24)
                             .rounded(6)
                             .bg(theme.accent.deep)
+                            .shadow(10.0, 0.0, theme.accent.primary.alpha(0.45))
                             .justify_center()
                             .center()
                             .mr(2)
@@ -1904,6 +2166,72 @@ fn render_profile_tab(
 }
 
 #[allow(clippy::too_many_arguments)]
+fn action_button_with_icon(
+    ui: &mut Ui<'_>,
+    icon_cache: &mut crate::assets::IconCache,
+    theme: &ResolvedTheme,
+    icon: UiIcon,
+    label: &str,
+    variant: ActionButtonVariant,
+    disabled: bool,
+    full_width: bool,
+) -> cpui::Response {
+    let (bg, hover_bg, fg, border_color) = match variant {
+        ActionButtonVariant::Default => {
+            (theme.fill, theme.fill_hover, theme.text, Some(theme.border))
+        }
+        ActionButtonVariant::Accent => (
+            theme.accent.tint15,
+            theme.accent.tint25,
+            theme.link,
+            Some(theme.accent.tint45),
+        ),
+        ActionButtonVariant::Danger => (
+            theme.semantic.error.alpha(0.16),
+            theme.semantic.error.alpha(0.28),
+            theme.danger_text,
+            Some(theme.semantic.error.alpha(0.45)),
+        ),
+        ActionButtonVariant::Ghost => (
+            Color::hex(0x000000).alpha(0.0),
+            theme.fill_hover,
+            theme.text2,
+            None,
+        ),
+    };
+
+    let mut box_el = ui
+        .row()
+        .px(12)
+        .py(8)
+        .gap(8)
+        .rounded(7)
+        .bg(bg)
+        .items_center();
+    if full_width {
+        box_el = box_el.w_fill().justify_start();
+    } else {
+        box_el = box_el.center();
+    }
+    if let Some(bc) = border_color {
+        box_el = box_el.border(1, bc);
+    }
+    if disabled {
+        box_el = box_el.opacity(0.45);
+    } else {
+        box_el = box_el.hover(|s| s.bg(hover_bg));
+    }
+    let (_, resp) = box_el.children_with_response(|ui| {
+        ui_icon(ui, icon_cache, icon, 14.0, fg);
+        ui.text(label).text_size(12).font_medium().text_color(fg);
+    });
+    if !disabled && resp.hovered() {
+        ui.set_cursor(CursorIcon::Pointer);
+    }
+    resp
+}
+
+#[allow(clippy::too_many_arguments)]
 fn render_actions_tab(
     ui: &mut Ui<'_>,
     runtime: &mut AppRuntime,
@@ -1934,49 +2262,78 @@ fn render_actions_tab(
     let mut trigger_unban = false;
     let mut trigger_role_action: Option<TwitchRoleAction> = None;
 
+    let (win_w, _) = ui.window_size();
+    let narrow = win_w < 760.0;
+
     // Top 2-column row: Quick Copy/Ignore + Block/Follow
-    ui.grid_cols(2).w_fill().gap(10).children(|ui| {
+    let cols = if narrow { 1 } else { 2 };
+    ui.grid_cols(cols).w_fill().gap(10).children(|ui| {
         ui.column()
             .w_fill()
+            .h_fill()
             .p(12)
             .gap(8)
             .rounded(12)
             .bg(theme.surface)
             .border(1, theme.border)
             .children(|ui| {
-                ui.text(tr(lang, "QUICK ACTIONS", "БЫСТРЫЕ ДЕЙСТВИЯ"))
-                    .text_size(11)
-                    .font_bold()
-                    .text_color(theme.text2);
-                ui.flow().w_fill().gap(6).children(|ui| {
-                    if action_button(
+                section_header(
+                    ui,
+                    &mut runtime.icon_cache,
+                    theme,
+                    UiIcon::Sparkle,
+                    tr(lang, "QUICK ACTIONS", "БЫСТРЫЕ ДЕЙСТВИЯ"),
+                );
+                let render_copy_id =
+                    |ui: &mut Ui<'_>, runtime: &mut AppRuntime, theme: &ResolvedTheme| {
+                        if action_button_with_icon(
+                            ui,
+                            &mut runtime.icon_cache,
+                            theme,
+                            UiIcon::Copy,
+                            tr(lang, "Copy user ID", "Копировать ID"),
+                            ActionButtonVariant::Default,
+                            user_id.is_empty(),
+                            true,
+                        )
+                        .clicked()
+                            && !user_id.is_empty()
+                        {
+                            ui.copy_text(user_id);
+                            runtime.push_toast(format!("Copied ID {user_id}"), false);
+                        }
+                    };
+                let render_copy_username =
+                    |ui: &mut Ui<'_>, runtime: &mut AppRuntime, theme: &ResolvedTheme| {
+                        if action_button_with_icon(
+                            ui,
+                            &mut runtime.icon_cache,
+                            theme,
+                            UiIcon::Copy,
+                            tr(lang, "Copy username", "Копировать логин"),
+                            ActionButtonVariant::Default,
+                            false,
+                            true,
+                        )
+                        .clicked()
+                        {
+                            ui.copy_text(username);
+                            runtime.push_toast(format!("Copied @{username}"), false);
+                        }
+                    };
+                let render_ignore_hl = |ui: &mut Ui<'_>,
+                                        runtime: &mut AppRuntime,
+                                        theme: &ResolvedTheme,
+                                        toggle: &mut bool| {
+                    if action_button_with_icon(
                         ui,
+                        &mut runtime.icon_cache,
                         theme,
-                        tr(lang, "Copy user ID", "Копировать ID"),
-                        ActionButtonVariant::Default,
-                        user_id.is_empty(),
-                    )
-                    .clicked()
-                        && !user_id.is_empty()
-                    {
-                        ui.copy_text(user_id);
-                        runtime.push_toast(format!("Copied ID {user_id}"), false);
-                    }
-                    if action_button(
-                        ui,
-                        theme,
-                        tr(lang, "Copy username", "Копировать логин"),
-                        ActionButtonVariant::Default,
-                        false,
-                    )
-                    .clicked()
-                    {
-                        ui.copy_text(username);
-                        runtime.push_toast(format!("Copied @{username}"), false);
-                    }
-                    if action_button(
-                        ui,
-                        theme,
+                        if is_highlight_ignored {
+                            UiIcon::Eye
+                        } else {
+                            UiIcon::Ban
+                        },
                         if is_highlight_ignored {
                             tr(lang, "Restore highlights", "Вернуть подсветки")
                         } else {
@@ -1988,99 +2345,171 @@ fn render_actions_tab(
                             ActionButtonVariant::Default
                         },
                         false,
+                        true,
                     )
                     .clicked()
                     {
-                        toggle_ignore_hl = true;
+                        *toggle = true;
                     }
-                });
+                };
+                if narrow {
+                    ui.column().w_fill().gap(6).children(|ui| {
+                        render_copy_id(ui, runtime, theme);
+                        render_copy_username(ui, runtime, theme);
+                        render_ignore_hl(ui, runtime, theme, &mut toggle_ignore_hl);
+                    });
+                } else {
+                    ui.column().w_fill().gap(6).children(|ui| {
+                        ui.grid_cols(2).w_fill().gap(6).children(|ui| {
+                            ui.column().w_fill().children(|ui| {
+                                render_copy_id(ui, runtime, theme);
+                            });
+                            ui.column().w_fill().children(|ui| {
+                                render_copy_username(ui, runtime, theme);
+                            });
+                        });
+                        render_ignore_hl(ui, runtime, theme, &mut toggle_ignore_hl);
+                    });
+                }
             });
 
         ui.column()
             .w_fill()
+            .h_fill()
             .p(12)
             .gap(8)
             .rounded(12)
             .bg(theme.surface)
             .border(1, theme.border)
             .children(|ui| {
-                ui.text(tr(lang, "USER RELATIONSHIP", "ВЗАИМОДЕЙСТВИЕ"))
-                    .text_size(11)
-                    .font_bold()
-                    .text_color(theme.text2);
-                ui.flow().w_fill().gap(6).children(|ui| {
-                    if action_button(
-                        ui,
-                        theme,
-                        if card.is_blocked {
-                            tr(lang, "Unblock", "Разблокировать")
-                        } else {
-                            tr(lang, "Block", "Заблокировать")
-                        },
-                        if card.is_blocked {
-                            ActionButtonVariant::Default
-                        } else {
-                            ActionButtonVariant::Danger
-                        },
-                        platform != Platform::Twitch || user_id.is_empty(),
-                    )
-                    .clicked()
-                        && platform == Platform::Twitch
-                        && !user_id.is_empty()
-                    {
-                        trigger_block = Some(!card.is_blocked);
-                    }
-
-                    if platform == Platform::Twitch {
-                        let followed = card.is_followed.unwrap_or(false);
-                        if action_button(
+                section_header(
+                    ui,
+                    &mut runtime.icon_cache,
+                    theme,
+                    UiIcon::Users,
+                    tr(lang, "USER RELATIONSHIP", "ВЗАИМОДЕЙСТВИЕ"),
+                );
+                let render_block_btn =
+                    |ui: &mut Ui<'_>,
+                     runtime: &mut AppRuntime,
+                     theme: &ResolvedTheme,
+                     trigger_block: &mut Option<bool>| {
+                        if action_button_with_icon(
                             ui,
+                            &mut runtime.icon_cache,
                             theme,
-                            if followed {
-                                tr(lang, "Unfollow", "Отписаться")
+                            if card.is_blocked {
+                                UiIcon::Unlock
                             } else {
-                                tr(lang, "Follow", "Отслеживать")
+                                UiIcon::Ban
                             },
-                            if followed {
+                            if card.is_blocked {
+                                tr(lang, "Unblock", "Разблокировать")
+                            } else {
+                                tr(lang, "Block", "Заблокировать")
+                            },
+                            if card.is_blocked {
                                 ActionButtonVariant::Default
                             } else {
-                                ActionButtonVariant::Accent
+                                ActionButtonVariant::Danger
                             },
-                            user_id.is_empty(),
+                            platform != Platform::Twitch || user_id.is_empty(),
+                            true,
                         )
                         .clicked()
+                            && platform == Platform::Twitch
                             && !user_id.is_empty()
                         {
-                            trigger_follow = Some(!followed);
+                            *trigger_block = Some(!card.is_blocked);
                         }
-                    }
-
-                    if platform == Platform::Twitch
-                        && action_button(
-                            ui,
-                            theme,
-                            &match lang {
-                                Language::En => format!("Whisper to {display_name}"),
-                                Language::Ru => format!("Шёпот для {display_name}"),
-                            },
-                            ActionButtonVariant::Accent,
-                            false,
-                        )
-                        .clicked()
-                    {
-                        *open_whisper_drawer = Some(WhisperTarget {
-                            user_id: user_id.to_string(),
-                            username: username.to_string(),
-                            display_name: display_name.to_string(),
-                            avatar_url: avatar_url.map(str::to_string),
+                    };
+                let render_follow_btn =
+                    |ui: &mut Ui<'_>,
+                     runtime: &mut AppRuntime,
+                     theme: &ResolvedTheme,
+                     trigger_follow: &mut Option<bool>| {
+                        if platform == Platform::Twitch {
+                            let followed = card.is_followed.unwrap_or(false);
+                            if action_button_with_icon(
+                                ui,
+                                &mut runtime.icon_cache,
+                                theme,
+                                UiIcon::Users,
+                                if followed {
+                                    tr(lang, "Unfollow", "Отписаться")
+                                } else {
+                                    tr(lang, "Follow", "Отслеживать")
+                                },
+                                if followed {
+                                    ActionButtonVariant::Default
+                                } else {
+                                    ActionButtonVariant::Accent
+                                },
+                                user_id.is_empty(),
+                                true,
+                            )
+                            .clicked()
+                                && !user_id.is_empty()
+                            {
+                                *trigger_follow = Some(!followed);
+                            }
+                        }
+                    };
+                let render_whisper_btn =
+                    |ui: &mut Ui<'_>,
+                     runtime: &mut AppRuntime,
+                     theme: &ResolvedTheme,
+                     open_whisper_drawer: &mut Option<WhisperTarget>| {
+                        if platform == Platform::Twitch
+                            && action_button_with_icon(
+                                ui,
+                                &mut runtime.icon_cache,
+                                theme,
+                                UiIcon::Chat,
+                                &match lang {
+                                    Language::En => format!("Whisper to {display_name}"),
+                                    Language::Ru => format!("Шёпот для {display_name}"),
+                                },
+                                ActionButtonVariant::Accent,
+                                false,
+                                true,
+                            )
+                            .clicked()
+                        {
+                            *open_whisper_drawer = Some(WhisperTarget {
+                                user_id: user_id.to_string(),
+                                username: username.to_string(),
+                                display_name: display_name.to_string(),
+                                avatar_url: avatar_url.map(str::to_string),
+                            });
+                        }
+                    };
+                if narrow {
+                    ui.column().w_fill().gap(6).children(|ui| {
+                        render_block_btn(ui, runtime, theme, &mut trigger_block);
+                        render_follow_btn(ui, runtime, theme, &mut trigger_follow);
+                        render_whisper_btn(ui, runtime, theme, open_whisper_drawer);
+                    });
+                } else {
+                    ui.column().w_fill().gap(6).children(|ui| {
+                        ui.grid_cols(2).w_fill().gap(6).children(|ui| {
+                            ui.column().w_fill().children(|ui| {
+                                render_block_btn(ui, runtime, theme, &mut trigger_block);
+                            });
+                            ui.column().w_fill().children(|ui| {
+                                render_follow_btn(ui, runtime, theme, &mut trigger_follow);
+                            });
                         });
-                    }
-                });
+                        render_whisper_btn(ui, runtime, theme, open_whisper_drawer);
+                    });
+                }
             });
     });
 
     // Moderation Section (Twitch & Kick)
-    if matches!(platform, Platform::Twitch | Platform::Kick) {
+    let can_moderate_channel =
+        card.viewer_can_moderate || is_channel_creator(runtime, platform, channel_id);
+    if can_moderate_channel && matches!(platform, Platform::Twitch | Platform::Kick) {
         let presets = runtime.prefs.moderation_settings.timeout_presets.clone();
         let quick_reasons = runtime.prefs.moderation_settings.reasons.clone();
 
@@ -2092,10 +2521,13 @@ fn render_actions_tab(
             .bg(theme.surface)
             .border(1, theme.border)
             .children(|ui| {
-                ui.text(tr(lang, "MODERATION", "МОДЕРАЦИЯ"))
-                    .text_size(11)
-                    .font_bold()
-                    .text_color(theme.text2);
+                section_header(
+                    ui,
+                    &mut runtime.icon_cache,
+                    theme,
+                    UiIcon::Ban,
+                    tr(lang, "MODERATION", "МОДЕРАЦИЯ"),
+                );
 
                 // Warn block (Twitch only)
                 if platform == Platform::Twitch {
@@ -2265,45 +2697,14 @@ fn render_actions_tab(
                 // Collapsible Advanced Roles (Twitch only)
                 if platform == Platform::Twitch {
                     hairline_h(ui, theme.hairline);
-                    let (_, adv_resp) = ui
-                        .row()
-                        .w_fill()
-                        .py(4)
-                        .justify_between()
-                        .items_center()
-                        .hover(|s| s.bg(theme.fill_hover))
-                        .rounded(6)
-                        .px(6)
-                        .children_with_response(|ui| {
-                            ui.text(tr(
-                                lang,
-                                "Advanced Roles & Suspicious User Controls",
-                                "Роли и контроль подозрительных пользователей",
-                            ))
-                            .text_size(12)
-                            .font_semibold()
-                            .text_color(theme.text);
-                            ui_icon(
-                                ui,
-                                &mut runtime.icon_cache,
-                                if card.advanced_roles_open {
-                                    UiIcon::ChevronDown
-                                } else {
-                                    UiIcon::ChevronRight
-                                },
-                                14.0,
-                                theme.text2,
-                            );
-                        });
-                    if adv_resp.hovered() {
-                        ui.set_cursor(CursorIcon::Pointer);
-                    }
-                    if adv_resp.clicked() {
-                        card.advanced_roles_open = !card.advanced_roles_open;
-                    }
-
-                    if card.advanced_roles_open {
-                        ui.flow().w_fill().gap(6).children(|ui| {
+                    ui.collapsible(tr(
+                        lang,
+                        "Advanced Roles & Suspicious User Controls",
+                        "Роли и контроль подозрительных пользователей",
+                    ))
+                    .open(&mut card.advanced_roles_open)
+                    .children(|ui| {
+                        ui.flow().w_fill().gap(6).pt(6).children(|ui| {
                             let role_buttons = [
                                 ("Mod", TwitchRoleAction::Mod, ActionButtonVariant::Default),
                                 (
@@ -2347,7 +2748,7 @@ fn render_actions_tab(
                                 }
                             }
                         });
-                    }
+                    });
                 }
             });
     }
@@ -2691,10 +3092,13 @@ fn render_alias_and_notes_tab(
         .bg(theme.surface)
         .border(1, theme.hairline)
         .children(|ui| {
-            ui.text(tr(lang, "CUSTOM USER ALIAS", "СВОЙ ПСЕВДОНИМ"))
-                .text_size(11)
-                .font_bold()
-                .text_color(theme.text2);
+            section_header(
+                ui,
+                &mut runtime.icon_cache,
+                theme,
+                UiIcon::Pencil,
+                tr(lang, "CUSTOM USER ALIAS", "СВОЙ ПСЕВДОНИМ"),
+            );
             ui.text(tr(
                 lang,
                 "Custom aliases replace this user's display name live across all chat panes.",
@@ -2708,7 +3112,7 @@ fn render_alias_and_notes_tab(
                     .w_fill()
                     .min_h(36)
                     .px(10)
-                    .py(6)
+                    .py(8)
                     .rounded(10)
                     .bg(theme.surface2)
                     .border(1, theme.border)
@@ -2724,12 +3128,14 @@ fn render_alias_and_notes_tab(
                             save_alias = true;
                         }
                     });
-                if action_button(
+                if action_button_with_padding(
                     ui,
                     theme,
                     tr(lang, "Save", "Сохранить"),
                     ActionButtonVariant::Accent,
                     user_id.is_empty(),
+                    10.0,
+                    10.0,
                 )
                 .clicked()
                     && !user_id.is_empty()
@@ -2737,12 +3143,14 @@ fn render_alias_and_notes_tab(
                     save_alias = true;
                 }
                 if has_saved_alias
-                    && action_button(
+                    && action_button_with_padding(
                         ui,
                         theme,
                         tr(lang, "Remove alias", "Удалить псевдоним"),
                         ActionButtonVariant::Danger,
                         user_id.is_empty(),
+                        10.0,
+                        8.0,
                     )
                     .clicked()
                 {
@@ -2765,6 +3173,13 @@ fn render_alias_and_notes_tab(
         .bg(theme.surface)
         .border(1, theme.hairline)
         .children(|ui| {
+            section_header(
+                ui,
+                &mut runtime.icon_cache,
+                theme,
+                UiIcon::Edit,
+                tr(lang, "PERSONAL NOTES", "ЛИЧНЫЕ ЗАМЕТКИ"),
+            );
             // Toolbar
             ui.row()
                 .w_fill()
@@ -2827,19 +3242,29 @@ fn render_alias_and_notes_tab(
 
             if !card.notes_preview_mode {
                 // Formatting toolbar buttons: Bold, Strike, List, Quote, Code
+                let mut pending_fmt: Option<(&str, &str)> = None;
                 ui.flow().w_fill().gap(6).children(|ui| {
                     let fmt_buttons = [
-                        (tr(lang, "Bold", "Жирный"), "**", "**"),
-                        (tr(lang, "Strike", "Зачёрк."), "~~", "~~"),
-                        (tr(lang, "List", "Список"), "\n- ", ""),
-                        (tr(lang, "Quote", "Цитата"), "\n> ", ""),
-                        (tr(lang, "Code", "Код"), "`", "`"),
+                        (UiIcon::Bold, tr(lang, "Bold", "Жирный"), "**", "**"),
+                        (UiIcon::Strike, tr(lang, "Strike", "Зачёрк."), "~~", "~~"),
+                        (UiIcon::List, tr(lang, "List", "Список"), "\n- ", ""),
+                        (UiIcon::Quote, tr(lang, "Quote", "Цитата"), "\n> ", ""),
+                        (UiIcon::Code, tr(lang, "Code", "Код"), "`", "`"),
                     ];
-                    for (label, prefix, suffix) in fmt_buttons {
-                        if action_button(ui, theme, label, ActionButtonVariant::Default, false)
-                            .clicked()
+                    for (icon, label, prefix, suffix) in fmt_buttons {
+                        if action_button_with_icon(
+                            ui,
+                            &mut runtime.icon_cache,
+                            theme,
+                            icon,
+                            label,
+                            ActionButtonVariant::Default,
+                            false,
+                            false,
+                        )
+                        .clicked()
                         {
-                            apply_markdown_snippet(&mut card.notes_draft, prefix, suffix);
+                            pending_fmt = Some((prefix, suffix));
                         }
                     }
                 });
@@ -2852,7 +3277,8 @@ fn render_alias_and_notes_tab(
                     .border(1, theme.border)
                     .focus_within(|s| s.border(1, theme.link))
                     .children(|ui| {
-                        ui.textarea(&mut card.notes_draft)
+                        let resp = ui
+                            .textarea(&mut card.notes_draft)
                             .placeholder(tr(
                                 lang,
                                 "Write markdown notes about this user...",
@@ -2861,7 +3287,32 @@ fn render_alias_and_notes_tab(
                             .multiline(6)
                             .max_rows(12)
                             .unframed()
-                            .w_fill();
+                            .w_fill()
+                            .response();
+                        card.notes_input_resp = Some(resp);
+
+                        if let Some((prefix, suffix)) = pending_fmt {
+                            if let Some(selection) = ui.text_selection(&resp) {
+                                let range = selection.range();
+                                let selected = card
+                                    .notes_draft
+                                    .get(range.clone())
+                                    .unwrap_or("")
+                                    .to_string();
+                                let content = if selected.is_empty() {
+                                    "text"
+                                } else {
+                                    &selected
+                                };
+                                let wrapped = format!("{prefix}{content}{suffix}");
+                                ui.replace_text(&resp, range.clone(), &wrapped);
+                                let inner_start = range.start + prefix.len();
+                                let inner_end = inner_start + content.len();
+                                ui.select_text(&resp, inner_start..inner_end);
+                            } else {
+                                apply_markdown_snippet(&mut card.notes_draft, prefix, suffix);
+                            }
+                        }
                     });
             } else {
                 // Parsed Markdown Preview
@@ -2947,7 +3398,7 @@ fn render_history_tab(
     let ts_fmt = runtime.prefs.app_settings.timestamp_format;
 
     ui.column()
-        .w_fill()
+        .fill()
         .p(14)
         .gap(10)
         .rounded(12)
@@ -2959,51 +3410,64 @@ fn render_history_tab(
                 .justify_between()
                 .items_center()
                 .children(|ui| {
-                    ui.column().gap(2).children(|ui| {
-                        ui.text(match lang {
-                            Language::En => format!(
-                                "MESSAGE HISTORY ({} loaded)",
-                                card.history_messages.len()
-                            ),
-                            Language::Ru => format!(
-                                "ИСТОРИЯ СООБЩЕНИЙ (загружено: {})",
-                                card.history_messages.len()
-                            ),
-                        })
-                        .text_size(11)
-                        .font_bold()
-                        .text_color(theme.text2);
-                        ui.text(format!(
-                            "{} · #{}",
-                            platform.display_name(),
-                            if channel_id.is_empty() {
-                                tr(lang, "all channels", "все каналы")
-                            } else {
-                                channel_id
-                            }
-                        ))
-                        .text_size(11)
-                        .text_color(theme.text2);
+                    ui.row().items_center().gap(6).children(|ui| {
+                        ui.row()
+                            .size(24, 24)
+                            .rounded(6)
+                            .bg(theme.accent.deep)
+                            .shadow(10.0, 0.0, theme.accent.primary.alpha(0.45))
+                            .justify_center()
+                            .center()
+                            .children(|ui| {
+                                ui_icon(
+                                    ui,
+                                    &mut runtime.icon_cache,
+                                    UiIcon::Clock,
+                                    13.0,
+                                    theme.accent.on_deep,
+                                );
+                            });
+                        ui.column().gap(2).children(|ui| {
+                            ui.text(match lang {
+                                Language::En => format!(
+                                    "MESSAGE HISTORY ({} loaded)",
+                                    card.history_messages.len()
+                                ),
+                                Language::Ru => format!(
+                                    "ИСТОРИЯ СООБЩЕНИЙ (загружено: {})",
+                                    card.history_messages.len()
+                                ),
+                            })
+                            .text_size(14)
+                            .font_bold()
+                            .text_color(theme.accent.light);
+                        });
                     });
 
                     ui.row().gap(6).children(|ui| {
                         if card.history_has_more
-                            && action_button(
+                            && action_button_with_icon(
                                 ui,
+                                &mut runtime.icon_cache,
                                 theme,
+                                UiIcon::Clock,
                                 tr(lang, "Load older", "Загрузить ещё"),
                                 ActionButtonVariant::Default,
+                                false,
                                 false,
                             )
                             .clicked()
                         {
                             do_load_older = true;
                         }
-                        if action_button(
+                        if action_button_with_icon(
                             ui,
+                            &mut runtime.icon_cache,
                             theme,
+                            UiIcon::Refresh,
                             tr(lang, "Refresh", "Обновить"),
                             ActionButtonVariant::Default,
+                            false,
                             false,
                         )
                         .clicked()
@@ -3014,8 +3478,8 @@ fn render_history_tab(
                 });
 
             ui.column()
-                .w_fill()
-                .h(260)
+                .fill()
+                .min_h(260.0)
                 .rounded(10)
                 .bg(theme.fill)
                 .border(1, theme.hairline)
@@ -3098,7 +3562,6 @@ fn render_user_card_badge_tile(
         .row()
         .size(size_px, size_px)
         .rounded(4)
-        .bg(theme.fill)
         .center()
         .children_with_response(|ui| {
             if let Some(url) = badge.image_url.as_deref()
@@ -3109,14 +3572,28 @@ fn render_user_card_badge_tile(
             {
                 ui.image(&bmp).size(img_sz, img_sz);
             } else {
-                let ch = badge
-                    .text
-                    .chars()
+                let id = badge.id.to_ascii_lowercase();
+                let set_id = id
+                    .strip_prefix("twitch:")
+                    .unwrap_or(&id)
+                    .split('/')
                     .next()
-                    .unwrap_or('B')
-                    .to_uppercase()
-                    .to_string();
-                ui.text(ch).text_size(10).font_bold().text_color(theme.text);
+                    .unwrap_or(&id);
+                if set_id == "subscriber" {
+                    ui.text("★")
+                        .text_size(13)
+                        .font_bold()
+                        .text_color(Color::hex(0xFFFFFF));
+                } else {
+                    let ch = badge
+                        .text
+                        .chars()
+                        .next()
+                        .unwrap_or('B')
+                        .to_uppercase()
+                        .to_string();
+                    ui.text(ch).text_size(10).font_bold().text_color(theme.text);
+                }
             }
         });
 
@@ -3158,6 +3635,29 @@ fn render_user_card_badge_tile(
         });
 }
 
+fn profile_detail_row_skeleton(ui: &mut Ui<'_>, theme: &ResolvedTheme, label: &str) {
+    ui.row()
+        .w_fill()
+        .px(12)
+        .py(8)
+        .justify_between()
+        .items_center()
+        .gap(12)
+        .children(|ui| {
+            ui.row().min_w(128.0).children(|ui| {
+                ui.text(label).text_size(12).text_color(theme.text2);
+            });
+            ui.row()
+                .fill()
+                .gap(6)
+                .justify_end()
+                .items_center()
+                .children(|ui| {
+                    ui.skeleton().w(140.0).h(12.0);
+                });
+        });
+}
+
 fn profile_detail_row(
     ui: &mut Ui<'_>,
     theme: &ResolvedTheme,
@@ -3174,11 +3674,8 @@ fn profile_detail_row(
         .items_center()
         .gap(12)
         .children(|ui| {
-            ui.row().w(128).children(|ui| {
-                ui.text(label)
-                    .text_size(12)
-                    .text_color(theme.text2)
-                    .truncate();
+            ui.row().min_w(128.0).children(|ui| {
+                ui.text(label).text_size(12).text_color(theme.text2);
             });
             ui.row()
                 .fill()
@@ -3235,6 +3732,52 @@ fn metadata_tile(
                 .text_color(theme.text)
                 .truncate();
         });
+}
+
+async fn fetch_twitch_banner_unofficial(username: &str, user_id: &str) -> Option<String> {
+    fn normalize_login(value: &str) -> Option<String> {
+        let login = value.trim().to_ascii_lowercase();
+        if login.is_empty()
+            || login.len() > 25
+            || !login.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        {
+            return None;
+        }
+        if login.chars().all(|c| c.is_ascii_digit()) {
+            return None;
+        }
+        Some(login)
+    }
+
+    let query = if let Some(login) = normalize_login(username) {
+        format!("login={}", urlencoding::encode(&login))
+    } else {
+        let id = user_id.trim();
+        if id.is_empty() || !id.chars().all(|c| c.is_ascii_digit()) {
+            return None;
+        }
+        format!("id={}", urlencoding::encode(id))
+    };
+
+    let url = format!("https://api.ivr.fi/v2/twitch/user?{query}");
+    let client = crate::net::http::shared_http_client();
+    let resp = client
+        .get(&url)
+        .header("Accept", "application/json")
+        .timeout(std::time::Duration::from_secs(5))
+        .send()
+        .await
+        .ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let body = resp.json::<serde_json::Value>().await.ok()?;
+    let user = body.as_array().and_then(|a| a.first())?;
+    user.get("banner")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
 }
 
 async fn fetch_twitch_earned_badges_unofficial(
@@ -3361,6 +3904,80 @@ async fn fetch_twitch_earned_badges_unofficial(
     out
 }
 
+fn badge_dedup_key(badge: &ChatBadge) -> String {
+    if let Some(url) = badge.image_url.as_deref().filter(|s| !s.is_empty()) {
+        return format!("img:{url}");
+    }
+    let id = badge.id.to_ascii_lowercase();
+    let set_id = id
+        .strip_prefix("twitch:")
+        .unwrap_or(&id)
+        .split('/')
+        .next()
+        .unwrap_or(&id)
+        .to_string();
+    format!(
+        "meta:{set_id}:{}:{}",
+        badge.text.to_ascii_lowercase(),
+        badge
+            .description
+            .as_deref()
+            .unwrap_or("")
+            .to_ascii_lowercase()
+    )
+}
+
+fn section_header(
+    ui: &mut Ui<'_>,
+    icon_cache: &mut crate::assets::IconCache,
+    theme: &ResolvedTheme,
+    icon: UiIcon,
+    label: &str,
+) {
+    ui.row().items_center().gap(6).children(|ui| {
+        ui.row()
+            .size(24, 24)
+            .rounded(6)
+            .bg(theme.accent.deep)
+            .shadow(10.0, 0.0, theme.accent.primary.alpha(0.45))
+            .justify_center()
+            .center()
+            .children(|ui| {
+                ui_icon(ui, icon_cache, icon, 13.0, theme.accent.on_deep);
+            });
+        ui.text(label)
+            .text_size(14)
+            .font_bold()
+            .text_color(theme.accent.light);
+    });
+}
+
+fn is_channel_creator(runtime: &AppRuntime, platform: Platform, channel_id: &str) -> bool {
+    let Some(account) = runtime.active_accounts.get(&platform) else {
+        return false;
+    };
+    if channel_id.is_empty() {
+        return false;
+    }
+    account.platform_user_id.eq_ignore_ascii_case(channel_id)
+        || account.username.eq_ignore_ascii_case(channel_id)
+}
+
+fn should_show_user_card_badge(badge: &ChatBadge) -> bool {
+    let id = badge.id.to_ascii_lowercase();
+    let set_id = id
+        .strip_prefix("twitch:")
+        .unwrap_or(&id)
+        .split('/')
+        .next()
+        .unwrap_or(&id);
+    !matches!(
+        set_id,
+        "broadcaster" | "moderator" | "vip" | "lead_moderator" | "bits-charity" | "bits_charity"
+    ) && !set_id.starts_with("clips-leader")
+        && !set_id.starts_with("clip-champ")
+}
+
 fn collect_user_badges(
     runtime: &AppRuntime,
     platform: Platform,
@@ -3383,7 +4000,7 @@ fn collect_user_badges(
                         .is_some_and(|u| u.eq_ignore_ascii_case(username)));
             if matches {
                 for b in &row.message.author.badges {
-                    if seen.insert(b.id.clone()) {
+                    if seen.insert(badge_dedup_key(b)) {
                         out.push(b.clone());
                     }
                 }
@@ -3393,7 +4010,7 @@ fn collect_user_badges(
 
     if let Some(stv) = seventv {
         for b in &stv.badges {
-            if seen.insert(b.id.clone()) {
+            if seen.insert(badge_dedup_key(b)) {
                 out.push(b.clone());
             }
         }
@@ -3526,32 +4143,29 @@ fn capitalize_first(s: &str) -> String {
     }
 }
 
-pub fn format_age_from_iso(iso: &str, lang: Language) -> String {
+pub fn format_short_date(iso: &str) -> String {
+    chrono::DateTime::parse_from_rfc3339(iso)
+        .map(|d| d.format("%d.%m.%Y").to_string())
+        .unwrap_or_else(|_| iso.chars().take(10).collect())
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DateLabelKind {
+    AccountCreated,
+    FollowStarted,
+}
+
+fn format_age_from_iso(iso: &str, kind: DateLabelKind, lang: Language) -> String {
     let Ok(parsed) = DateTime::parse_from_rfc3339(iso) else {
         return iso.to_string();
     };
-    let then = parsed.with_timezone(&Utc);
-    let now = Utc::now();
-    let delta = now.signed_duration_since(then);
-    let total_days = delta.num_days().max(0);
-    let years = total_days / 365;
-    let months = (total_days % 365) / 30;
-    let days = (total_days % 365) % 30;
-    let date_part = then.format("%d-%m-%Y").to_string();
+    let date_part = parsed.with_timezone(&Utc).format("%d/%m/%Y");
 
-    match (years > 0, months > 0) {
-        (true, _) => match lang {
-            Language::En => format!("{years}y {months}mo before (created {date_part})"),
-            Language::Ru => format!("{years} г. {months} мес. назад (создан {date_part})"),
-        },
-        (false, true) => match lang {
-            Language::En => format!("{months}mo {days}d before (created {date_part})"),
-            Language::Ru => format!("{months} мес. {days} дн. назад (создан {date_part})"),
-        },
-        (false, false) => match lang {
-            Language::En => format!("{days}d (created {date_part})"),
-            Language::Ru => format!("{days} дн. назад (создан {date_part})"),
-        },
+    match (kind, lang) {
+        (DateLabelKind::AccountCreated, Language::En) => format!("Created: {date_part}"),
+        (DateLabelKind::AccountCreated, Language::Ru) => format!("Создан: {date_part}"),
+        (DateLabelKind::FollowStarted, Language::En) => format!("Following since: {date_part}"),
+        (DateLabelKind::FollowStarted, Language::Ru) => format!("Отслеживает с: {date_part}"),
     }
 }
 
