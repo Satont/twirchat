@@ -1493,6 +1493,7 @@ fn render_profile_tab(
                             .size(24, 24)
                             .rounded(6)
                             .bg(theme.accent.deep)
+                            .shadow(10.0, 0.0, theme.accent.primary.alpha(0.45))
                             .justify_center()
                             .center()
                             .children(|ui| {
@@ -1741,6 +1742,7 @@ fn render_profile_tab(
                                     .size(24, 24)
                                     .rounded(6)
                                     .bg(theme.accent.deep)
+                                    .shadow(10.0, 0.0, theme.accent.primary.alpha(0.45))
                                     .justify_center()
                                     .center()
                                     .mr(2)
@@ -1917,6 +1919,7 @@ fn render_profile_tab(
                         .size(24, 24)
                         .rounded(6)
                         .bg(theme.accent.deep)
+                        .shadow(10.0, 0.0, theme.accent.primary.alpha(0.45))
                         .justify_center()
                         .center()
                         .mr(2)
@@ -2037,6 +2040,7 @@ fn render_profile_tab(
                             .size(24, 24)
                             .rounded(6)
                             .bg(theme.accent.deep)
+                            .shadow(10.0, 0.0, theme.accent.primary.alpha(0.45))
                             .justify_center()
                             .center()
                             .mr(2)
@@ -3327,6 +3331,7 @@ fn render_history_tab(
                             .size(24, 24)
                             .rounded(6)
                             .bg(theme.accent.deep)
+                            .shadow(10.0, 0.0, theme.accent.primary.alpha(0.45))
                             .justify_center()
                             .center()
                             .children(|ui| {
@@ -3856,6 +3861,7 @@ fn section_header(
             .size(24, 24)
             .rounded(6)
             .bg(theme.accent.deep)
+            .shadow(10.0, 0.0, theme.accent.primary.alpha(0.45))
             .justify_center()
             .center()
             .children(|ui| {
