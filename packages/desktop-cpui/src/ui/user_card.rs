@@ -3886,8 +3886,8 @@ pub fn format_age_from_iso(iso: &str, lang: Language) -> String {
     let date_part = then.format("%d/%m/%Y").to_string();
 
     match lang {
-        Language::En => format!("Created: {date_part}"),
-        Language::Ru => format!("Создан: {date_part}"),
+        Language::En => format!("Follow start: {date_part}"),
+        Language::Ru => format!("Отслеживает с: {date_part}"),
     }
 }
 
