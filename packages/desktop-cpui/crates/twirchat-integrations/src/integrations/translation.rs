@@ -144,8 +144,10 @@ fn is_keep_token(token: &str) -> bool {
 /// `TWIRKEEP*TOKEN` protected placeholders).
 pub fn decode_morse_text(text: &str, explicit: bool) -> Option<String> {
     let trimmed = text.trim();
-    let without_prefix = if trimmed.len() >= 6 && trimmed[..6].eq_ignore_ascii_case("morse:") {
-        trimmed[6..].trim()
+    let without_prefix = if let Some((prefix, rest)) = trimmed.split_at_checked(6)
+        && prefix.eq_ignore_ascii_case("morse:")
+    {
+        rest.trim()
     } else {
         trimmed
     };
@@ -759,7 +761,8 @@ impl TranslationClient {
             if !key.is_empty() {
                 detail = detail.replace(key, "[redacted]");
             }
-            detail.truncate(250);
+            let max_len = detail.floor_char_boundary(250);
+            detail.truncate(max_len);
             return Err(TranslationError::HttpStatus {
                 status: status.as_u16(),
                 detail,

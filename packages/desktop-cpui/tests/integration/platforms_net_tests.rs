@@ -33,12 +33,13 @@ use twirchat_cpui::platforms::kick::{
 use twirchat_cpui::platforms::manager::{PlatformCoordinator, SendChatOutcome};
 use twirchat_cpui::platforms::status_poller::{StatusPollerDeps, poll_statuses_once};
 use twirchat_cpui::platforms::twitch::{
-    CommandExecutionResult, HistoryProviderKind, MembershipBatcher, TwitchBadgeCatalog,
-    TwitchCommandDispatcher, TwitchEventSubClient, TwitchGqlClient, TwitchHelixClient,
-    TwitchHelixCredentials, TwitchHistoryClient, TwitchHistoryProvider, TwitchHistoryQuery,
-    TwitchIrcReader, TwitchIrcReaderConfig, TwitchIrcReaderPool, TwitchIrcReaderPoolConfig,
-    TwitchSendLimiter, TwitchSendOutcome, TwitchSenderPool, apply_roomstate, normalize_clearchat,
-    normalize_clearmsg, normalize_privmsg, normalize_usernotice, parse_irc_line,
+    CommandExecutionResult, HistoryProviderKind, MembershipBatcher, RedeemCustomRewardInput,
+    TwitchBadgeCatalog, TwitchCommandDispatcher, TwitchEventSubClient, TwitchGqlClient,
+    TwitchHelixClient, TwitchHelixCredentials, TwitchHistoryClient, TwitchHistoryProvider,
+    TwitchHistoryQuery, TwitchIrcReader, TwitchIrcReaderConfig, TwitchIrcReaderPool,
+    TwitchIrcReaderPoolConfig, TwitchSendLimiter, TwitchSendOutcome, TwitchSenderPool,
+    apply_roomstate, normalize_clearchat, normalize_clearmsg, normalize_privmsg,
+    normalize_usernotice, parse_irc_line,
 };
 use twirchat_cpui::platforms::vkplay::{VkPlayAdapter, VkPlayAdapterConfig};
 use twirchat_cpui::platforms::youtube::{
@@ -3348,4 +3349,118 @@ fn app_runtime_sync_active_watched_connections_memoizes_tab_switches() {
     assert_eq!(rt.watched_sync_dispatch_count(), 4);
     rt.sync_active_watched_connections();
     assert_eq!(rt.watched_sync_dispatch_count(), 4);
+}
+
+#[tokio::test]
+async fn twitch_gql_redeem_custom_reward_sends_prompt_and_pricing_type() {
+    let seen_inputs: Arc<Mutex<Vec<serde_json::Value>>> = Arc::new(Mutex::new(Vec::new()));
+    let seen_clone = seen_inputs.clone();
+    let app = Router::new().route(
+        "/gql",
+        post(move |Json(body): Json<serde_json::Value>| {
+            let seen_clone = seen_clone.clone();
+            async move {
+                let input = body
+                    .pointer("/variables/input")
+                    .cloned()
+                    .unwrap_or(serde_json::Value::Null);
+                seen_clone.lock().await.push(input.clone());
+                if input.get("rewardID").and_then(|v| v.as_str()) == Some("reward-mismatch") {
+                    return Json(serde_json::json!({
+                        "data": {
+                            "redeemCommunityPointsCustomReward": {
+                                "redemption": null,
+                                "error": { "code": "PROPERTIES_MISMATCH" }
+                            }
+                        }
+                    }));
+                }
+                Json(serde_json::json!({
+                    "data": {
+                        "redeemCommunityPointsCustomReward": {
+                            "redemption": { "id": "redemp-1" },
+                            "error": null
+                        }
+                    }
+                }))
+            }
+        }),
+    );
+
+    let addr = spawn_axum(app).await;
+    let gql = TwitchGqlClient::new(format!("http://{addr}/gql")).unwrap();
+    let sess = TwitchWebSession {
+        token: "points-tok".to_string(),
+        user_id: "10".to_string(),
+        username: "viewer".to_string(),
+        client_id: TWITCH_WEB_CLIENT_ID.to_string(),
+        expires_at: None,
+        refresh_token: None,
+    };
+
+    let prompt = "Sound alert created using creati's bot\nhttps://bot.isaiahcreati.com";
+    let id = gql
+        .redeem_custom_reward(
+            &sess,
+            RedeemCustomRewardInput {
+                channel_id: "42",
+                reward_id: "reward-1",
+                title: "ДУЭЛЬ",
+                cost: 5555,
+                prompt: Some(prompt),
+                text_input: None,
+            },
+        )
+        .await
+        .expect("redeem with prompt");
+    assert_eq!(id, "redemp-1");
+
+    let _ = gql
+        .redeem_custom_reward(
+            &sess,
+            RedeemCustomRewardInput {
+                channel_id: "42",
+                reward_id: "reward-2",
+                title: "No Prompt",
+                cost: 100,
+                prompt: Some("   "),
+                text_input: Some("hello chat"),
+            },
+        )
+        .await
+        .expect("redeem without prompt");
+
+    let err = gql
+        .redeem_custom_reward(
+            &sess,
+            RedeemCustomRewardInput {
+                channel_id: "42",
+                reward_id: "reward-mismatch",
+                title: "Stale",
+                cost: 100,
+                prompt: None,
+                text_input: None,
+            },
+        )
+        .await
+        .expect_err("expected PROPERTIES_MISMATCH error");
+    assert!(err.to_string().contains("PROPERTIES_MISMATCH"));
+
+    let inputs = seen_inputs.lock().await;
+    assert_eq!(inputs.len(), 3);
+
+    assert_eq!(inputs[0]["channelID"], "42");
+    assert_eq!(inputs[0]["rewardID"], "reward-1");
+    assert_eq!(inputs[0]["title"], "ДУЭЛЬ");
+    assert_eq!(inputs[0]["cost"], 5555);
+    assert_eq!(inputs[0]["pricingType"], "POINTS");
+    assert_eq!(inputs[0]["prompt"], prompt);
+    assert!(inputs[0].get("textInput").is_none());
+    let tx_id = inputs[0]["transactionID"].as_str().expect("transactionID");
+    assert_eq!(tx_id.len(), 32);
+    assert!(tx_id.bytes().all(|b| b.is_ascii_hexdigit()));
+
+    assert_eq!(inputs[1]["pricingType"], "POINTS");
+    assert_eq!(inputs[1]["prompt"], serde_json::Value::Null);
+    assert_eq!(inputs[1]["textInput"], "hello chat");
 }
