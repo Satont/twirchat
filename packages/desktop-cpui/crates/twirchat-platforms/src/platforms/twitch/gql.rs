@@ -68,6 +68,16 @@ pub struct GqlChannelPointsContext {
     pub points_image_url: Option<String>,
 }
 
+#[derive(Debug, Clone, Copy)]
+pub struct RedeemCustomRewardInput<'a> {
+    pub channel_id: &'a str,
+    pub reward_id: &'a str,
+    pub title: &'a str,
+    pub cost: u64,
+    pub prompt: Option<&'a str>,
+    pub text_input: Option<&'a str>,
+}
+
 const CHANNEL_POINTS_CONTEXT_HASH: &str =
     "7fe050e3761eb2cf258d70ee1a21cbd76fa8cf3d7e7b12fc437e7029d446b5e3";
 
@@ -483,20 +493,23 @@ impl TwitchGqlClient {
     pub async fn redeem_custom_reward(
         &self,
         session: &TwitchWebSession,
-        channel_id: &str,
-        reward_id: &str,
-        title: &str,
-        cost: u64,
-        text_input: Option<&str>,
+        params: RedeemCustomRewardInput<'_>,
     ) -> Result<String, NetError> {
+        let prompt_value = params
+            .prompt
+            .filter(|p| !p.trim().is_empty())
+            .map(serde_json::Value::from)
+            .unwrap_or(serde_json::Value::Null);
         let mut input = serde_json::json!({
-            "channelID": channel_id,
-            "rewardID": reward_id,
-            "title": title,
-            "cost": cost,
-            "transactionID": Uuid::new_v4().to_string(),
+            "channelID": params.channel_id,
+            "rewardID": params.reward_id,
+            "title": params.title,
+            "cost": params.cost,
+            "pricingType": "POINTS",
+            "prompt": prompt_value,
+            "transactionID": Uuid::new_v4().simple().to_string(),
         });
-        if let Some(txt) = text_input.filter(|s| !s.is_empty()) {
+        if let Some(txt) = params.text_input.filter(|s| !s.is_empty()) {
             input["textInput"] = serde_json::json!(txt);
         }
         let resp = self
