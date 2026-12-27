@@ -81,6 +81,7 @@ pub struct LoadedUserCardMetadata {
     pub twitch_badges: Vec<ChatBadge>,
     pub viewer_can_moderate: bool,
     pub name_history: Vec<BackendUserProfileNameHistory>,
+    pub last_live: Option<String>,
     pub error: Option<String>,
 }
 
@@ -118,6 +119,7 @@ pub struct UserCardUiState {
     pub is_blocked: bool,
     pub viewer_can_moderate: bool,
     pub name_history: Vec<BackendUserProfileNameHistory>,
+    pub last_live: Option<String>,
 
     // Alias & Notes tab state
     pub alias_draft: String,
@@ -165,6 +167,7 @@ impl Default for UserCardUiState {
             is_blocked: false,
             viewer_can_moderate: false,
             name_history: Vec::new(),
+            last_live: None,
             alias_draft: String::new(),
             alias_error: None,
             notes_draft: String::new(),
@@ -229,6 +232,7 @@ impl UserCardUiState {
                     self.sub_months = loaded.sub_months;
                     self.viewer_can_moderate = loaded.viewer_can_moderate;
                     self.name_history = loaded.name_history;
+                    self.last_live = loaded.last_live;
                     if let Some(stv) = loaded.seventv {
                         if !self.resolved_user_id.is_empty() {
                             runtime.cosmetics.set_user_cosmetics(
@@ -350,6 +354,7 @@ impl UserCardUiState {
             self.is_blocked = false;
             self.viewer_can_moderate = false;
             self.name_history.clear();
+            self.last_live = None;
             self.alias_error = None;
             self.notes_error = None;
             self.notes_preview_mode = false;
@@ -414,6 +419,7 @@ impl UserCardUiState {
             let mut is_followed: Option<bool> = None;
             let mut viewer_can_moderate = false;
             let mut name_history: Vec<BackendUserProfileNameHistory> = Vec::new();
+            let mut last_live: Option<String> = None;
             if let Some(c) = creds.as_ref()
                 && !req_key.channel_id.is_empty()
                     && c.user_id.eq_ignore_ascii_case(&req_key.channel_id)
@@ -596,6 +602,9 @@ impl UserCardUiState {
                             if !profile.name_history.is_empty() {
                                 name_history = profile.name_history;
                             }
+                            if let Some(ll) = profile.last_live.filter(|s| !s.is_empty()) {
+                                last_live = Some(ll);
+                            }
                             if let Some(followers) = profile.followers {
                                 follower_count = Some(followers);
                             }
@@ -711,7 +720,7 @@ impl UserCardUiState {
                 None
             };
 
-            if name_history.is_empty()
+            if (name_history.is_empty() || last_live.is_none())
                 && matches!(req_key.platform, Platform::Twitch | Platform::Kick)
                 && let Some(be) = backend.as_ref()
             {
@@ -726,9 +735,13 @@ impl UserCardUiState {
                     if let Ok(profile) = be
                         .fetch_user_profile(req_key.platform, &lookup, channel_slug)
                         .await
-                        && !profile.name_history.is_empty()
                     {
-                        name_history = profile.name_history;
+                        if name_history.is_empty() && !profile.name_history.is_empty() {
+                            name_history = profile.name_history;
+                        }
+                        if last_live.is_none() {
+                            last_live = profile.last_live.filter(|s| !s.is_empty());
+                        }
                     }
                 }
             }
@@ -747,6 +760,7 @@ impl UserCardUiState {
                     twitch_badges,
                     viewer_can_moderate,
                     name_history,
+                    last_live,
                     error,
                 },
             )));
@@ -1598,6 +1612,33 @@ fn render_profile_tab(
                             theme,
                             tr(lang, "Followers", "Фолловеры"),
                             &followers_str,
+                            theme.text,
+                            None,
+                        );
+                    }
+                    hairline_h(ui, theme.hairline);
+
+                    // Latest archived stream
+                    if card.loading_metadata
+                        && card.last_live.is_none()
+                        && card.helix_info.is_none()
+                    {
+                        profile_detail_row_skeleton(
+                            ui,
+                            theme,
+                            tr(lang, "Latest archived stream", "Последний стрим (архив)"),
+                        );
+                    } else {
+                        let last_live = card
+                            .last_live
+                            .as_deref()
+                            .map(|v| format_short_date(v))
+                            .unwrap_or_else(|| "—".to_string());
+                        profile_detail_row(
+                            ui,
+                            theme,
+                            tr(lang, "Latest archived stream", "Последний стрим (архив)"),
+                            &last_live,
                             theme.text,
                             None,
                         );
@@ -3603,11 +3644,8 @@ fn profile_detail_row_skeleton(ui: &mut Ui<'_>, theme: &ResolvedTheme, label: &s
         .items_center()
         .gap(12)
         .children(|ui| {
-            ui.row().w(128).children(|ui| {
-                ui.text(label)
-                    .text_size(12)
-                    .text_color(theme.text2)
-                    .truncate();
+            ui.row().min_w(128.0).children(|ui| {
+                ui.text(label).text_size(12).text_color(theme.text2);
             });
             ui.row()
                 .fill()
@@ -3636,11 +3674,8 @@ fn profile_detail_row(
         .items_center()
         .gap(12)
         .children(|ui| {
-            ui.row().w(128).children(|ui| {
-                ui.text(label)
-                    .text_size(12)
-                    .text_color(theme.text2)
-                    .truncate();
+            ui.row().min_w(128.0).children(|ui| {
+                ui.text(label).text_size(12).text_color(theme.text2);
             });
             ui.row()
                 .fill()
