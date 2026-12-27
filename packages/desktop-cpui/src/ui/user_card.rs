@@ -126,6 +126,7 @@ pub struct UserCardUiState {
     pub notes_saved: String,
     pub notes_preview_mode: bool,
     pub notes_error: Option<String>,
+    pub notes_input_resp: Option<cpui::Response>,
 
     // Actions & Moderation tab state
     pub warn_reason: String,
@@ -170,6 +171,7 @@ impl Default for UserCardUiState {
             notes_saved: String::new(),
             notes_preview_mode: false,
             notes_error: None,
+            notes_input_resp: None,
             warn_reason: String::new(),
             warn_dropdown_open: false,
             custom_timeout_secs: "600".to_string(),
@@ -1043,73 +1045,78 @@ pub fn render_user_card_dialog(
                         );
                     }
 
-                    // Scrollable Tab Content Body
-                    ui.scroll()
-                        .fill()
-                        .scrollbar(Scrollbar::Auto)
-                        .children(|ui| {
-                            ui.column().w_fill().px(16).pb(16).gap(14).children(
-                                |ui| match ui_state.dialogs_ui.user_card.active_tab {
-                                    UserCardTab::Profile => {
-                                        render_profile_tab(
-                                            ui,
-                                            runtime,
-                                            &mut ui_state.dialogs_ui.user_card,
-                                            &theme,
-                                            lang,
-                                            platform,
-                                            &effective_uid,
-                                            &effective_login,
-                                            chat_color_hex.as_deref(),
-                                            &merged_badges,
-                                            &mut trigger_refresh,
-                                            &mut open_seventv_url,
-                                        );
-                                    }
-                                    UserCardTab::Actions => {
-                                        render_actions_tab(
-                                            ui,
-                                            runtime,
-                                            &mut ui_state.dialogs_ui.user_card,
-                                            &theme,
-                                            lang,
-                                            platform,
-                                            &effective_uid,
-                                            &effective_login,
-                                            &effective_display,
-                                            channel_id,
-                                            avatar_url.as_deref(),
-                                            &mut open_whisper_drawer,
-                                        );
-                                    }
-                                    UserCardTab::Notes => {
-                                        render_alias_and_notes_tab(
-                                            ui,
-                                            runtime,
-                                            &mut ui_state.dialogs_ui.user_card,
-                                            &theme,
-                                            lang,
-                                            platform,
-                                            &effective_uid,
-                                            &effective_display,
-                                        );
-                                    }
-                                    UserCardTab::History => {
-                                        render_history_tab(
-                                            ui,
-                                            runtime,
-                                            &mut ui_state.dialogs_ui.user_card,
-                                            &theme,
-                                            lang,
-                                            platform,
-                                            &effective_uid,
-                                            &effective_login,
-                                            channel_id,
-                                        );
-                                    }
-                                },
+                    // Tab Content Body
+                    let active_tab = ui_state.dialogs_ui.user_card.active_tab;
+                    if active_tab == UserCardTab::History {
+                        ui.column().fill().px(16).pb(16).gap(14).children(|ui| {
+                            render_history_tab(
+                                ui,
+                                runtime,
+                                &mut ui_state.dialogs_ui.user_card,
+                                &theme,
+                                lang,
+                                platform,
+                                &effective_uid,
+                                &effective_login,
+                                channel_id,
                             );
                         });
+                    } else {
+                        ui.scroll()
+                            .fill()
+                            .scrollbar(Scrollbar::Auto)
+                            .children(|ui| {
+                                ui.column().w_fill().px(16).pb(16).gap(14).children(|ui| {
+                                    match active_tab {
+                                        UserCardTab::Profile => {
+                                            render_profile_tab(
+                                                ui,
+                                                runtime,
+                                                &mut ui_state.dialogs_ui.user_card,
+                                                &theme,
+                                                lang,
+                                                platform,
+                                                &effective_uid,
+                                                &effective_login,
+                                                chat_color_hex.as_deref(),
+                                                &merged_badges,
+                                                &mut trigger_refresh,
+                                                &mut open_seventv_url,
+                                            );
+                                        }
+                                        UserCardTab::Actions => {
+                                            render_actions_tab(
+                                                ui,
+                                                runtime,
+                                                &mut ui_state.dialogs_ui.user_card,
+                                                &theme,
+                                                lang,
+                                                platform,
+                                                &effective_uid,
+                                                &effective_login,
+                                                &effective_display,
+                                                channel_id,
+                                                avatar_url.as_deref(),
+                                                &mut open_whisper_drawer,
+                                            );
+                                        }
+                                        UserCardTab::Notes => {
+                                            render_alias_and_notes_tab(
+                                                ui,
+                                                runtime,
+                                                &mut ui_state.dialogs_ui.user_card,
+                                                &theme,
+                                                lang,
+                                                platform,
+                                                &effective_uid,
+                                                &effective_display,
+                                            );
+                                        }
+                                        UserCardTab::History => {}
+                                    }
+                                });
+                            });
+                    }
                 });
 
             if !pinned && clicked_outside_rects(ui, &[card_resp.rect()]) {
@@ -3194,19 +3201,29 @@ fn render_alias_and_notes_tab(
 
             if !card.notes_preview_mode {
                 // Formatting toolbar buttons: Bold, Strike, List, Quote, Code
+                let mut pending_fmt: Option<(&str, &str)> = None;
                 ui.flow().w_fill().gap(6).children(|ui| {
                     let fmt_buttons = [
-                        (tr(lang, "Bold", "Жирный"), "**", "**"),
-                        (tr(lang, "Strike", "Зачёрк."), "~~", "~~"),
-                        (tr(lang, "List", "Список"), "\n- ", ""),
-                        (tr(lang, "Quote", "Цитата"), "\n> ", ""),
-                        (tr(lang, "Code", "Код"), "`", "`"),
+                        (UiIcon::Bold, tr(lang, "Bold", "Жирный"), "**", "**"),
+                        (UiIcon::Strike, tr(lang, "Strike", "Зачёрк."), "~~", "~~"),
+                        (UiIcon::List, tr(lang, "List", "Список"), "\n- ", ""),
+                        (UiIcon::Quote, tr(lang, "Quote", "Цитата"), "\n> ", ""),
+                        (UiIcon::Code, tr(lang, "Code", "Код"), "`", "`"),
                     ];
-                    for (label, prefix, suffix) in fmt_buttons {
-                        if action_button(ui, theme, label, ActionButtonVariant::Default, false)
-                            .clicked()
+                    for (icon, label, prefix, suffix) in fmt_buttons {
+                        if action_button_with_icon(
+                            ui,
+                            &mut runtime.icon_cache,
+                            theme,
+                            icon,
+                            label,
+                            ActionButtonVariant::Default,
+                            false,
+                            false,
+                        )
+                        .clicked()
                         {
-                            apply_markdown_snippet(&mut card.notes_draft, prefix, suffix);
+                            pending_fmt = Some((prefix, suffix));
                         }
                     }
                 });
@@ -3219,7 +3236,8 @@ fn render_alias_and_notes_tab(
                     .border(1, theme.border)
                     .focus_within(|s| s.border(1, theme.link))
                     .children(|ui| {
-                        ui.textarea(&mut card.notes_draft)
+                        let resp = ui
+                            .textarea(&mut card.notes_draft)
                             .placeholder(tr(
                                 lang,
                                 "Write markdown notes about this user...",
@@ -3228,7 +3246,32 @@ fn render_alias_and_notes_tab(
                             .multiline(6)
                             .max_rows(12)
                             .unframed()
-                            .w_fill();
+                            .w_fill()
+                            .response();
+                        card.notes_input_resp = Some(resp.clone());
+
+                        if let Some((prefix, suffix)) = pending_fmt {
+                            if let Some(selection) = ui.text_selection(&resp) {
+                                let range = selection.range();
+                                let selected = card
+                                    .notes_draft
+                                    .get(range.clone())
+                                    .unwrap_or("")
+                                    .to_string();
+                                let content = if selected.is_empty() {
+                                    "text"
+                                } else {
+                                    &selected
+                                };
+                                let wrapped = format!("{prefix}{content}{suffix}");
+                                ui.replace_text(&resp, range.clone(), &wrapped);
+                                let inner_start = range.start + prefix.len();
+                                let inner_end = inner_start + content.len();
+                                ui.select_text(&resp, inner_start..inner_end);
+                            } else {
+                                apply_markdown_snippet(&mut card.notes_draft, prefix, suffix);
+                            }
+                        }
                     });
             } else {
                 // Parsed Markdown Preview
@@ -3314,7 +3357,7 @@ fn render_history_tab(
     let ts_fmt = runtime.prefs.app_settings.timestamp_format;
 
     ui.column()
-        .w_fill()
+        .fill()
         .p(14)
         .gap(10)
         .rounded(12)
@@ -3394,8 +3437,8 @@ fn render_history_tab(
                 });
 
             ui.column()
-                .w_fill()
-                .h(260)
+                .fill()
+                .min_h(260.0)
                 .rounded(10)
                 .bg(theme.fill)
                 .border(1, theme.hairline)
