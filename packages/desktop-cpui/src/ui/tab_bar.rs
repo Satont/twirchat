@@ -7,9 +7,10 @@ use crate::i18n::tr;
 use crate::model::{Language, Platform, TabStyle};
 use crate::runtime::{AppRuntime, HOME_TAB_ID};
 use crate::theme::color::parse_color;
+use crate::ui::menus::render_tab_context_menu_for;
 use crate::ui::nav::render_app_navigation;
-use crate::ui::state::{ActiveMainView, ModalKind, TabContextMenuState, TabDragState, UiState};
-use crate::ui::widgets::{hairline_h, ui_icon};
+use crate::ui::state::{ActiveMainView, ModalKind, TabDragState, UiState};
+use crate::ui::widgets::{hairline_h, icon_button_colored, ui_icon};
 use crate::ui::window_chrome::{
     WindowControlRects, is_windows_custom_chrome_active, render_windows_header_controls,
 };
@@ -87,7 +88,6 @@ pub fn render_app_header(ui: &mut Ui<'_>, runtime: &mut AppRuntime, ui_state: &m
     let mut select_tab: Option<String> = None;
     let mut confirm_close_tab: Option<String> = None;
     let mut locked_close_toast = false;
-    let mut open_context: Option<TabContextMenuState> = None;
     let mut start_drag: Option<(String, f32, f32)> = None;
     let mut open_add = false;
 
@@ -154,7 +154,6 @@ pub fn render_app_header(ui: &mut Ui<'_>, runtime: &mut AppRuntime, ui_state: &m
                             theme.text2
                         };
 
-                        let icon_cache = &mut runtime.icon_cache;
                         ui.key(&info.id, |ui| {
                             let mut tab_stack =
                                 ui.stack().rounded_t(6).bg(bg).hover(|s| s.bg(hover_bg));
@@ -172,7 +171,13 @@ pub fn render_app_header(ui: &mut Ui<'_>, runtime: &mut AppRuntime, ui_state: &m
                                 }
                                 inner_row.children(|ui| {
                                     if info.is_home {
-                                        ui_icon(ui, icon_cache, UiIcon::Home, 13.0, label_color);
+                                        ui_icon(
+                                            ui,
+                                            &mut runtime.icon_cache,
+                                            UiIcon::Home,
+                                            13.0,
+                                            label_color,
+                                        );
                                     }
                                     ui.text(&info.label)
                                         .text_size(12)
@@ -180,7 +185,13 @@ pub fn render_app_header(ui: &mut Ui<'_>, runtime: &mut AppRuntime, ui_state: &m
                                         .line_height(19)
                                         .text_color(label_color);
                                     if info.is_locked {
-                                        ui_icon(ui, icon_cache, UiIcon::Lock, 10.0, theme.text2);
+                                        ui_icon(
+                                            ui,
+                                            &mut runtime.icon_cache,
+                                            UiIcon::Lock,
+                                            10.0,
+                                            theme.text2,
+                                        );
                                     }
                                 });
 
@@ -261,34 +272,29 @@ pub fn render_app_header(ui: &mut Ui<'_>, runtime: &mut AppRuntime, ui_state: &m
                                     confirm_close_tab = Some(info.id.clone());
                                 }
                             }
-                            if resp.secondary_clicked() && !info.is_home {
-                                open_context = Some(TabContextMenuState {
-                                    tab_id: info.id.clone(),
-                                    anchor_x: rect.x,
-                                    anchor_y: rect.y + rect.h + 4.0,
-                                });
+                            if !info.is_home {
+                                render_tab_context_menu_for(ui, runtime, ui_state, &resp, &info.id);
                             }
                         });
                     }
 
                     // `+` Add Channel button
-                    let (_, add_resp) = ui
-                        .row()
-                        .p(6)
-                        .rounded(4)
-                        .center()
-                        .hover(|s| s.bg(theme.fill_hover))
-                        .children_with_response(|ui| {
-                            ui_icon(ui, &mut runtime.icon_cache, UiIcon::Plus, 14.0, theme.text2);
-                        });
-                    if add_resp.hovered() {
-                        ui.set_cursor(CursorIcon::Pointer);
-                    }
-                    ui.tooltip(
-                        &add_resp,
-                        tr(lang, "Add channel (Ctrl+T)", "Добавить канал (Ctrl+T)"),
-                    );
-                    if add_resp.clicked() {
+                    if icon_button_colored(
+                        ui,
+                        &mut runtime.icon_cache,
+                        UiIcon::Plus,
+                        26.0,
+                        14.0,
+                        4.0,
+                        Color::hex(0x000000).alpha(0.0),
+                        theme.fill_hover,
+                        theme.text2,
+                        None,
+                        false,
+                        Some(tr(lang, "Add channel (Ctrl+T)", "Добавить канал (Ctrl+T)")),
+                    )
+                    .clicked()
+                    {
                         open_add = true;
                     }
                 });
@@ -324,7 +330,6 @@ pub fn render_app_header(ui: &mut Ui<'_>, runtime: &mut AppRuntime, ui_state: &m
             crate::ui::chat_view::selection::clear_active_selection();
         }
         ui_state.main_view = ActiveMainView::Chat;
-        ui_state.tab_context_menu = None;
         ui_state.pending_cache_trim = true;
         runtime.select_tab(&tab_id);
     }
@@ -341,9 +346,6 @@ pub fn render_app_header(ui: &mut Ui<'_>, runtime: &mut AppRuntime, ui_state: &m
     }
     if let Some(tab_id) = confirm_close_tab {
         ui_state.modal = ModalKind::ConfirmCloseTab { tab_id };
-    }
-    if let Some(ctx) = open_context {
-        ui_state.tab_context_menu = Some(ctx);
     }
     if open_add {
         ui_state.open_add_channel(None, None);

@@ -22,8 +22,8 @@ use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
 use cpui::{
-    Align, AppControl, Appearance, Color, CursorIcon, FontSet, Options, Place, Rect, Side,
-    SubpixelOrder, TextAntialias, TextScale, Ui, Window,
+    Align, AppControl, Appearance, Color, FontSet, Options, Place, Rect, Side, SubpixelOrder,
+    TextAntialias, TextScale, Ui, Window,
 };
 
 use crate::assets::app_window_icon;
@@ -42,14 +42,14 @@ use crate::ui::drawers_modals::{
     ComposerImageUploadState, handle_composer_clipboard_images, render_image_preview_window,
 };
 use crate::ui::hotkeys::handle_global_hotkeys;
-use crate::ui::menus::{render_active_modal, render_message_actions_menu, render_tab_context_menu};
+use crate::ui::menus::{render_active_modal, render_message_actions_menu};
 use crate::ui::obs_remote_view::render_obs_remote_view;
 use crate::ui::platforms_view::render_platforms_view;
 use crate::ui::settings_view::{render_settings_leave_dialog, render_settings_view};
 use crate::ui::splits::render_watched_splits;
 use crate::ui::state::{ActiveMainView, ModalKind, PaneFilteredCache, UiState};
 use crate::ui::tab_bar::render_app_header;
-use crate::ui::widgets::hairline_h;
+use crate::ui::widgets::{hairline_h, styled_button};
 use crate::ui::window_chrome::uses_frameless_windows_titlebar;
 
 pub const DEFAULT_MAIN_WINDOW_SIZE: (f32, f32) = (1280.0, 800.0);
@@ -926,7 +926,6 @@ impl cpui::App for TwirChatApp {
             }
             self.ui_state.last_modal = self.ui_state.modal.clone();
         }
-        render_tab_context_menu(ui, &mut self.runtime, &mut self.ui_state);
         render_message_actions_menu(ui, &mut self.runtime, &mut self.ui_state);
         render_active_modal(ui, &mut self.runtime, &mut self.ui_state);
         render_image_preview_window(ui, &mut self.runtime, &mut self.ui_state);
@@ -1094,45 +1093,43 @@ pub(crate) fn render_update_ready_banner(
                 });
 
                 ui.row().gap(6).items_center().children(|ui| {
-                    let (_, restart_resp) = ui
-                        .row()
-                        .px(10)
-                        .py(3)
-                        .rounded(5)
-                        .bg(theme.accent.deep)
-                        .hover(|s| s.bg(theme.accent.deep_hover))
-                        .center()
-                        .children_with_response(|ui| {
-                            ui.text(restart_label)
-                                .text_size(12)
-                                .font_semibold()
-                                .text_color(theme.accent.on_deep);
-                        });
-                    if restart_resp.hovered() {
-                        ui.set_cursor(CursorIcon::Pointer);
-                    }
-                    if restart_resp.clicked() {
+                    if styled_button(
+                        ui,
+                        restart_label,
+                        theme.accent.deep,
+                        theme.accent.deep_hover,
+                        theme.accent.on_deep,
+                        None,
+                        10.0,
+                        3.0,
+                        12.0,
+                        5.0,
+                        false,
+                        false,
+                        None,
+                    )
+                    .clicked()
+                    {
                         action = UpdateBannerAction::Restart;
                     }
 
-                    let (_, later_resp) = ui
-                        .row()
-                        .px(8)
-                        .py(3)
-                        .rounded(5)
-                        .bg(Color::hex(0x000000).alpha(0.0))
-                        .hover(|s| s.bg(theme.fill_hover))
-                        .center()
-                        .children_with_response(|ui| {
-                            ui.text(later_label)
-                                .text_size(12)
-                                .font_medium()
-                                .text_color(theme.text2);
-                        });
-                    if later_resp.hovered() {
-                        ui.set_cursor(CursorIcon::Pointer);
-                    }
-                    if later_resp.clicked() {
+                    if styled_button(
+                        ui,
+                        later_label,
+                        Color::hex(0x000000).alpha(0.0),
+                        theme.fill_hover,
+                        theme.text2,
+                        None,
+                        8.0,
+                        3.0,
+                        12.0,
+                        5.0,
+                        false,
+                        false,
+                        None,
+                    )
+                    .clicked()
+                    {
                         action = UpdateBannerAction::Later;
                     }
                 });

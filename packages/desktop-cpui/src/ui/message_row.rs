@@ -21,7 +21,10 @@ use crate::ui::chat_view::selection::{
     self, HitUnit, SelectionFrameCtx, UnitId, ceil_char_boundary, floor_char_boundary,
     selected_byte_range,
 };
-use crate::ui::widgets::{avatar_circle, format_timestamp, hairline_h, platform_icon, ui_icon};
+use crate::ui::widgets::{
+    avatar_circle, badge_pill, format_timestamp, hairline_h, icon_button_colored, platform_icon,
+    styled_button, ui_icon,
+};
 
 pub enum RowAction {
     Reply(NormalizedChatMessage),
@@ -787,46 +790,44 @@ fn render_automod_row(
                         );
                     });
                     if is_pending {
-                        let (_, allow_resp) = ui
-                            .row()
-                            .px(8)
-                            .py(4)
-                            .rounded(5)
-                            .bg(theme.semantic.success.alpha(0.20))
-                            .hover(|s| s.bg(theme.semantic.success.alpha(0.32)))
-                            .children_with_response(|ui| {
-                                ui.text(tr(lang, "Approve", "Разрешить"))
-                                    .text_size(11.0 / scale)
-                                    .font_semibold()
-                                    .text_color(theme.success_text);
-                            });
+                        let allow_resp = styled_button(
+                            ui,
+                            tr(lang, "Approve", "Разрешить"),
+                            theme.semantic.success.alpha(0.20),
+                            theme.semantic.success.alpha(0.32),
+                            theme.success_text,
+                            None,
+                            8.0,
+                            4.0,
+                            11.0 / scale,
+                            5.0,
+                            false,
+                            false,
+                            None,
+                        );
                         sel_ctx.exclude_rect(allow_resp.rect());
-                        if allow_resp.hovered() && !sel_ctx.is_dragging {
-                            ui.set_cursor(CursorIcon::Pointer);
-                        }
                         if allow_resp.clicked() && !sel_ctx.suppress_click {
                             action = Some(RowAction::AutoModDecision {
                                 message_id: held.message_id.clone(),
                                 allow: true,
                             });
                         }
-                        let (_, deny_resp) = ui
-                            .row()
-                            .px(8)
-                            .py(4)
-                            .rounded(5)
-                            .bg(theme.semantic.error.alpha(0.20))
-                            .hover(|s| s.bg(theme.semantic.error.alpha(0.32)))
-                            .children_with_response(|ui| {
-                                ui.text(tr(lang, "Deny", "Отклонить"))
-                                    .text_size(11.0 / scale)
-                                    .font_semibold()
-                                    .text_color(theme.danger_text);
-                            });
+                        let deny_resp = styled_button(
+                            ui,
+                            tr(lang, "Deny", "Отклонить"),
+                            theme.semantic.error.alpha(0.20),
+                            theme.semantic.error.alpha(0.32),
+                            theme.danger_text,
+                            None,
+                            8.0,
+                            4.0,
+                            11.0 / scale,
+                            5.0,
+                            false,
+                            false,
+                            None,
+                        );
                         sel_ctx.exclude_rect(deny_resp.rect());
-                        if deny_resp.hovered() && !sel_ctx.is_dragging {
-                            ui.set_cursor(CursorIcon::Pointer);
-                        }
                         if deny_resp.clicked() && !sel_ctx.suppress_click {
                             action = Some(RowAction::AutoModDecision {
                                 message_id: held.message_id.clone(),
@@ -842,17 +843,14 @@ fn render_automod_row(
                             "expired" => (tr(lang, "Expired", "Истекло"), theme.text2),
                             _ => (held.status.as_str(), theme.text2),
                         };
-                        ui.row()
-                            .px(8)
-                            .py(3)
-                            .rounded(5)
-                            .bg(theme.surface2)
-                            .children(|ui| {
-                                ui.text(status_label)
-                                    .text_size(11.0 / scale)
-                                    .font_semibold()
-                                    .text_color(status_color);
-                            });
+                        badge_pill(
+                            ui,
+                            status_label,
+                            theme.surface2,
+                            status_color,
+                            None,
+                            11.0 / scale,
+                        );
                     }
                 });
             if show_borders {
@@ -2168,25 +2166,20 @@ fn render_standard_message_row(
                 .items_center()
                 .children_with_response(|ui| {
                     // Reply
-                    let (_, rep_btn) = ui
-                        .row()
-                        .p(3)
-                        .rounded(4)
-                        .bg(theme.fill)
-                        .hover(|s| s.bg(theme.fill_hover))
-                        .children_with_response(|ui| {
-                            ui_icon(
-                                ui,
-                                &mut runtime.icon_cache,
-                                UiIcon::Reply,
-                                13.0,
-                                theme.text2,
-                            );
-                        });
-                    if rep_btn.hovered() {
-                        ui.set_cursor(CursorIcon::Pointer);
-                    }
-                    ui.tooltip(&rep_btn, tr(lang, "Reply", "Ответить"));
+                    let rep_btn = icon_button_colored(
+                        ui,
+                        &mut runtime.icon_cache,
+                        UiIcon::Reply,
+                        19.0,
+                        13.0,
+                        4.0,
+                        theme.fill,
+                        theme.fill_hover,
+                        theme.text2,
+                        None,
+                        false,
+                        Some(tr(lang, "Reply", "Ответить")),
+                    );
                     if rep_btn.clicked() && !sel_ctx.suppress_click {
                         action = Some(RowAction::Reply(row.message.clone()));
                     }
@@ -2202,29 +2195,24 @@ fn render_standard_message_row(
                     } else {
                         theme.text2
                     };
-                    let (_, copy_btn) = ui
-                        .row()
-                        .p(3)
-                        .rounded(4)
-                        .bg(copy_bg)
-                        .hover(|s| s.bg(theme.fill_hover))
-                        .children_with_response(|ui| {
-                            ui_icon(
-                                ui,
-                                &mut runtime.icon_cache,
-                                if copied_recently {
-                                    UiIcon::Check
-                                } else {
-                                    UiIcon::Copy
-                                },
-                                13.0,
-                                copy_fg,
-                            );
-                        });
-                    if copy_btn.hovered() {
-                        ui.set_cursor(CursorIcon::Pointer);
-                    }
-                    ui.tooltip(&copy_btn, tr(lang, "Copy message", "Копировать"));
+                    let copy_btn = icon_button_colored(
+                        ui,
+                        &mut runtime.icon_cache,
+                        if copied_recently {
+                            UiIcon::Check
+                        } else {
+                            UiIcon::Copy
+                        },
+                        19.0,
+                        13.0,
+                        4.0,
+                        copy_bg,
+                        theme.fill_hover,
+                        copy_fg,
+                        None,
+                        false,
+                        Some(tr(lang, "Copy message", "Копировать")),
+                    );
                     if copy_btn.clicked() && !sel_ctx.suppress_click {
                         action = Some(RowAction::CopyText {
                             row_key: row.row_key,
@@ -2233,25 +2221,20 @@ fn render_standard_message_row(
                     }
 
                     // More menu
-                    let (_, more_btn) = ui
-                        .row()
-                        .p(3)
-                        .rounded(4)
-                        .bg(theme.fill)
-                        .hover(|s| s.bg(theme.fill_hover))
-                        .children_with_response(|ui| {
-                            ui_icon(
-                                ui,
-                                &mut runtime.icon_cache,
-                                UiIcon::MoreVertical,
-                                13.0,
-                                theme.text2,
-                            );
-                        });
-                    if more_btn.hovered() {
-                        ui.set_cursor(CursorIcon::Pointer);
-                    }
-                    ui.tooltip(&more_btn, tr(lang, "Message actions", "Ещё"));
+                    let more_btn = icon_button_colored(
+                        ui,
+                        &mut runtime.icon_cache,
+                        UiIcon::MoreVertical,
+                        19.0,
+                        13.0,
+                        4.0,
+                        theme.fill,
+                        theme.fill_hover,
+                        theme.text2,
+                        None,
+                        false,
+                        Some(tr(lang, "Message actions", "Ещё")),
+                    );
                     if more_btn.clicked() && !sel_ctx.suppress_click {
                         let r = more_btn.rect();
                         action = Some(RowAction::OpenContextMenu {
@@ -2550,23 +2533,24 @@ fn render_feed_chip(
     channel_id: &str,
     scale: f32,
 ) {
-    ui.row()
-        .pl(4)
-        .pr(5)
-        .py(1)
-        .gap(4)
-        .max_w(124)
-        .rounded(4)
-        .bg(theme.fill)
-        .items_center()
-        .overflow_hidden()
-        .children(|ui| {
-            platform_icon(ui, icon_cache, theme, platform, 12.0);
-            ui.text(channel_id)
-                .text_size(11.0 / scale)
-                .text_color(theme.text2)
-                .truncate();
+    let dpi = ui.scale_factor();
+    let plat_color = theme.platform_colors.for_platform(platform);
+    let bmp = icon_cache
+        .get_color(UiIcon::for_platform(platform), 12.0, dpi, plat_color)
+        .ok();
+    let base = ui.theme();
+    let scoped = cpui::Theme {
+        muted: theme.fill,
+        foreground: theme.text2,
+        font_size_sm: base.text_size(11.0 / scale),
+        ..base
+    };
+    ui.row().max_w(124).overflow_hidden().children(|ui| {
+        ui.with_theme(scoped, |ui| {
+            ui.badge(channel_id)
+                .when_some(bmp.as_ref(), |b, img| b.icon(img));
         });
+    });
 }
 
 fn render_first_message_badge(
@@ -2577,20 +2561,16 @@ fn render_first_message_badge(
     sel_ctx: &mut SelectionFrameCtx,
 ) {
     let sz = (raw_font_size * 0.70).round().max(10.0) / scale;
-    let (_, resp) = ui
-        .row()
-        .ml(4)
-        .px(4)
-        .py(1)
-        .rounded(6)
-        .bg(Color::hex(0x422F16))
-        .center()
-        .children_with_response(|ui| {
-            ui.text(tr(lang, "First message", "Первое сообщение"))
-                .text_size(sz)
-                .font_medium()
-                .text_color(Color::hex(0xFBBF24));
-        });
+    let (_, resp) = ui.row().ml(4).children_with_response(|ui| {
+        badge_pill(
+            ui,
+            tr(lang, "First message", "Первое сообщение"),
+            Color::hex(0x422F16),
+            Color::hex(0xFBBF24),
+            None,
+            sz,
+        );
+    });
     sel_ctx.exclude_rect(resp.rect());
 }
 
@@ -2641,21 +2621,20 @@ fn render_inline_mod_buttons(
                     reason,
                     ..
                 } => {
-                    let (_, r) = ui
-                        .row()
-                        .h(17)
-                        .px(3)
-                        .rounded(4)
-                        .bg(theme.fill)
-                        .hover(|s| s.bg(theme.semantic.error.alpha(0.25)))
-                        .center()
-                        .children_with_response(|ui| {
-                            ui_icon(ui, icon_cache, UiIcon::Ban, 12.0, theme.danger_text);
-                        });
-                    if r.hovered() && !sel_ctx.is_dragging {
-                        ui.set_cursor(CursorIcon::Pointer);
-                    }
-                    ui.tooltip(&r, tr(lang, "Ban user", "Забанить пользователя"));
+                    let r = icon_button_colored(
+                        ui,
+                        icon_cache,
+                        UiIcon::Ban,
+                        17.0,
+                        12.0,
+                        4.0,
+                        theme.fill,
+                        theme.semantic.error.alpha(0.25),
+                        theme.danger_text,
+                        None,
+                        false,
+                        Some(tr(lang, "Ban user", "Забанить пользователя")),
+                    );
                     if r.clicked() && !sel_ctx.suppress_click {
                         act = Some(RowAction::Moderate {
                             message: message.clone(),
@@ -2675,22 +2654,21 @@ fn render_inline_mod_buttons(
                     let text = label
                         .clone()
                         .unwrap_or_else(|| format!("{}s", duration_seconds));
-                    let (_, r) = ui
-                        .row()
-                        .h(17)
-                        .px(4)
-                        .rounded(4)
-                        .bg(theme.fill)
-                        .hover(|s| s.bg(theme.fill_hover))
-                        .center()
-                        .children_with_response(|ui| {
-                            ui.text(text)
-                                .text_size(10.0 / scale)
-                                .text_color(theme.warning_text);
-                        });
-                    if r.hovered() && !sel_ctx.is_dragging {
-                        ui.set_cursor(CursorIcon::Pointer);
-                    }
+                    let r = styled_button(
+                        ui,
+                        &text,
+                        theme.fill,
+                        theme.fill_hover,
+                        theme.warning_text,
+                        None,
+                        4.0,
+                        1.0,
+                        10.0 / scale,
+                        4.0,
+                        false,
+                        false,
+                        None,
+                    );
                     let tip = match lang {
                         Language::En => format!("Timeout ({duration_seconds}s)"),
                         Language::Ru => format!("Тайм-аут ({duration_seconds} с)"),
@@ -2706,21 +2684,20 @@ fn render_inline_mod_buttons(
                     }
                 }
                 ModerationButtonConfig::DeleteMessage { enabled: true, .. } => {
-                    let (_, r) = ui
-                        .row()
-                        .h(17)
-                        .px(3)
-                        .rounded(4)
-                        .bg(theme.fill)
-                        .hover(|s| s.bg(theme.fill_hover))
-                        .center()
-                        .children_with_response(|ui| {
-                            ui_icon(ui, icon_cache, UiIcon::Trash, 12.0, theme.text2);
-                        });
-                    if r.hovered() && !sel_ctx.is_dragging {
-                        ui.set_cursor(CursorIcon::Pointer);
-                    }
-                    ui.tooltip(&r, tr(lang, "Delete message", "Удалить сообщение"));
+                    let r = icon_button_colored(
+                        ui,
+                        icon_cache,
+                        UiIcon::Trash,
+                        17.0,
+                        12.0,
+                        4.0,
+                        theme.fill,
+                        theme.fill_hover,
+                        theme.text2,
+                        None,
+                        false,
+                        Some(tr(lang, "Delete message", "Удалить сообщение")),
+                    );
                     if r.clicked() && !sel_ctx.suppress_click {
                         act = Some(RowAction::Moderate {
                             message: message.clone(),
@@ -2739,22 +2716,21 @@ fn render_inline_mod_buttons(
                     let text = label
                         .clone()
                         .unwrap_or_else(|| tr(lang, "Warn", "Пред.").to_string());
-                    let (_, r) = ui
-                        .row()
-                        .h(17)
-                        .px(4)
-                        .rounded(4)
-                        .bg(theme.fill)
-                        .hover(|s| s.bg(theme.semantic.warning.alpha(0.25)))
-                        .center()
-                        .children_with_response(|ui| {
-                            ui.text(text)
-                                .text_size(10.0 / scale)
-                                .text_color(theme.semantic.warning_soft);
-                        });
-                    if r.hovered() && !sel_ctx.is_dragging {
-                        ui.set_cursor(CursorIcon::Pointer);
-                    }
+                    let r = styled_button(
+                        ui,
+                        &text,
+                        theme.fill,
+                        theme.semantic.warning.alpha(0.25),
+                        theme.semantic.warning_soft,
+                        None,
+                        4.0,
+                        1.0,
+                        10.0 / scale,
+                        4.0,
+                        false,
+                        false,
+                        None,
+                    );
                     ui.tooltip(&r, tr(lang, "Warn user", "Предупредить пользователя"));
                     if r.clicked() && !sel_ctx.suppress_click {
                         act = Some(RowAction::WarnUser {
@@ -2771,22 +2747,21 @@ fn render_inline_mod_buttons(
                     let text = label
                         .clone()
                         .unwrap_or_else(|| tr(lang, "Unban", "Разбан").to_string());
-                    let (_, r) = ui
-                        .row()
-                        .h(17)
-                        .px(4)
-                        .rounded(4)
-                        .bg(theme.fill)
-                        .hover(|s| s.bg(theme.semantic.success.alpha(0.25)))
-                        .center()
-                        .children_with_response(|ui| {
-                            ui.text(text)
-                                .text_size(10.0 / scale)
-                                .text_color(theme.success_text);
-                        });
-                    if r.hovered() && !sel_ctx.is_dragging {
-                        ui.set_cursor(CursorIcon::Pointer);
-                    }
+                    let r = styled_button(
+                        ui,
+                        &text,
+                        theme.fill,
+                        theme.semantic.success.alpha(0.25),
+                        theme.success_text,
+                        None,
+                        4.0,
+                        1.0,
+                        10.0 / scale,
+                        4.0,
+                        false,
+                        false,
+                        None,
+                    );
                     ui.tooltip(&r, tr(lang, "Unban user", "Разбанить пользователя"));
                     if r.clicked() && !sel_ctx.suppress_click {
                         act = Some(RowAction::UnbanUser {

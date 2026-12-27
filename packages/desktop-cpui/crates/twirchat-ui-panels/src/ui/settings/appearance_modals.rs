@@ -14,8 +14,8 @@ use crate::ui::settings::general_import::font_display_label_for;
 use crate::ui::settings::{FontFilter, FontPickerTarget, SettingsUiState};
 use crate::ui::state::ModalKind;
 use crate::ui::widgets::{
-    clicked_outside_rects, hairline_h, icon_button, platform_icon, slider_bar, switch_toggle,
-    toggle_group, ui_icon,
+    badge_pill, clicked_outside_rects, hairline_h, icon_button, platform_icon, search_input,
+    slider_bar, styled_button, switch_toggle, toggle_group, ui_icon,
 };
 
 const CHAT_FONT_SIZE_MIN: f32 = 11.0;
@@ -189,26 +189,20 @@ pub fn render_chat_appearance_modal(
                                 .text_color(theme.text2);
                             });
 
-                            let (_, close_r) = ui
-                                .row()
-                                .size(30, 30)
-                                .rounded(7)
-                                .center()
-                                .hover(|s| s.bg(theme.fill_hover))
-                                .children_with_response(|ui| {
-                                    ui_icon(
-                                        ui,
-                                        &mut runtime.icon_cache,
-                                        UiIcon::Close,
-                                        18.0,
-                                        theme.text2,
-                                    );
-                                });
-                            if close_r.hovered() {
-                                ui.set_cursor(CursorIcon::Pointer);
-                            }
-                            ui.tooltip(&close_r, tr(lang, "Close", "Закрыть"));
-                            if close_r.clicked() {
+                            if icon_button(
+                                ui,
+                                &mut runtime.icon_cache,
+                                &theme,
+                                UiIcon::Close,
+                                30.0,
+                                18.0,
+                                7.0,
+                                false,
+                                false,
+                                Some(tr(lang, "Close", "Закрыть")),
+                            )
+                            .clicked()
+                            {
                                 dismissed = true;
                             }
                         });
@@ -622,26 +616,26 @@ fn render_appearance_right_column(
                                 .font_semibold()
                                 .text_color(theme.text2);
                         });
-                        if has_custom_chat_font {
-                            let (_, reset_r) = ui
-                                .row()
-                                .py(1)
-                                .px(6)
-                                .rounded(5)
-                                .hover(|s| s.bg(theme.fill_hover))
-                                .children_with_response(|ui| {
-                                    ui.text(tr(lang, "Same as app", "Как в приложении"))
-                                        .text_size(11)
-                                        .font_medium()
-                                        .text_color(theme.accent.primary);
-                                });
-                            if reset_r.hovered() {
-                                ui.set_cursor(CursorIcon::Pointer);
-                            }
-                            if reset_r.clicked() {
-                                app.chat_font_family = CHAT_FONT_INHERIT.to_string();
-                                *dirty = true;
-                            }
+                        if has_custom_chat_font
+                            && styled_button(
+                                ui,
+                                tr(lang, "Same as app", "Как в приложении"),
+                                Color::hex(0x000000).alpha(0.0),
+                                theme.fill_hover,
+                                theme.accent.primary,
+                                None,
+                                6.0,
+                                1.0,
+                                11.0,
+                                5.0,
+                                false,
+                                false,
+                                None,
+                            )
+                            .clicked()
+                        {
+                            app.chat_font_family = CHAT_FONT_INHERIT.to_string();
+                            *dirty = true;
                         }
                     });
 
@@ -665,18 +659,14 @@ fn render_appearance_right_column(
                                 .font_medium()
                                 .text_color(theme.text)
                                 .truncate();
-                            ui.row()
-                                .px(6)
-                                .py(2)
-                                .rounded(999)
-                                .bg(theme.fill)
-                                .border(1, theme.hairline)
-                                .children(|ui| {
-                                    ui.text(font_kind)
-                                        .text_size(10)
-                                        .font_semibold()
-                                        .text_color(theme.text2);
-                                });
+                            badge_pill(
+                                ui,
+                                font_kind,
+                                theme.fill,
+                                theme.text2,
+                                Some(theme.hairline),
+                                10.0,
+                            );
                         });
                         ui_icon(ui, icon_cache, UiIcon::ChevronDown, 14.0, theme.text2);
                     });
@@ -1809,83 +1799,34 @@ pub fn render_font_picker_modal(
 
                     // Search + Filter pills + Preview Specimen
                     ui.column().w_fill().px(16).pt(12).pb(10).gap(10).children(|ui| {
-                        // Search bar with leading search icon + clear × button
-                        let mut search_resp = None;
-                        ui.row()
-                            .w_fill()
-                            .py(7)
-                            .px(10)
-                            .gap(8)
-                            .rounded(8)
-                            .bg(theme.surface2)
-                            .border(1, theme.border)
-                            .focus_within(|s| s.border(1, theme.link))
-                            .items_center()
-                            .children(|ui| {
-                                ui_icon(
-                                    ui,
-                                    &mut runtime.icon_cache,
-                                    UiIcon::Search,
-                                    14.0,
-                                    theme.text2,
-                                );
-                                let r = ui
-                                    .text_input(&mut settings_ui.font_picker_search)
-                                    .placeholder(tr(
-                                        lang,
-                                        "Search bundled & installed system fonts…",
-                                        "Поиск встроенных и системных шрифтов…",
-                                    ))
-                                    .autofocus()
-                                    .unframed()
-                                    .w_fill()
-                                    .response();
-                                search_resp = Some(r);
-
-                                if !settings_ui.font_picker_search.is_empty() {
-                                    let (_, clear_r) = ui
-                                        .row()
-                                        .size(18, 18)
-                                        .rounded(9)
-                                        .center()
-                                        .hover(|s| s.bg(theme.fill_hover))
-                                        .children_with_response(|ui| {
-                                            ui_icon(
-                                                ui,
-                                                &mut runtime.icon_cache,
-                                                UiIcon::Close,
-                                                12.0,
-                                                theme.text2,
-                                            );
-                                        });
-                                    if clear_r.hovered() {
-                                        ui.set_cursor(CursorIcon::Pointer);
-                                    }
-                                    if clear_r.clicked() {
-                                        settings_ui.font_picker_search.clear();
-                                        settings_ui.font_picker_selected_index = 0;
-                                        settings_ui.font_picker_highlighted =
-                                            entries.first().map(|e| e.value.clone());
-                                    }
-                                }
-                            });
-
-                        if let Some(r) = search_resp {
-                            if settings_ui.font_picker_focus_search {
-                                settings_ui.font_picker_focus_search = false;
-                                ui.focus(&r);
-                            }
-                            if r.changed() {
-                                settings_ui.font_picker_selected_index = 0;
-                                settings_ui.font_picker_highlighted = None;
-                                scroll_to_idx = Some(0);
-                            }
-                            if r.submitted()
-                                && let Some(entry) =
-                                    entries.get(settings_ui.font_picker_selected_index)
-                            {
-                                chosen = Some(entry.value.clone());
-                            }
+                        // Search bar with leading search icon + built-in clear button
+                        let r = search_input(
+                            ui,
+                            &mut runtime.icon_cache,
+                            &theme,
+                            &mut settings_ui.font_picker_search,
+                            tr(
+                                lang,
+                                "Search bundled & installed system fonts…",
+                                "Поиск встроенных и системных шрифтов…",
+                            ),
+                            8.0,
+                            true,
+                        );
+                        if settings_ui.font_picker_focus_search {
+                            settings_ui.font_picker_focus_search = false;
+                            ui.focus(&r);
+                        }
+                        if r.changed() {
+                            settings_ui.font_picker_selected_index = 0;
+                            settings_ui.font_picker_highlighted = None;
+                            scroll_to_idx = Some(0);
+                        }
+                        if r.submitted()
+                            && let Some(entry) =
+                                entries.get(settings_ui.font_picker_selected_index)
+                        {
+                            chosen = Some(entry.value.clone());
                         }
 
                         // Filter pills + count
@@ -1964,18 +1905,14 @@ pub fn render_font_picker_modal(
                                                 .text_size(11)
                                                 .font_semibold()
                                                 .text_color(theme.text);
-                                            ui.row()
-                                                .px(6)
-                                                .py(1)
-                                                .rounded(999)
-                                                .bg(theme.fill)
-                                                .border(1, theme.hairline)
-                                                .children(|ui| {
-                                                    ui.text(spec_kind)
-                                                        .text_size(10)
-                                                        .font_semibold()
-                                                        .text_color(theme.text2);
-                                                });
+                                            badge_pill(
+                                                ui,
+                                                spec_kind,
+                                                theme.fill,
+                                                theme.text2,
+                                                Some(theme.hairline),
+                                                10.0,
+                                            );
                                         });
                                     });
                                 ui.column()
@@ -2123,35 +2060,28 @@ pub fn render_font_picker_modal(
                                                     }
                                                 });
                                                 ui.row().gap(6).items_center().children(|ui| {
-                                                    ui.row()
-                                                        .px(6)
-                                                        .py(2)
-                                                        .rounded(999)
-                                                        .bg(if selected || entry.is_bundled {
+                                                    let highlighted_kind =
+                                                        selected || entry.is_bundled;
+                                                    badge_pill(
+                                                        ui,
+                                                        disp_kind,
+                                                        if highlighted_kind {
                                                             theme.accent.tint12
                                                         } else {
                                                             theme.fill
-                                                        })
-                                                        .border(
-                                                            1,
-                                                            if selected || entry.is_bundled {
-                                                                theme.accent.primary.alpha(0.3)
-                                                            } else {
-                                                                theme.hairline
-                                                            },
-                                                        )
-                                                        .children(|ui| {
-                                                            ui.text(disp_kind)
-                                                                .text_size(10)
-                                                                .font_semibold()
-                                                                .text_color(
-                                                                    if selected || entry.is_bundled {
-                                                                        theme.accent.primary
-                                                                    } else {
-                                                                        theme.text2
-                                                                    },
-                                                                );
-                                                        });
+                                                        },
+                                                        if highlighted_kind {
+                                                            theme.accent.primary
+                                                        } else {
+                                                            theme.text2
+                                                        },
+                                                        Some(if highlighted_kind {
+                                                            theme.accent.primary.alpha(0.3)
+                                                        } else {
+                                                            theme.hairline
+                                                        }),
+                                                        10.0,
+                                                    );
                                                     ui.row().size(14, 14).center().children(|ui| {
                                                         if selected {
                                                             ui_icon(

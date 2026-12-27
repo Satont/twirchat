@@ -1604,3 +1604,189 @@ fn home_plugin_channels_persist_mirror_messages_and_move_from_tab() {
         "Satont, le-xot (StreamX)"
     );
 }
+
+#[test]
+fn native_cpui_widgets_render_all_views_and_modals_cleanly() {
+    use cpui::{Context, Offscreen};
+    use twirchat_cpui::assets::fonts::build_registered_font_set;
+    use twirchat_cpui::integrations::{ObsAudioInput, ObsRemoteSnapshot, ObsScene};
+    use twirchat_cpui::model::{ChatBadge, Language, StreamStatus};
+    use twirchat_cpui::ui::TwirChatApp;
+    use twirchat_cpui::ui::settings::SettingsCategory;
+    use twirchat_cpui::ui::state::{ActiveMainView, ModalKind};
+
+    let tmp = TempDir::new().expect("tempdir");
+    let cfg = isolated_config(tmp.path());
+    {
+        let db = Database::open(&cfg.db_path).expect("open db");
+        AccountStore::new(db)
+            .upsert(&AccountUpsert {
+                id: "acc-tw-1".to_string(),
+                platform: Platform::Twitch,
+                platform_user_id: "100".to_string(),
+                username: "satont".to_string(),
+                display_name: "Satont".to_string(),
+                avatar_url: None,
+                access_token: "tok".to_string(),
+                refresh_token: None,
+                expires_at: None,
+                scopes: vec!["chat:read".to_string(), "chat:edit".to_string()],
+            })
+            .expect("upsert account");
+    }
+
+    let mut rt = AppRuntime::new(cfg, false).expect("init runtime");
+    rt.prefs.app_settings.language = Language::En;
+    rt.prefs.app_settings.show_avatars = true;
+    rt.prefs.app_settings.show_badges = true;
+    rt.prefs.app_settings.show_timestamp = true;
+    rt.prefs.app_settings.show_obs_remote_button = true;
+    rt.stream_statuses.insert(
+        (Platform::Twitch, "satont".to_string()),
+        StreamStatus {
+            platform: Platform::Twitch,
+            channel_id: "satont".to_string(),
+            is_live: true,
+            title: "Native CPUI widgets".to_string(),
+            category_id: Some("1".to_string()),
+            category_name: Some("Software and Game Development".to_string()),
+            viewer_count: Some(1337),
+        },
+    );
+    rt.obs_snapshot = Some(ObsRemoteSnapshot {
+        connected: true,
+        studio_mode: true,
+        version: "31.1.0".to_string(),
+        program_scene: "Main".to_string(),
+        preview_scene: "BRB".to_string(),
+        profile: "Default".to_string(),
+        profiles: vec!["Default".to_string(), "Gaming".to_string()],
+        collection: "Stream".to_string(),
+        collections: vec!["Stream".to_string(), "Podcast".to_string()],
+        scenes: vec![
+            ObsScene {
+                name: "Main".to_string(),
+                items: Vec::new(),
+            },
+            ObsScene {
+                name: "BRB".to_string(),
+                items: Vec::new(),
+            },
+        ],
+        inputs: vec![ObsAudioInput {
+            name: "Mic/Aux".to_string(),
+            muted: false,
+            volume_db: -6.0,
+            monitoring: "OBS_MONITORING_TYPE_NONE".to_string(),
+            active: true,
+            global: true,
+        }],
+        ..ObsRemoteSnapshot::default()
+    });
+    for i in 0..8 {
+        let mut msg = sample_message(
+            &format!("native-m-{i}"),
+            Platform::Twitch,
+            "satont",
+            &format!("u-{i}"),
+            &format!("Viewer{i}"),
+            "Testing native cpui controls",
+            1_700_000_000_000 + i as i64 * 1000,
+        );
+        msg.author.badges.push(ChatBadge {
+            id: "mod/1".to_string(),
+            badge_type: "moderator".to_string(),
+            text: "Moderator".to_string(),
+            description: Some("Moderator".to_string()),
+            image_url: None,
+        });
+        rt.ingest_message(msg, false);
+    }
+
+    let (font_set, reg_fonts) = build_registered_font_set(
+        &rt.prefs.app_settings.font_family,
+        &rt.prefs.app_settings.chat_font_family,
+    );
+    let mut app = TwirChatApp::new(rt, reg_fonts);
+    let mut target = Offscreen::new(1280.0, 800.0, 1.0).expect("offscreen");
+    let mut ctx = Context::new(app.runtime.resolved_theme.to_cpui_theme(14.0));
+    ctx.set_fonts(font_set);
+
+    let views = [
+        (
+            ActiveMainView::Chat,
+            SettingsCategory::General,
+            ModalKind::None,
+        ),
+        (
+            ActiveMainView::Settings,
+            SettingsCategory::General,
+            ModalKind::None,
+        ),
+        (
+            ActiveMainView::Settings,
+            SettingsCategory::Chat,
+            ModalKind::None,
+        ),
+        (
+            ActiveMainView::Settings,
+            SettingsCategory::Privacy,
+            ModalKind::None,
+        ),
+        (
+            ActiveMainView::Settings,
+            SettingsCategory::Shortcuts,
+            ModalKind::None,
+        ),
+        (
+            ActiveMainView::Platforms,
+            SettingsCategory::General,
+            ModalKind::None,
+        ),
+        (
+            ActiveMainView::ObsRemote,
+            SettingsCategory::General,
+            ModalKind::None,
+        ),
+        (
+            ActiveMainView::Chat,
+            SettingsCategory::General,
+            ModalKind::ChatAppearance,
+        ),
+        (
+            ActiveMainView::Chat,
+            SettingsCategory::General,
+            ModalKind::AddChannel {
+                target_panel_id: None,
+                split_direction: None,
+            },
+        ),
+        (
+            ActiveMainView::Chat,
+            SettingsCategory::General,
+            ModalKind::UserCard {
+                platform: Platform::Twitch,
+                channel_id: "satont".to_string(),
+                user_id: "u-0".to_string(),
+                username: "viewer0".to_string(),
+                display_name: "Viewer0".to_string(),
+            },
+        ),
+        (
+            ActiveMainView::Chat,
+            SettingsCategory::General,
+            ModalKind::TabRenameColor {
+                tab_id: app.runtime.active_tab_id.clone(),
+            },
+        ),
+    ];
+
+    for (main_view, category, modal) in views {
+        app.ui_state.main_view = main_view;
+        app.ui_state.settings_ui.active_category = category;
+        app.ui_state.modal = modal;
+        let out1 = ctx.frame(&mut target, &mut app);
+        let out2 = ctx.frame(&mut target, &mut app);
+        assert!(out1.drawn && out2.drawn);
+    }
+}

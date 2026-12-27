@@ -1,4 +1,4 @@
-use cpui::{Align, Color, CursorIcon, Key, Place, Response, Scrollbar, Side, Ui};
+use cpui::{Align, Color, CursorIcon, Key, Place, Response, Scrollbar, Side, Theme, Ui};
 
 use crate::assets::{UiIcon, provider_logo_bitmap_for_theme};
 use crate::cosmetics::EmotePickerSectionKind;
@@ -80,23 +80,21 @@ pub fn render_emote_picker(
         .shadow_lg()
         .overflow_hidden()
         .children_with_response(|ui| {
-            // Search bar header (`py: 10, px: 12, gap: 8`)
+            // Search bar header (`py: 10, px: 12`)
+            let search_bmp = runtime
+                .icon_cache
+                .get_color(UiIcon::Search, 13.0, ui.scale_factor(), theme.text2)
+                .ok();
             ui.row()
                 .w_fill()
                 .py(10)
                 .px(12)
-                .gap(8)
                 .items_center()
                 .children(|ui| {
-                    ui_icon(
-                        ui,
-                        &mut runtime.icon_cache,
-                        UiIcon::Search,
-                        13.0,
-                        theme.text2,
-                    );
                     ui.text_input(&mut search_query)
                         .placeholder(tr(lang, "Search emotes…", "Поиск эмоутов…"))
+                        .when_some(search_bmp.as_ref(), |i, bmp| i.icon(bmp))
+                        .clearable()
                         .small()
                         .unframed()
                         .w_fill();
@@ -169,7 +167,18 @@ pub fn render_emote_picker(
                     });
 
                 // Vertical 1px border between rail and grid
-                ui.column().w(1).h_fill().bg(theme.border);
+                let base_theme = ui.theme();
+                if base_theme.border == theme.border {
+                    ui.vertical_separator();
+                } else {
+                    ui.with_theme(
+                        Theme {
+                            border: theme.border,
+                            ..base_theme
+                        },
+                        |ui| ui.vertical_separator(),
+                    );
+                }
 
                 // Right scrollable emote grid (`5` columns of `38x38` cells, `gap(8)`)
                 ui.scroll()

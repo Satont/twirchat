@@ -1,4 +1,4 @@
-use cpui::{Color, CursorIcon, Key, Ui};
+use cpui::{Color, CursorIcon, FontKind, Key, Tone, Ui};
 use uuid::Uuid;
 
 use crate::assets::{UiIcon, donation_brand_bitmap};
@@ -16,8 +16,8 @@ use crate::ui::settings::{
     settings_section_card_with_desc, settings_small_input,
 };
 use crate::ui::widgets::{
-    ActionButtonVariant, action_button, color_picker_widget, form_input, hairline_h, slider_bar,
-    switch_toggle, toggle_group,
+    ActionButtonVariant, action_button, alert_banner, badge_pill, color_picker_widget, form_input,
+    hairline_h, slider_bar, styled_button, switch_toggle, toggle_group,
 };
 
 const LANGUAGE_SUGGESTIONS: &[(&str, &str)] = &[
@@ -420,52 +420,28 @@ pub fn render_privacy_category(
         narrow,
         |ui, _| {
             // Status banner
-            ui.row()
-                .w_fill()
-                .p(10)
-                .gap(8)
-                .rounded(8)
-                .bg(if active_now {
-                    theme.semantic.error.alpha(0.14)
+            alert_banner(
+                ui,
+                &theme,
+                if active_now {
+                    Tone::Danger
                 } else {
-                    theme.surface2
-                })
-                .border(
-                    1,
-                    if active_now {
-                        theme.semantic.error.alpha(0.35)
-                    } else {
-                        theme.border
-                    },
-                )
-                .items_center()
-                .children(|ui| {
-                    ui.row().size(8, 8).rounded_full().bg(if active_now {
-                        theme.semantic.error
-                    } else {
-                        theme.text2
-                    });
-                    ui.text(if active_now {
-                        tr(
-                            lang,
-                            "Streamer Mode is currently ACTIVE",
-                            "Режим стримера сейчас АКТИВЕН",
-                        )
-                    } else {
-                        tr(
-                            lang,
-                            "Streamer Mode is currently inactive",
-                            "Режим стримера сейчас неактивен",
-                        )
-                    })
-                    .text_size(12)
-                    .font_semibold()
-                    .text_color(if active_now {
-                        theme.danger_text
-                    } else {
-                        theme.text2
-                    });
-                });
+                    Tone::Neutral
+                },
+                if active_now {
+                    tr(
+                        lang,
+                        "Streamer Mode is currently ACTIVE",
+                        "Режим стримера сейчас АКТИВЕН",
+                    )
+                } else {
+                    tr(
+                        lang,
+                        "Streamer Mode is currently inactive",
+                        "Режим стримера сейчас неактивен",
+                    )
+                },
+            );
 
             settings_row(
                 ui,
@@ -2273,25 +2249,23 @@ pub fn render_plugins_category(
                                                     .text_size(11)
                                                     .text_color(theme.text2);
                                             }
-                                            ui.row()
-                                                .px(6)
-                                                .py(1)
-                                                .rounded(999)
-                                                .bg(theme.fill)
-                                                .children(|ui| {
-                                                    ui.text(status_label)
-                                                        .text_size(10)
-                                                        .font_bold()
-                                                        .text_color(if p.status == "running" {
-                                                            theme.success_text
-                                                        } else if p.status == "error"
-                                                            || p.status == "incompatible"
-                                                        {
-                                                            theme.danger_text
-                                                        } else {
-                                                            theme.text2
-                                                        });
-                                                });
+                                            let status_fg = if p.status == "running" {
+                                                theme.success_text
+                                            } else if p.status == "error"
+                                                || p.status == "incompatible"
+                                            {
+                                                theme.danger_text
+                                            } else {
+                                                theme.text2
+                                            };
+                                            badge_pill(
+                                                ui,
+                                                status_label,
+                                                theme.fill,
+                                                status_fg,
+                                                None,
+                                                10.0,
+                                            );
                                         });
                                         ui.text(display_source)
                                             .text_size(11)
@@ -3178,48 +3152,48 @@ pub fn render_shortcuts_category(
             ] {
                 let is_rec = settings_ui.recording_legacy_hotkey == Some(field);
                 settings_row(ui, &theme, label, None, narrow, |ui| {
-                    let (_, chip_r) = ui
-                        .row()
-                        .min_w(120)
-                        .px(12)
-                        .py(6)
-                        .rounded(6)
-                        .bg(if is_rec {
-                            theme.accent.tint20
-                        } else {
-                            theme.surface2
-                        })
-                        .border(
-                            1,
+                    ui.column().min_w(120).font(FontKind::Mono).children(|ui| {
+                        if styled_button(
+                            ui,
                             if is_rec {
-                                theme.accent.primary
-                            } else {
-                                theme.border
-                            },
-                        )
-                        .center()
-                        .hover(|s| s.border(1, theme.accent.primary))
-                        .children_with_response(|ui| {
-                            ui.text(if is_rec {
                                 tr(lang, "Press key combo...", "Нажмите сочетание...")
                             } else {
                                 current.as_str()
-                            })
-                            .text_size(12)
-                            .mono()
-                            .text_color(if is_rec {
+                            },
+                            if is_rec {
+                                theme.accent.tint20
+                            } else {
+                                theme.surface2
+                            },
+                            if is_rec {
+                                theme.accent.tint25
+                            } else {
+                                theme.fill_hover
+                            },
+                            if is_rec {
                                 theme.accent.primary
                             } else {
                                 theme.text
-                            });
-                        });
-                    if chip_r.hovered() {
-                        ui.set_cursor(CursorIcon::Pointer);
-                    }
-                    if chip_r.clicked() {
-                        settings_ui.recording_legacy_hotkey =
-                            if is_rec { None } else { Some(field) };
-                    }
+                            },
+                            Some(if is_rec {
+                                theme.accent.primary
+                            } else {
+                                theme.border
+                            }),
+                            12.0,
+                            6.0,
+                            12.0,
+                            6.0,
+                            false,
+                            true,
+                            None,
+                        )
+                        .clicked()
+                        {
+                            settings_ui.recording_legacy_hotkey =
+                                if is_rec { None } else { Some(field) };
+                        }
+                    });
                 });
             }
 
@@ -3483,10 +3457,24 @@ pub fn render_shortcuts_category(
                                         .text_color(theme.warning_text);
                                 }
                             });
-                            ui.text(b.keys.join(" -> "))
-                                .text_size(11)
-                                .mono()
-                                .text_color(theme.link);
+                            let base_theme = ui.theme();
+                            let kbd_theme = cpui::Theme {
+                                muted: theme.fill,
+                                muted_foreground: theme.link,
+                                font_size_sm: base_theme.text_size(11.0),
+                                radius_sm: 5.0,
+                                ..base_theme
+                            };
+                            ui.with_theme(kbd_theme, |ui| {
+                                ui.row().gap(4).items_center().children(|ui| {
+                                    for (ki, chord) in b.keys.iter().enumerate() {
+                                        if ki > 0 {
+                                            ui.text("→").text_size(11).text_color(theme.text2);
+                                        }
+                                        ui.kbd(chord);
+                                    }
+                                });
+                            });
                         });
                         if action_button(
                             ui,

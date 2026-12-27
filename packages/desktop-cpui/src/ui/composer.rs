@@ -1,4 +1,4 @@
-use cpui::{Align, Color, CursorIcon, Key, Place, Response, Side, Ui};
+use cpui::{Align, Color, CursorIcon, Key, Response, Side, Ui};
 
 use crate::assets::UiIcon;
 use crate::domain::{
@@ -17,7 +17,7 @@ use crate::ui::emote_picker::render_emote_picker;
 use crate::ui::pane_header::resolve_panel_channel;
 use crate::ui::state::{ModalKind, UiState};
 use crate::ui::widgets::{
-    avatar_circle, clicked_outside_rects, hairline_h, hairline_v, menu_item_row, platform_icon,
+    avatar_circle, dropdown_menu_theme, hairline_h, hairline_v, icon_button_colored, platform_icon,
     ui_icon,
 };
 
@@ -308,8 +308,6 @@ pub fn render_composer(
     let mut history_step: Option<i8> = None;
     let mut cancel_reply = false;
     let mut toggle_emote_picker = false;
-    let mut toggle_sender_menu = false;
-    let mut toggle_feed_menu = false;
     let mut toggle_home_chip: Option<Platform> = None;
 
     // Intercept special keys when this composer has focus AND no modal is open.
@@ -426,8 +424,6 @@ pub fn render_composer(
         .as_ref()
         .and_then(|r| find_message_platform(runtime, &r.message_id));
     let emote_picker_open = ui_state.pane_mut(panel_id).emote_picker_open;
-    let sender_menu_open = ui_state.pane_mut(panel_id).sender_menu_open;
-    let feed_menu_open = ui_state.pane_mut(panel_id).feed_target_menu_open;
     let home_disabled = runtime.prefs.home_composer_disabled_platforms.clone();
 
     let composer_bg = theme
@@ -485,25 +481,22 @@ pub fn render_composer(
                             .text_color(theme.text2)
                             .truncate()
                             .w_fill();
-                            let (_, close_r) = ui
-                                .row()
-                                .size(20, 20)
-                                .rounded(4)
-                                .center()
-                                .hover(|s| s.bg(theme.fill_hover))
-                                .children_with_response(|ui| {
-                                    ui_icon(
-                                        ui,
-                                        &mut runtime.icon_cache,
-                                        UiIcon::Close,
-                                        16.0,
-                                        theme.text2,
-                                    );
-                                });
-                            if close_r.hovered() {
-                                ui.set_cursor(CursorIcon::Pointer);
-                            }
-                            if close_r.clicked() {
+                            if icon_button_colored(
+                                ui,
+                                &mut runtime.icon_cache,
+                                UiIcon::Close,
+                                20.0,
+                                16.0,
+                                4.0,
+                                Color::hex(0x000000).alpha(0.0),
+                                theme.fill_hover,
+                                theme.text2,
+                                None,
+                                false,
+                                Some(tr(lang, "Cancel reply", "Отменить ответ")),
+                            )
+                            .clicked()
+                            {
                                 cancel_reply = true;
                             }
                         });
@@ -655,9 +648,6 @@ pub fn render_composer(
                                             "Выберите канал для отправки в ленте",
                                         ),
                                     );
-                                    if pick_btn.clicked() {
-                                        toggle_feed_menu = true;
-                                    }
                                     feed_btn_resp_opt = Some(pick_btn);
                                     hairline_v(ui, 26.0, theme.border);
                                 });
@@ -725,9 +715,6 @@ pub fn render_composer(
                                         ),
                                     };
                                     ui.tooltip(&acc_btn, tip);
-                                    if acc_btn.clicked() {
-                                        toggle_sender_menu = true;
-                                    }
                                     sender_btn_resp_opt = Some(acc_btn);
 
                                     hairline_v(ui, 28.0, theme.border);
@@ -799,33 +786,33 @@ pub fn render_composer(
                             } else {
                                 theme.text2
                             };
-                            let mut emote_box = ui
-                                .row()
-                                .size(28, 28)
-                                .rounded(5)
-                                .bg(emote_bg)
-                                .center()
-                                .hover(|s| s.bg(theme.fill_hover));
+                            let mut emote_wrap = ui.row();
                             if !can_send {
-                                emote_box = emote_box.opacity(0.35);
+                                emote_wrap = emote_wrap.opacity(0.35);
                             }
-                            let (_, emote_btn) = emote_box.children_with_response(|ui| {
-                                ui_icon(
+                            let mut emote_btn_inner = None;
+                            emote_wrap.children(|ui| {
+                                emote_btn_inner = Some(icon_button_colored(
                                     ui,
                                     &mut runtime.icon_cache,
                                     UiIcon::Smile,
+                                    28.0,
                                     16.0,
+                                    5.0,
+                                    emote_bg,
+                                    theme.fill_hover,
                                     emote_fg,
-                                );
+                                    None,
+                                    false,
+                                    Some(tr(lang, "Emotes", "Эмоуты")),
+                                ));
                             });
-                            if emote_btn.hovered() {
-                                ui.set_cursor(CursorIcon::Pointer);
+                            if let Some(emote_btn) = emote_btn_inner {
+                                if emote_btn.clicked() {
+                                    toggle_emote_picker = true;
+                                }
+                                emote_btn_resp_opt = Some(emote_btn);
                             }
-                            ui.tooltip(&emote_btn, tr(lang, "Emotes", "Эмоуты"));
-                            if emote_btn.clicked() {
-                                toggle_emote_picker = true;
-                            }
-                            emote_btn_resp_opt = Some(emote_btn);
 
                             // Send button (`28x28`, `send` 15px)
                             let has_text =
@@ -837,21 +824,23 @@ pub fn render_composer(
                             } else {
                                 theme.text2
                             };
-                            let mut send_box = ui.row().size(28, 28).rounded(6).center();
-                            if send_enabled {
-                                send_box = send_box.hover(|s| s.bg(theme.fill_hover));
-                            } else {
-                                send_box = send_box.opacity(0.45);
-                            }
-                            let (_, send_btn) = send_box.children_with_response(|ui| {
-                                ui_icon(ui, &mut runtime.icon_cache, UiIcon::Send, 15.0, send_fg);
-                            });
-                            if send_enabled && send_btn.hovered() {
-                                ui.set_cursor(CursorIcon::Pointer);
-                            }
-                            ui.tooltip(
-                                &send_btn,
-                                tr(lang, "Send message (Enter)", "Отправить сообщение (Enter)"),
+                            let send_btn = icon_button_colored(
+                                ui,
+                                &mut runtime.icon_cache,
+                                UiIcon::Send,
+                                28.0,
+                                15.0,
+                                6.0,
+                                Color::hex(0x000000).alpha(0.0),
+                                theme.fill_hover,
+                                send_fg,
+                                None,
+                                !send_enabled,
+                                Some(tr(
+                                    lang,
+                                    "Send message (Enter)",
+                                    "Отправить сообщение (Enter)",
+                                )),
                             );
                             if send_enabled && send_btn.clicked() {
                                 trigger_submit = true;
@@ -959,26 +948,6 @@ pub fn render_composer(
     if toggle_emote_picker {
         let pane = ui_state.pane_mut(panel_id);
         pane.emote_picker_open = !pane.emote_picker_open;
-        if pane.emote_picker_open {
-            pane.sender_menu_open = false;
-            pane.feed_target_menu_open = false;
-        }
-    }
-    if toggle_sender_menu {
-        let pane = ui_state.pane_mut(panel_id);
-        pane.sender_menu_open = !pane.sender_menu_open;
-        if pane.sender_menu_open {
-            pane.emote_picker_open = false;
-            pane.feed_target_menu_open = false;
-        }
-    }
-    if toggle_feed_menu {
-        let pane = ui_state.pane_mut(panel_id);
-        pane.feed_target_menu_open = !pane.feed_target_menu_open;
-        if pane.feed_target_menu_open {
-            pane.emote_picker_open = false;
-            pane.sender_menu_open = false;
-        }
     }
 
     // Handle Enter / Send dispatch (local slash commands OR live platform send).
@@ -1257,8 +1226,8 @@ pub fn render_composer(
         );
     }
 
-    // Render Feed target channel picker popover
-    if feed_menu_open && let Some(feed_btn) = &feed_btn_resp_opt {
+    // Native Feed target channel picker dropdown menu
+    if let Some(feed_btn) = &feed_btn_resp_opt {
         render_feed_target_popover(
             ui,
             runtime,
@@ -1270,14 +1239,15 @@ pub fn render_composer(
         );
     }
 
-    // Render Sender Account Picker popover anchored to the left platform button.
-    if sender_menu_open && let Some(sender_btn) = &sender_btn_resp_opt {
-        render_sender_account_popover(
+    // Native Sender Account Picker dropdown menu anchored to the left platform button.
+    if let Some(sender_btn) = &sender_btn_resp_opt {
+        render_sender_account_dropdown(
             ui,
             runtime,
             ui_state,
             panel_id,
             sender_btn,
+            Side::Top,
             is_home,
             target_platform,
             pane_account_id.as_deref(),
@@ -1383,83 +1353,60 @@ fn render_feed_target_popover(
 ) {
     let theme = runtime.resolved_theme;
     let lang = ui_state.effective_language(&runtime.prefs.app_settings);
-    let mut close = ui.take_key(Key::Escape);
+    let scale = ui.scale_factor();
+    let menu_theme = dropdown_menu_theme(ui, &theme);
     let mut pick_channel: Option<String> = None;
 
-    let place = Place::Anchored {
-        anchor: anchor.rect(),
-        side: Side::Top,
-        align: Align::Start,
-    };
+    ui.with_theme(menu_theme, |ui| {
+        ui.dropdown_menu(anchor)
+            .side(Side::Top)
+            .align(Align::Start)
+            .children(|ui| {
+                ui.menu_label(tr(lang, "Send to channel", "Канал отправки"));
 
-    let (_, pop_resp) = ui
-        .overlay_for(anchor, place)
-        .min_w(210)
-        .p(4)
-        .bg(theme.popover)
-        .border(1, theme.border)
-        .rounded(8)
-        .shadow_md()
-        .children_with_response(|ui| {
-            ui.row().px(8).py(5).children(|ui| {
-                ui.text(tr(lang, "Send to channel", "Канал отправки"))
-                    .text_size(11)
-                    .font_semibold()
-                    .text_color(theme.text2);
-            });
-
-            for wc in sources {
-                let is_sel = selected_id == Some(wc.id.as_str());
-                let label = if is_sel {
-                    format!("✓ {}", wc.display_name)
-                } else {
-                    wc.display_name.clone()
-                };
-                if menu_item_row(
-                    ui,
-                    &mut runtime.icon_cache,
-                    &theme,
-                    Some(UiIcon::for_platform(wc.platform)),
-                    &label,
-                    false,
-                )
-                .clicked()
-                {
-                    pick_channel = Some(wc.id.clone());
+                for wc in sources {
+                    let is_sel = selected_id == Some(wc.id.as_str());
+                    let color = theme.platform_colors.for_platform(wc.platform);
+                    let bmp = runtime
+                        .icon_cache
+                        .get_color(UiIcon::for_platform(wc.platform), 14.0, scale, color)
+                        .ok();
+                    if ui
+                        .menu_item(&wc.display_name)
+                        .when_some(bmp.as_ref(), |m, b| m.icon(b))
+                        .checked(is_sel)
+                        .clicked()
+                    {
+                        pick_channel = Some(wc.id.clone());
+                    }
                 }
-            }
-        });
-
-    if clicked_outside_rects(ui, &[pop_resp.rect(), anchor.rect()]) {
-        close = true;
-    }
+            });
+    });
 
     if let Some(cid) = pick_channel {
         ui_state
             .pane_mut(panel_id)
             .composer
             .active_watched_channel_id = Some(cid);
-        close = true;
-    }
-    if close {
-        ui_state.pane_mut(panel_id).feed_target_menu_open = false;
     }
 }
 
 #[allow(clippy::too_many_arguments)]
-fn render_sender_account_popover(
+pub(crate) fn render_sender_account_dropdown(
     ui: &mut Ui<'_>,
     runtime: &mut AppRuntime,
     ui_state: &mut UiState,
     panel_id: &str,
     anchor: &Response,
+    side: Side,
     is_home: bool,
     platform: Platform,
     current_pane_account_id: Option<&str>,
 ) {
     let theme = runtime.resolved_theme;
     let lang = ui_state.effective_language(&runtime.prefs.app_settings);
-    let mut close = ui.take_key(Key::Escape);
+    let scale = ui.scale_factor();
+    let menu_theme = dropdown_menu_theme(ui, &theme);
     let mut pick_account: Option<Option<String>> = None;
     let mut pick_home_platform: Option<Platform> = None;
 
@@ -1470,100 +1417,68 @@ fn render_sender_account_popover(
         .cloned()
         .collect();
 
-    let place = Place::Anchored {
-        anchor: anchor.rect(),
-        side: Side::Top,
-        align: Align::Start,
-    };
-
-    let (_, pop_resp) = ui
-        .overlay_for(anchor, place)
-        .min_w(210)
-        .p(4)
-        .bg(theme.popover)
-        .border(1, theme.border)
-        .rounded(8)
-        .shadow_md()
-        .children_with_response(|ui| {
-            ui.row().px(8).py(5).children(|ui| {
-                ui.text(if is_home {
+    ui.with_theme(menu_theme, |ui| {
+        ui.dropdown_menu(anchor)
+            .side(side)
+            .align(Align::Start)
+            .children(|ui| {
+                ui.menu_label(if is_home {
                     tr(lang, "Send Target", "Канал отправки")
                 } else {
                     tr(lang, "Sender Account", "Аккаунт отправки")
-                })
-                .text_size(11)
-                .font_semibold()
-                .text_color(theme.text2);
-            });
+                });
 
-            if !is_home {
-                let is_default = current_pane_account_id.is_none();
-                let label = if is_default {
-                    tr(lang, "✓ Platform default", "✓ Аккаунт по умолчанию")
-                } else {
-                    tr(lang, "Platform default", "Аккаунт по умолчанию")
-                };
-                if menu_item_row(ui, &mut runtime.icon_cache, &theme, None, label, false).clicked()
-                {
-                    pick_account = Some(None);
-                }
-            }
-
-            for acc in &matching_accounts {
-                let selected = if is_home {
-                    acc.platform == platform
-                } else {
-                    current_pane_account_id == Some(acc.id.as_str())
-                };
-                let label = if selected {
-                    format!("✓ @{} ({})", acc.username, acc.platform.display_name())
-                } else {
-                    format!("@{} ({})", acc.username, acc.platform.display_name())
-                };
-                if menu_item_row(
-                    ui,
-                    &mut runtime.icon_cache,
-                    &theme,
-                    Some(UiIcon::for_platform(acc.platform)),
-                    &label,
-                    false,
-                )
-                .clicked()
-                {
-                    if is_home {
-                        pick_home_platform = Some(acc.platform);
-                    } else {
-                        pick_account = Some(Some(acc.id.clone()));
+                if !is_home {
+                    let is_default = current_pane_account_id.is_none();
+                    if ui
+                        .menu_item(tr(lang, "Platform default", "Аккаунт по умолчанию"))
+                        .checked(is_default)
+                        .clicked()
+                    {
+                        pick_account = Some(None);
                     }
                 }
-            }
 
-            if matching_accounts.is_empty() {
-                ui.row().px(10).py(6).children(|ui| {
-                    ui.text(tr(
+                for acc in &matching_accounts {
+                    let selected = if is_home {
+                        acc.platform == platform
+                    } else {
+                        current_pane_account_id == Some(acc.id.as_str())
+                    };
+                    let label = format!("@{} ({})", acc.username, acc.platform.display_name());
+                    let color = theme.platform_colors.for_platform(acc.platform);
+                    let bmp = runtime
+                        .icon_cache
+                        .get_color(UiIcon::for_platform(acc.platform), 14.0, scale, color)
+                        .ok();
+                    if ui
+                        .menu_item(&label)
+                        .when_some(bmp.as_ref(), |m, b| m.icon(b))
+                        .checked(selected)
+                        .clicked()
+                    {
+                        if is_home {
+                            pick_home_platform = Some(acc.platform);
+                        } else {
+                            pick_account = Some(Some(acc.id.clone()));
+                        }
+                    }
+                }
+
+                if matching_accounts.is_empty() {
+                    ui.menu_label(tr(
                         lang,
                         "No accounts signed in",
                         "Нет подключённых аккаунтов",
-                    ))
-                    .text_size(12)
-                    .text_color(theme.text2);
-                });
-            }
-        });
-
-    if clicked_outside_rects(ui, &[pop_resp.rect(), anchor.rect()]) {
-        close = true;
-    }
+                    ));
+                }
+            });
+    });
 
     if let Some(acc_opt) = pick_account {
         runtime.set_pane_sender_account(panel_id, acc_opt);
-        close = true;
     }
     if let Some(plat) = pick_home_platform {
         ui_state.pane_mut(panel_id).home_send_platform = plat;
-        close = true;
-    }
-    if close {
-        ui_state.pane_mut(panel_id).sender_menu_open = false;
     }
 }

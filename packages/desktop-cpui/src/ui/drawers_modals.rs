@@ -2,7 +2,9 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::mpsc;
 
 use chrono::{DateTime, NaiveDate, TimeZone, Utc};
-use cpui::{Align, Bitmap, Color, CursorIcon, Gradient, Key, Place, Response, Scrollbar, Side, Ui};
+use cpui::{
+    Align, Bitmap, Color, CursorIcon, Gradient, Key, Place, Response, Scrollbar, Side, Tone, Ui,
+};
 use url::Url;
 
 use crate::assets::UiIcon;
@@ -25,9 +27,10 @@ use crate::theme::color::readable_color_on;
 use crate::ui::state::{ActiveMainView, ModalKind, ReplyTarget, UiState};
 use crate::ui::user_card::UserCardUiState;
 use crate::ui::widgets::{
-    ActionButtonVariant, action_button, avatar_circle, clicked_outside_rects, form_input,
-    form_input_autofocus, format_reply_preview_snippet, format_timestamp, format_viewer_count,
-    hairline_h, icon_button, modal_backdrop_and_card, platform_icon, toggle_group, ui_icon,
+    ActionButtonVariant, action_button, alert_banner, avatar_circle, badge_pill, checkbox_input,
+    clicked_outside_rects, form_input, form_input_autofocus, format_reply_preview_snippet,
+    format_timestamp, format_viewer_count, hairline_h, icon_button, modal_backdrop_and_card,
+    platform_icon, styled_button, toggle_group, ui_icon,
 };
 
 // ============================================================
@@ -485,7 +488,7 @@ pub fn render_add_channel_modal(
 
                 if ui_state.add_channel_plugin_transport.is_some() && target_panel_id.is_none() {
                     let checked = ui_state.add_channel_to_home;
-                    let (_, home_toggle_resp) = ui
+                    let (cb_changed, home_toggle_resp) = ui
                         .row()
                         .w_fill()
                         .py(6)
@@ -500,39 +503,22 @@ pub fn render_add_channel_modal(
                         .hover(|s| s.bg(theme.fill_hover))
                         .items_center()
                         .children_with_response(|ui| {
-                            ui.row()
-                                .size(16, 16)
-                                .rounded(4)
-                                .bg(if checked {
-                                    theme.accent.primary
-                                } else {
-                                    theme.bg
-                                })
-                                .border(1, theme.border)
-                                .center()
-                                .children(|ui| {
-                                    if checked {
-                                        ui_icon(
-                                            ui,
-                                            icon_cache,
-                                            UiIcon::Check,
-                                            11.0,
-                                            theme.accent.on_primary,
-                                        );
-                                    }
-                                });
-                            ui.text(tr(
-                                lang,
-                                "Add directly to My channels",
-                                "Добавить сразу в «Мои каналы»",
-                            ))
-                            .text_size(12)
-                            .text_color(theme.text);
+                            checkbox_input(
+                                ui,
+                                &theme,
+                                &mut ui_state.add_channel_to_home,
+                                tr(
+                                    lang,
+                                    "Add directly to My channels",
+                                    "Добавить сразу в «Мои каналы»",
+                                ),
+                            )
+                            .changed()
                         });
                     if home_toggle_resp.hovered() {
                         ui.set_cursor(CursorIcon::Pointer);
                     }
-                    if home_toggle_resp.clicked() {
+                    if !cb_changed && home_toggle_resp.clicked() {
                         ui_state.add_channel_to_home = !ui_state.add_channel_to_home;
                     }
                 }
@@ -975,7 +961,8 @@ pub fn render_feed_sources_modal(
                                             continue;
                                         }
                                         let checked = fs.selected_ids.contains(&wc.id);
-                                        let (_, row_r) = ui
+                                        let mut cb_checked = checked;
+                                        let (cb_changed, row_r) = ui
                                             .row()
                                             .w_fill()
                                             .px(8)
@@ -1009,34 +996,15 @@ pub fn render_feed_sources_modal(
                                                             wc.platform.display_name()
                                                         }),
                                                 )
-                                                    .text_size(11)
-                                                    .text_color(theme.text2);
-                                                ui.row()
-                                                    .size(16, 16)
-                                                    .rounded(4)
-                                                    .bg(if checked {
-                                                        theme.accent.primary
-                                                    } else {
-                                                        theme.bg
-                                                    })
-                                                    .border(1, theme.border)
-                                                    .center()
-                                                    .children(|ui| {
-                                                        if checked {
-                                                            ui_icon(
-                                                                ui,
-                                                                icon_cache,
-                                                                UiIcon::Check,
-                                                                11.0,
-                                                                theme.accent.on_primary,
-                                                            );
-                                                        }
-                                                    });
+                                                .text_size(11)
+                                                .text_color(theme.text2);
+                                                checkbox_input(ui, &theme, &mut cb_checked, "")
+                                                    .changed()
                                             });
                                         if row_r.hovered() {
                                             ui.set_cursor(CursorIcon::Pointer);
                                         }
-                                        if row_r.clicked() {
+                                        if cb_changed || row_r.clicked() {
                                             if let Some(pos) =
                                                 fs.selected_ids.iter().position(|id| id == &wc.id)
                                             {
@@ -2684,17 +2652,14 @@ pub fn render_chatters_dialog(
                                                 .text_size(11)
                                                 .font_bold()
                                                 .text_color(theme.text2);
-                                            ui.row()
-                                                .px(7)
-                                                .py(1)
-                                                .rounded_full()
-                                                .bg(theme.fill)
-                                                .children(|ui| {
-                                                    ui.text(users.len().to_string())
-                                                        .text_size(10)
-                                                        .font_bold()
-                                                        .text_color(theme.text);
-                                                });
+                                            badge_pill(
+                                                ui,
+                                                &users.len().to_string(),
+                                                theme.fill,
+                                                theme.text,
+                                                None,
+                                                10.0,
+                                            );
                                         });
                                         for u in users.iter().take(200) {
                                             let (_, row_r) = ui
@@ -3272,17 +3237,7 @@ pub fn render_twitch_activities_panel(
                         .children(|ui| {
                             ui.column().w_fill().p(16).gap(12).children(|ui| {
                                 if let Some(err) = &act.error {
-                                    ui.row()
-                                        .w_fill()
-                                        .p(10)
-                                        .rounded(8)
-                                        .bg(theme.semantic.warning.alpha(0.12))
-                                        .border(1, theme.semantic.warning.alpha(0.3))
-                                        .children(|ui| {
-                                            ui.text(err)
-                                                .text_size(12)
-                                                .text_color(theme.warning_text);
-                                        });
+                                    alert_banner(ui, &theme, Tone::Warning, err);
                                 }
 
                                 match act.active_tab {
@@ -4098,17 +4053,14 @@ fn render_activities_rewards_tab(
                             .text_size(13)
                             .font_bold()
                             .text_color(theme.text);
-                        ui.row()
-                            .px(6)
-                            .py(2)
-                            .rounded_full()
-                            .bg(theme.accent.tint15)
-                            .children(|ui| {
-                                ui.text(format!("{} pts", reward.cost))
-                                    .text_size(10)
-                                    .font_bold()
-                                    .text_color(theme.link);
-                            });
+                        badge_pill(
+                            ui,
+                            &format!("{} pts", reward.cost),
+                            theme.accent.tint15,
+                            theme.link,
+                            None,
+                            10.0,
+                        );
                         if reward.is_paused {
                             ui.text("PAUSED")
                                 .text_size(10)
@@ -4981,46 +4933,38 @@ pub fn render_channel_points_control(
             .get_or_request_badge(u, frame_no, Some(&rt_handle))
             .map(|(b, _)| b)
     });
-    let (_, btn_resp) = ui
-        .row()
-        .h(28)
-        .px(6)
-        .gap(4)
-        .rounded(6)
-        .bg(if open {
+    let fg = if open { theme.link } else { theme.text2 };
+    let icon_bmp = custom_icon.or_else(|| {
+        runtime
+            .icon_cache
+            .get_color(UiIcon::ChannelPoints, 15.0, ui.scale_factor(), fg)
+            .ok()
+    });
+    let btn_resp = styled_button(
+        ui,
+        &badge_text,
+        if open {
             theme.accent.tint15
         } else {
             Color::hex(0x000000).alpha(0.0)
-        })
-        .hover(|s| s.bg(theme.fill_hover))
-        .center()
-        .children_with_response(|ui| {
-            if let Some(bmp) = &custom_icon {
-                ui.image(bmp).size(15.0, 15.0);
-            } else {
-                ui_icon(
-                    ui,
-                    &mut runtime.icon_cache,
-                    UiIcon::ChannelPoints,
-                    15.0,
-                    if open { theme.link } else { theme.text2 },
-                );
-            }
-            ui.text(badge_text)
-                .text_size(11)
-                .font_bold()
-                .text_color(if open { theme.link } else { theme.text2 });
-        });
-    if btn_resp.hovered() {
-        ui.set_cursor(CursorIcon::Pointer);
-    }
+        },
+        theme.fill_hover,
+        fg,
+        None,
+        6.0,
+        7.0,
+        11.0,
+        6.0,
+        false,
+        false,
+        icon_bmp.as_ref(),
+    );
     ui.tooltip(&btn_resp, "Channel Points Rewards");
     if btn_resp.clicked() {
         let pane = ui_state.pane_mut(panel_id);
         pane.rewards_popup_open = !pane.rewards_popup_open;
         if pane.rewards_popup_open {
             pane.emote_picker_open = false;
-            pane.sender_menu_open = false;
             ui_state.dialogs_ui.channel_points.selected_reward_id = None;
             ui_state.dialogs_ui.channel_points.feedback = None;
         }

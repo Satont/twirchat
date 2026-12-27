@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use cpui::{Color, CursorIcon, Key, Scrollbar, Sizing, Ui};
+use cpui::{Color, CursorIcon, Key, Scrollbar, Sizing, Theme, Tone, Ui};
 use uuid::Uuid;
 
 use crate::assets::UiIcon;
@@ -9,8 +9,8 @@ use crate::integrations::{ObsAudioInput, ObsReplayBufferState, ObsSceneItem};
 use crate::model::Language;
 use crate::runtime::{AppRuntime, ObsConnectionProfile};
 use crate::ui::widgets::{
-    ActionButtonVariant, action_button, form_input, form_input_autofocus, hairline_h,
-    modal_backdrop_and_card, slider_bar, toggle_group, ui_icon,
+    ActionButtonVariant, action_button, alert_banner, form_input, form_input_autofocus, hairline_h,
+    modal_backdrop_and_card, password_input, slider_bar, toggle_group, ui_icon,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -31,7 +31,6 @@ pub struct ObsProfileEditorState {
     pub name: String,
     pub url: String,
     pub password: String,
-    pub show_password: bool,
     pub clear_password: bool,
     pub error: Option<String>,
 }
@@ -48,8 +47,6 @@ pub struct ObsUiState {
     pub scene_rename_bufs: HashMap<String, String>,
     pub sources_open: bool,
     pub sources_target_preview: bool,
-    pub profiles_menu_open: bool,
-    pub collections_menu_open: bool,
     pub hidden_inputs: HashSet<String>,
     pub db_inputs: HashMap<String, String>,
     pub switch_scene_name: Option<String>,
@@ -68,8 +65,6 @@ impl Default for ObsUiState {
             scene_rename_bufs: HashMap::new(),
             sources_open: true,
             sources_target_preview: false,
-            profiles_menu_open: false,
-            collections_menu_open: false,
             hidden_inputs: HashSet::new(),
             db_inputs: HashMap::new(),
             switch_scene_name: None,
@@ -238,7 +233,6 @@ pub fn render_obs_remote_view(ui: &mut Ui<'_>, runtime: &mut AppRuntime, obs_ui:
                                 name: format!("OBS {}", profiles.len() + 1),
                                 url: "ws://127.0.0.1:4455".to_string(),
                                 password: String::new(),
-                                show_password: false,
                                 clear_password: false,
                                 error: None,
                             };
@@ -342,7 +336,6 @@ pub fn render_obs_remote_view(ui: &mut Ui<'_>, runtime: &mut AppRuntime, obs_ui:
                                     name: sel_prof.name.clone(),
                                     url: sel_prof.url.clone(),
                                     password: runtime.load_obs_profile_password(&sel_prof.id),
-                                    show_password: false,
                                     clear_password: false,
                                     error: None,
                                 };
@@ -365,15 +358,7 @@ pub fn render_obs_remote_view(ui: &mut Ui<'_>, runtime: &mut AppRuntime, obs_ui:
                 }
 
                 if let Some(err) = &obs_error {
-                    ui.row()
-                        .w_fill()
-                        .p(8)
-                        .rounded(6)
-                        .bg(theme.semantic.error.alpha(0.14))
-                        .border(1, theme.semantic.error.alpha(0.35))
-                        .children(|ui| {
-                            ui.text(err).text_size(12).text_color(theme.danger_text);
-                        });
+                    alert_banner(ui, &theme, Tone::Danger, err);
                 }
             });
 
@@ -623,106 +608,59 @@ pub fn render_obs_remote_view(ui: &mut Ui<'_>, runtime: &mut AppRuntime, obs_ui:
                     });
 
                     // ── Profile & Scene Collection Switchers ────────────────
-                    ui.flow().w_fill().gap(10).items_start().children(|ui| {
-                        ui.column().gap(4).children(|ui| {
-                            if action_button(
-                                ui,
-                                &theme,
-                                &match lang {
-                                    Language::En => format!("Profile: {}", s.profile),
-                                    Language::Ru => format!("Профиль: {}", s.profile),
-                                },
-                                ActionButtonVariant::Default,
-                                s.profiles.is_empty(),
-                            )
-                            .clicked()
-                            {
-                                obs_ui.profiles_menu_open = !obs_ui.profiles_menu_open;
+                    let select_theme = obs_select_theme(ui, &theme);
+                    ui.flow().w_fill().gap(10).items_center().children(|ui| {
+                        let profile_options: Vec<(String, String)> =
+                            if s.profiles.is_empty() && !s.profile.is_empty() {
+                                vec![(s.profile.clone(), s.profile.clone())]
+                            } else {
+                                s.profiles.iter().map(|p| (p.clone(), p.clone())).collect()
+                            };
+                        let mut selected_profile = s.profile.clone();
+                        ui.row().gap(6).items_center().children(|ui| {
+                            ui.text(tr(lang, "Profile:", "Профиль:"))
+                                .text_size(12)
+                                .text_color(theme.text2);
+                            let resp = ui.with_theme(select_theme, |ui| {
+                                ui.select(&mut selected_profile, &profile_options)
+                                    .disabled(s.profiles.is_empty())
+                                    .response()
+                            });
+                            if !s.profiles.is_empty() && resp.hovered() {
+                                ui.set_cursor(CursorIcon::Pointer);
                             }
-                            if obs_ui.profiles_menu_open {
-                                ui.column()
-                                    .p(4)
-                                    .gap(2)
-                                    .rounded(7)
-                                    .bg(theme.surface)
-                                    .border(1, theme.border)
-                                    .children(|ui| {
-                                        for p in &s.profiles {
-                                            let is_cur = p == &s.profile;
-                                            if action_button(
-                                                ui,
-                                                &theme,
-                                                p,
-                                                if is_cur {
-                                                    ActionButtonVariant::Accent
-                                                } else {
-                                                    ActionButtonVariant::Ghost
-                                                },
-                                                false,
-                                            )
-                                            .clicked()
-                                            {
-                                                obs_ui.profiles_menu_open = false;
-                                                if !is_cur {
-                                                    obs_ui.confirm_action = Some(
-                                                        ObsConfirmAction::SwitchProfile(p.clone()),
-                                                    );
-                                                }
-                                            }
-                                        }
-                                    });
+                            if resp.changed() && selected_profile != s.profile {
+                                obs_ui.confirm_action =
+                                    Some(ObsConfirmAction::SwitchProfile(selected_profile));
                             }
                         });
 
-                        ui.column().gap(4).children(|ui| {
-                            if action_button(
-                                ui,
-                                &theme,
-                                &match lang {
-                                    Language::En => format!("Scene Collection: {}", s.collection),
-                                    Language::Ru => format!("Коллекция сцен: {}", s.collection),
-                                },
-                                ActionButtonVariant::Default,
-                                s.collections.is_empty(),
-                            )
-                            .clicked()
-                            {
-                                obs_ui.collections_menu_open = !obs_ui.collections_menu_open;
+                        let collection_options: Vec<(String, String)> =
+                            if s.collections.is_empty() && !s.collection.is_empty() {
+                                vec![(s.collection.clone(), s.collection.clone())]
+                            } else {
+                                s.collections
+                                    .iter()
+                                    .map(|c| (c.clone(), c.clone()))
+                                    .collect()
+                            };
+                        let mut selected_collection = s.collection.clone();
+                        ui.row().gap(6).items_center().children(|ui| {
+                            ui.text(tr(lang, "Scene Collection:", "Коллекция сцен:"))
+                                .text_size(12)
+                                .text_color(theme.text2);
+                            let resp = ui.with_theme(select_theme, |ui| {
+                                ui.select(&mut selected_collection, &collection_options)
+                                    .disabled(s.collections.is_empty())
+                                    .response()
+                            });
+                            if !s.collections.is_empty() && resp.hovered() {
+                                ui.set_cursor(CursorIcon::Pointer);
                             }
-                            if obs_ui.collections_menu_open {
-                                ui.column()
-                                    .p(4)
-                                    .gap(2)
-                                    .rounded(7)
-                                    .bg(theme.surface)
-                                    .border(1, theme.border)
-                                    .children(|ui| {
-                                        for c in &s.collections {
-                                            let is_cur = c == &s.collection;
-                                            if action_button(
-                                                ui,
-                                                &theme,
-                                                c,
-                                                if is_cur {
-                                                    ActionButtonVariant::Accent
-                                                } else {
-                                                    ActionButtonVariant::Ghost
-                                                },
-                                                false,
-                                            )
-                                            .clicked()
-                                            {
-                                                obs_ui.collections_menu_open = false;
-                                                if !is_cur {
-                                                    obs_ui.confirm_action = Some(
-                                                        ObsConfirmAction::SwitchCollection(
-                                                            c.clone(),
-                                                        ),
-                                                    );
-                                                }
-                                            }
-                                        }
-                                    });
+                            if resp.changed() && selected_collection != s.collection {
+                                obs_ui.confirm_action = Some(ObsConfirmAction::SwitchCollection(
+                                    selected_collection,
+                                ));
                             }
                         });
                     });
@@ -788,6 +726,27 @@ pub fn render_obs_remote_view(ui: &mut Ui<'_>, runtime: &mut AppRuntime, obs_ui:
 
     // 4. Execute deferred OBS actions
     apply_pending_obs_actions(runtime, obs_ui, actions);
+}
+
+fn obs_select_theme(ui: &Ui<'_>, theme: &crate::theme::ResolvedTheme) -> Theme {
+    let base = ui.theme();
+    Theme {
+        surface: theme.surface2,
+        border: theme.border,
+        border_strong: theme.border,
+        muted: theme.fill_hover,
+        foreground: theme.text,
+        muted_foreground: theme.text2,
+        accent: theme.accent.primary,
+        ring: theme.link.alpha(0.22),
+        radius: 6.0,
+        radius_sm: 4.0,
+        control_height: 30.0,
+        row_height: 28.0,
+        font_size: base.text_size(12.0),
+        disabled_opacity: 0.45,
+        ..base
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1302,6 +1261,18 @@ fn render_scenes_and_sources_column(
         };
         let target_scene = snap.scenes.iter().find(|s| &s.name == target_scene_name);
 
+        let base_theme = ui.theme();
+        let collapsible_theme = Theme {
+            foreground: theme.text,
+            muted_foreground: theme.text2,
+            muted: theme.fill_hover,
+            radius_sm: 6.0,
+            row_height: 26.0,
+            font_size: base_theme.text_size(13.0),
+            spacing: 8.0,
+            ..base_theme
+        };
+
         ui.column()
             .w_fill()
             .p(12)
@@ -1310,61 +1281,48 @@ fn render_scenes_and_sources_column(
             .bg(theme.surface)
             .border(1, theme.border)
             .children(|ui| {
-                ui.row()
-                    .w_fill()
-                    .justify_between()
-                    .items_center()
-                    .children(|ui| {
-                        ui.text(tr(lang, "Sources", "Источники"))
-                            .text_size(13)
-                            .font_bold()
-                            .text_color(theme.text);
-                        if action_button(
-                            ui,
-                            theme,
-                            if obs_ui.sources_open {
-                                tr(lang, "Hide", "Скрыть")
-                            } else {
-                                tr(lang, "Show", "Показать")
-                            },
-                            ActionButtonVariant::Ghost,
-                            false,
-                        )
-                        .clicked()
-                        {
-                            obs_ui.sources_open = !obs_ui.sources_open;
-                        }
-                    });
-                if obs_ui.sources_open {
-                    if snap.studio_mode {
-                        toggle_group(
-                            ui,
-                            theme,
-                            &mut obs_ui.sources_target_preview,
-                            &[
-                                (false, tr(lang, "Program", "Эфир")),
-                                (true, tr(lang, "Preview", "Предпросмотр")),
-                            ],
-                        );
-                    }
-                    if let Some(sc) = target_scene {
-                        if sc.items.is_empty() {
-                            ui.text(tr(lang, "No sources in scene", "В сцене нет источников"))
-                                .text_size(11)
-                                .text_color(theme.text2);
-                        } else {
-                            ui.scroll()
-                                .w_fill()
-                                .max_h(220)
-                                .scrollbar(Scrollbar::Auto)
-                                .children(|ui| {
-                                    ui.column().w_fill().gap(3).children(|ui| {
-                                        render_scene_items_tree(ui, theme, &sc.items, 0, actions);
-                                    });
-                                });
-                        }
-                    }
-                }
+                ui.with_theme(collapsible_theme, |ui| {
+                    ui.collapsible(tr(lang, "Sources", "Источники"))
+                        .open(&mut obs_ui.sources_open)
+                        .children(|ui| {
+                            ui.with_theme(base_theme, |ui| {
+                                if snap.studio_mode {
+                                    toggle_group(
+                                        ui,
+                                        theme,
+                                        &mut obs_ui.sources_target_preview,
+                                        &[
+                                            (false, tr(lang, "Program", "Эфир")),
+                                            (true, tr(lang, "Preview", "Предпросмотр")),
+                                        ],
+                                    );
+                                }
+                                if let Some(sc) = target_scene {
+                                    if sc.items.is_empty() {
+                                        ui.text(tr(
+                                            lang,
+                                            "No sources in scene",
+                                            "В сцене нет источников",
+                                        ))
+                                        .text_size(11)
+                                        .text_color(theme.text2);
+                                    } else {
+                                        ui.scroll()
+                                            .w_fill()
+                                            .max_h(220)
+                                            .scrollbar(Scrollbar::Auto)
+                                            .children(|ui| {
+                                                ui.column().w_fill().gap(3).children(|ui| {
+                                                    render_scene_items_tree(
+                                                        ui, theme, &sc.items, 0, actions,
+                                                    );
+                                                });
+                                            });
+                                    }
+                                }
+                            });
+                        });
+                });
             });
 
         // Quick Source Switcher (scenes containing "(switch)")
@@ -1877,21 +1835,6 @@ fn render_obs_profile_editor_modal(
                             {
                                 paste_pw = true;
                             }
-                            if action_button(
-                                ui,
-                                &theme,
-                                if ed.show_password {
-                                    tr(lang, "Hide", "Скрыть")
-                                } else {
-                                    tr(lang, "Show", "Показать")
-                                },
-                                ActionButtonVariant::Ghost,
-                                false,
-                            )
-                            .clicked()
-                            {
-                                ed.show_password = !ed.show_password;
-                            }
                             if !ed.password.is_empty()
                                 && action_button(
                                     ui,
@@ -1907,34 +1850,14 @@ fn render_obs_profile_editor_modal(
                             }
                         });
                     });
-                if ed.show_password {
-                    form_input(
-                        ui,
-                        &theme,
-                        &mut ed.password,
-                        tr(lang, "Optional OBS password", "Пароль OBS (необязательно)"),
-                    );
-                } else {
-                    let masked = if ed.password.is_empty() {
-                        tr(
-                            lang,
-                            "No password set (click Show or Paste)",
-                            "Пароль не задан (нажмите «Показать» или «Вставить»)",
-                        )
-                        .to_string()
-                    } else {
-                        "*".repeat(ed.password.len().clamp(8, 24))
-                    };
-                    ui.row()
-                        .w_fill()
-                        .px(10)
-                        .py(7)
-                        .rounded(6)
-                        .bg(theme.surface2)
-                        .border(1, theme.border)
-                        .children(|ui| {
-                            ui.text(masked).text_size(12).text_color(theme.text2);
-                        });
+                let pw_resp = password_input(
+                    ui,
+                    &theme,
+                    &mut ed.password,
+                    tr(lang, "Optional OBS password", "Пароль OBS (необязательно)"),
+                );
+                if pw_resp.changed() && !ed.password.is_empty() {
+                    ed.clear_password = false;
                 }
 
                 if let Some(err) = &ed.error {

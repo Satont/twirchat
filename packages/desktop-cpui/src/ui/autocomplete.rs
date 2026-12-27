@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use cpui::{Align, Color, CursorIcon, Place, Response, Scrollbar, Side, Ui};
+use cpui::{Align, Color, CursorIcon, Place, Response, Scrollbar, Side, Theme, Ui};
 
 use crate::assets::{bot_brand_bitmap, bot_brand_icon_scale, bot_brand_plate_hex};
 use crate::domain::{
@@ -15,6 +15,7 @@ use crate::runtime::{AppRuntime, HOME_TAB_ID, channel_buffer_key};
 use crate::theme::color::parse_color;
 use crate::ui::composer::build_mention_candidates;
 use crate::ui::state::UiState;
+use crate::ui::widgets::{badge_pill, hairline_h, hairline_v};
 
 const MAX_AUTOCOMPLETE_ITEMS: usize = 12;
 const MAX_BOT_AUTOCOMPLETE_ITEMS: usize = 60;
@@ -340,7 +341,9 @@ pub fn render_autocomplete_popup(
                                         next_bot_filter = Some(None);
                                     }
 
-                                    ui.row().w(22).h(1).bg(theme.border);
+                                    ui.row().w(22).children(|ui| {
+                                        hairline_h(ui, theme.border);
+                                    });
 
                                     for &source in bot_sources {
                                         let is_active = active_bot_filter == Some(source);
@@ -374,7 +377,7 @@ pub fn render_autocomplete_popup(
                                     }
                                 });
                         });
-                    ui.row().w(1).h(list_h).bg(theme.border);
+                    hairline_v(ui, list_h, theme.border);
                 }
 
                 let list_resp = ui
@@ -517,22 +520,31 @@ pub fn render_autocomplete_popup(
                                                 .children(|ui| {
                                                     render_bot_brand_icon(ui, *src, 14.0);
                                                 });
-                                        } else {
+                                        } else if let Some(bmp) = bot_brand_bitmap(*src) {
+                                            let base = ui.theme();
+                                            let scoped = Theme {
+                                                muted: theme.text.alpha(0.10),
+                                                foreground: theme.text,
+                                                font_size_sm: base.text_size(10.0),
+                                                ..base
+                                            };
                                             ui.row()
-                                                .px(5)
-                                                .py(2)
-                                                .gap(4)
-                                                .rounded(4)
-                                                .bg(theme.text.alpha(0.10))
+                                                .rounded_full()
                                                 .border(1, theme.text.alpha(0.18))
-                                                .items_center()
                                                 .children(|ui| {
-                                                    render_bot_brand_icon(ui, *src, 13.0);
-                                                    ui.text(src.label())
-                                                        .text_size(10)
-                                                        .font_medium()
-                                                        .text_color(theme.text);
+                                                    ui.with_theme(scoped, |ui| {
+                                                        ui.badge(src.label()).icon(&bmp);
+                                                    });
                                                 });
+                                        } else {
+                                            badge_pill(
+                                                ui,
+                                                src.label(),
+                                                theme.text.alpha(0.10),
+                                                theme.text,
+                                                Some(theme.text.alpha(0.18)),
+                                                10.0,
+                                            );
                                         }
                                     }
                                 }

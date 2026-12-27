@@ -115,9 +115,12 @@ impl Widget for Switch<'_> {
             .min_w(self.min_width)
             .min_h(self.min_height)
             .dimmed(&theme, disabled);
-        if self.text.is_empty() && self.min_width > TRACK_WIDTH + LABEL_GAP {
-            // The empty label's usual gap must not offset the track in the wider target.
-            style = style.gap(0).justify_center();
+        if self.text.is_empty() {
+            // An empty label needs no trailing gap and stays centered in a wider hit target.
+            style = style.gap(0);
+            if self.min_width > TRACK_WIDTH {
+                style = style.justify_center();
+            }
         }
         let node = ui.open(style, Content::Box);
         if !disabled {
@@ -138,7 +141,9 @@ impl Widget for Switch<'_> {
                 },
             },
         );
-        ui.text_leaf_range(self.text.clone(), theme.font_size, theme.foreground, false);
+        if !self.text.is_empty() {
+            ui.text_leaf_range(self.text.clone(), theme.font_size, theme.foreground, false);
+        }
         ui.ctx.tree.close();
         // Revealing a larger target must show the track and its ring, not just its padding.
         let focus = if self.min_width > 0.0 || self.min_height > 0.0 {

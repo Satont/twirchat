@@ -512,6 +512,7 @@ impl ResolvedTheme {
             accent_hover: self.accent.deep,
             accent_active: self.accent.deep_hover,
             accent_foreground: self.accent.on_primary,
+            switch_thumb_off: self.text2,
             secondary: self.fill,
             secondary_foreground: self.text,
             danger: self.semantic.error,
