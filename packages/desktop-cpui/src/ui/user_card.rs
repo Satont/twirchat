@@ -1973,13 +1973,13 @@ fn render_profile_tab(
         .as_ref()
         .map(|h| h.user.created_at.as_str())
         .filter(|s| !s.is_empty())
-        .map(|iso| format_age_from_iso(iso, lang))
+        .map(|iso| format_age_from_iso(iso, DateLabelKind::AccountCreated, lang))
         .unwrap_or_else(|| tr(lang, "Unavailable", "Недоступно").to_string());
     let follow_age = card
         .helix_info
         .as_ref()
         .and_then(|h| h.followed_at.as_deref())
-        .map(|iso| format_age_from_iso(iso, lang))
+        .map(|iso| format_age_from_iso(iso, DateLabelKind::FollowStarted, lang))
         .unwrap_or_else(|| tr(lang, "Not following", "Не отслеживает").to_string());
     let resolved_sub_months = card
         .sub_months
@@ -4071,16 +4071,23 @@ pub fn format_short_date(iso: &str) -> String {
         .unwrap_or_else(|_| iso.chars().take(10).collect())
 }
 
-fn format_age_from_iso(iso: &str, lang: Language) -> String {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DateLabelKind {
+    AccountCreated,
+    FollowStarted,
+}
+
+fn format_age_from_iso(iso: &str, kind: DateLabelKind, lang: Language) -> String {
     let Ok(parsed) = DateTime::parse_from_rfc3339(iso) else {
         return iso.to_string();
     };
-    let then = parsed.with_timezone(&Utc);
-    let date_part = then.format("%d/%m/%Y").to_string();
+    let date_part = parsed.with_timezone(&Utc).format("%d/%m/%Y");
 
-    match lang {
-        Language::En => format!("Follow start: {date_part}"),
-        Language::Ru => format!("Отслеживает с: {date_part}"),
+    match (kind, lang) {
+        (DateLabelKind::AccountCreated, Language::En) => format!("Created: {date_part}"),
+        (DateLabelKind::AccountCreated, Language::Ru) => format!("Создан: {date_part}"),
+        (DateLabelKind::FollowStarted, Language::En) => format!("Following since: {date_part}"),
+        (DateLabelKind::FollowStarted, Language::Ru) => format!("Отслеживает с: {date_part}"),
     }
 }
 
