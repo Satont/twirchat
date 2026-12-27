@@ -1845,7 +1845,7 @@ impl ImageCache {
                     } => {
                         let (sw, sh) = stored_limit.max_dimensions();
                         let (rw, rh) = limit.max_dimensions();
-                        if rw > sw || rh > sh {
+                        if (rw > sw || rh > sh) && runtime.is_some() {
                             None
                         } else {
                             *last_drawn_frame = current_frame_no;
