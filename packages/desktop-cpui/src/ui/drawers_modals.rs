@@ -16,7 +16,7 @@ use crate::model::{
 use crate::platforms::events::TwitchWhisperEvent;
 use crate::platforms::twitch::{
     GqlPoll, GqlPrediction, HelixChatter, HelixCustomReward, HelixFollowedChannel, HelixPoll,
-    HelixPrediction, HelixRewardRedemption, HelixStream,
+    HelixPrediction, HelixRewardRedemption, HelixStream, RedeemCustomRewardInput,
 };
 use crate::runtime::{AppRuntime, EnrichedChatRow, HOME_TAB_ID, channel_buffer_key};
 use crate::store::{ChatHistoryCursor, ChatHistoryQuery};
@@ -4148,16 +4148,20 @@ fn render_activities_rewards_tab(
                             .then(|| act.reward_input_text.trim().to_string());
                         let rid = reward.id.clone();
                         let rtitle = reward.title.clone();
+                        let rprompt = reward.prompt.clone();
                         let rcost = reward.cost;
                         spawn_activity_task(runtime, act.tx.clone(), |tx, waker| async move {
                             let res = gql
                                 .redeem_custom_reward(
                                     &sess,
-                                    &bid,
-                                    &rid,
-                                    &rtitle,
-                                    rcost,
-                                    txt.as_deref(),
+                                    RedeemCustomRewardInput {
+                                        channel_id: &bid,
+                                        reward_id: &rid,
+                                        title: &rtitle,
+                                        cost: rcost,
+                                        prompt: Some(rprompt.as_str()),
+                                        text_input: txt.as_deref(),
+                                    },
                                 )
                                 .await;
                             let _ = tx.send(ActivitiesAsyncEvent::ActionResult {
@@ -5183,6 +5187,7 @@ pub fn render_rewards_popup(
                             let waker = runtime.clone_waker();
                             let rid = reward.id.clone();
                             let rtitle = reward.title.clone();
+                            let rprompt = reward.prompt.clone();
                             let rcost = reward.cost;
                             let input_txt = (!cp.redeem_input.trim().is_empty())
                                 .then(|| cp.redeem_input.trim().to_string());
@@ -5191,11 +5196,14 @@ pub fn render_rewards_popup(
                                 let res = gql
                                     .redeem_custom_reward(
                                         &sess,
-                                        &bid,
-                                        &rid,
-                                        &rtitle,
-                                        rcost,
-                                        input_txt.as_deref(),
+                                        RedeemCustomRewardInput {
+                                            channel_id: &bid,
+                                            reward_id: &rid,
+                                            title: &rtitle,
+                                            cost: rcost,
+                                            prompt: Some(rprompt.as_str()),
+                                            text_input: input_txt.as_deref(),
+                                        },
                                     )
                                     .await;
                                 let _ = tx.send(ChannelPointsAsyncEvent::RedeemFinished {
