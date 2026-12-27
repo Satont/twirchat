@@ -96,7 +96,7 @@ impl SettingsCategory {
             SettingsCategory::Twir => "Bot autocomplete & Now Playing",
             SettingsCategory::Plugins => "Subprocess plugins & manifests",
             SettingsCategory::Integrations => "External service connections",
-            SettingsCategory::Donations => "DonationAlerts, DonatePay, DonateX",
+            SettingsCategory::Donations => "DonationAlerts, DonatePay, DonateX, Streamlabs",
             SettingsCategory::Overlay => "Local OBS browser source chat",
             SettingsCategory::Shortcuts => "Legacy & custom action hotkeys",
             SettingsCategory::TwitchSession => "Channel Points & web OAuth token",
@@ -183,7 +183,7 @@ impl SettingsCategory {
                 "moderation rail buttons ban timeout warn delete unban presets reasons user card модерация бан мут таймаут причины"
             }
             SettingsCategory::Commands => {
-                "commands custom slash template jeetbot fossabot nightbot potat supibot player mpv streamlink команды боты плеер стримлинк"
+                "commands custom slash template jeetbot fossabot nightbot streamlabs streamelements potat supibot player mpv streamlink команды боты плеер стримлинк стримлабс стримэлементс"
             }
             SettingsCategory::Twir => "twir integration bot now playing music song твир музыка бот",
             SettingsCategory::Plugins => {
@@ -193,7 +193,7 @@ impl SettingsCategory {
                 "integrations third party services интеграции сервисы"
             }
             SettingsCategory::Donations => {
-                "donations donationalerts donatepay donatex memealerts api key share viewers донаты пожертвования"
+                "donations donationalerts donatepay donatex memealerts streamlabs api key socket token share viewers донаты пожертвования стримлабс"
             }
             SettingsCategory::Overlay => {
                 "obs overlay browser source url port background text color font size max messages animation position slide fade оверлей браузер обс"
@@ -521,6 +521,10 @@ impl SettingsUiState {
                 != live.app_settings.fossabot_integration_enabled
             || d.app_settings.nightbot_integration_enabled
                 != live.app_settings.nightbot_integration_enabled
+            || d.app_settings.streamlabs_integration_enabled
+                != live.app_settings.streamlabs_integration_enabled
+            || d.app_settings.stream_elements_integration_enabled
+                != live.app_settings.stream_elements_integration_enabled
             || d.app_settings.potat_integration_enabled
                 != live.app_settings.potat_integration_enabled
             || d.app_settings.supibot_integration_enabled

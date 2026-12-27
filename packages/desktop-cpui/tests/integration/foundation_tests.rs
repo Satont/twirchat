@@ -1102,6 +1102,7 @@ fn autocomplete_bare_tab_cycling_and_composer_history_work() {
 
     // Bot command matching.
     let bot_cmds = vec![PrefixedBotCommand {
+        source: BotCommandSource::Twir,
         prefix: "!".to_string(),
         name: "song".to_string(),
         description: Some("Current song".to_string()),

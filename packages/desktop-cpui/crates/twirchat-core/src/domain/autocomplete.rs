@@ -88,12 +88,43 @@ pub enum BotCommandSource {
     Jeetbot,
     Fossabot,
     Nightbot,
+    Streamlabs,
+    StreamElements,
     Potat,
     Supibot,
 }
 
+impl BotCommandSource {
+    pub const fn label(self) -> &'static str {
+        match self {
+            BotCommandSource::Twir => "Twir",
+            BotCommandSource::Jeetbot => "Jeetbot",
+            BotCommandSource::Fossabot => "Fossabot",
+            BotCommandSource::Nightbot => "Nightbot",
+            BotCommandSource::Streamlabs => "Streamlabs",
+            BotCommandSource::StreamElements => "StreamElements",
+            BotCommandSource::Potat => "Potat",
+            BotCommandSource::Supibot => "Supibot",
+        }
+    }
+
+    pub const fn twitch_username(self) -> Option<&'static str> {
+        match self {
+            BotCommandSource::Twir => None,
+            BotCommandSource::Jeetbot => Some("jeetbot"),
+            BotCommandSource::Fossabot => Some("fossabot"),
+            BotCommandSource::Nightbot => Some("nightbot"),
+            BotCommandSource::Streamlabs => Some("streamlabs"),
+            BotCommandSource::StreamElements => Some("streamelements"),
+            BotCommandSource::Potat => Some("potatbotat"),
+            BotCommandSource::Supibot => Some("supibot"),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PrefixedBotCommand {
+    pub source: BotCommandSource,
     pub prefix: String,
     pub name: String,
     pub description: Option<String>,
@@ -443,7 +474,7 @@ pub fn match_prefixed_bot_commands(
     }
 
     let mut by_prefix: HashMap<String, Vec<&PrefixedBotCommand>> = HashMap::new();
-    for cmd in commands {
+    for cmd in commands.iter().filter(|cmd| cmd.source == source) {
         by_prefix
             .entry(cmd.prefix.to_lowercase())
             .or_default()

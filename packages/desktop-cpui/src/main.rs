@@ -97,7 +97,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         std::process::exit(0);
     }
 
-    let config = AppConfig::from_env();
+    let config = AppConfig::from_env_with_dev_dotenv(&[
+        Path::new(env!("CARGO_MANIFEST_DIR")).join(".env"),
+        std::path::PathBuf::from("packages/desktop-cpui/.env"),
+        std::path::PathBuf::from(".env"),
+    ]);
     let _single_instance_guard = match acquire_single_instance(&config.profile_dir) {
         SingleInstanceOutcome::Primary(guard) => guard,
         SingleInstanceOutcome::ActivatedExisting => {
