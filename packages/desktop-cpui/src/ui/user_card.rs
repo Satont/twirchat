@@ -1632,7 +1632,7 @@ fn render_profile_tab(
                         let last_live = card
                             .last_live
                             .as_deref()
-                            .map(|v| format_short_date(v))
+                            .map(format_short_date)
                             .unwrap_or_else(|| "—".to_string());
                         profile_detail_row(
                             ui,
@@ -3289,7 +3289,7 @@ fn render_alias_and_notes_tab(
                             .unframed()
                             .w_fill()
                             .response();
-                        card.notes_input_resp = Some(resp.clone());
+                        card.notes_input_resp = Some(resp);
 
                         if let Some((prefix, suffix)) = pending_fmt {
                             if let Some(selection) = ui.text_selection(&resp) {
