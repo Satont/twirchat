@@ -23,8 +23,8 @@ pub(super) fn with_body_viewport<'a, R>(
 }
 
 /// Logical pixels, as are those below: the bar's width, and its width under the pointer.
-const BAR: f32 = 6.0;
-const BAR_WIDE: f32 = 10.0;
+const BAR: f32 = 4.0;
+const BAR_WIDE: f32 = 7.0;
 const BAR_INSET: f32 = 2.0;
 const BAR_MIN: f32 = 24.0;
 /// The space a gutter keeps for the bar at its widest.

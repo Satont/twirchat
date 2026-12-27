@@ -754,6 +754,7 @@ pub fn render_composer(
                                     .textarea(&mut pane.composer.text)
                                     .multiline(1)
                                     .max_rows(5)
+                                    .scrollbar(cpui::Scrollbar::Never)
                                     .placeholder(placeholder)
                                     .small()
                                     .unframed()

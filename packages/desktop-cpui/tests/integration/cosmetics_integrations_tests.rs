@@ -1248,6 +1248,74 @@ async fn morse_decoding_and_protected_translation() {
     assert!(res.decoded_morse);
     assert_eq!(res.source_language.as_deref(), Some("morse"));
     assert_eq!(res.text, "HELLO @forsen PogChamp");
+
+    // Multibyte UTF-8 strings where byte index 6 falls inside a character must not panic
+    for sample in [
+        "П а б в",
+        "ч… о",
+        "один два",
+        "Привет",
+        "aПривет",
+        "П…",
+        "日本語テキスト",
+    ] {
+        assert_eq!(decode_morse_text(sample, false), None);
+        assert_eq!(decode_morse_text(sample, true), None);
+    }
+    assert_eq!(
+        decode_morse_text("MORSE: .... . .-.. .-.. ---", false).as_deref(),
+        Some("HELLO")
+    );
+    assert_eq!(
+        decode_morse_text("morse: ...---...", true).as_deref(),
+        Some("SOS")
+    );
+
+    // Multibyte provider error messages longer than 250 bytes must truncate on a char boundary
+    let err_app = Router::new().route(
+        "/translate",
+        post(|| async {
+            let cyrillic_error = "Ошибка перевода: ".to_string() + &"абвгд ".repeat(40);
+            (
+                axum::http::StatusCode::BAD_REQUEST,
+                axum::Json(json!({ "error": cyrillic_error })),
+            )
+        }),
+    );
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, err_app).await;
+    });
+    let libre_settings = TranslationSettings {
+        provider: TranslationProvider::Libretranslate,
+        libre_endpoint: Some(format!("http://{addr}")),
+        decode_morse: true,
+        ..Default::default()
+    };
+    let err = client
+        .translate(
+            &TranslationRequest {
+                text: "П а б в".to_string(),
+                source_language: Some("ru".to_string()),
+                target_language: Some("en".to_string()),
+                provider: Some(TranslationProvider::Libretranslate),
+                protected_terms: Vec::new(),
+                decode_morse: Some(true),
+            },
+            &libre_settings,
+            None,
+        )
+        .await
+        .expect_err("expected provider HTTP error");
+    match err {
+        twirchat_cpui::integrations::TranslationError::HttpStatus { status, detail } => {
+            assert_eq!(status, 400);
+            assert!(detail.len() <= 250);
+            assert!(detail.starts_with("Ошибка перевода:"));
+        }
+        other => panic!("unexpected error variant: {other:?}"),
+    }
 }
 
 // ============================================================

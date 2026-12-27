@@ -2850,13 +2850,14 @@ fn render_badges(
                 "seventv" => Color::hex(0x29B6F6),
                 _ => theme.surface2,
             };
-            let initial = badge
-                .text
-                .chars()
+            let badge_id = badge.id.to_ascii_lowercase();
+            let set_id = badge_id
+                .strip_prefix("twitch:")
+                .unwrap_or(&badge_id)
+                .split('/')
                 .next()
-                .unwrap_or('B')
-                .to_uppercase()
-                .to_string();
+                .unwrap_or(&badge_id);
+            let is_subscriber = set_id == "subscriber" || badge.badge_type.as_str() == "subscriber";
             let (_, r) = ui
                 .row()
                 .size(badge_sz, badge_sz)
@@ -2864,10 +2865,24 @@ fn render_badges(
                 .bg(bg)
                 .center()
                 .children_with_response(|ui| {
-                    ui.text(initial)
-                        .text_size(9)
-                        .font_bold()
-                        .text_color(Color::hex(0xFFFFFF));
+                    if is_subscriber {
+                        ui.text("★")
+                            .text_size(10)
+                            .font_bold()
+                            .text_color(Color::hex(0xFFFFFF));
+                    } else {
+                        let initial = badge
+                            .text
+                            .chars()
+                            .next()
+                            .unwrap_or('B')
+                            .to_uppercase()
+                            .to_string();
+                        ui.text(initial)
+                            .text_size(9)
+                            .font_bold()
+                            .text_color(Color::hex(0xFFFFFF));
+                    }
                 });
             r
         };
