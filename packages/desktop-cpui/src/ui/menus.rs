@@ -14,8 +14,8 @@ use crate::ui::state::{ModalKind, ReplyTarget, UiState};
 use crate::ui::user_card::render_user_card_dialog;
 use crate::ui::widgets::{
     ActionButtonVariant, action_button, clicked_outside_rects, color_picker_widget,
-    form_input_autofocus, format_reply_preview_snippet, format_timestamp, hairline_h,
-    menu_item_row, menu_item_row_enabled, modal_backdrop_and_card,
+    dropdown_menu_theme, form_input_autofocus, format_reply_preview_snippet, format_timestamp,
+    hairline_h, menu_item_row_enabled, modal_backdrop_and_card,
 };
 
 const TAB_COLOR_PRESETS: &[&str] = &[
@@ -645,173 +645,153 @@ enum MsgMenuChoice {
     RunCustomCommand(String),
 }
 
-/// Renders the right-click Tab Context Menu (`Rename / Color`, `Duplicate`, `Lock/Unlock`,
-/// `Move Left`, `Move Right`, `Close`).
-pub fn render_tab_context_menu(ui: &mut Ui<'_>, runtime: &mut AppRuntime, ui_state: &mut UiState) {
-    let Some(ctx) = ui_state.tab_context_menu.clone() else {
-        return;
-    };
+/// Attaches a native `cpui` right-click Tab Context Menu (`Rename / Color`, `Duplicate`,
+/// `Lock/Unlock`, `Move Left`, `Move Right`, `Close`) to `tab_resp`.
+pub fn render_tab_context_menu_for(
+    ui: &mut Ui<'_>,
+    runtime: &mut AppRuntime,
+    ui_state: &mut UiState,
+    tab_resp: &cpui::Response,
+    tab_id: &str,
+) {
     let theme = runtime.resolved_theme;
     let lang = ui_state.effective_language(&runtime.prefs.app_settings);
     let is_locked = runtime
         .prefs
         .chat_tabs
         .metadata
-        .get(&ctx.tab_id)
+        .get(tab_id)
         .is_some_and(|m| m.locked);
     let open_ids = &runtime.prefs.chat_tabs.open_ids;
-    let tab_pos = open_ids.iter().position(|id| id == &ctx.tab_id);
+    let tab_pos = open_ids.iter().position(|id| id == tab_id);
     let can_move_left = !is_locked && tab_pos.is_some_and(|p| p > 0);
     let can_move_right = !is_locked && tab_pos.is_some_and(|p| p + 1 < open_ids.len());
     let can_close = !is_locked;
+    let scale = ui.scale_factor();
+    let menu_theme = dropdown_menu_theme(ui, &theme);
 
-    let (win_w, win_h) = ui.window_size();
-    let menu_w = 210.0;
-    let menu_h = 210.0;
-    let clamped_x = ctx.anchor_x.clamp(8.0, (win_w - menu_w - 8.0).max(8.0));
-    let clamped_y = ctx.anchor_y.clamp(8.0, (win_h - menu_h - 8.0).max(8.0));
-
-    let mut close = ui.take_key(Key::Escape);
     let mut act: Option<TabMenuAction> = None;
 
-    let (_, resp) = ui
-        .overlay(Place::At(clamped_x, clamped_y))
-        .w(menu_w)
-        .p(4)
-        .bg(theme.popover)
-        .border(1, theme.border)
-        .rounded(7)
-        .shadow_md()
-        .children_with_response(|ui| {
-            if menu_item_row(
-                ui,
-                &mut runtime.icon_cache,
-                &theme,
-                Some(UiIcon::Edit),
-                tr(lang, "Rename / Color", "Переименовать / цвет…"),
-                false,
-            )
-            .clicked()
+    ui.with_theme(menu_theme, |ui| {
+        ui.context_menu(tab_resp).children(|ui| {
+            let icon_bmp = |cache: &mut crate::assets::IconCache, icon: UiIcon, danger: bool| {
+                let color = if danger {
+                    theme.danger_text
+                } else {
+                    theme.text2
+                };
+                cache.get_color(icon, 14.0, scale, color).ok()
+            };
+
+            let bmp = icon_bmp(&mut runtime.icon_cache, UiIcon::Edit, false);
+            if ui
+                .menu_item(tr(lang, "Rename / Color", "Переименовать / цвет…"))
+                .when_some(bmp.as_ref(), |m, b| m.icon(b))
+                .clicked()
             {
                 act = Some(TabMenuAction::RenameColor);
             }
-            if menu_item_row(
-                ui,
-                &mut runtime.icon_cache,
-                &theme,
-                Some(UiIcon::Copy),
-                tr(lang, "Duplicate tab", "Дублировать вкладку"),
-                false,
-            )
-            .clicked()
+
+            let bmp = icon_bmp(&mut runtime.icon_cache, UiIcon::Copy, false);
+            if ui
+                .menu_item(tr(lang, "Duplicate tab", "Дублировать вкладку"))
+                .when_some(bmp.as_ref(), |m, b| m.icon(b))
+                .clicked()
             {
                 act = Some(TabMenuAction::Duplicate);
             }
-            if menu_item_row(
-                ui,
-                &mut runtime.icon_cache,
-                &theme,
-                Some(if is_locked {
-                    UiIcon::Unlock
-                } else {
-                    UiIcon::Lock
-                }),
-                if is_locked {
+
+            let lock_icon = if is_locked {
+                UiIcon::Unlock
+            } else {
+                UiIcon::Lock
+            };
+            let bmp = icon_bmp(&mut runtime.icon_cache, lock_icon, false);
+            if ui
+                .menu_item(if is_locked {
                     tr(lang, "Unlock tab", "Разблокировать вкладку")
                 } else {
                     tr(lang, "Lock tab", "Заблокировать вкладку")
-                },
-                false,
-            )
-            .clicked()
+                })
+                .when_some(bmp.as_ref(), |m, b| m.icon(b))
+                .clicked()
             {
                 act = Some(TabMenuAction::ToggleLock);
             }
-            if menu_item_row_enabled(
-                ui,
-                &mut runtime.icon_cache,
-                &theme,
-                Some(UiIcon::ChevronLeft),
-                tr(lang, "Move left", "Переместить влево"),
-                false,
-                can_move_left,
-            )
-            .clicked()
-                && can_move_left
+
+            let bmp = icon_bmp(&mut runtime.icon_cache, UiIcon::ChevronLeft, false);
+            if ui
+                .menu_item(tr(lang, "Move left", "Переместить влево"))
+                .when_some(bmp.as_ref(), |m, b| m.icon(b))
+                .disabled(!can_move_left)
+                .clicked()
             {
                 act = Some(TabMenuAction::MoveLeft);
             }
-            if menu_item_row_enabled(
-                ui,
-                &mut runtime.icon_cache,
-                &theme,
-                Some(UiIcon::ChevronRight),
-                tr(lang, "Move right", "Переместить вправо"),
-                false,
-                can_move_right,
-            )
-            .clicked()
-                && can_move_right
+
+            let bmp = icon_bmp(&mut runtime.icon_cache, UiIcon::ChevronRight, false);
+            if ui
+                .menu_item(tr(lang, "Move right", "Переместить вправо"))
+                .when_some(bmp.as_ref(), |m, b| m.icon(b))
+                .disabled(!can_move_right)
+                .clicked()
             {
                 act = Some(TabMenuAction::MoveRight);
             }
-            ui.row()
-                .my(3)
-                .w_fill()
-                .children(|ui| hairline_h(ui, theme.border));
-            if menu_item_row_enabled(
-                ui,
-                &mut runtime.icon_cache,
-                &theme,
-                Some(UiIcon::Close),
-                tr(lang, "Close tab", "Закрыть вкладку"),
-                true,
-                can_close,
-            )
-            .clicked()
-                && can_close
+
+            ui.menu_separator();
+
+            let bmp = icon_bmp(&mut runtime.icon_cache, UiIcon::Close, true);
+            if ui
+                .menu_item(tr(lang, "Close tab", "Закрыть вкладку"))
+                .when_some(bmp.as_ref(), |m, b| m.icon(b))
+                .danger()
+                .disabled(!can_close)
+                .clicked()
             {
                 act = Some(TabMenuAction::Close);
             }
         });
-
-    if clicked_outside_rects(ui, &[resp.rect()]) {
-        close = true;
-    }
+    });
 
     if let Some(choice) = act {
-        close = true;
         match choice {
             TabMenuAction::RenameColor => {
                 let meta = runtime
                     .prefs
                     .chat_tabs
                     .metadata
-                    .get(&ctx.tab_id)
+                    .get(tab_id)
                     .cloned()
                     .unwrap_or_default();
                 ui_state.open_tab_rename(
-                    ctx.tab_id,
+                    tab_id.to_string(),
                     meta.title.unwrap_or_default(),
                     meta.color.unwrap_or_default(),
                 );
             }
-            TabMenuAction::Duplicate => runtime.duplicate_tab(&ctx.tab_id),
-            TabMenuAction::ToggleLock => runtime.toggle_lock_tab(&ctx.tab_id),
-            TabMenuAction::MoveLeft => runtime.move_tab(&ctx.tab_id, -1),
-            TabMenuAction::MoveRight => runtime.move_tab(&ctx.tab_id, 1),
+            TabMenuAction::Duplicate => runtime.duplicate_tab(tab_id),
+            TabMenuAction::ToggleLock => runtime.toggle_lock_tab(tab_id),
+            TabMenuAction::MoveLeft => runtime.move_tab(tab_id, -1),
+            TabMenuAction::MoveRight => runtime.move_tab(tab_id, 1),
             TabMenuAction::Close => {
                 if is_locked {
-                    runtime.push_toast("Unlock tab before closing".to_string(), false);
+                    runtime.push_toast(
+                        tr(
+                            lang,
+                            "Unlock tab before closing",
+                            "Разблокируйте вкладку перед закрытием",
+                        )
+                        .to_string(),
+                        false,
+                    );
                 } else {
-                    ui_state.modal = ModalKind::ConfirmCloseTab { tab_id: ctx.tab_id };
+                    ui_state.modal = ModalKind::ConfirmCloseTab {
+                        tab_id: tab_id.to_string(),
+                    };
                 }
             }
         }
-    }
-
-    if close {
-        ui_state.tab_context_menu = None;
     }
 }
 

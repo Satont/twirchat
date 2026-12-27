@@ -23,8 +23,8 @@ use crate::ui::settings::{
 };
 use crate::ui::state::ModalKind;
 use crate::ui::widgets::{
-    ActionButtonVariant, action_button, form_input, hairline_h, slider_bar, switch_toggle,
-    toggle_group, ui_icon,
+    ActionButtonVariant, action_button, badge_pill, form_input, format_hex_rgb, format_hex_rgba,
+    hairline_h, progress_bar, slider_bar, styled_button, switch_toggle, toggle_group, ui_icon,
 };
 use crate::updater::UpdateStatus;
 
@@ -468,6 +468,7 @@ pub fn render_general_category(
                                     tr(lang, "Background", "Фон"),
                                     &mut pal.background,
                                     "#17161c",
+                                    true,
                                 );
                                 render_palette_field(
                                     ui,
@@ -475,6 +476,7 @@ pub fn render_general_category(
                                     tr(lang, "Surface", "Поверхность"),
                                     &mut pal.surface,
                                     "#1c1b22",
+                                    false,
                                 );
                                 render_palette_field(
                                     ui,
@@ -482,6 +484,7 @@ pub fn render_general_category(
                                     tr(lang, "Text", "Текст"),
                                     &mut pal.text,
                                     "#ecebf1",
+                                    false,
                                 );
                                 render_palette_field(
                                     ui,
@@ -489,6 +492,7 @@ pub fn render_general_category(
                                     tr(lang, "Muted", "Приглушённый текст"),
                                     &mut pal.muted,
                                     "#9896a8",
+                                    false,
                                 );
                                 render_palette_field(
                                     ui,
@@ -496,6 +500,7 @@ pub fn render_general_category(
                                     tr(lang, "Accent", "Акцент"),
                                     &mut pal.accent,
                                     "#a78bfa",
+                                    false,
                                 );
                             });
 
@@ -582,16 +587,14 @@ pub fn render_general_category(
                                     .text_size(12)
                                     .font_medium()
                                     .text_color(theme.text);
-                                ui.row()
-                                    .px(6)
-                                    .py(1)
-                                    .rounded(4)
-                                    .bg(theme.fill)
-                                    .children(|ui| {
-                                        ui.text(app_font_kind_tag)
-                                            .text_size(10)
-                                            .text_color(theme.text2);
-                                    });
+                                badge_pill(
+                                    ui,
+                                    app_font_kind_tag,
+                                    theme.fill,
+                                    theme.text2,
+                                    None,
+                                    10.0,
+                                );
                             });
                         if pick_r.hovered() {
                             ui.set_cursor(CursorIcon::Pointer);
@@ -629,25 +632,25 @@ pub fn render_general_category(
                 narrow,
                 |ui| {
                     ui.row().gap(8).items_center().children(|ui| {
-                        let minus_r = ui
-                            .row()
-                            .size(26, 26)
-                            .rounded(6)
-                            .bg(theme.fill)
-                            .border(1, theme.border)
-                            .hover(|s| s.bg(theme.fill_hover))
-                            .center()
-                            .children_with_response(|ui| {
-                                ui.text("−")
-                                    .text_size(14)
-                                    .font_bold()
-                                    .text_color(theme.text);
-                            })
-                            .1;
-                        if minus_r.hovered() {
-                            ui.set_cursor(CursorIcon::Pointer);
-                        }
-                        if minus_r.clicked() && app.app_font_size > APP_FONT_SIZE_MIN {
+                        let at_min = app.app_font_size <= APP_FONT_SIZE_MIN;
+                        if styled_button(
+                            ui,
+                            "−",
+                            theme.fill,
+                            theme.fill_hover,
+                            theme.text,
+                            Some(theme.border),
+                            8.0,
+                            4.0,
+                            14.0,
+                            6.0,
+                            at_min,
+                            false,
+                            None,
+                        )
+                        .clicked()
+                            && !at_min
+                        {
                             app.app_font_size -= 1;
                         }
 
@@ -663,25 +666,25 @@ pub fn render_general_category(
                             app.app_font_size = sz.round() as u16;
                         }
 
-                        let plus_r = ui
-                            .row()
-                            .size(26, 26)
-                            .rounded(6)
-                            .bg(theme.fill)
-                            .border(1, theme.border)
-                            .hover(|s| s.bg(theme.fill_hover))
-                            .center()
-                            .children_with_response(|ui| {
-                                ui.text("+")
-                                    .text_size(14)
-                                    .font_bold()
-                                    .text_color(theme.text);
-                            })
-                            .1;
-                        if plus_r.hovered() {
-                            ui.set_cursor(CursorIcon::Pointer);
-                        }
-                        if plus_r.clicked() && app.app_font_size < APP_FONT_SIZE_MAX {
+                        let at_max = app.app_font_size >= APP_FONT_SIZE_MAX;
+                        if styled_button(
+                            ui,
+                            "+",
+                            theme.fill,
+                            theme.fill_hover,
+                            theme.text,
+                            Some(theme.border),
+                            8.0,
+                            4.0,
+                            14.0,
+                            6.0,
+                            at_max,
+                            false,
+                            None,
+                        )
+                        .clicked()
+                            && !at_max
+                        {
                             app.app_font_size += 1;
                         }
 
@@ -738,16 +741,14 @@ pub fn render_general_category(
                                     .text_size(12)
                                     .font_medium()
                                     .text_color(theme.text);
-                                ui.row()
-                                    .px(6)
-                                    .py(1)
-                                    .rounded(4)
-                                    .bg(theme.fill)
-                                    .children(|ui| {
-                                        ui.text(chat_font_kind_tag)
-                                            .text_size(10)
-                                            .text_color(theme.text2);
-                                    });
+                                badge_pill(
+                                    ui,
+                                    chat_font_kind_tag,
+                                    theme.fill,
+                                    theme.text2,
+                                    None,
+                                    10.0,
+                                );
                             });
                         if pick_r.hovered() {
                             ui.set_cursor(CursorIcon::Pointer);
@@ -811,18 +812,14 @@ pub fn render_general_category(
                 narrow,
                 |ui| {
                     ui.row().gap(8).items_center().children(|ui| {
-                        ui.row()
-                            .px(10)
-                            .py(4)
-                            .rounded(999)
-                            .bg(theme.surface2)
-                            .border(1, theme.border)
-                            .children(|ui| {
-                                ui.text(format!("v{}", app_version()))
-                                    .text_size(12)
-                                    .font_semibold()
-                                    .text_color(theme.text);
-                            });
+                        badge_pill(
+                            ui,
+                            &format!("v{}", app_version()),
+                            theme.surface2,
+                            theme.text,
+                            Some(theme.border),
+                            12.0,
+                        );
                         let check_label = if is_checking {
                             tr(lang, "Checking…", "Проверка…")
                         } else {
@@ -1014,9 +1011,7 @@ pub fn render_general_category(
                             format!("Загрузка v{version}… {progress_percent}%")
                         }
                     };
-                    let track_w = 240.0_f32;
-                    let fill_w =
-                        (track_w * f32::from(*progress_percent) / 100.0).clamp(0.0, track_w);
+                    let fraction = (f64::from(*progress_percent) / 100.0).clamp(0.0, 1.0);
                     ui.column()
                         .w_fill()
                         .p(12)
@@ -1029,21 +1024,7 @@ pub fn render_general_category(
                                 .text_size(12)
                                 .font_medium()
                                 .text_color(theme.text);
-                            ui.stack()
-                                .size(track_w, 6.0)
-                                .rounded_full()
-                                .bg(theme.fill)
-                                .overflow_hidden()
-                                .children(|ui| {
-                                    ui.row()
-                                        .absolute()
-                                        .left(0)
-                                        .top(0)
-                                        .w(fill_w)
-                                        .h(6)
-                                        .rounded_full()
-                                        .bg(theme.accent.primary);
-                                });
+                            progress_bar(ui, &theme, fraction, 240.0);
                         });
                 }
                 UpdateStatus::ReadyToRestart { version } => {
@@ -1235,22 +1216,54 @@ fn format_update_size(size_bytes: u64) -> Option<String> {
     }
 }
 
+fn palette_picker_theme(ui: &Ui<'_>, theme: &crate::theme::ResolvedTheme) -> cpui::Theme {
+    let base = ui.theme();
+    cpui::Theme {
+        surface: theme.surface2,
+        border: theme.border,
+        border_strong: theme.border,
+        foreground: theme.text,
+        muted_foreground: theme.text2,
+        accent: theme.link,
+        ring: theme.link.alpha(0.22),
+        radius: 6.0,
+        font_size_sm: base.text_size(11.0),
+        control_height: (base.font_size * 1.25 + 12.0).round().max(28.0),
+        spacing: 8.0,
+        ..base
+    }
+}
+
 fn render_palette_field(
     ui: &mut Ui<'_>,
     theme: &crate::theme::ResolvedTheme,
     label: &str,
     value: &mut String,
     placeholder: &str,
+    allow_alpha: bool,
 ) {
-    ui.column().w(138).gap(4).children(|ui| {
+    let mut picked = parse_color(value).unwrap_or(theme.surface);
+    let picker_theme = palette_picker_theme(ui, theme);
+    ui.column().w(208).gap(4).children(|ui| {
         ui.text(label).text_size(11).text_color(theme.text2);
         ui.row().w_fill().gap(6).items_center().children(|ui| {
-            let swatch = parse_color(value).unwrap_or(theme.surface);
-            ui.row()
-                .size(16, 16)
-                .rounded(4)
-                .bg(swatch)
-                .border(1, theme.hairline);
+            let picker_resp = ui.with_theme(picker_theme, |ui| {
+                if allow_alpha {
+                    ui.color_picker(&mut picked).alpha().response()
+                } else {
+                    ui.color_picker(&mut picked).response()
+                }
+            });
+            if picker_resp.hovered() {
+                ui.set_cursor(CursorIcon::Pointer);
+            }
+            if picker_resp.changed() {
+                *value = if allow_alpha {
+                    format_hex_rgba(picked)
+                } else {
+                    format_hex_rgb(picked)
+                };
+            }
             form_input(ui, theme, value, placeholder);
         });
     });
@@ -1263,15 +1276,22 @@ fn render_opt_palette_field(
     value: &mut Option<String>,
 ) {
     let mut buf = value.clone().unwrap_or_default();
-    ui.column().w(138).gap(4).children(|ui| {
+    let mut picked = parse_color(&buf).unwrap_or(Color::hex(0x000000).alpha(0.0));
+    let picker_theme = palette_picker_theme(ui, theme);
+    ui.column().w(208).gap(4).children(|ui| {
         ui.text(label).text_size(11).text_color(theme.text2);
         ui.row().w_fill().gap(6).items_center().children(|ui| {
-            let swatch = parse_color(&buf).unwrap_or(Color::hex(0x000000).alpha(0.0));
-            ui.row()
-                .size(16, 16)
-                .rounded(4)
-                .bg(swatch)
-                .border(1, theme.hairline);
+            let picker_resp = ui.with_theme(picker_theme, |ui| {
+                ui.color_picker(&mut picked).alpha().response()
+            });
+            if picker_resp.hovered() {
+                ui.set_cursor(CursorIcon::Pointer);
+            }
+            if picker_resp.changed() {
+                let hex = format_hex_rgba(picked);
+                buf.clone_from(&hex);
+                *value = Some(hex);
+            }
             if form_input(ui, theme, &mut buf, "inherit").changed() {
                 let t = buf.trim().to_string();
                 *value = (!t.is_empty()).then_some(t);
@@ -1396,16 +1416,14 @@ pub fn render_import_category(
                                                 (src.files.window_layout, "window-layout.json"),
                                             ] {
                                                 if present {
-                                                    ui.row()
-                                                        .px(6)
-                                                        .py(1)
-                                                        .rounded(4)
-                                                        .bg(theme.fill)
-                                                        .children(|ui| {
-                                                            ui.text(chip)
-                                                                .text_size(10)
-                                                                .text_color(theme.text2);
-                                                        });
+                                                    badge_pill(
+                                                        ui,
+                                                        chip,
+                                                        theme.fill,
+                                                        theme.text2,
+                                                        None,
+                                                        10.0,
+                                                    );
                                                 }
                                             }
                                         });
@@ -1542,17 +1560,14 @@ pub fn render_import_category(
                                         .text_size(14)
                                         .font_semibold()
                                         .text_color(theme.text);
-                                        ui.row()
-                                            .px(7)
-                                            .py(2)
-                                            .rounded(999)
-                                            .bg(theme.accent.tint15)
-                                            .children(|ui| {
-                                                ui.text(&parsed.preview.client_label)
-                                                    .text_size(11)
-                                                    .font_semibold()
-                                                    .text_color(theme.link);
-                                            });
+                                        badge_pill(
+                                            ui,
+                                            &parsed.preview.client_label,
+                                            theme.accent.tint15,
+                                            theme.link,
+                                            None,
+                                            11.0,
+                                        );
                                     });
                                     ui.text(&parsed.preview.source_label)
                                         .text_size(11)

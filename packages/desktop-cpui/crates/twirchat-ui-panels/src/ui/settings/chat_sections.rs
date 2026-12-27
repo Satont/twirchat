@@ -1309,42 +1309,33 @@ pub fn render_chat_category(
                         .text_color(theme.text2);
                     form_input(ui, &theme, &mut up.form_field, "file");
 
-                    ui.row()
-                        .w_fill()
-                        .justify_between()
-                        .items_center()
+                    let base_theme = ui.theme();
+                    let collapsible_theme = cpui::Theme {
+                        foreground: theme.text2,
+                        muted: theme.fill_hover,
+                        muted_foreground: theme.text2,
+                        font_size: base_theme.text_size(12.0),
+                        radius_sm: 6.0,
+                        spacing: 6.0,
+                        ..base_theme
+                    };
+                    ui.with_theme(collapsible_theme, |ui| {
+                        ui.collapsible(tr(
+                            lang,
+                            "HTTP Headers (Key: Value per line)",
+                            "Дополнительные заголовки (Имя: значение)",
+                        ))
+                        .open(&mut settings_ui.show_uploader_headers)
                         .children(|ui| {
-                            ui.text(tr(
-                                lang,
-                                "HTTP Headers (Key: Value per line)",
-                                "Дополнительные заголовки (Имя: значение)",
-                            ))
-                            .text_size(12)
-                            .text_color(theme.text2);
-                            if action_button(
-                                ui,
-                                &theme,
-                                if settings_ui.show_uploader_headers {
-                                    tr(lang, "Hide headers", "Скрыть заголовки")
-                                } else {
-                                    tr(lang, "Show headers", "Показать заголовки")
-                                },
-                                ActionButtonVariant::Ghost,
-                                false,
-                            )
-                            .clicked()
-                            {
-                                settings_ui.show_uploader_headers =
-                                    !settings_ui.show_uploader_headers;
-                            }
+                            ui.with_theme(base_theme, |ui| {
+                                ui.textarea(&mut up.headers)
+                                    .placeholder("Authorization: Bearer ...")
+                                    .multiline(3)
+                                    .max_rows(5)
+                                    .w_fill();
+                            });
                         });
-                    if settings_ui.show_uploader_headers {
-                        ui.textarea(&mut up.headers)
-                            .placeholder("Authorization: Bearer ...")
-                            .multiline(3)
-                            .max_rows(5)
-                            .w_fill();
-                    }
+                    });
 
                     ui.text(tr(
                         lang,

@@ -1,4 +1,4 @@
-use cpui::{Color, CursorIcon, Key, Place, Rect, Response, Ui};
+use cpui::{ButtonVariant, Color, CursorIcon, Key, Place, Rect, Response, Theme, Tone, Ui};
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::assets::{IconCache, UiIcon};
@@ -40,14 +40,42 @@ pub fn platform_icon(
     )
 }
 
-/// 1px horizontal hairline divider (workaround for CPUI's 4-sided-only `Style.border`).
+/// 1px horizontal hairline divider backed by native `cpui::Ui::separator`.
 pub fn hairline_h(ui: &mut Ui<'_>, color: Color) {
-    ui.row().w_fill().h(1).bg(color);
+    let base = ui.theme();
+    if base.border == color {
+        ui.separator();
+    } else {
+        ui.with_theme(
+            Theme {
+                border: color,
+                ..base
+            },
+            |ui| {
+                ui.separator();
+            },
+        );
+    }
 }
 
-/// 1px vertical hairline divider.
+/// 1px vertical hairline divider backed by native `cpui::Ui::vertical_separator`.
 pub fn hairline_v(ui: &mut Ui<'_>, height: f32, color: Color) {
-    ui.column().w(1).h(height).bg(color);
+    let base = ui.theme();
+    ui.column().h(height).children(|ui| {
+        if base.border == color {
+            ui.vertical_separator();
+        } else {
+            ui.with_theme(
+                Theme {
+                    border: color,
+                    ..base
+                },
+                |ui| {
+                    ui.vertical_separator();
+                },
+            );
+        }
+    });
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -58,28 +86,11 @@ pub enum ActionButtonVariant {
     Ghost,
 }
 
-/// GPUIX-styled button (`fill`/`fillHover` default, `accent.tint15` + `accent.tint45` border for accent).
-pub fn action_button(
-    ui: &mut Ui<'_>,
+fn action_button_colors(
     theme: &ResolvedTheme,
-    label: &str,
     variant: ActionButtonVariant,
-    disabled: bool,
-) -> Response {
-    action_button_with_padding(ui, theme, label, variant, disabled, 12.0, 8.0)
-}
-
-/// Same as [`action_button`] with explicit horizontal/vertical padding.
-pub fn action_button_with_padding(
-    ui: &mut Ui<'_>,
-    theme: &ResolvedTheme,
-    label: &str,
-    variant: ActionButtonVariant,
-    disabled: bool,
-    pad_x: f32,
-    pad_y: f32,
-) -> Response {
-    let (bg, hover_bg, fg, border_color) = match variant {
+) -> (Color, Color, Color, Option<Color>) {
+    match variant {
         ActionButtonVariant::Default => {
             (theme.fill, theme.fill_hover, theme.text, Some(theme.border))
         }
@@ -101,26 +112,87 @@ pub fn action_button_with_padding(
             theme.text2,
             None,
         ),
+    }
+}
+
+/// Renders a native `cpui::Ui::button` with exact custom background, hover, foreground, border,
+/// padding, font size, corner radius, and optional leading icon bitmap.
+#[allow(clippy::too_many_arguments)]
+pub fn styled_button(
+    ui: &mut Ui<'_>,
+    label: &str,
+    bg: Color,
+    hover_bg: Color,
+    fg: Color,
+    border: Option<Color>,
+    pad_x: f32,
+    pad_y: f32,
+    font_size: f32,
+    radius: f32,
+    disabled: bool,
+    full_width: bool,
+    icon: Option<&cpui::Bitmap>,
+) -> Response {
+    let base = ui.theme();
+    let scaled_font = base.text_size(font_size);
+    let height = (pad_y * 2.0 + scaled_font * 1.25).round().max(18.0);
+    // `Button` uses `Size::Medium` padding = `t.spacing * 1.75` and icon gap = `t.spacing * 0.75`.
+    let spacing = (pad_x / 1.75).max(2.0);
+    let (variant, scoped) = if let Some(bc) = border {
+        (
+            ButtonVariant::Outline,
+            Theme {
+                surface: bg,
+                muted: hover_bg,
+                foreground: fg,
+                border_strong: bc,
+                font_size: scaled_font,
+                control_height: height,
+                spacing,
+                radius,
+                disabled_opacity: 0.45,
+                ..base
+            },
+        )
+    } else if bg.a <= 0.0 {
+        (
+            ButtonVariant::Ghost,
+            Theme {
+                muted: hover_bg,
+                foreground: fg,
+                font_size: scaled_font,
+                control_height: height,
+                spacing,
+                radius,
+                disabled_opacity: 0.45,
+                ..base
+            },
+        )
+    } else {
+        (
+            ButtonVariant::Primary,
+            Theme {
+                accent: bg,
+                accent_hover: hover_bg,
+                accent_active: hover_bg,
+                accent_foreground: fg,
+                font_size: scaled_font,
+                control_height: height,
+                spacing,
+                radius,
+                disabled_opacity: 0.45,
+                ..base
+            },
+        )
     };
 
-    let mut box_el = ui
-        .row()
-        .px(pad_x)
-        .py(pad_y)
-        .gap(6)
-        .rounded(7)
-        .bg(bg)
-        .center();
-    if let Some(bc) = border_color {
-        box_el = box_el.border(1, bc);
-    }
-    if disabled {
-        box_el = box_el.opacity(0.45);
-    } else {
-        box_el = box_el.hover(|s| s.bg(hover_bg));
-    }
-    let (_, resp) = box_el.children_with_response(|ui| {
-        ui.text(label).text_size(12).font_medium().text_color(fg);
+    let resp = ui.with_theme(scoped, |ui| {
+        ui.button(label)
+            .variant(variant)
+            .disabled(disabled)
+            .when(full_width, |b| b.w_fill())
+            .when_some(icon, |b, bmp| b.icon(bmp))
+            .response()
     });
     if !disabled && resp.hovered() {
         ui.set_cursor(CursorIcon::Pointer);
@@ -128,7 +200,78 @@ pub fn action_button_with_padding(
     resp
 }
 
-/// Square icon button (`w x h`, `rounded(radius)`).
+/// GPUIX-styled button backed by native `cpui::Ui::button`.
+pub fn action_button(
+    ui: &mut Ui<'_>,
+    theme: &ResolvedTheme,
+    label: &str,
+    variant: ActionButtonVariant,
+    disabled: bool,
+) -> Response {
+    action_button_with_padding(ui, theme, label, variant, disabled, 12.0, 8.0)
+}
+
+/// Same as [`action_button`] with explicit horizontal/vertical padding.
+pub fn action_button_with_padding(
+    ui: &mut Ui<'_>,
+    theme: &ResolvedTheme,
+    label: &str,
+    variant: ActionButtonVariant,
+    disabled: bool,
+    pad_x: f32,
+    pad_y: f32,
+) -> Response {
+    let (bg, hover_bg, fg, border_color) = action_button_colors(theme, variant);
+    styled_button(
+        ui,
+        label,
+        bg,
+        hover_bg,
+        fg,
+        border_color,
+        pad_x,
+        pad_y,
+        12.0,
+        7.0,
+        disabled,
+        false,
+        None,
+    )
+}
+
+/// GPUIX-styled button with a leading monochrome icon, backed by native `cpui::Ui::button`.
+#[allow(clippy::too_many_arguments)]
+pub fn action_button_with_icon(
+    ui: &mut Ui<'_>,
+    icon_cache: &mut IconCache,
+    theme: &ResolvedTheme,
+    icon: UiIcon,
+    label: &str,
+    variant: ActionButtonVariant,
+    disabled: bool,
+    full_width: bool,
+) -> Response {
+    let (bg, hover_bg, fg, border_color) = action_button_colors(theme, variant);
+    let scale = ui.scale_factor();
+    let bmp = icon_cache.get_color(icon, 14.0, scale, fg).ok();
+    styled_button(
+        ui,
+        label,
+        bg,
+        hover_bg,
+        fg,
+        border_color,
+        12.0,
+        8.0,
+        12.0,
+        7.0,
+        disabled,
+        full_width,
+        bmp.as_ref(),
+    )
+}
+
+/// Square icon button (`w x h`, `rounded(radius)`) backed by native `cpui::Ui::button`.
 #[allow(clippy::too_many_arguments)]
 pub fn icon_button(
     ui: &mut Ui<'_>,
@@ -153,31 +296,114 @@ pub fn icon_button(
     } else {
         theme.fill_hover
     };
+    icon_button_colored(
+        ui, icon_cache, icon, box_size, icon_size, radius, bg, hover_bg, fg, None, disabled,
+        tooltip,
+    )
+}
 
-    let mut container = ui
-        .row()
-        .size(box_size, box_size)
-        .rounded(radius)
-        .bg(bg)
-        .center();
-    if disabled {
-        container = container.opacity(0.4);
+/// Fully styled square icon button backed by native `cpui::Ui::button`.
+#[allow(clippy::too_many_arguments)]
+pub fn icon_button_colored(
+    ui: &mut Ui<'_>,
+    icon_cache: &mut IconCache,
+    icon: UiIcon,
+    box_size: f32,
+    icon_size: f32,
+    radius: f32,
+    bg: Color,
+    hover_bg: Color,
+    fg: Color,
+    border: Option<Color>,
+    disabled: bool,
+    tooltip: Option<&str>,
+) -> Response {
+    let scale = ui.scale_factor();
+    let bmp = icon_cache.get_color(icon, icon_size, scale, fg).ok();
+    let base = ui.theme();
+    // Native `Button` draws its icon at `font_size + 2.0`.
+    let icon_font = (icon_size - 2.0).max(4.0);
+    let (variant, scoped) = if let Some(bc) = border {
+        (
+            ButtonVariant::Outline,
+            Theme {
+                surface: bg,
+                muted: hover_bg,
+                foreground: fg,
+                border_strong: bc,
+                control_height: box_size,
+                font_size: icon_font,
+                radius,
+                disabled_opacity: 0.4,
+                ..base
+            },
+        )
+    } else if bg.a <= 0.0 {
+        (
+            ButtonVariant::Ghost,
+            Theme {
+                muted: hover_bg,
+                foreground: fg,
+                control_height: box_size,
+                font_size: icon_font,
+                radius,
+                disabled_opacity: 0.4,
+                ..base
+            },
+        )
     } else {
-        container = container.hover(|s| s.bg(hover_bg));
-    }
-    let (_, resp) = container.children_with_response(|ui| {
-        ui_icon(ui, icon_cache, icon, icon_size, fg);
+        (
+            ButtonVariant::Primary,
+            Theme {
+                accent: bg,
+                accent_hover: hover_bg,
+                accent_active: hover_bg,
+                accent_foreground: fg,
+                control_height: box_size,
+                font_size: icon_font,
+                radius,
+                disabled_opacity: 0.4,
+                ..base
+            },
+        )
+    };
+
+    let aria_label = tooltip.unwrap_or("");
+    let resp = ui.with_theme(scoped, |ui| {
+        if let Some(bmp) = bmp.as_ref() {
+            if let Some(tip) = tooltip {
+                ui.button(tip)
+                    .variant(variant)
+                    .icon(bmp)
+                    .icon_only()
+                    .disabled(disabled)
+                    .tooltip(tip)
+                    .response()
+            } else {
+                ui.button(aria_label)
+                    .variant(variant)
+                    .icon(bmp)
+                    .icon_only()
+                    .disabled(disabled)
+                    .tooltip(format!("{icon:?}"))
+                    .response()
+            }
+        } else {
+            ui.button(aria_label)
+                .variant(variant)
+                .disabled(disabled)
+                .when_some(tooltip, |b, tip| b.tooltip(tip))
+                .response()
+        }
     });
     if !disabled && resp.hovered() {
         ui.set_cursor(CursorIcon::Pointer);
     }
-    if let Some(tip) = tooltip {
-        ui.tooltip(&resp, tip);
-    }
     resp
 }
 
-/// GPUIX `ChatPaneHeader` `22x22` action button (`rounded(4)`, `14px` icon).
+/// GPUIX `ChatPaneHeader` `22x22` action button (`rounded(4)`, `14px` icon) backed by native
+/// `cpui::Ui::button`.
 pub fn header_icon_button(
     ui: &mut Ui<'_>,
     icon_cache: &mut IconCache,
@@ -196,73 +422,47 @@ pub fn header_icon_button(
     } else {
         theme.text2
     };
-    let (_, resp) = ui
-        .row()
-        .size(22, 22)
-        .rounded(4)
-        .bg(bg)
-        .center()
-        .hover(|s| s.bg(theme.fill_hover))
-        .children_with_response(|ui| {
-            ui_icon(ui, icon_cache, icon, 14.0, fg);
-        });
-    if resp.hovered() {
-        ui.set_cursor(CursorIcon::Pointer);
-    }
-    ui.tooltip(&resp, tooltip);
-    resp
+    icon_button_colored(
+        ui,
+        icon_cache,
+        icon,
+        22.0,
+        14.0,
+        4.0,
+        bg,
+        theme.fill_hover,
+        fg,
+        None,
+        false,
+        Some(tooltip),
+    )
 }
 
-/// GPUIX-styled switch toggle (`40x22` default or `34x19` compact).
+/// GPUIX-styled switch toggle backed by native `cpui::Ui::switch`.
 pub fn switch_toggle(
     ui: &mut Ui<'_>,
     theme: &ResolvedTheme,
     value: &mut bool,
-    small: bool,
+    _small: bool,
 ) -> bool {
-    let (w, h, knob) = if small {
-        (34.0, 19.0, 13.0)
-    } else {
-        (40.0, 22.0, 16.0)
+    let base = ui.theme();
+    let scoped = Theme {
+        accent: theme.accent.primary,
+        accent_hover: theme.accent.primary,
+        accent_foreground: theme.accent.on_primary,
+        border_strong: theme.scrollbar,
+        muted_foreground: theme.text2,
+        switch_thumb_off: theme.text2,
+        ..base
     };
-    let pad = (h - knob) * 0.5;
-    let track_bg = if *value {
-        theme.accent.primary
-    } else {
-        theme.scrollbar
-    };
-    let knob_bg = if *value {
-        theme.accent.on_primary
-    } else {
-        theme.text2
-    };
-    let knob_x = if *value { w - knob - pad } else { pad };
-    let (_, resp) = ui
-        .stack()
-        .size(w, h)
-        .rounded_full()
-        .bg(track_bg)
-        .children_with_response(|ui| {
-            ui.row()
-                .absolute()
-                .left(knob_x)
-                .top(pad)
-                .size(knob, knob)
-                .rounded_full()
-                .bg(knob_bg);
-        });
+    let resp = ui.with_theme(scoped, |ui| ui.switch(value, "").response());
     if resp.hovered() {
         ui.set_cursor(CursorIcon::Pointer);
     }
-    if resp.clicked() {
-        *value = !*value;
-        true
-    } else {
-        false
-    }
+    resp.changed()
 }
 
-/// Interactive horizontal slider bar (`min..=max`).
+/// Interactive horizontal slider bar (`min..=max`) backed by native `cpui::Ui::slider`.
 pub fn slider_bar(
     ui: &mut Ui<'_>,
     theme: &ResolvedTheme,
@@ -271,135 +471,107 @@ pub fn slider_bar(
     max: f32,
     width: f32,
 ) -> bool {
-    let span = (max - min).max(1e-5);
-    let ratio = ((*value - min) / span).clamp(0.0, 1.0);
-    let fill_w = (width * ratio).clamp(0.0, width);
-    let (_, resp) = ui
-        .stack()
-        .size(width, 20.0)
-        .items_center()
-        .children_with_response(|ui| {
-            ui.row().w(width).h(4).rounded_full().bg(theme.surface2);
-            ui.row()
-                .absolute()
-                .left(0)
-                .top(8)
-                .w(fill_w)
-                .h(4)
-                .rounded_full()
-                .bg(theme.accent.primary);
-            ui.row()
-                .absolute()
-                .left((fill_w - 6.0).clamp(0.0, width - 12.0))
-                .top(4)
-                .size(12, 12)
-                .rounded_full()
-                .bg(Color::hex(0xFFFFFF))
-                .border(1, theme.accent.primary);
-        });
+    let base = ui.theme();
+    let scoped = Theme {
+        muted: theme.surface2,
+        accent: theme.accent.primary,
+        surface: Color::hex(0xFFFFFF),
+        border_strong: theme.border,
+        ..base
+    };
+    let resp = ui.with_theme(scoped, |ui| {
+        ui.slider(value, min..=max).w(width).min_h(20.0).response()
+    });
     if resp.hovered() || resp.pressed() {
         ui.set_cursor(CursorIcon::Pointer);
     }
-    if resp.pressed()
-        && let Some((px, _)) = ui.input().pointer
-    {
-        let rect = resp.rect();
-        if rect.w > 1.0 {
-            let t = ((px - rect.x) / rect.w).clamp(0.0, 1.0);
-            let next = min + t * span;
-            if (next - *value).abs() > 1e-4 {
-                *value = next;
-                return true;
-            }
-        }
-    }
-    false
+    resp.changed()
 }
 
-/// Segmented toggle group (`&[(value, label)]`) matching GPUIX `ToggleGroup`.
+/// Progress bar (`0.0..=1.0`) backed by native `cpui::Ui::progress`.
+pub fn progress_bar(ui: &mut Ui<'_>, theme: &ResolvedTheme, fraction: f64, width: f32) {
+    let base = ui.theme();
+    let scoped = Theme {
+        muted: theme.fill,
+        accent: theme.accent.primary,
+        ..base
+    };
+    ui.with_theme(scoped, |ui| {
+        ui.progress(fraction.clamp(0.0, 1.0)).w(width);
+    });
+}
+
+/// Segmented toggle group (`&[(value, label)]`) backed by native `cpui::Ui::segmented`.
 pub fn toggle_group<T: Copy + PartialEq>(
     ui: &mut Ui<'_>,
     theme: &ResolvedTheme,
     current: &mut T,
     options: &[(T, &str)],
 ) -> bool {
+    let base = ui.theme();
+    let font_px = base.text_size(12.0);
+    let height = (font_px * 1.25 + 12.0).round().max(26.0);
+    let scoped = Theme {
+        muted: theme.surface2,
+        surface: theme.accent.tint20,
+        foreground: theme.accent.primary,
+        muted_foreground: theme.text2,
+        shadow: Color::hex(0x000000).alpha(0.0),
+        font_size_sm: font_px,
+        control_height_sm: height,
+        spacing: 7.0,
+        radius: 7.0,
+        radius_sm: 6.0,
+        ..base
+    };
     let mut changed = false;
-    let count = options.len();
-    ui.row()
-        .rounded(8)
-        .bg(theme.surface2)
-        .border(1, theme.border)
-        .items_stretch()
-        .children(|ui| {
-            for (idx, &(val, label)) in options.iter().enumerate() {
-                if idx > 0 {
-                    ui.column().w(1).h_fill().bg(theme.border);
+    let mut hovered = false;
+    ui.row().rounded(8).border(1, theme.border).children(|ui| {
+        ui.with_theme(scoped, |ui| {
+            changed = ui.segmented(current).small().children(|group| {
+                for &(val, label) in options {
+                    hovered |= group.item(val, label).hovered();
                 }
-                let active = *current == val;
-                let bg = if active {
-                    theme.accent.tint20
-                } else {
-                    Color::hex(0x000000).alpha(0.0)
-                };
-                let fg = if active {
-                    theme.accent.primary
-                } else {
-                    theme.text2
-                };
-                let mut seg = ui.row().px(12).py(5).bg(bg).center().hover(|s| {
-                    s.bg(if active {
-                        theme.accent.tint25
-                    } else {
-                        theme.fill_hover
-                    })
-                });
-                if idx == 0 {
-                    seg = seg.rounded_l(7);
-                }
-                if idx + 1 == count {
-                    seg = seg.rounded_r(7);
-                }
-                let (_, resp) = seg.children_with_response(|ui| {
-                    ui.text(label).text_size(12).font_medium().text_color(fg);
-                });
-                if resp.hovered() {
-                    ui.set_cursor(CursorIcon::Pointer);
-                }
-                if resp.clicked() && !active {
-                    *current = val;
-                    changed = true;
-                }
-            }
+            });
         });
+    });
+    if hovered {
+        ui.set_cursor(CursorIcon::Pointer);
+    }
     changed
 }
 
-/// Framed GPUIX `FormInput` (`bg: surface2`, `border: border`, focused `border: link`).
+fn form_input_theme(ui: &Ui<'_>, theme: &ResolvedTheme, radius: f32) -> Theme {
+    let base = ui.theme();
+    Theme {
+        surface: theme.surface2,
+        border: theme.border,
+        border_strong: theme.border,
+        accent: theme.link,
+        foreground: theme.text,
+        muted_foreground: theme.text2,
+        ring: theme.link.alpha(0.22),
+        radius,
+        control_height: (base.font_size * 1.25 + 12.0).round().max(28.0),
+        spacing: 8.0,
+        ..base
+    }
+}
+
+/// Framed GPUIX `FormInput` backed directly by native framed `cpui::Ui::text_input`.
 pub fn form_input(
     ui: &mut Ui<'_>,
     theme: &ResolvedTheme,
     value: &mut String,
     placeholder: &str,
 ) -> Response {
-    let mut input_resp: Option<Response> = None;
-    ui.row()
-        .w_fill()
-        .px(10)
-        .py(6)
-        .rounded(6)
-        .bg(theme.surface2)
-        .border(1, theme.border)
-        .focus_within(|s| s.border(1, theme.link))
-        .children(|ui| {
-            let r = ui
-                .text_input(value)
-                .placeholder(placeholder)
-                .unframed()
-                .w_fill()
-                .response();
-            input_resp = Some(r);
-        });
-    input_resp.expect("form_input always renders text_input")
+    let scoped = form_input_theme(ui, theme, 6.0);
+    ui.with_theme(scoped, |ui| {
+        ui.text_input(value)
+            .placeholder(placeholder)
+            .w_fill()
+            .response()
+    })
 }
 
 /// Framed GPUIX `FormInput` with `.autofocus()` and optional one-shot focus trigger on open.
@@ -410,26 +582,14 @@ pub fn form_input_autofocus(
     placeholder: &str,
     focus_now: &mut bool,
 ) -> Response {
-    let mut input_resp: Option<Response> = None;
-    ui.row()
-        .w_fill()
-        .px(10)
-        .py(6)
-        .rounded(6)
-        .bg(theme.surface2)
-        .border(1, theme.border)
-        .focus_within(|s| s.border(1, theme.link))
-        .children(|ui| {
-            let r = ui
-                .text_input(value)
-                .placeholder(placeholder)
-                .autofocus()
-                .unframed()
-                .w_fill()
-                .response();
-            input_resp = Some(r);
-        });
-    let resp = input_resp.expect("form_input_autofocus always renders text_input");
+    let scoped = form_input_theme(ui, theme, 6.0);
+    let resp = ui.with_theme(scoped, |ui| {
+        ui.text_input(value)
+            .placeholder(placeholder)
+            .autofocus()
+            .w_fill()
+            .response()
+    });
     if *focus_now {
         *focus_now = false;
         ui.focus(&resp);
@@ -437,7 +597,149 @@ pub fn form_input_autofocus(
     resp
 }
 
-/// Swatch + hex input color picker widget for tab colors, highlights, and custom themes.
+/// Framed search input with leading search icon and built-in clear button, backed by native
+/// `cpui::Ui::text_input`.
+#[allow(clippy::too_many_arguments)]
+pub fn search_input(
+    ui: &mut Ui<'_>,
+    icon_cache: &mut IconCache,
+    theme: &ResolvedTheme,
+    value: &mut String,
+    placeholder: &str,
+    radius: f32,
+    autofocus: bool,
+) -> Response {
+    let scale = ui.scale_factor();
+    let search_bmp = icon_cache
+        .get_color(UiIcon::Search, 15.0, scale, theme.text2)
+        .ok();
+    let scoped = Theme {
+        accent: theme.accent.primary,
+        ..form_input_theme(ui, theme, radius)
+    };
+    ui.with_theme(scoped, |ui| {
+        ui.text_input(value)
+            .placeholder(placeholder)
+            .when_some(search_bmp.as_ref(), |i, bmp| i.icon(bmp))
+            .clearable()
+            .when(autofocus, |i| i.autofocus())
+            .w_fill()
+            .response()
+    })
+}
+
+/// Framed password input with built-in reveal toggle, backed by native `cpui::Ui::text_input`.
+pub fn password_input(
+    ui: &mut Ui<'_>,
+    theme: &ResolvedTheme,
+    value: &mut String,
+    placeholder: &str,
+) -> Response {
+    let scoped = form_input_theme(ui, theme, 6.0);
+    ui.with_theme(scoped, |ui| {
+        ui.text_input(value)
+            .placeholder(placeholder)
+            .password()
+            .revealable()
+            .w_fill()
+            .response()
+    })
+}
+
+/// Native `cpui::Ui::checkbox` styled with TwirChat's theme tokens.
+pub fn checkbox_input(
+    ui: &mut Ui<'_>,
+    theme: &ResolvedTheme,
+    checked: &mut bool,
+    label: &str,
+) -> Response {
+    let base = ui.theme();
+    let scoped = Theme {
+        surface: theme.bg,
+        border_strong: theme.border,
+        muted_foreground: theme.text2,
+        accent: theme.accent.primary,
+        accent_hover: theme.accent.primary,
+        accent_foreground: theme.accent.on_primary,
+        foreground: theme.text,
+        radius_sm: 4.0,
+        font_size: base.text_size(12.0),
+        ..base
+    };
+    let resp = ui.with_theme(scoped, |ui| ui.checkbox(checked, label).response());
+    if resp.hovered() {
+        ui.set_cursor(CursorIcon::Pointer);
+    }
+    resp
+}
+
+/// Native `cpui::Ui::badge` styled with explicit pill colors and optional 1px border.
+pub fn badge_pill(
+    ui: &mut Ui<'_>,
+    text: &str,
+    bg: Color,
+    fg: Color,
+    border: Option<Color>,
+    font_size: f32,
+) -> Response {
+    let base = ui.theme();
+    let scoped = Theme {
+        muted: bg,
+        foreground: fg,
+        font_size_sm: base.text_size(font_size),
+        ..base
+    };
+    if let Some(bc) = border {
+        ui.row()
+            .rounded_full()
+            .border(1, bc)
+            .children(|ui| ui.with_theme(scoped, |ui| ui.badge(text).response()))
+    } else {
+        ui.with_theme(scoped, |ui| ui.badge(text).response())
+    }
+}
+
+/// Native `cpui::Ui::alert` styled to TwirChat's theme colors.
+pub fn alert_banner(ui: &mut Ui<'_>, theme: &ResolvedTheme, tone: Tone, text: &str) -> Response {
+    let base = ui.theme();
+    let scoped = Theme {
+        background: theme.bg,
+        foreground: theme.text,
+        muted: theme.surface2,
+        accent: theme.accent.primary,
+        success: theme.semantic.success,
+        warning: theme.semantic.warning,
+        danger: theme.semantic.error,
+        font_size: base.text_size(12.0),
+        radius: 8.0,
+        ..base
+    };
+    ui.with_theme(scoped, |ui| ui.alert(text).tone(tone).response())
+}
+
+/// Returns a `cpui::Theme` tailored for native `dropdown_menu` / `context_menu` popups.
+pub fn dropdown_menu_theme(ui: &Ui<'_>, theme: &ResolvedTheme) -> Theme {
+    let base = ui.theme();
+    Theme {
+        surface: theme.popover,
+        border: theme.border,
+        muted: theme.fill_hover,
+        foreground: theme.text,
+        muted_foreground: theme.text2,
+        danger: theme.danger_text,
+        accent: theme.accent.primary,
+        radius: 8.0,
+        radius_sm: 4.0,
+        row_height: 28.0,
+        font_size: base.text_size(12.0),
+        font_size_sm: base.text_size(11.0),
+        disabled_opacity: 0.4,
+        ..base
+    }
+}
+
+/// Native `cpui::Ui::color_picker` + hex input + quick preset swatches for tab colors, highlights,
+/// and custom themes.
 pub fn color_picker_widget(
     ui: &mut Ui<'_>,
     theme: &ResolvedTheme,
@@ -445,14 +747,24 @@ pub fn color_picker_widget(
     presets: &[&str],
 ) -> bool {
     let mut changed = false;
+    let preset_colors: Vec<Color> = presets.iter().filter_map(|hex| parse_color(hex)).collect();
+    let mut picked = parse_color(hex_value).unwrap_or(theme.accent.primary);
+    let picker_theme = form_input_theme(ui, theme, 6.0);
+
     ui.column().w_fill().gap(6).children(|ui| {
         ui.row().w_fill().gap(8).items_center().children(|ui| {
-            let preview = parse_color(hex_value).unwrap_or(theme.accent.primary);
-            ui.row()
-                .size(24, 24)
-                .rounded(5)
-                .bg(preview)
-                .border(1, theme.hairline);
+            let picker_resp = ui.with_theme(picker_theme, |ui| {
+                ui.color_picker(&mut picked)
+                    .presets(&preset_colors)
+                    .response()
+            });
+            if picker_resp.hovered() {
+                ui.set_cursor(CursorIcon::Pointer);
+            }
+            if picker_resp.changed() {
+                *hex_value = format_hex_rgb(picked);
+                changed = true;
+            }
             let r = form_input(ui, theme, hex_value, "#a78bfa");
             if r.changed() {
                 changed = true;
@@ -487,6 +799,27 @@ pub fn color_picker_widget(
         });
     });
     changed
+}
+
+/// Formats a `cpui::Color` as lowercase `#rrggbb`.
+pub fn format_hex_rgb(color: Color) -> String {
+    let r = (color.r.clamp(0.0, 1.0) * 255.0).round() as u8;
+    let g = (color.g.clamp(0.0, 1.0) * 255.0).round() as u8;
+    let b = (color.b.clamp(0.0, 1.0) * 255.0).round() as u8;
+    format!("#{r:02x}{g:02x}{b:02x}")
+}
+
+/// Formats a `cpui::Color` as lowercase `#rrggbb` (or `#rrggbbaa` when translucent).
+pub fn format_hex_rgba(color: Color) -> String {
+    let r = (color.r.clamp(0.0, 1.0) * 255.0).round() as u8;
+    let g = (color.g.clamp(0.0, 1.0) * 255.0).round() as u8;
+    let b = (color.b.clamp(0.0, 1.0) * 255.0).round() as u8;
+    let a = (color.a.clamp(0.0, 1.0) * 255.0).round() as u8;
+    if a == 255 {
+        format!("#{r:02x}{g:02x}{b:02x}")
+    } else {
+        format!("#{r:02x}{g:02x}{b:02x}{a:02x}")
+    }
 }
 
 /// Returns `true` when the primary mouse button was pressed outside every rect in `rects`.
@@ -636,8 +969,8 @@ pub fn menu_item_row_enabled(
     resp
 }
 
-/// Renders a circular avatar (either pre-masked decoded bitmap from `ImageCache` or author-colored
-/// circle with centered bold white initials — exact GPUIX `Avatar.tsx` match!).
+/// Renders a circular avatar (either pre-masked decoded bitmap from `ImageCache` or native
+/// `cpui::Ui::avatar` circle with centered initials).
 #[allow(clippy::too_many_arguments)]
 pub fn avatar_circle(
     ui: &mut Ui<'_>,
@@ -662,18 +995,11 @@ pub fn avatar_circle(
         .and_then(parse_color)
         .unwrap_or_else(|| fallback_avatar_color(author_name));
     let initials = avatar_initials(author_name);
-    let font_sz = if size_px >= 24.0 { 11 } else { 8 };
-    ui.row()
-        .size(size_px, size_px)
-        .rounded_full()
+    ui.avatar(initials)
+        .size(size_px)
         .bg(bg)
-        .center()
-        .children(|ui| {
-            ui.text(initials)
-                .text_size(font_sz)
-                .font_bold()
-                .text_color(Color::hex(0xFFFFFF).alpha(0.92));
-        });
+        .text_color(Color::hex(0xFFFFFF).alpha(0.92))
+        .aria_label(author_name);
 }
 
 fn avatar_initials(name: &str) -> String {

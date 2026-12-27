@@ -3,7 +3,7 @@ pub mod selection;
 
 use std::sync::Arc;
 
-use cpui::{CursorIcon, Key, Scrollbar, Shortcut, Style, Ui};
+use cpui::{Key, Scrollbar, Shortcut, Style, Ui};
 
 use crate::assets::UiIcon;
 use crate::domain::{FilterContext, SearchDetails};
@@ -21,7 +21,7 @@ use crate::ui::state::{
     ActiveMainView, MessageMenuTarget, ModalKind, PaneFilteredCacheKey, PaneSourceSig, ReplyTarget,
     UiState,
 };
-use crate::ui::widgets::{format_reply_preview_snippet, ui_icon};
+use crate::ui::widgets::{format_reply_preview_snippet, styled_button, ui_icon};
 
 /// Pure visibility predicate shared by `render_chat_view` and tests: hides Twitch Join/Part
 /// notices when `show_twitch_join_part` is disabled, hides hidden non-placeholder rows, and
@@ -173,10 +173,7 @@ pub fn render_chat_view(
             pane.filtered_cache.key = Some(expected_key);
             pane.filtered_cache.raw_total = raw_total;
         }
-        let pane_has_popup = pane.emote_picker_open
-            || pane.sender_menu_open
-            || pane.more_menu_open
-            || pane.rewards_popup_open;
+        let pane_has_popup = pane.emote_picker_open || pane.rewards_popup_open;
         (
             pane.mentions_only,
             search_active,
@@ -322,7 +319,6 @@ pub fn render_chat_view(
 
     let popup_or_modal_open = !matches!(ui_state.modal, ModalKind::None)
         || ui_state.dialogs_ui.image_preview_window.is_some()
-        || ui_state.tab_context_menu.is_some()
         || pane_has_popup;
     let message_menu_open = ui_state.message_menu.is_some();
     let autoscroll_blocks_selection =
@@ -489,38 +485,42 @@ pub fn render_chat_view(
         // Floating Paused / Resume live chat pill (`ref-paused-reply-picker.png`).
         if pane_or_selection_paused || !list_is_at_end {
             let label = resume_live_pill(lang, missed);
-            let (_, pill_resp) = ui
+            let scale = ui.scale_factor();
+            let chevron_bmp = runtime
+                .icon_cache
+                .get_color(UiIcon::ChevronDown, 14.0, scale, theme.text)
+                .ok();
+            let mut pill_clicked = false;
+            let (_, wrap_resp) = ui
                 .row()
                 .absolute()
                 .bottom(14)
                 .justify_self_center()
-                .py(6)
-                .px(14)
-                .gap(6)
                 .rounded(20)
-                .bg(theme.popover)
-                .border(1, theme.dialog_border)
                 .shadow_md()
-                .items_center()
-                .hover(|s| s.bg(theme.surface2))
                 .children_with_response(|ui| {
-                    ui_icon(
+                    if styled_button(
                         ui,
-                        &mut runtime.icon_cache,
-                        UiIcon::ChevronDown,
-                        14.0,
+                        &label,
+                        theme.popover,
+                        theme.surface2,
                         theme.text,
-                    );
-                    ui.text(label)
-                        .text_size(12)
-                        .font_medium()
-                        .text_color(theme.text);
+                        Some(theme.dialog_border),
+                        14.0,
+                        6.0,
+                        12.0,
+                        20.0,
+                        false,
+                        false,
+                        chevron_bmp.as_ref(),
+                    )
+                    .clicked()
+                    {
+                        pill_clicked = true;
+                    }
                 });
-            sel_ctx.exclude_rect(pill_resp.rect());
-            if pill_resp.hovered() {
-                ui.set_cursor(CursorIcon::Pointer);
-            }
-            if pill_resp.clicked() {
+            sel_ctx.exclude_rect(wrap_resp.rect());
+            if pill_clicked {
                 selection::clear_pane_selection(panel_id);
                 ui.scroll_to_end(&list_resp);
                 resume_clicked = true;
@@ -814,29 +814,27 @@ fn render_home_empty_state(ui: &mut Ui<'_>, runtime: &mut AppRuntime, ui_state: 
                 .text_size(13)
                 .text_color(theme.text2);
         });
-        let (_, btn_resp) = ui
-            .row()
-            .mt(4)
-            .py(7)
-            .px(16)
-            .gap(6)
-            .rounded(8)
-            .bg(theme.accent.tint15)
-            .border(1, theme.accent.tint45)
-            .center()
-            .hover(|s| s.bg(theme.accent.tint25))
-            .children_with_response(|ui| {
-                ui.text(tr(lang, "Go to Platforms →", "Перейти к платформам →"))
-                    .text_size(13)
-                    .font_medium()
-                    .text_color(theme.link);
-            });
-        if btn_resp.hovered() {
-            ui.set_cursor(CursorIcon::Pointer);
-        }
-        if btn_resp.clicked() {
-            go_platforms = true;
-        }
+        ui.row().mt(4).children(|ui| {
+            if styled_button(
+                ui,
+                tr(lang, "Go to Platforms →", "Перейти к платформам →"),
+                theme.accent.tint15,
+                theme.accent.tint25,
+                theme.link,
+                Some(theme.accent.tint45),
+                16.0,
+                7.0,
+                13.0,
+                8.0,
+                false,
+                false,
+                None,
+            )
+            .clicked()
+            {
+                go_platforms = true;
+            }
+        });
     });
 
     if go_platforms {
@@ -866,25 +864,23 @@ fn render_empty_pane_state(
             .text_size(14)
             .font_semibold()
             .text_color(theme.text);
-        let (_, btn_resp) = ui
-            .row()
-            .py(6)
-            .px(14)
-            .rounded(8)
-            .bg(theme.accent.tint15)
-            .border(1, theme.accent.tint45)
-            .center()
-            .hover(|s| s.bg(theme.accent.tint25))
-            .children_with_response(|ui| {
-                ui.text(tr(lang, "Add channel", "Добавить канал"))
-                    .text_size(12)
-                    .font_medium()
-                    .text_color(theme.link);
-            });
-        if btn_resp.hovered() {
-            ui.set_cursor(CursorIcon::Pointer);
-        }
-        if btn_resp.clicked() {
+        if styled_button(
+            ui,
+            tr(lang, "Add channel", "Добавить канал"),
+            theme.accent.tint15,
+            theme.accent.tint25,
+            theme.link,
+            Some(theme.accent.tint45),
+            14.0,
+            6.0,
+            12.0,
+            8.0,
+            false,
+            false,
+            None,
+        )
+        .clicked()
+        {
             open_picker = true;
         }
     });

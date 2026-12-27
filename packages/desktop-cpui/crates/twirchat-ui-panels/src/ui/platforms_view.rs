@@ -1,15 +1,16 @@
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
-use cpui::{Color, CursorIcon, Key, Place, Scrollbar, Side, Ui};
+use cpui::{Align, Color, CursorIcon, Scrollbar, Ui};
 
 use crate::assets::UiIcon;
 use crate::i18n::tr;
 use crate::model::{Account, Language, Platform, PlatformConnectionState, PlatformStatus};
 use crate::runtime::{AppRuntime, StreamEditorInfo};
 use crate::ui::widgets::{
-    ActionButtonVariant, action_button, avatar_circle, clicked_outside_rects, form_input,
-    format_viewer_count, hairline_h, icon_button, menu_item_row, ui_icon,
+    ActionButtonVariant, action_button, avatar_circle, badge_pill, dropdown_menu_theme, form_input,
+    format_viewer_count, hairline_h, hairline_v, icon_button, icon_button_colored, styled_button,
+    ui_icon,
 };
 
 /// Canonical GPUIX platform card order (`['twitch', 'youtube', 'vkplay', 'kick']`).
@@ -39,10 +40,6 @@ pub struct StreamEditorDraft {
 pub struct PlatformsUiState {
     /// Per-platform expanded state (default `true`; collapsing flips body to `Add account`).
     pub expanded: HashMap<Platform, bool>,
-    /// Open split-dropdown on `AddAccountButton`.
-    pub add_menu_platform: Option<(Platform, f32, f32)>,
-    /// Open `⋮` account action menu in `SavedAccounts` (`(platform, account_id, x, y)`).
-    pub account_menu: Option<(Platform, String, f32, f32)>,
     /// Per-platform embedded `StreamEditor` state (Twitch & Kick).
     pub stream_editors: HashMap<Platform, StreamEditorDraft>,
 }
@@ -256,7 +253,6 @@ pub fn render_platforms_view(
                     render_saved_accounts_section(
                         ui,
                         runtime,
-                        platforms_ui,
                         &accounts,
                         &active_accounts,
                         &mut actions,
@@ -264,11 +260,7 @@ pub fn render_platforms_view(
                 });
         });
 
-    // 4. Floating dropdowns for `AddAccountButton` and `SavedAccounts` `⋮` menus
-    render_add_account_dropdown(ui, runtime, platforms_ui, &mut actions);
-    render_saved_account_menu(ui, runtime, platforms_ui, &mut actions);
-
-    // 5. Execute deferred runtime mutations cleanly outside borrow scopes
+    // 4. Execute deferred runtime mutations cleanly outside borrow scopes
     apply_pending_platform_actions(runtime, platforms_ui, actions);
 }
 
@@ -443,27 +435,21 @@ fn render_platform_card(
                             });
 
                             // Danger-hover DisconnectButton (switches to anonymous)
-                            let (_, disc_resp) = ui
-                                .row()
-                                .px(12)
-                                .py(7)
-                                .rounded(8)
-                                .bg(theme.fill)
-                                .border(1, theme.border)
-                                .hover(|s| {
-                                    s.bg(Color::hex(0xEF4444).alpha(0.14))
-                                        .border(1, Color::hex(0xEF4444).alpha(0.35))
-                                })
-                                .center()
-                                .children_with_response(|ui| {
-                                    ui.text(tr(lang, "Disconnect", "Отключить"))
-                                        .text_size(12)
-                                        .font_semibold()
-                                        .text_color(theme.text2);
-                                });
-                            if disc_resp.hovered() {
-                                ui.set_cursor(CursorIcon::Pointer);
-                            }
+                            let disc_resp = styled_button(
+                                ui,
+                                tr(lang, "Disconnect", "Отключить"),
+                                theme.fill,
+                                Color::hex(0xEF4444).alpha(0.14),
+                                theme.text2,
+                                Some(theme.border),
+                                12.0,
+                                7.0,
+                                12.0,
+                                8.0,
+                                false,
+                                false,
+                                None,
+                            );
                             if disc_resp.clicked() {
                                 actions.set_active = Some((platform, None));
                             }
@@ -555,69 +541,93 @@ fn render_platform_card(
                     .text_color(theme.text2);
 
                     // Split AddAccountButton (primary "Add account" + right chevron dropdown)
+                    let scale = ui.scale_factor();
+                    let plus_bmp = runtime
+                        .icon_cache
+                        .get_color(UiIcon::Plus, 14.0, scale, theme.text)
+                        .ok();
+                    let split_h = (9.0 * 2.0 + ui.theme().text_size(13.0) * 1.25)
+                        .round()
+                        .max(34.0);
+                    let mut more_btn = None;
                     ui.row()
                         .w_fill()
                         .rounded(8)
                         .bg(theme.fill)
                         .border(1, theme.border)
+                        .overflow_hidden()
+                        .items_center()
                         .children(|ui| {
-                            let (_, primary_resp) = ui
-                                .row()
-                                .w_fill()
-                                .px(14)
-                                .py(9)
-                                .gap(8)
-                                .center()
-                                .hover(|s| s.bg(theme.fill_hover))
-                                .children_with_response(|ui| {
-                                    ui_icon(
-                                        ui,
-                                        &mut runtime.icon_cache,
-                                        UiIcon::Plus,
-                                        14.0,
-                                        theme.text,
-                                    );
-                                    ui.text(tr(lang, "Add account", "Добавить аккаунт"))
-                                        .text_size(13)
-                                        .font_semibold()
-                                        .text_color(theme.text);
-                                });
-                            if primary_resp.hovered() {
-                                ui.set_cursor(CursorIcon::Pointer);
-                            }
+                            let primary_resp = styled_button(
+                                ui,
+                                tr(lang, "Add account", "Добавить аккаунт"),
+                                Color::hex(0x000000).alpha(0.0),
+                                theme.fill_hover,
+                                theme.text,
+                                None,
+                                14.0,
+                                9.0,
+                                13.0,
+                                0.0,
+                                false,
+                                true,
+                                plus_bmp.as_ref(),
+                            );
                             if primary_resp.clicked() {
                                 actions.start_oauth = Some(platform);
                             }
 
-                            ui.column().w(1).h(34).bg(theme.border);
+                            hairline_v(ui, split_h, theme.border);
 
-                            let (_, more_resp) = ui
-                                .row()
-                                .px(10)
-                                .py(9)
-                                .center()
-                                .hover(|s| s.bg(theme.fill_hover))
-                                .children_with_response(|ui| {
-                                    ui_icon(
-                                        ui,
-                                        &mut runtime.icon_cache,
-                                        UiIcon::ChevronDown,
-                                        12.0,
-                                        theme.text2,
-                                    );
-                                });
-                            if more_resp.hovered() {
-                                ui.set_cursor(CursorIcon::Pointer);
-                            }
-                            if more_resp.clicked() {
-                                let rect = more_resp.rect();
-                                platforms_ui.add_menu_platform = Some((
-                                    platform,
-                                    (rect.x - 190.0).max(8.0),
-                                    rect.y + rect.h + 4.0,
-                                ));
-                            }
+                            more_btn = Some(icon_button_colored(
+                                ui,
+                                &mut runtime.icon_cache,
+                                UiIcon::ChevronDown,
+                                split_h,
+                                12.0,
+                                0.0,
+                                Color::hex(0x000000).alpha(0.0),
+                                theme.fill_hover,
+                                theme.text2,
+                                None,
+                                false,
+                                Some(tr(lang, "More sign-in options", "Другие способы входа")),
+                            ));
                         });
+
+                    if let Some(trigger) = more_btn {
+                        let menu_theme = dropdown_menu_theme(ui, &theme);
+                        ui.with_theme(menu_theme, |ui| {
+                            ui.dropdown_menu(&trigger).align(Align::End).children(|ui| {
+                                if ui
+                                    .menu_item(tr(lang, "Open in browser", "Открыть в браузере"))
+                                    .description(tr(
+                                        lang,
+                                        "Start sign-in flow in your default browser",
+                                        "Начать вход в браузере по умолчанию",
+                                    ))
+                                    .clicked()
+                                {
+                                    actions.start_oauth = Some(platform);
+                                }
+                                if ui
+                                    .menu_item(tr(
+                                        lang,
+                                        "Copy auth link",
+                                        "Скопировать ссылку входа",
+                                    ))
+                                    .description(tr(
+                                        lang,
+                                        "Copy sign-in URL to clipboard for another browser",
+                                        "Скопировать ссылку авторизации для другого браузера",
+                                    ))
+                                    .clicked()
+                                {
+                                    actions.copy_auth_link = Some(platform);
+                                }
+                            });
+                        });
+                    }
                 });
             }
         });
@@ -665,18 +675,7 @@ fn render_stream_editor(
                             tr(lang, "OFFLINE", "НЕ В СЕТИ"),
                         )
                     };
-                    ui.row()
-                        .px(7)
-                        .py(2)
-                        .rounded(4)
-                        .bg(badge_bg)
-                        .border(1, badge_border)
-                        .children(|ui| {
-                            ui.text(badge_txt)
-                                .text_size(10)
-                                .font_bold()
-                                .text_color(badge_fg);
-                        });
+                    badge_pill(ui, badge_txt, badge_bg, badge_fg, Some(badge_border), 10.0);
 
                     if info.is_live {
                         ui.text(match lang {
@@ -715,32 +714,26 @@ fn render_stream_editor(
                         actions.refresh_stream = Some(platform);
                     }
 
-                    let (_, edit_resp) = ui
-                        .row()
-                        .px(8)
-                        .py(3)
-                        .gap(5)
-                        .rounded(6)
-                        .bg(theme.accent.tint10)
-                        .border(1, theme.accent.tint20)
-                        .hover(|s| s.bg(theme.accent.tint20))
-                        .items_center()
-                        .children_with_response(|ui| {
-                            ui_icon(
-                                ui,
-                                &mut runtime.icon_cache,
-                                UiIcon::Edit,
-                                12.0,
-                                theme.accent.primary,
-                            );
-                            ui.text(tr(lang, "Edit", "Изменить"))
-                                .text_size(11)
-                                .font_semibold()
-                                .text_color(theme.accent.primary);
-                        });
-                    if edit_resp.hovered() {
-                        ui.set_cursor(CursorIcon::Pointer);
-                    }
+                    let scale = ui.scale_factor();
+                    let edit_bmp = runtime
+                        .icon_cache
+                        .get_color(UiIcon::Edit, 12.0, scale, theme.accent.primary)
+                        .ok();
+                    let edit_resp = styled_button(
+                        ui,
+                        tr(lang, "Edit", "Изменить"),
+                        theme.accent.tint10,
+                        theme.accent.tint20,
+                        theme.accent.primary,
+                        Some(theme.accent.tint20),
+                        8.0,
+                        3.0,
+                        11.0,
+                        6.0,
+                        false,
+                        false,
+                        edit_bmp.as_ref(),
+                    );
                     if edit_resp.clicked() {
                         editor.editing = true;
                         editor.title = info.title.clone();
@@ -798,50 +791,39 @@ fn render_stream_editor(
                         });
 
                         ui.row().gap(6).children(|ui| {
-                            let (_, cancel_resp) = ui
-                                .row()
-                                .size(28, 28)
-                                .rounded(7)
-                                .bg(theme.fill)
-                                .border(1, theme.border)
-                                .hover(|s| s.bg(theme.fill_hover))
-                                .center()
-                                .children_with_response(|ui| {
-                                    ui_icon(
-                                        ui,
-                                        &mut runtime.icon_cache,
-                                        UiIcon::Close,
-                                        14.0,
-                                        theme.text2,
-                                    );
-                                });
-                            if cancel_resp.hovered() {
-                                ui.set_cursor(CursorIcon::Pointer);
-                            }
+                            let cancel_resp = icon_button_colored(
+                                ui,
+                                &mut runtime.icon_cache,
+                                UiIcon::Close,
+                                28.0,
+                                14.0,
+                                7.0,
+                                theme.fill,
+                                theme.fill_hover,
+                                theme.text2,
+                                Some(theme.border),
+                                false,
+                                Some(tr(lang, "Cancel", "Отмена")),
+                            );
                             if cancel_resp.clicked() {
                                 editor.editing = false;
                                 editor.dropdown_open = false;
                             }
 
-                            let (_, save_resp) = ui
-                                .row()
-                                .size(28, 28)
-                                .rounded(7)
-                                .bg(theme.accent.primary)
-                                .hover(|s| s.bg(theme.accent.deep))
-                                .center()
-                                .children_with_response(|ui| {
-                                    ui_icon(
-                                        ui,
-                                        &mut runtime.icon_cache,
-                                        UiIcon::Check,
-                                        14.0,
-                                        theme.accent.on_primary,
-                                    );
-                                });
-                            if save_resp.hovered() {
-                                ui.set_cursor(CursorIcon::Pointer);
-                            }
+                            let save_resp = icon_button_colored(
+                                ui,
+                                &mut runtime.icon_cache,
+                                UiIcon::Check,
+                                28.0,
+                                14.0,
+                                7.0,
+                                theme.accent.primary,
+                                theme.accent.deep,
+                                theme.accent.on_primary,
+                                None,
+                                info.saving,
+                                Some(tr(lang, "Save", "Сохранить")),
+                            );
                             if save_resp.clicked() && !info.saving {
                                 actions.save_stream = Some((
                                     platform,
@@ -975,7 +957,6 @@ fn render_stream_editor(
 fn render_saved_accounts_section(
     ui: &mut Ui<'_>,
     runtime: &mut AppRuntime,
-    platforms_ui: &mut PlatformsUiState,
     accounts: &[Account],
     active_accounts: &HashMap<Platform, Account>,
     actions: &mut PendingPlatformActions,
@@ -1089,6 +1070,7 @@ fn render_saved_accounts_section(
                                         let is_anonymous_mode = active_id.is_none();
 
                                         ui.key(acc.id.as_str(), |ui| {
+                                            let mut menu_btn_resp = None;
                                             let (_, row_resp) = ui
                                                 .row()
                                                 .w_fill()
@@ -1121,45 +1103,26 @@ fn render_saved_accounts_section(
                                                     });
 
                                                     if is_active {
-                                                        ui.row()
-                                                            .px(8)
-                                                            .py(3)
-                                                            .rounded(999)
-                                                            .bg(Color::hex(0x22C55E).alpha(0.12))
-                                                            .border(
-                                                                1,
-                                                                Color::hex(0x22C55E).alpha(0.28),
-                                                            )
-                                                            .children(|ui| {
-                                                                ui.text(tr(
-                                                                    lang,
-                                                                    "ACTIVE",
-                                                                    "АКТИВЕН",
-                                                                ))
-                                                                .text_size(10)
-                                                                .font_bold()
-                                                                .text_color(Color::hex(0x22C55E));
-                                                            });
+                                                        badge_pill(
+                                                            ui,
+                                                            tr(lang, "ACTIVE", "АКТИВЕН"),
+                                                            Color::hex(0x22C55E).alpha(0.12),
+                                                            Color::hex(0x22C55E),
+                                                            Some(Color::hex(0x22C55E).alpha(0.28)),
+                                                            10.0,
+                                                        );
                                                     } else if is_anonymous_mode {
-                                                        ui.row()
-                                                            .px(8)
-                                                            .py(3)
-                                                            .rounded(999)
-                                                            .bg(theme.fill)
-                                                            .border(1, theme.border)
-                                                            .children(|ui| {
-                                                                ui.text(tr(
-                                                                    lang,
-                                                                    "ANONYMOUS",
-                                                                    "АНОНИМНО",
-                                                                ))
-                                                                .text_size(10)
-                                                                .font_bold()
-                                                                .text_color(theme.text2);
-                                                            });
+                                                        badge_pill(
+                                                            ui,
+                                                            tr(lang, "ANONYMOUS", "АНОНИМНО"),
+                                                            theme.fill,
+                                                            theme.text2,
+                                                            Some(theme.border),
+                                                            10.0,
+                                                        );
                                                     }
 
-                                                    let menu_btn = icon_button(
+                                                    menu_btn_resp = Some(icon_button(
                                                         ui,
                                                         &mut runtime.icon_cache,
                                                         &theme,
@@ -1174,17 +1137,70 @@ fn render_saved_accounts_section(
                                                             "Account options",
                                                             "Параметры аккаунта",
                                                         )),
-                                                    );
-                                                    if menu_btn.clicked() {
-                                                        let rect = menu_btn.rect();
-                                                        platforms_ui.account_menu = Some((
-                                                            platform,
-                                                            acc.id.clone(),
-                                                            (rect.x - 156.0).max(8.0),
-                                                            rect.y + rect.h + 4.0,
-                                                        ));
-                                                    }
+                                                    ));
                                                 });
+
+                                            if let Some(menu_btn) = menu_btn_resp {
+                                                let scale = ui.scale_factor();
+                                                let menu_theme = dropdown_menu_theme(ui, &theme);
+                                                ui.with_theme(menu_theme, |ui| {
+                                                    ui.dropdown_menu(&menu_btn)
+                                                        .align(Align::End)
+                                                        .children(|ui| {
+                                                            if is_active {
+                                                                let eye_bmp = runtime
+                                                                    .icon_cache
+                                                                    .get_color(
+                                                                        UiIcon::Eye,
+                                                                        14.0,
+                                                                        scale,
+                                                                        theme.text2,
+                                                                    )
+                                                                    .ok();
+                                                                if ui
+                                                                    .menu_item(tr(
+                                                                        lang,
+                                                                        "Use anonymously",
+                                                                        "Войти анонимно",
+                                                                    ))
+                                                                    .when_some(
+                                                                        eye_bmp.as_ref(),
+                                                                        |m, bmp| m.icon(bmp),
+                                                                    )
+                                                                    .clicked()
+                                                                {
+                                                                    actions.set_active =
+                                                                        Some((platform, None));
+                                                                }
+                                                            }
+                                                            let trash_bmp = runtime
+                                                                .icon_cache
+                                                                .get_color(
+                                                                    UiIcon::Trash,
+                                                                    14.0,
+                                                                    scale,
+                                                                    theme.danger_text,
+                                                                )
+                                                                .ok();
+                                                            if ui
+                                                                .menu_item(tr(
+                                                                    lang,
+                                                                    "Forget account",
+                                                                    "Забыть аккаунт",
+                                                                ))
+                                                                .when_some(
+                                                                    trash_bmp.as_ref(),
+                                                                    |m, bmp| m.icon(bmp),
+                                                                )
+                                                                .danger()
+                                                                .clicked()
+                                                            {
+                                                                actions.forget_account =
+                                                                    Some(acc.id.clone());
+                                                            }
+                                                        });
+                                                });
+                                            }
 
                                             if !is_active && row_resp.hovered() {
                                                 ui.set_cursor(CursorIcon::Pointer);
@@ -1201,158 +1217,6 @@ fn render_saved_accounts_section(
                 }
             });
     });
-}
-
-fn render_add_account_dropdown(
-    ui: &mut Ui<'_>,
-    runtime: &mut AppRuntime,
-    platforms_ui: &mut PlatformsUiState,
-    actions: &mut PendingPlatformActions,
-) {
-    let Some((platform, x, y)) = platforms_ui.add_menu_platform else {
-        return;
-    };
-    let theme = runtime.resolved_theme;
-    let lang = runtime.prefs.app_settings.language;
-    let mut close = ui.take_key(Key::Escape);
-
-    let (_, resp) = ui
-        .overlay(Place::At(x, y))
-        .w(240)
-        .p(4)
-        .rounded(7)
-        .bg(theme.popover)
-        .border(1, theme.border)
-        .shadow_md()
-        .children_with_response(|ui| {
-            let (_, open_r) = ui
-                .column()
-                .w_fill()
-                .px(10)
-                .py(7)
-                .gap(2)
-                .rounded(5)
-                .hover(|s| s.bg(theme.fill_hover))
-                .children_with_response(|ui| {
-                    ui.text(tr(lang, "Open in browser", "Открыть в браузере"))
-                        .text_size(12)
-                        .font_semibold()
-                        .text_color(theme.text);
-                    ui.text(tr(
-                        lang,
-                        "Start sign-in flow in your default browser",
-                        "Начать вход в браузере по умолчанию",
-                    ))
-                    .text_size(11)
-                    .text_color(theme.text2);
-                });
-            if open_r.hovered() {
-                ui.set_cursor(CursorIcon::Pointer);
-            }
-            if open_r.clicked() {
-                actions.start_oauth = Some(platform);
-                close = true;
-            }
-
-            let (_, copy_r) = ui
-                .column()
-                .w_fill()
-                .px(10)
-                .py(7)
-                .gap(2)
-                .rounded(5)
-                .hover(|s| s.bg(theme.fill_hover))
-                .children_with_response(|ui| {
-                    ui.text(tr(lang, "Copy auth link", "Скопировать ссылку входа"))
-                        .text_size(12)
-                        .font_semibold()
-                        .text_color(theme.text);
-                    ui.text(tr(
-                        lang,
-                        "Copy sign-in URL to clipboard for another browser",
-                        "Скопировать ссылку авторизации для другого браузера",
-                    ))
-                    .text_size(11)
-                    .text_color(theme.text2);
-                });
-            if copy_r.hovered() {
-                ui.set_cursor(CursorIcon::Pointer);
-            }
-            if copy_r.clicked() {
-                actions.copy_auth_link = Some(platform);
-                close = true;
-            }
-        });
-
-    if clicked_outside_rects(ui, &[resp.rect()]) {
-        close = true;
-    }
-    if close {
-        platforms_ui.add_menu_platform = None;
-    }
-}
-
-fn render_saved_account_menu(
-    ui: &mut Ui<'_>,
-    runtime: &mut AppRuntime,
-    platforms_ui: &mut PlatformsUiState,
-    actions: &mut PendingPlatformActions,
-) {
-    let Some((platform, account_id, x, y)) = platforms_ui.account_menu.clone() else {
-        return;
-    };
-    let theme = runtime.resolved_theme;
-    let lang = runtime.prefs.app_settings.language;
-    let is_active = runtime
-        .active_accounts
-        .get(&platform)
-        .is_some_and(|a| a.id == account_id);
-    let mut close = ui.take_key(Key::Escape);
-
-    let (_, resp) = ui
-        .overlay(Place::At(x, y))
-        .w(188)
-        .p(4)
-        .rounded(7)
-        .bg(theme.popover)
-        .border(1, theme.border)
-        .shadow_md()
-        .children_with_response(|ui| {
-            if is_active
-                && menu_item_row(
-                    ui,
-                    &mut runtime.icon_cache,
-                    &theme,
-                    Some(UiIcon::Eye),
-                    tr(lang, "Use anonymously", "Войти анонимно"),
-                    false,
-                )
-                .clicked()
-            {
-                actions.set_active = Some((platform, None));
-                close = true;
-            }
-            if menu_item_row(
-                ui,
-                &mut runtime.icon_cache,
-                &theme,
-                Some(UiIcon::Trash),
-                tr(lang, "Forget account", "Забыть аккаунт"),
-                true,
-            )
-            .clicked()
-            {
-                actions.forget_account = Some(account_id.clone());
-                close = true;
-            }
-        });
-
-    if clicked_outside_rects(ui, &[resp.rect()]) {
-        close = true;
-    }
-    if close {
-        platforms_ui.account_menu = None;
-    }
 }
 
 fn apply_pending_platform_actions(
@@ -1418,7 +1282,6 @@ pub fn render_account_selector_modal(
                         render_saved_accounts_section(
                             ui,
                             runtime,
-                            platforms_ui,
                             &accounts,
                             &active_accounts,
                             &mut actions,
@@ -1428,13 +1291,9 @@ pub fn render_account_selector_modal(
         },
     );
 
-    render_saved_account_menu(ui, runtime, platforms_ui, &mut actions);
     apply_pending_platform_actions(runtime, platforms_ui, actions);
     dismissed
 }
-
-// Keep unused Side import clean if not needed
-const _: fn(Side) = |_| {};
 
 #[cfg(test)]
 mod tests {

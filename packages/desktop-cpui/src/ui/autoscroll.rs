@@ -111,7 +111,6 @@ pub fn begin_autoscroll_frame(
         || active_tab_id != last_active_tab_id
         || !matches!(ui_state.modal, ModalKind::None)
         || ui_state.message_menu.is_some()
-        || ui_state.tab_context_menu.is_some()
         || ui_state.dialogs_ui.image_preview_window.is_some()
         || ui_state.divider_drag.is_some()
         || ui_state.tab_drag.is_some()
@@ -360,7 +359,6 @@ pub fn render_autoscroll_overlay(ui: &mut Ui<'_>, ui_state: &mut UiState, theme:
     if !state.seen_this_frame
         || !matches!(ui_state.modal, ModalKind::None)
         || ui_state.message_menu.is_some()
-        || ui_state.tab_context_menu.is_some()
         || ui_state.dialogs_ui.image_preview_window.is_some()
     {
         ui_state.autoscroll = None;

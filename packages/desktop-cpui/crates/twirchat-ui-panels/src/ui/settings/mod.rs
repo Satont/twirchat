@@ -21,8 +21,8 @@ use crate::theme::ResolvedTheme;
 use crate::theme::color::{normalize_palette_background, normalize_palette_color};
 use crate::ui::state::{ActiveMainView, ModalKind};
 use crate::ui::widgets::{
-    ActionButtonVariant, action_button, form_input, hairline_h, icon_button,
-    modal_backdrop_and_card, ui_icon,
+    ActionButtonVariant, action_button, form_input, hairline_h, modal_backdrop_and_card,
+    search_input, ui_icon,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -936,45 +936,15 @@ pub fn render_settings_view(
                 ui.text(status_text).text_size(11).text_color(status_color);
 
                 // Live bilingual EN/RU search bar
-                ui.row()
-                    .w_fill()
-                    .px(12)
-                    .py(6)
-                    .gap(8)
-                    .rounded(18)
-                    .bg(theme.surface2)
-                    .border(1, theme.border)
-                    .focus_within(|s| s.border(1, theme.accent.primary))
-                    .items_center()
-                    .children(|ui| {
-                        ui_icon(ui, &mut runtime.icon_cache, UiIcon::Search, 15.0, theme.text2);
-                        ui.text_input(&mut settings_ui.search_query)
-                            .placeholder(tr(
-                                lang,
-                                "Search settings…",
-                                "Поиск настроек…",
-                            ))
-                            .small()
-                            .unframed()
-                            .w_fill();
-                        if !settings_ui.search_query.is_empty() {
-                            let clear_r = icon_button(
-                                ui,
-                                &mut runtime.icon_cache,
-                                &theme,
-                                UiIcon::Close,
-                                22.0,
-                                13.0,
-                                11.0,
-                                false,
-                                false,
-                                Some(tr(lang, "Clear search", "Очистить поиск")),
-                            );
-                            if clear_r.clicked() {
-                                settings_ui.search_query.clear();
-                            }
-                        }
-                    });
+                search_input(
+                    ui,
+                    &mut runtime.icon_cache,
+                    &theme,
+                    &mut settings_ui.search_query,
+                    tr(lang, "Search settings…", "Поиск настроек…"),
+                    18.0,
+                    false,
+                );
             });
 
         hairline_h(ui, theme.border);
@@ -1048,7 +1018,18 @@ pub fn render_settings_view(
                         });
                     });
 
-                ui.column().w(1).h_fill().bg(theme.border);
+                let base_theme = ui.theme();
+                if base_theme.border == theme.border {
+                    ui.vertical_separator();
+                } else {
+                    ui.with_theme(
+                        cpui::Theme {
+                            border: theme.border,
+                            ..base_theme
+                        },
+                        |ui| ui.vertical_separator(),
+                    );
+                }
 
                 // Right scrollable content
                 render_settings_content_pane(

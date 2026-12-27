@@ -40,13 +40,6 @@ pub struct MessageMenuTarget {
 }
 
 #[derive(Debug, Clone)]
-pub struct TabContextMenuState {
-    pub tab_id: String,
-    pub anchor_x: f32,
-    pub anchor_y: f32,
-}
-
-#[derive(Debug, Clone)]
 pub struct DividerDragState {
     pub split_id: String,
     pub divider_index: usize,
@@ -127,10 +120,7 @@ pub struct PaneUiState {
     pub autocomplete_dismissed: bool,
     pub autocomplete_bot_filter: Option<crate::domain::BotCommandSource>,
     pub bare_tab_cycle: Option<BareTabCycleState>,
-    pub sender_menu_open: bool,
-    pub more_menu_open: bool,
     pub home_send_platform: Platform,
-    pub feed_target_menu_open: bool,
     pub pending_insert_text: Option<String>,
     pub focus_composer_next: bool,
     pub focus_search_next: bool,
@@ -179,10 +169,7 @@ impl Default for PaneUiState {
             autocomplete_dismissed: false,
             autocomplete_bot_filter: None,
             bare_tab_cycle: None,
-            sender_menu_open: false,
-            more_menu_open: false,
             home_send_platform: Platform::Twitch,
-            feed_target_menu_open: false,
             pending_insert_text: None,
             focus_composer_next: false,
             focus_search_next: false,
@@ -238,7 +225,6 @@ pub struct UiState {
     pub pane_drag: Option<PaneDragState>,
     pub autoscroll: Option<ChatAutoscrollState>,
     pub autoscroll_consumed_frame: bool,
-    pub tab_context_menu: Option<TabContextMenuState>,
     pub message_menu: Option<MessageMenuTarget>,
     pub registered_fonts: RegisteredFonts,
     pub tab_display_cache_key: Option<(u64, Language)>,
@@ -291,7 +277,6 @@ impl Default for UiState {
             pane_drag: None,
             autoscroll: None,
             autoscroll_consumed_frame: false,
-            tab_context_menu: None,
             message_menu: None,
             registered_fonts: RegisteredFonts::default(),
             tab_display_cache_key: None,
@@ -398,14 +383,10 @@ impl UiState {
 
     pub fn close_popups(&mut self) {
         self.autoscroll = None;
-        self.tab_context_menu = None;
         self.message_menu = None;
         for pane in self.panes.values_mut() {
             pane.emote_picker_open = false;
-            pane.sender_menu_open = false;
-            pane.more_menu_open = false;
             pane.rewards_popup_open = false;
-            pane.feed_target_menu_open = false;
         }
     }
 }

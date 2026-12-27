@@ -565,17 +565,12 @@ fn has_escape_layer(ui_state: &UiState) -> bool {
         || ui_state.settings_ui.pending_leave_view.is_some()
         || ui_state.obs_ui.confirm_action.is_some()
         || ui_state.obs_ui.profile_editor.open
-        || ui_state.obs_ui.profiles_menu_open
-        || ui_state.obs_ui.collections_menu_open
-        || ui_state.platforms_ui.add_menu_platform.is_some()
-        || ui_state.platforms_ui.account_menu.is_some()
         || ui_state
             .platforms_ui
             .stream_editors
             .values()
             .any(|e| e.dropdown_open)
         || ui_state.dialogs_ui.image_preview_window.is_some()
-        || ui_state.tab_context_menu.is_some()
         || ui_state.message_menu.is_some()
         || !matches!(ui_state.modal, ModalKind::None)
     {
@@ -587,9 +582,6 @@ fn has_escape_layer(ui_state: &UiState) -> bool {
         }
         if ui_state.panes.values().any(|p| {
             p.emote_picker_open
-                || p.sender_menu_open
-                || p.feed_target_menu_open
-                || p.more_menu_open
                 || p.rewards_popup_open
                 || p.open_thread.is_some()
                 || p.open_whisper.is_some()
@@ -660,15 +652,6 @@ pub fn handle_escape_layered_with_runtime(
         ui_state.obs_ui.profile_editor.open = false;
         return true;
     }
-    if ui_state.platforms_ui.add_menu_platform.take().is_some()
-        || ui_state.platforms_ui.account_menu.take().is_some()
-        || ui_state.obs_ui.profiles_menu_open
-        || ui_state.obs_ui.collections_menu_open
-    {
-        ui_state.obs_ui.profiles_menu_open = false;
-        ui_state.obs_ui.collections_menu_open = false;
-        return true;
-    }
     for ed in ui_state.platforms_ui.stream_editors.values_mut() {
         if ed.dropdown_open {
             ed.dropdown_open = false;
@@ -680,8 +663,7 @@ pub fn handle_escape_layered_with_runtime(
         return true;
     }
 
-    if ui_state.tab_context_menu.is_some() || ui_state.message_menu.is_some() {
-        ui_state.tab_context_menu = None;
+    if ui_state.message_menu.is_some() {
         ui_state.message_menu = None;
         return true;
     }
@@ -761,18 +743,6 @@ pub fn handle_escape_layered_with_runtime(
     for pane in ui_state.panes.values_mut() {
         if pane.emote_picker_open {
             pane.emote_picker_open = false;
-            return true;
-        }
-        if pane.sender_menu_open {
-            pane.sender_menu_open = false;
-            return true;
-        }
-        if pane.feed_target_menu_open {
-            pane.feed_target_menu_open = false;
-            return true;
-        }
-        if pane.more_menu_open {
-            pane.more_menu_open = false;
             return true;
         }
         if pane.rewards_popup_open {

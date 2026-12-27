@@ -3,7 +3,7 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
-use cpui::{Align, Color, CursorIcon, Gradient, Key, Place, Scrollbar, Side, Ui};
+use cpui::{Align, Color, CursorIcon, Gradient, Key, Place, Scrollbar, Side, Theme, Tone, Ui};
 
 use crate::assets::UiIcon;
 use crate::cosmetics::SevenTvUserCosmetics;
@@ -22,9 +22,9 @@ use crate::theme::color::{color_to_hex, parse_color, readable_color_on};
 use crate::ui::drawers_modals::WhisperTarget;
 use crate::ui::state::{ModalKind, UiState};
 use crate::ui::widgets::{
-    ActionButtonVariant, action_button, action_button_with_padding, avatar_circle,
-    clicked_outside_rects, format_timestamp, format_viewer_count, hairline_h, icon_button,
-    platform_icon, ui_icon,
+    ActionButtonVariant, action_button, action_button_with_icon, action_button_with_padding,
+    alert_banner, avatar_circle, badge_pill, clicked_outside_rects, form_input, format_timestamp,
+    format_viewer_count, hairline_h, icon_button, platform_icon, styled_button, ui_icon,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -952,17 +952,14 @@ pub fn render_user_card_dialog(
                                     .font_semibold()
                                     .text_color(theme.text);
                                 if pinned {
-                                    ui.row()
-                                        .px(6)
-                                        .py(2)
-                                        .rounded(999)
-                                        .bg(theme.accent.tint15)
-                                        .children(|ui| {
-                                            ui.text(tr(lang, "PINNED", "ЗАКРЕПЛЕНО"))
-                                                .text_size(10)
-                                                .font_bold()
-                                                .text_color(theme.link);
-                                        });
+                                    badge_pill(
+                                        ui,
+                                        tr(lang, "PINNED", "ЗАКРЕПЛЕНО"),
+                                        theme.accent.tint15,
+                                        theme.link,
+                                        None,
+                                        10.0,
+                                    );
                                 }
                             });
                         ui.row()
@@ -1300,33 +1297,32 @@ fn render_user_card_hero_header(
                                             }
                                         });
 
-                                    let (_, open_btn) = ui
-                                        .row()
-                                        .px(12)
-                                        .py(12)
-                                        .gap(6)
-                                        .rounded(10)
-                                        .bg(Color::hex(0x000000).alpha(0.45))
-                                        .border(1, Color::hex(0xFFFFFF).alpha(0.28))
-                                        .hover(|s| s.bg(Color::hex(0x000000).alpha(0.65)))
-                                        .items_center()
-                                        .children_with_response(|ui| {
-                                            ui_icon(
-                                                ui,
-                                                &mut runtime.icon_cache,
-                                                UiIcon::ExternalLink,
-                                                13.0,
-                                                Color::hex(0xFFFFFF),
-                                            );
-                                            ui.text(tr(lang, "Open channel", "Открыть канал"))
-                                                .text_size(12)
-                                                .font_semibold()
-                                                .text_color(Color::hex(0xFFFFFF));
-                                        });
-                                    if open_btn.hovered() {
-                                        ui.set_cursor(CursorIcon::Pointer);
-                                    }
-                                    if open_btn.clicked() {
+                                    let open_icon = runtime
+                                        .icon_cache
+                                        .get_color(
+                                            UiIcon::ExternalLink,
+                                            13.0,
+                                            ui.scale_factor(),
+                                            Color::hex(0xFFFFFF),
+                                        )
+                                        .ok();
+                                    if styled_button(
+                                        ui,
+                                        tr(lang, "Open channel", "Открыть канал"),
+                                        Color::hex(0x000000).alpha(0.45),
+                                        Color::hex(0x000000).alpha(0.65),
+                                        Color::hex(0xFFFFFF),
+                                        Some(Color::hex(0xFFFFFF).alpha(0.28)),
+                                        12.0,
+                                        12.0,
+                                        12.0,
+                                        10.0,
+                                        false,
+                                        false,
+                                        open_icon.as_ref(),
+                                    )
+                                    .clicked()
+                                    {
                                         *open_channel_url = true;
                                     }
                                 });
@@ -1352,47 +1348,48 @@ fn render_user_card_hero_header(
                                     } else {
                                         Color::hex(0xFFFFFF)
                                     };
-                                    ui.row()
-                                        .min_h(22)
-                                        .px(8)
-                                        .py(2)
-                                        .gap(4)
-                                        .rounded_full()
-                                        .bg(plat_color)
-                                        .items_center()
-                                        .children(|ui| {
-                                            ui_icon(
-                                                ui,
-                                                &mut runtime.icon_cache,
-                                                UiIcon::for_platform(platform),
-                                                11.0,
-                                                plat_fg,
-                                            );
-                                            ui.text(platform.display_name().to_uppercase())
-                                                .text_size(10)
-                                                .font_bold()
-                                                .text_color(plat_fg);
+                                    let plat_label = platform.display_name().to_uppercase();
+                                    if let Ok(plat_bmp) = runtime.icon_cache.get_color(
+                                        UiIcon::for_platform(platform),
+                                        11.0,
+                                        ui.scale_factor(),
+                                        plat_fg,
+                                    ) {
+                                        let base = ui.theme();
+                                        let scoped = Theme {
+                                            muted: plat_color,
+                                            foreground: plat_fg,
+                                            font_size_sm: base.text_size(10.0),
+                                            ..base
+                                        };
+                                        ui.with_theme(scoped, |ui| {
+                                            ui.badge(&plat_label).icon(&plat_bmp);
                                         });
+                                    } else {
+                                        badge_pill(
+                                            ui,
+                                            &plat_label,
+                                            plat_color,
+                                            plat_fg,
+                                            None,
+                                            10.0,
+                                        );
+                                    }
                                 });
 
                                 if let Some(al) = alias.filter(|s| !s.is_empty()) {
-                                    ui.row()
-                                        .min_h(22)
-                                        .px(8)
-                                        .py(2)
-                                        .rounded_full()
-                                        .bg(theme.accent.tint20)
-                                        .border(1, theme.accent.tint45)
-                                        .items_center()
-                                        .children(|ui| {
-                                            ui.text(match lang {
-                                                Language::En => format!("Alias: {al}"),
-                                                Language::Ru => format!("Псевдоним: {al}"),
-                                            })
-                                            .text_size(11)
-                                            .font_semibold()
-                                            .text_color(Color::hex(0xFFFFFF));
-                                        });
+                                    let alias_text = match lang {
+                                        Language::En => format!("Alias: {al}"),
+                                        Language::Ru => format!("Псевдоним: {al}"),
+                                    };
+                                    badge_pill(
+                                        ui,
+                                        &alias_text,
+                                        theme.accent.tint20,
+                                        Color::hex(0xFFFFFF),
+                                        Some(theme.accent.tint45),
+                                        11.0,
+                                    );
                                 }
                             });
                         });
@@ -1482,16 +1479,7 @@ fn render_profile_tab(
     open_seventv_url: &mut Option<String>,
 ) {
     if let Some(err) = &card.metadata_error {
-        ui.row()
-            .w_fill()
-            .px(12)
-            .py(8)
-            .rounded(8)
-            .bg(theme.semantic.warning.alpha(0.12))
-            .border(1, theme.semantic.warning.alpha(0.3))
-            .children(|ui| {
-                ui.text(err).text_size(12).text_color(theme.warning_text);
-            });
+        alert_banner(ui, theme, Tone::Warning, err);
     }
 
     // 1. Bio + ProfileDetails Table
@@ -2166,72 +2154,6 @@ fn render_profile_tab(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn action_button_with_icon(
-    ui: &mut Ui<'_>,
-    icon_cache: &mut crate::assets::IconCache,
-    theme: &ResolvedTheme,
-    icon: UiIcon,
-    label: &str,
-    variant: ActionButtonVariant,
-    disabled: bool,
-    full_width: bool,
-) -> cpui::Response {
-    let (bg, hover_bg, fg, border_color) = match variant {
-        ActionButtonVariant::Default => {
-            (theme.fill, theme.fill_hover, theme.text, Some(theme.border))
-        }
-        ActionButtonVariant::Accent => (
-            theme.accent.tint15,
-            theme.accent.tint25,
-            theme.link,
-            Some(theme.accent.tint45),
-        ),
-        ActionButtonVariant::Danger => (
-            theme.semantic.error.alpha(0.16),
-            theme.semantic.error.alpha(0.28),
-            theme.danger_text,
-            Some(theme.semantic.error.alpha(0.45)),
-        ),
-        ActionButtonVariant::Ghost => (
-            Color::hex(0x000000).alpha(0.0),
-            theme.fill_hover,
-            theme.text2,
-            None,
-        ),
-    };
-
-    let mut box_el = ui
-        .row()
-        .px(12)
-        .py(8)
-        .gap(8)
-        .rounded(7)
-        .bg(bg)
-        .items_center();
-    if full_width {
-        box_el = box_el.w_fill().justify_start();
-    } else {
-        box_el = box_el.center();
-    }
-    if let Some(bc) = border_color {
-        box_el = box_el.border(1, bc);
-    }
-    if disabled {
-        box_el = box_el.opacity(0.45);
-    } else {
-        box_el = box_el.hover(|s| s.bg(hover_bg));
-    }
-    let (_, resp) = box_el.children_with_response(|ui| {
-        ui_icon(ui, icon_cache, icon, 14.0, fg);
-        ui.text(label).text_size(12).font_medium().text_color(fg);
-    });
-    if !disabled && resp.hovered() {
-        ui.set_cursor(CursorIcon::Pointer);
-    }
-    resp
-}
-
-#[allow(clippy::too_many_arguments)]
 fn render_actions_tab(
     ui: &mut Ui<'_>,
     runtime: &mut AppRuntime,
@@ -2540,24 +2462,16 @@ fn render_actions_tab(
                         .text_size(12)
                         .text_color(theme.text2);
                         ui.row().w_fill().gap(6).items_center().children(|ui| {
-                            ui.row()
-                                .w_fill()
-                                .px(10)
-                                .py(6)
-                                .rounded(6)
-                                .bg(theme.surface2)
-                                .border(1, theme.border)
-                                .focus_within(|s| s.border(1, theme.link))
-                                .children(|ui| {
-                                    ui.text_input(&mut card.warn_reason)
-                                        .placeholder(tr(
-                                            lang,
-                                            "Reason for warn / timeout / ban...",
-                                            "Причина предупреждения / мута / бана...",
-                                        ))
-                                        .unframed()
-                                        .w_fill();
-                                });
+                            form_input(
+                                ui,
+                                theme,
+                                &mut card.warn_reason,
+                                tr(
+                                    lang,
+                                    "Reason for warn / timeout / ban...",
+                                    "Причина предупреждения / мута / бана...",
+                                ),
+                            );
                             if !quick_reasons.is_empty()
                                 && action_button(
                                     ui,
@@ -2640,20 +2554,14 @@ fn render_actions_tab(
 
                 // Custom timeout seconds + Ban + Unban
                 ui.row().w_fill().gap(8).items_center().children(|ui| {
-                    ui.row()
-                        .w(140)
-                        .px(10)
-                        .py(6)
-                        .rounded(6)
-                        .bg(theme.surface2)
-                        .border(1, theme.border)
-                        .focus_within(|s| s.border(1, theme.link))
-                        .children(|ui| {
-                            ui.text_input(&mut card.custom_timeout_secs)
-                                .placeholder(tr(lang, "Seconds (e.g. 600)", "Секунды (напр. 600)"))
-                                .unframed()
-                                .w_fill();
-                        });
+                    ui.row().w(140).children(|ui| {
+                        form_input(
+                            ui,
+                            theme,
+                            &mut card.custom_timeout_secs,
+                            tr(lang, "Seconds (e.g. 600)", "Секунды (напр. 600)"),
+                        );
+                    });
                     let parsed_secs = card.custom_timeout_secs.trim().parse::<u32>().ok();
                     if action_button(
                         ui,
@@ -3108,26 +3016,9 @@ fn render_alias_and_notes_tab(
             .text_color(theme.text2);
 
             ui.row().w_fill().gap(8).items_center().children(|ui| {
-                ui.row()
-                    .w_fill()
-                    .min_h(36)
-                    .px(10)
-                    .py(8)
-                    .rounded(10)
-                    .bg(theme.surface2)
-                    .border(1, theme.border)
-                    .focus_within(|s| s.border(1, theme.link))
-                    .children(|ui| {
-                        let resp = ui
-                            .text_input(&mut card.alias_draft)
-                            .placeholder(display_name)
-                            .unframed()
-                            .w_fill()
-                            .response();
-                        if resp.submitted() {
-                            save_alias = true;
-                        }
-                    });
+                if form_input(ui, theme, &mut card.alias_draft, display_name).submitted() {
+                    save_alias = true;
+                }
                 if action_button_with_padding(
                     ui,
                     theme,
