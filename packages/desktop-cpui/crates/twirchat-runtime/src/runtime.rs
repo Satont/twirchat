@@ -528,6 +528,16 @@ pub enum RuntimeSignal {
         provider: EmoteProvider,
         emotes: Vec<Arc<EmoteCatalogEntry>>,
     },
+    UserTwitchEmotesLoaded {
+        user_id: String,
+        emotes: Vec<Arc<EmoteCatalogEntry>>,
+    },
+    TwitchChannelIdentityLoaded {
+        channel_id: String,
+        broadcaster_id: String,
+        display_name: String,
+        avatar_url: Option<String>,
+    },
     ChannelEmotesLoaded {
         platform: Platform,
         channel_id: String,
@@ -2529,6 +2539,11 @@ impl AppRuntime {
         let providers = self.emote_providers.clone();
         let badges = self.coordinator.badges().clone();
         let twitch_auth_global = self.twitch_auth_context();
+        let active_twitch_uid_global = self
+            .active_accounts
+            .get(&Platform::Twitch)
+            .map(|a| a.platform_user_id.clone())
+            .filter(|s| !s.is_empty());
         let tx_em = tx.clone();
         let waker_em = Arc::clone(&waker);
         handle.spawn(async move {
@@ -2578,18 +2593,33 @@ impl AppRuntime {
                     RuntimeSignal::TwitchGlobalBadgesLoaded,
                 );
             }
-            if let Some(auth) = twitch_auth_global.as_ref()
-                && let Ok(global_twitch_emotes) = providers.fetch_twitch_global_emotes(auth).await
-                && !global_twitch_emotes.is_empty()
-            {
-                Self::emit_signal_from_task(
-                    &tx_em,
-                    &waker_em,
-                    RuntimeSignal::GlobalEmotesLoaded {
-                        provider: EmoteProvider::Twitch,
-                        emotes: global_twitch_emotes.iter().cloned().map(Arc::new).collect(),
-                    },
-                );
+            if let Some(auth) = twitch_auth_global.as_ref() {
+                if let Ok(global_twitch_emotes) = providers.fetch_twitch_global_emotes(auth).await
+                    && !global_twitch_emotes.is_empty()
+                {
+                    Self::emit_signal_from_task(
+                        &tx_em,
+                        &waker_em,
+                        RuntimeSignal::GlobalEmotesLoaded {
+                            provider: EmoteProvider::Twitch,
+                            emotes: global_twitch_emotes.iter().cloned().map(Arc::new).collect(),
+                        },
+                    );
+                }
+                if let Some(uid) = active_twitch_uid_global.as_deref()
+                    && let Ok(user_twitch_emotes) =
+                        providers.fetch_twitch_user_emotes(auth, uid, false).await
+                    && !user_twitch_emotes.is_empty()
+                {
+                    Self::emit_signal_from_task(
+                        &tx_em,
+                        &waker_em,
+                        RuntimeSignal::UserTwitchEmotesLoaded {
+                            user_id: uid.to_string(),
+                            emotes: user_twitch_emotes.iter().cloned().map(Arc::new).collect(),
+                        },
+                    );
+                }
             }
         });
 
@@ -3079,6 +3109,11 @@ impl AppRuntime {
                     let coord = Arc::clone(&self.coordinator);
                     let targets = self.collect_status_targets();
                     let twitch_auth = self.twitch_auth_context();
+                    let active_twitch_uid = self
+                        .active_accounts
+                        .get(&Platform::Twitch)
+                        .map(|a| a.platform_user_id.clone())
+                        .filter(|s| !s.is_empty());
                     let tx = self.ui_tx.clone();
                     let waker = Arc::clone(&self.waker);
 
@@ -3096,23 +3131,42 @@ impl AppRuntime {
                                 RuntimeSignal::TwitchGlobalBadgesLoaded,
                             );
                         }
-                        if let Some(auth) = twitch_auth.as_ref()
-                            && let Ok(global_twitch_emotes) =
+                        if let Some(auth) = twitch_auth.as_ref() {
+                            if let Ok(global_twitch_emotes) =
                                 providers.fetch_twitch_global_emotes(auth).await
-                            && !global_twitch_emotes.is_empty()
-                        {
-                            Self::emit_signal_from_task(
-                                &tx,
-                                &waker,
-                                RuntimeSignal::GlobalEmotesLoaded {
-                                    provider: EmoteProvider::Twitch,
-                                    emotes: global_twitch_emotes
-                                        .iter()
-                                        .cloned()
-                                        .map(Arc::new)
-                                        .collect(),
-                                },
-                            );
+                                && !global_twitch_emotes.is_empty()
+                            {
+                                Self::emit_signal_from_task(
+                                    &tx,
+                                    &waker,
+                                    RuntimeSignal::GlobalEmotesLoaded {
+                                        provider: EmoteProvider::Twitch,
+                                        emotes: global_twitch_emotes
+                                            .iter()
+                                            .cloned()
+                                            .map(Arc::new)
+                                            .collect(),
+                                    },
+                                );
+                            }
+                            if let Some(uid) = active_twitch_uid.as_deref()
+                                && let Ok(user_twitch_emotes) =
+                                    providers.fetch_twitch_user_emotes(auth, uid, false).await
+                                && !user_twitch_emotes.is_empty()
+                            {
+                                Self::emit_signal_from_task(
+                                    &tx,
+                                    &waker,
+                                    RuntimeSignal::UserTwitchEmotesLoaded {
+                                        user_id: uid.to_string(),
+                                        emotes: user_twitch_emotes
+                                            .iter()
+                                            .cloned()
+                                            .map(Arc::new)
+                                            .collect(),
+                                    },
+                                );
+                            }
                         }
                         if !targets.is_empty() {
                             coord.poll_statuses_now(&targets).await;
@@ -3235,6 +3289,31 @@ impl AppRuntime {
             }
             RuntimeSignal::GlobalEmotesLoaded { provider, emotes } => {
                 self.cosmetics.set_global_emotes_shared(provider, emotes);
+                false
+            }
+            RuntimeSignal::UserTwitchEmotesLoaded { user_id, emotes } => {
+                for e in &emotes {
+                    if let (Some(oid), Some(url)) = (e.owner_id(), e.owner_avatar_url()) {
+                        self.remember_resolved_avatar(Platform::Twitch, oid, url);
+                    }
+                }
+                self.cosmetics
+                    .set_user_twitch_emotes_shared(&user_id, emotes);
+                false
+            }
+            RuntimeSignal::TwitchChannelIdentityLoaded {
+                channel_id,
+                broadcaster_id,
+                display_name,
+                avatar_url,
+            } => {
+                self.cosmetics.set_channel_identity(
+                    Platform::Twitch,
+                    &channel_id,
+                    Some(broadcaster_id),
+                    Some(display_name),
+                    avatar_url,
+                );
                 false
             }
             RuntimeSignal::ChannelEmotesLoaded {
@@ -5781,6 +5860,56 @@ impl AppRuntime {
         self.sync_donation_share_identities();
         self.sync_status_targets();
         *self.last_synced_watched_ids.borrow_mut() = None;
+        self.refresh_user_twitch_emotes(None, false);
+    }
+
+    /// Refreshes the active Twitch account's user emote catalog (`/chat/emotes/user`) in the
+    /// background, and optionally reloads a specific Twitch channel's emotes afterwards (e.g.
+    /// right after redeeming a Channel Points emote reward).
+    pub fn refresh_user_twitch_emotes(&mut self, channel_slug: Option<&str>, force: bool) {
+        if !self.network_enabled {
+            return;
+        }
+        let Some(auth) = self.twitch_auth_context() else {
+            return;
+        };
+        let Some(uid) = self
+            .active_accounts
+            .get(&Platform::Twitch)
+            .map(|a| a.platform_user_id.clone())
+            .filter(|s| !s.is_empty())
+        else {
+            return;
+        };
+        if force {
+            self.emote_providers.invalidate_twitch_user_emotes(&uid);
+        }
+        let providers = self.emote_providers.clone();
+        let tx = self.ui_tx.clone();
+        let waker = Arc::clone(&self.waker);
+        let reload_slug = channel_slug
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| Platform::Twitch.normalize_channel_id(s));
+
+        self.tokio_rt.spawn(async move {
+            if let Ok(user_twitch_emotes) =
+                providers.fetch_twitch_user_emotes(&auth, &uid, force).await
+            {
+                Self::emit_signal_from_task(
+                    &tx,
+                    &waker,
+                    RuntimeSignal::UserTwitchEmotesLoaded {
+                        user_id: uid,
+                        emotes: user_twitch_emotes.iter().cloned().map(Arc::new).collect(),
+                    },
+                );
+            }
+        });
+
+        if let Some(slug) = reload_slug {
+            self.reload_channel_emotes(Platform::Twitch, &slug);
+        }
     }
 
     pub fn rebuild_rules_engine(&mut self) {
@@ -6756,6 +6885,8 @@ impl AppRuntime {
             // Resolve Twitch numeric broadcaster ID via Helix -> Backend -> unauthenticated IVR
             // so 7TV, BTTV, FFZ, and Twitch channel badges load even anonymously!
             let mut broadcaster_id: Option<String> = None;
+            let mut channel_display_name: Option<String> = None;
+            let mut channel_avatar_url: Option<String> = None;
             if platform == Platform::Twitch {
                 let auth_pair = twitch_auth
                     .as_ref()
@@ -6765,7 +6896,25 @@ impl AppRuntime {
                     .await
                 {
                     broadcaster_id = Some(profile.id.clone());
-                    if let Some(url) = profile.avatar_url.filter(|s| !s.is_empty()) {
+                    let display = if !profile.display_name.trim().is_empty() {
+                        profile.display_name.clone()
+                    } else {
+                        profile.login.clone()
+                    };
+                    channel_display_name = Some(display.clone());
+                    let avatar = profile.avatar_url.filter(|s| !s.is_empty());
+                    channel_avatar_url = avatar.clone();
+                    Self::emit_signal_from_task(
+                        &tx,
+                        &waker,
+                        RuntimeSignal::TwitchChannelIdentityLoaded {
+                            channel_id: norm.clone(),
+                            broadcaster_id: profile.id.clone(),
+                            display_name: display,
+                            avatar_url: avatar.clone(),
+                        },
+                    );
+                    if let Some(url) = avatar {
                         Self::emit_signal_from_task(
                             &tx,
                             &waker,
@@ -6899,7 +7048,19 @@ impl AppRuntime {
                         let ch_emotes: Vec<Arc<crate::model::EmoteCatalogEntry>> =
                             channel_sub_emotes
                                 .into_iter()
-                                .map(|entry| Arc::new(entry.entry))
+                                .map(|mut entry| {
+                                    let owner = entry.entry.owner_mut();
+                                    if owner.owner_id.is_none() {
+                                        owner.owner_id = Some(bid.to_string());
+                                    }
+                                    if owner.owner_name.is_none() {
+                                        owner.owner_name = channel_display_name.clone();
+                                    }
+                                    if owner.owner_avatar_url.is_none() {
+                                        owner.owner_avatar_url = channel_avatar_url.clone();
+                                    }
+                                    Arc::new(entry.entry)
+                                })
                                 .collect();
                         if !ch_emotes.is_empty() {
                             Self::emit_signal_from_task(
@@ -6916,14 +7077,16 @@ impl AppRuntime {
                                 },
                             );
                         }
-                        if !user_emotes.is_empty() {
+                        if !user_emotes.is_empty()
+                            && let Some(uid) = active_twitch_uid.as_deref()
+                        {
                             let unlocked: Vec<Arc<crate::model::EmoteCatalogEntry>> =
                                 user_emotes.into_iter().map(Arc::new).collect();
                             Self::emit_signal_from_task(
                                 &tx,
                                 &waker,
-                                RuntimeSignal::GlobalEmotesLoaded {
-                                    provider: EmoteProvider::Twitch,
+                                RuntimeSignal::UserTwitchEmotesLoaded {
+                                    user_id: uid.to_string(),
                                     emotes: unlocked,
                                 },
                             );

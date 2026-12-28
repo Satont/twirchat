@@ -553,6 +553,7 @@ fn build_seventv_active_emote(
         locked: false,
         tier: None,
         twitch_emote_type: None,
+        owner: None,
     })
 }
 

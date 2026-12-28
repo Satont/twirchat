@@ -5,7 +5,6 @@ use std::time::Instant;
 use cpui::Rect;
 
 use crate::assets::fonts::RegisteredFonts;
-use crate::cosmetics::EmotePickerSectionKind;
 use crate::domain::{BareTabCycleState, CompiledSearchQuery, ComposerState};
 use crate::model::{
     AppSettings, DockSide, Language, NormalizedChatMessage, Platform, SplitDirection,
@@ -115,7 +114,8 @@ pub struct PaneUiState {
     pub moderation_mode: bool,
     pub emote_picker_open: bool,
     pub emote_picker_search: String,
-    pub emote_picker_section: Option<EmotePickerSectionKind>,
+    pub emote_picker_section: Option<String>,
+    pub emote_picker_scroll_key: String,
     pub autocomplete_selected: usize,
     pub autocomplete_dismissed: bool,
     pub autocomplete_bot_filter: Option<crate::domain::BotCommandSource>,
@@ -165,6 +165,7 @@ impl Default for PaneUiState {
             emote_picker_open: false,
             emote_picker_search: String::new(),
             emote_picker_section: None,
+            emote_picker_scroll_key: String::new(),
             autocomplete_selected: 0,
             autocomplete_dismissed: false,
             autocomplete_bot_filter: None,

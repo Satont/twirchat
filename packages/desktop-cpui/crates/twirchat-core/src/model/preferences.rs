@@ -215,6 +215,17 @@ impl Default for CommunityBadgePreferences {
     }
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EmoteOwnerInfo {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_avatar_url: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EmoteCatalogEntry {
@@ -241,6 +252,8 @@ pub struct EmoteCatalogEntry {
     pub tier: Option<u8>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub twitch_emote_type: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner: Option<Box<EmoteOwnerInfo>>,
 }
 
 impl EmoteCatalogEntry {
@@ -255,6 +268,38 @@ impl EmoteCatalogEntry {
     pub fn hover_preview_url(&self) -> Cow<'_, str> {
         resolve_emote_hover_url(&self.image_url, self.scale_urls.as_deref())
     }
+
+    /// Returns `true` when this Twitch emote was unlocked via Channel Points rewards.
+    pub fn is_channel_points_emote(&self) -> bool {
+        is_channel_points_emote_type(self.twitch_emote_type.as_deref())
+    }
+
+    pub fn owner_id(&self) -> Option<&str> {
+        self.owner.as_deref().and_then(|o| o.owner_id.as_deref())
+    }
+
+    pub fn owner_name(&self) -> Option<&str> {
+        self.owner.as_deref().and_then(|o| o.owner_name.as_deref())
+    }
+
+    pub fn owner_avatar_url(&self) -> Option<&str> {
+        self.owner
+            .as_deref()
+            .and_then(|o| o.owner_avatar_url.as_deref())
+    }
+
+    pub fn owner_mut(&mut self) -> &mut EmoteOwnerInfo {
+        self.owner
+            .get_or_insert_with(|| Box::new(EmoteOwnerInfo::default()))
+    }
+}
+
+/// Returns `true` when a Twitch `emote_type` string identifies a Channel Points unlock.
+pub fn is_channel_points_emote_type(emote_type: Option<&str>) -> bool {
+    matches!(
+        emote_type.map(str::to_ascii_lowercase).as_deref(),
+        Some("channelpoints" | "channel_points" | "rewards" | "unlocked")
+    )
 }
 
 fn default_emote_enabled() -> HashMap<EmoteProvider, bool> {

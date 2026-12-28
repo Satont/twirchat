@@ -4755,6 +4755,7 @@ pub enum ChannelPointsAsyncEvent {
         points_image_url: Option<String>,
     },
     RedeemFinished {
+        channel_slug: String,
         message: String,
         is_error: bool,
     },
@@ -4812,9 +4813,16 @@ impl ChannelPointsUiState {
                     entry.points_balance = points_balance;
                     entry.points_image_url = points_image_url;
                 }
-                ChannelPointsAsyncEvent::RedeemFinished { message, is_error } => {
+                ChannelPointsAsyncEvent::RedeemFinished {
+                    channel_slug,
+                    message,
+                    is_error,
+                } => {
                     self.feedback = Some((message.clone(), is_error));
                     runtime.push_toast(message, is_error);
+                    if !is_error {
+                        runtime.refresh_user_twitch_emotes(Some(&channel_slug), true);
+                    }
                 }
             }
         }
@@ -5129,6 +5137,7 @@ pub fn render_rewards_popup(
                         ) {
                             let tx = cp.tx.clone();
                             let waker = runtime.clone_waker();
+                            let slug_for_refresh = norm.clone();
                             let rid = reward.id.clone();
                             let rtitle = reward.title.clone();
                             let rprompt = reward.prompt.clone();
@@ -5151,6 +5160,7 @@ pub fn render_rewards_popup(
                                     )
                                     .await;
                                 let _ = tx.send(ChannelPointsAsyncEvent::RedeemFinished {
+                                    channel_slug: slug_for_refresh,
                                     message: match &res {
                                         Ok(_) => format!("Redeemed '{rtitle}'"),
                                         Err(e) => format!("Redeem failed: {e}"),
