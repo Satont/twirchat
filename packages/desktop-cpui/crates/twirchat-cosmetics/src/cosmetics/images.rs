@@ -50,6 +50,12 @@ pub const DEFAULT_MAX_HOVER_ENTRIES: usize = 16;
 pub const DEFAULT_MAX_HOVER_BYTES: usize = 6 * 1024 * 1024;
 pub const HOVER_CACHE_STALE_FRAMES: u64 = 120;
 
+/// Dedicated bounded cache for `EmotePicker` tiles so browsing large emote tabs never
+/// evicts live chat badges or inline chat emotes from the primary LRU.
+pub const DEFAULT_MAX_PICKER_ENTRIES: usize = 256;
+pub const DEFAULT_MAX_PICKER_BYTES: usize = 16 * 1024 * 1024;
+pub const PICKER_CACHE_STALE_FRAMES: u64 = 180;
+
 const TIER2_GIF_BATCH_FRAMES: usize = 24;
 const MAX_NEGATIVE_CACHE_ENTRIES: usize = 1_024;
 const NEGATIVE_CACHE_TTL: Duration = Duration::from_secs(300);
@@ -1209,6 +1215,11 @@ enum CompletedJob {
         limit: ImageSizeLimit,
         result: Result<ImageJobOutput, String>,
     },
+    PickerEmote {
+        url: String,
+        limit: ImageSizeLimit,
+        result: Result<ImageJobOutput, String>,
+    },
     AnimatedWake {
         url: String,
         result: Result<ImageJobOutput, String>,
@@ -1258,6 +1269,50 @@ impl CachedEntry {
             }
         }
     }
+
+    fn satisfies_limit(&self, limit: ImageSizeLimit, allow_upgrade: bool) -> bool {
+        match self {
+            Self::Static { size_limit, .. } => {
+                let (sw, sh) = size_limit.max_dimensions();
+                let (rw, rh) = limit.max_dimensions();
+                !(rw > sw || rh > sh) || !allow_upgrade
+            }
+            Self::Animated { .. } => true,
+        }
+    }
+
+    fn touch_and_read(
+        &mut self,
+        current_frame_no: u64,
+        seq: u64,
+    ) -> ((Bitmap, f32), Option<(PathBuf, ImageSizeLimit)>) {
+        match self {
+            Self::Static {
+                bitmap,
+                aspect_ratio,
+                last_drawn_frame,
+                last_used_seq,
+                ..
+            } => {
+                *last_drawn_frame = current_frame_no;
+                *last_used_seq = seq;
+                ((bitmap.clone(), *aspect_ratio), None)
+            }
+            Self::Animated {
+                anim,
+                last_used_seq,
+            } => {
+                *last_used_seq = seq;
+                let aspect = anim.aspect_ratio();
+                let bmp = anim.current_bitmap(current_frame_no).clone();
+                let wake = anim
+                    .is_hibernated()
+                    .then(|| anim.disk_cache_path.clone().map(|p| (p, anim.size_limit)))
+                    .flatten();
+                ((bmp, aspect), wake)
+            }
+        }
+    }
 }
 
 struct AvatarEntry {
@@ -1301,6 +1356,13 @@ pub struct ImageCache {
     max_hover_entries: usize,
     max_hover_bytes: usize,
     current_hover_bytes: usize,
+    /// Dedicated bounded cache for `EmotePicker` tiles so browsing large emote tabs never
+    /// evicts live chat badges or inline chat emotes from `entries`.
+    picker_entries: HashMap<String, CachedEntry>,
+    inflight_picker: HashSet<String>,
+    max_picker_entries: usize,
+    max_picker_bytes: usize,
+    current_picker_bytes: usize,
     /// Two-level map (`diameter_px -> url -> AvatarEntry`) for zero-alloc `&str` lookups on hit.
     avatars: HashMap<u32, HashMap<String, AvatarEntry>>,
     avatar_count: usize,
@@ -1373,6 +1435,11 @@ impl ImageCache {
             max_hover_entries: DEFAULT_MAX_HOVER_ENTRIES,
             max_hover_bytes: DEFAULT_MAX_HOVER_BYTES,
             current_hover_bytes: 0,
+            picker_entries: HashMap::new(),
+            inflight_picker: HashSet::new(),
+            max_picker_entries: DEFAULT_MAX_PICKER_ENTRIES,
+            max_picker_bytes: DEFAULT_MAX_PICKER_BYTES,
+            current_picker_bytes: 0,
             avatars: HashMap::new(),
             avatar_count: 0,
             inflight_avatars: HashMap::new(),
@@ -1390,6 +1457,16 @@ impl ImageCache {
     pub fn with_hover_budgets(mut self, max_hover_entries: usize, max_hover_bytes: usize) -> Self {
         self.max_hover_entries = max_hover_entries.max(1);
         self.max_hover_bytes = max_hover_bytes.max(64 * 1024);
+        self
+    }
+
+    pub fn with_picker_budgets(
+        mut self,
+        max_picker_entries: usize,
+        max_picker_bytes: usize,
+    ) -> Self {
+        self.max_picker_entries = max_picker_entries.max(8);
+        self.max_picker_bytes = max_picker_bytes.max(64 * 1024);
         self
     }
 
@@ -1666,21 +1743,90 @@ impl ImageCache {
                         }
                     }
                 }
+                CompletedJob::PickerEmote { url, limit, result } => {
+                    self.inflight_picker.remove(&url);
+                    let frame_no = self.current_frame_no;
+                    match result {
+                        Ok(ImageJobOutput::Static {
+                            bitmap,
+                            aspect_ratio,
+                        }) => {
+                            self.failed_urls.remove(&url);
+                            let dominated_main = matches!(self.entries.get(&url), Some(CachedEntry::Static { size_limit: existing, .. }) if {
+                                let (ew, eh) = existing.max_dimensions();
+                                let (nw, nh) = limit.max_dimensions();
+                                ew >= nw && eh >= nh
+                            });
+                            let dominated_picker = matches!(self.picker_entries.get(&url), Some(CachedEntry::Static { size_limit: existing, .. }) if {
+                                let (ew, eh) = existing.max_dimensions();
+                                let (nw, nh) = limit.max_dimensions();
+                                ew >= nw && eh >= nh
+                            });
+                            if !dominated_main && !dominated_picker {
+                                let seq = self.next_seq();
+                                self.insert_picker_entry(
+                                    url,
+                                    CachedEntry::Static {
+                                        bitmap,
+                                        aspect_ratio,
+                                        last_drawn_frame: frame_no,
+                                        last_used_seq: seq,
+                                        size_limit: limit,
+                                    },
+                                );
+                            }
+                            count += 1;
+                        }
+                        Ok(ImageJobOutput::Animated(init)) => {
+                            self.failed_urls.remove(&url);
+                            if !self.entries.contains_key(&url) {
+                                let mut anim = StreamingAnimatedImage::from_init(*init, now);
+                                anim.last_drawn_frame = frame_no;
+                                let seq = self.next_seq();
+                                self.insert_picker_entry(
+                                    url,
+                                    CachedEntry::Animated {
+                                        anim: Box::new(anim),
+                                        last_used_seq: seq,
+                                    },
+                                );
+                            }
+                            count += 1;
+                        }
+                        Err(_) => {
+                            self.record_failed_url(url, now);
+                        }
+                    }
+                }
                 CompletedJob::AnimatedWake { url, result } => {
                     self.inflight_wakes.remove(&url);
-                    if let Ok(ImageJobOutput::Animated(init)) = result
-                        && let Some(CachedEntry::Animated { anim, .. }) = self.entries.get_mut(&url)
-                    {
-                        let delta = anim.apply_wake(*init, now);
-                        if delta >= 0 {
-                            self.current_memory_bytes =
-                                self.current_memory_bytes.saturating_add(delta as usize);
-                        } else {
-                            self.current_memory_bytes =
-                                self.current_memory_bytes.saturating_sub((-delta) as usize);
+                    if let Ok(ImageJobOutput::Animated(init)) = result {
+                        if let Some(CachedEntry::Animated { anim, .. }) = self.entries.get_mut(&url)
+                        {
+                            let delta = anim.apply_wake(*init, now);
+                            if delta >= 0 {
+                                self.current_memory_bytes =
+                                    self.current_memory_bytes.saturating_add(delta as usize);
+                            } else {
+                                self.current_memory_bytes =
+                                    self.current_memory_bytes.saturating_sub((-delta) as usize);
+                            }
+                            self.evict_images_to_budget(Some(&url));
+                            count += 1;
+                        } else if let Some(CachedEntry::Animated { anim, .. }) =
+                            self.picker_entries.get_mut(&url)
+                        {
+                            let delta = anim.apply_wake(*init, now);
+                            if delta >= 0 {
+                                self.current_picker_bytes =
+                                    self.current_picker_bytes.saturating_add(delta as usize);
+                            } else {
+                                self.current_picker_bytes =
+                                    self.current_picker_bytes.saturating_sub((-delta) as usize);
+                            }
+                            self.evict_picker_to_budget(Some(&url));
+                            count += 1;
                         }
-                        self.evict_images_to_budget(Some(&url));
-                        count += 1;
                     }
                 }
                 CompletedJob::Avatar {
@@ -1722,6 +1868,69 @@ impl ImageCache {
             current_frame_no,
             runtime,
         )
+    }
+
+    /// Retrieves a cached emote bitmap for `EmotePicker` tiles without ever evicting live chat
+    /// badges or inline chat emotes from `entries`. Reuses entries already present in `entries`
+    /// with zero duplicate decoding, and stores picker-only emotes in the isolated bounded
+    /// `picker_entries` LRU.
+    pub fn get_or_request_picker_emote(
+        &mut self,
+        url: &str,
+        scale: InlineEmoteScale,
+        current_frame_no: u64,
+        runtime: Option<&tokio::runtime::Handle>,
+    ) -> Option<(Bitmap, f32)> {
+        let limit = ImageSizeLimit::from_inline_scale(scale);
+        self.current_frame_no = self.current_frame_no.max(current_frame_no);
+        if self.last_runtime.is_none()
+            && let Some(handle) = runtime
+        {
+            self.last_runtime = Some(handle.clone());
+        }
+
+        let allow_upgrade = runtime.is_some();
+
+        // 1. Reuse already-cached chat emotes without duplicating memory or decoding.
+        if self
+            .entries
+            .get(url)
+            .is_some_and(|e| e.satisfies_limit(limit, allow_upgrade))
+        {
+            let seq = self.next_seq();
+            if let Some(entry) = self.entries.get_mut(url) {
+                let (result, wake) = entry.touch_and_read(current_frame_no, seq);
+                if let (Some((path, wake_limit)), Some(handle)) = (wake, runtime) {
+                    self.schedule_animated_wake(url, path, wake_limit, handle);
+                }
+                return Some(result);
+            }
+        }
+
+        // 2. Check the isolated picker LRU.
+        if self
+            .picker_entries
+            .get(url)
+            .is_some_and(|e| e.satisfies_limit(limit, allow_upgrade))
+        {
+            let seq = self.next_seq();
+            if let Some(entry) = self.picker_entries.get_mut(url) {
+                let (result, wake) = entry.touch_and_read(current_frame_no, seq);
+                if let (Some((path, wake_limit)), Some(handle)) = (wake, runtime) {
+                    self.schedule_animated_wake(url, path, wake_limit, handle);
+                }
+                return Some(result);
+            }
+        }
+
+        if self.check_negative_cache(url, Instant::now()) {
+            return None;
+        }
+
+        if let Some(handle) = runtime {
+            self.schedule_picker_fetch(url, limit, handle);
+        }
+        None
     }
 
     /// Retrieves a lazy-loaded high-resolution (`4x`/`3x`) hover preview bitmap from the small
@@ -1877,6 +2086,25 @@ impl ImageCache {
             }
         }
 
+        // Promote a picker-cached emote into the primary chat LRU on hit (zero duplicate decode).
+        if self
+            .picker_entries
+            .get(url)
+            .is_some_and(|e| e.satisfies_limit(limit, runtime.is_some()))
+            && let Some(mut promoted) = self.picker_entries.remove(url)
+        {
+            self.current_picker_bytes = self
+                .current_picker_bytes
+                .saturating_sub(promoted.approx_bytes());
+            let seq = self.next_seq();
+            let (result, wake) = promoted.touch_and_read(current_frame_no, seq);
+            self.insert_entry(url.to_string(), promoted);
+            if let (Some((path, wake_limit)), Some(handle)) = (wake, runtime) {
+                self.schedule_animated_wake(url, path, wake_limit, handle);
+            }
+            return Some(result);
+        }
+
         if self.check_negative_cache(url, Instant::now()) {
             return None;
         }
@@ -1931,6 +2159,7 @@ impl ImageCache {
             entry.last_used_seq = next_seq;
             return Some(entry.bitmap.clone());
         }
+
         if self.check_negative_cache(url, Instant::now()) {
             return None;
         }
@@ -2020,6 +2249,21 @@ impl ImageCache {
             }
         }
 
+        // Evict stale picker-only entries so EmotePicker tiles release RAM once closed/off-screen.
+        let stale_picker: Vec<String> = self
+            .picker_entries
+            .iter()
+            .filter(|(_, v)| v.last_drawn_frame().saturating_add(stale_frames) < now_frame)
+            .map(|(k, _)| k.clone())
+            .collect();
+        for key in stale_picker {
+            if let Some(evicted) = self.picker_entries.remove(&key) {
+                let bytes = evicted.approx_bytes();
+                self.current_picker_bytes = self.current_picker_bytes.saturating_sub(bytes);
+                freed = freed.saturating_add(bytes);
+            }
+        }
+
         freed
     }
 
@@ -2083,6 +2327,33 @@ impl ImageCache {
             }
         }
 
+        // Idle eviction for picker-only entries once the EmotePicker closes or rows scroll away.
+        let mut stale_picker = Vec::new();
+        for (url, entry) in &self.picker_entries {
+            let last = entry.last_drawn_frame();
+            let is_stale = if last > 0 {
+                last.saturating_add(PICKER_CACHE_STALE_FRAMES) < current_frame_no
+            } else {
+                current_frame_no > PICKER_CACHE_STALE_FRAMES
+            };
+            if is_stale {
+                stale_picker.push(url.clone());
+            } else if let CachedEntry::Animated { anim, .. } = entry
+                && !anim.is_hibernated()
+                && anim.is_recently_drawn(current_frame_no)
+                && now >= anim.next_frame_at()
+            {
+                any_due = true;
+            }
+        }
+        for url in stale_picker {
+            if let Some(evicted) = self.picker_entries.remove(&url) {
+                self.current_picker_bytes = self
+                    .current_picker_bytes
+                    .saturating_sub(evicted.approx_bytes());
+            }
+        }
+
         let lookahead = if any_due {
             ANIMATION_COALESCE_WINDOW
         } else {
@@ -2099,6 +2370,7 @@ impl ImageCache {
             .entries
             .values_mut()
             .chain(self.hover_entries.values_mut())
+            .chain(self.picker_entries.values_mut())
         {
             if let CachedEntry::Animated { anim, .. } = entry {
                 if anim.is_hibernated() || !anim.is_recently_drawn(current_frame_no) {
@@ -2127,7 +2399,12 @@ impl ImageCache {
     /// advancing frames. Returns `None` when idle (no visible animated images).
     pub fn next_due_repaint_delay(&self, now: Instant, current_frame_no: u64) -> Option<Duration> {
         let mut earliest: Option<Duration> = None;
-        for entry in self.entries.values().chain(self.hover_entries.values()) {
+        for entry in self
+            .entries
+            .values()
+            .chain(self.hover_entries.values())
+            .chain(self.picker_entries.values())
+        {
             if let CachedEntry::Animated { anim, .. } = entry {
                 if anim.is_hibernated() || !anim.is_recently_drawn(current_frame_no) {
                     continue;
@@ -2177,6 +2454,7 @@ impl ImageCache {
             self.avatar_count,
             self.inflight_images.len()
                 + self.inflight_hovers.len()
+                + self.inflight_picker.len()
                 + inflight_avatars
                 + self.inflight_wakes.len(),
         )
@@ -2188,6 +2466,14 @@ impl ImageCache {
 
     pub fn hover_memory_bytes(&self) -> usize {
         self.current_hover_bytes
+    }
+
+    pub fn picker_stats(&self) -> (usize, usize) {
+        (self.picker_entries.len(), self.inflight_picker.len())
+    }
+
+    pub fn picker_memory_bytes(&self) -> usize {
+        self.current_picker_bytes
     }
 
     pub fn memory_bytes(&self) -> (usize, usize) {
@@ -2282,6 +2568,54 @@ impl ImageCache {
             let _ = tx.send(CompletedJob::HoverPreview {
                 url: url_owned,
                 limit: ImageSizeLimit::EmoteHover,
+                result,
+            });
+            if is_ok {
+                waker.wake();
+            }
+        });
+    }
+
+    fn schedule_picker_fetch(
+        &mut self,
+        url: &str,
+        limit: ImageSizeLimit,
+        handle: &tokio::runtime::Handle,
+    ) {
+        if self.inflight_picker.contains(url)
+            || self.inflight_images.contains(url)
+            || !is_http_or_https(url)
+        {
+            return;
+        }
+        self.inflight_picker.insert(url.to_string());
+        let url_owned = url.to_string();
+        let client = self.client.clone();
+        let cache_dir = self.cache_dir.clone();
+        let sem = Arc::clone(&self.semaphore);
+        let tx = self.tx.clone();
+        let waker = self.waker.clone();
+
+        handle.spawn(async move {
+            let _permit = match sem.acquire_owned().await {
+                Ok(p) => p,
+                Err(_) => return,
+            };
+            let fetched = fetch_or_read_disk(&client, &cache_dir, &url_owned).await;
+            let disk_path = disk_cache_path(&cache_dir, &url_owned);
+            let result = match fetched {
+                Ok(bytes) => {
+                    let dp = disk_path.exists().then_some(disk_path);
+                    tokio::task::spawn_blocking(move || decode_job_output(bytes, limit, dp))
+                        .await
+                        .unwrap_or_else(|e| Err(format!("picker decode join error: {e}")))
+                }
+                Err(err) => Err(err),
+            };
+            let is_ok = result.is_ok();
+            let _ = tx.send(CompletedJob::PickerEmote {
+                url: url_owned,
+                limit,
                 result,
             });
             if is_ok {
@@ -2449,6 +2783,41 @@ impl ImageCache {
             self.current_hover_bytes = self.current_hover_bytes.saturating_add(new_bytes);
         }
         self.evict_hover_to_budget(Some(&key));
+    }
+
+    fn evict_picker_to_budget(&mut self, protected_key: Option<&str>) {
+        while self.picker_entries.len() > 1
+            && (self.picker_entries.len() > self.max_picker_entries
+                || self.current_picker_bytes > self.max_picker_bytes)
+        {
+            let victim = self
+                .picker_entries
+                .iter()
+                .filter(|(k, _)| protected_key != Some(k.as_str()))
+                .min_by_key(|(_, v)| v.last_used_seq())
+                .map(|(k, _)| k.clone());
+            let Some(oldest) = victim else {
+                break;
+            };
+            if let Some(evicted) = self.picker_entries.remove(&oldest) {
+                self.current_picker_bytes = self
+                    .current_picker_bytes
+                    .saturating_sub(evicted.approx_bytes());
+            }
+        }
+    }
+
+    fn insert_picker_entry(&mut self, key: String, entry: CachedEntry) {
+        let new_bytes = entry.approx_bytes();
+        if let Some(prev) = self.picker_entries.insert(key.clone(), entry) {
+            self.current_picker_bytes = self
+                .current_picker_bytes
+                .saturating_sub(prev.approx_bytes())
+                .saturating_add(new_bytes);
+        } else {
+            self.current_picker_bytes = self.current_picker_bytes.saturating_add(new_bytes);
+        }
+        self.evict_picker_to_budget(Some(&key));
     }
 
     fn insert_avatar(&mut self, url: String, diameter_px: u32, bitmap: Bitmap) {

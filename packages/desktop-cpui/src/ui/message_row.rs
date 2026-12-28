@@ -79,14 +79,7 @@ struct AuthorInteraction {
 
 /// Returns `true` when `entry` is an unlocked Twitch Channel Points emote.
 pub fn is_channel_points_emote(entry: &EmoteCatalogEntry) -> bool {
-    matches!(
-        entry
-            .twitch_emote_type
-            .as_deref()
-            .map(str::to_ascii_lowercase)
-            .as_deref(),
-        Some("channel_points" | "rewards" | "unlocked")
-    )
+    entry.is_channel_points_emote()
 }
 
 /// Shared interactive `ui.hover_card` emote tooltip used by both inline chat emotes and
@@ -3256,6 +3249,7 @@ fn render_token_flow_children(
                         locked: false,
                         tier: None,
                         twitch_emote_type: None,
+                        owner: None,
                     };
 
                     if shift_fav_clicked {

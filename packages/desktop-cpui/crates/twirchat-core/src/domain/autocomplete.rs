@@ -857,6 +857,7 @@ mod tests {
             locked,
             tier: None,
             twitch_emote_type: None,
+            owner: None,
         }
     }
 
