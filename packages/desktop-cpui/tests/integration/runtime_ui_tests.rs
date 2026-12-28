@@ -1790,3 +1790,209 @@ fn native_cpui_widgets_render_all_views_and_modals_cleanly() {
         assert!(out1.drawn && out2.drawn);
     }
 }
+
+#[test]
+fn chat_batch_history_preload_preserves_chronological_order_and_never_evicts_newer_messages() {
+    use twirchat_cpui::platforms::events::PlatformRuntimeEvent;
+    use twirchat_cpui::runtime::RuntimeSignal;
+
+    let tmp = TempDir::new().expect("tempdir");
+    let cfg = isolated_config(tmp.path());
+
+    // 1. Watched buffer already full with 200 newer persisted messages [100..300);
+    //    receiving 200 older/overlapping preload messages [0..200) must keep [100..300) intact.
+    {
+        let mut rt = AppRuntime::new(cfg.clone(), false).expect("rt1");
+        let _ = rt
+            .add_watched_channel(Platform::Twitch, "chan_full", true, None)
+            .expect("add chan_full");
+        for i in 100..300 {
+            rt.ingest_message(
+                sample_message(
+                    &format!("full-{i}"),
+                    Platform::Twitch,
+                    "chan_full",
+                    "100",
+                    "Satont",
+                    &format!("msg {i}"),
+                    1_700_000_000_000 + i * 1_000,
+                ),
+                true,
+            );
+        }
+        rt.flush_persistence();
+    }
+
+    let mut rt = AppRuntime::new(cfg.clone(), false).expect("rt2");
+    let stale_batch: Vec<NormalizedChatMessage> = (0..200)
+        .map(|i| {
+            sample_message(
+                &format!("full-{i}"),
+                Platform::Twitch,
+                "chan_full",
+                "100",
+                "Satont",
+                &format!("msg {i}"),
+                1_700_000_000_000 + i * 1_000,
+            )
+        })
+        .collect();
+    rt.enqueue_signal(RuntimeSignal::PlatformEvent(
+        PlatformRuntimeEvent::ChatBatch(stale_batch),
+    ));
+    rt.poll();
+
+    let full_key = channel_buffer_key(Platform::Twitch, "chan_full");
+    let full_buf = rt.channel_messages.get(&full_key).expect("chan_full buf");
+    assert_eq!(full_buf.len(), 200);
+    assert_eq!(full_buf.front().expect("first").message.id, "full-100");
+    assert_eq!(full_buf.back().expect("last").message.id, "full-299");
+    assert!(
+        full_buf
+            .iter()
+            .zip(full_buf.iter().skip(1))
+            .all(|(a, b)| a.message.timestamp_ms <= b.message.timestamp_ms)
+    );
+
+    // 2. Watched buffer has a gap [0..100) + [200..300); ChatBatch [100..200) fills the gap
+    //    by evicting the oldest [0..100) while keeping the newest [200..300) at the end.
+    let _ = rt
+        .add_watched_channel(Platform::Twitch, "chan_gap", true, None)
+        .expect("add chan_gap");
+    for i in (0..100).chain(200..300) {
+        rt.ingest_message(
+            sample_message(
+                &format!("gap-{i}"),
+                Platform::Twitch,
+                "chan_gap",
+                "100",
+                "Satont",
+                &format!("msg {i}"),
+                1_700_000_000_000 + i * 1_000,
+            ),
+            false,
+        );
+    }
+    let gap_batch: Vec<NormalizedChatMessage> = (100..200)
+        .map(|i| {
+            sample_message(
+                &format!("gap-{i}"),
+                Platform::Twitch,
+                "chan_gap",
+                "100",
+                "Satont",
+                &format!("msg {i}"),
+                1_700_000_000_000 + i * 1_000,
+            )
+        })
+        .collect();
+    rt.enqueue_signal(RuntimeSignal::PlatformEvent(
+        PlatformRuntimeEvent::ChatBatch(gap_batch),
+    ));
+    rt.poll();
+
+    let gap_key = channel_buffer_key(Platform::Twitch, "chan_gap");
+    let gap_buf = rt.channel_messages.get(&gap_key).expect("chan_gap buf");
+    assert_eq!(gap_buf.len(), 200);
+    assert_eq!(gap_buf.front().expect("first").message.id, "gap-100");
+    assert_eq!(gap_buf.back().expect("last").message.id, "gap-299");
+    assert!(
+        gap_buf
+            .iter()
+            .zip(gap_buf.iter().skip(1))
+            .all(|(a, b)| a.message.timestamp_ms <= b.message.timestamp_ms)
+    );
+
+    // 3. Synthetic local-echo loaded after its real Twitch PRIVMSG under clock skew is deduped.
+    let _ = rt
+        .add_watched_channel(Platform::Twitch, "chan_echo", true, None)
+        .expect("add chan_echo");
+    rt.ingest_message(
+        sample_message(
+            "real-twitch-id-1",
+            Platform::Twitch,
+            "chan_echo",
+            "100",
+            "Satont",
+            "hello world",
+            1_700_000_010_000,
+        ),
+        false,
+    );
+    let mut late_echo = sample_message(
+        "local-echo-uuid-1",
+        Platform::Twitch,
+        "chan_echo",
+        "100",
+        "Satont",
+        "hello world",
+        1_700_000_010_400,
+    );
+    late_echo.local_twitch_echo_id = Some("uuid-1".to_string());
+    rt.ingest_message(late_echo, false);
+
+    let echo_key = channel_buffer_key(Platform::Twitch, "chan_echo");
+    let echo_buf = rt.channel_messages.get(&echo_key).expect("chan_echo buf");
+    assert_eq!(echo_buf.len(), 1);
+    assert_eq!(echo_buf[0].message.id, "real-twitch-id-1");
+}
+
+#[test]
+fn home_buffer_at_capacity_does_not_evict_newer_messages_when_older_history_arrives() {
+    let tmp = TempDir::new().expect("tempdir");
+    let cfg = isolated_config(tmp.path());
+    {
+        let db = Database::open(&cfg.db_path).expect("open db");
+        AccountStore::new(db)
+            .upsert(&AccountUpsert {
+                id: "acc-home-cap".to_string(),
+                platform: Platform::Twitch,
+                platform_user_id: "100".to_string(),
+                username: "satont".to_string(),
+                display_name: "Satont".to_string(),
+                avatar_url: None,
+                access_token: "tok".to_string(),
+                refresh_token: None,
+                expires_at: None,
+                scopes: vec!["chat:read".to_string()],
+            })
+            .expect("upsert account");
+    }
+
+    let mut rt = AppRuntime::new(cfg, false).expect("rt");
+    for i in 100..600 {
+        rt.ingest_message(
+            sample_message(
+                &format!("home-{i}"),
+                Platform::Twitch,
+                "satont",
+                "100",
+                "Satont",
+                &format!("home msg {i}"),
+                1_700_000_000_000 + i * 1_000,
+            ),
+            false,
+        );
+    }
+
+    // Deliver 50 strictly older messages [0..50): Home buffer (capacity 500) must keep [100..600).
+    for i in 0..50 {
+        rt.ingest_message(
+            sample_message(
+                &format!("home-{i}"),
+                Platform::Twitch,
+                "satont",
+                "100",
+                "Satont",
+                &format!("old home msg {i}"),
+                1_700_000_000_000 + i * 1_000,
+            ),
+            false,
+        );
+    }
+
+    let home_buf = rt.channel_messages.get(HOME_TAB_ID).expect("home buf");
+    assert_eq!(home_buf.len(), 500);
+    assert_eq!(home_buf.front().expect("first").message.id, "home-100");
+    assert_eq!(home_buf.back().expect("last").message.id, "home-599");
+}

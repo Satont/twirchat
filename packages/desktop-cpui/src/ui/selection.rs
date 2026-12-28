@@ -238,6 +238,29 @@ pub fn has_active_selection() -> Option<String> {
     })
 }
 
+#[cfg(test)]
+pub(super) fn visible_rendered_rows_for_pane(panel_id: &str) -> (Rect, Vec<usize>) {
+    let guard = selection_store().lock().unwrap_or_else(|e| e.into_inner());
+    let Some(st) = guard.get(panel_id) else {
+        return (Rect::default(), Vec::new());
+    };
+    let list_rect = st.list_rect;
+    let mut rows: Vec<usize> = st
+        .frame_units
+        .iter()
+        .filter(|u| {
+            u.rect.w > 0.0
+                && u.rect.h > 0.0
+                && u.rect.y + u.rect.h > list_rect.y
+                && u.rect.y < list_rect.y + list_rect.h
+        })
+        .map(|u| u.row_idx)
+        .collect();
+    rows.sort_unstable();
+    rows.dedup();
+    (list_rect, rows)
+}
+
 /// Copies the currently active chat text selection (from any pane) to the system clipboard.
 pub fn copy_active_selection(ui: &mut Ui<'_>) -> bool {
     let text = {
