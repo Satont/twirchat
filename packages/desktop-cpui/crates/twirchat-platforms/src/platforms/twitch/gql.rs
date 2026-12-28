@@ -3,12 +3,14 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::domain::sanitize_display_text;
-use crate::net::auth::{TWITCH_WEB_CLIENT_ID, TwitchWebSession};
+use crate::net::auth::{TWITCH_TV_CLIENT_ID, TWITCH_WEB_CLIENT_ID, TwitchWebSession};
 use crate::net::error::NetError;
 use crate::net::http::build_http_client;
 use crate::platforms::events::PinnedChatMessage;
 
 const TWITCH_GQL_CLIENT_VERSION: &str = "ef928475-9403-42f2-8a34-55784bd08e16";
+const TWITCH_TV_ORIGIN: &str = "https://android.tv.twitch.tv";
+const TWITCH_TV_REFERER: &str = "https://android.tv.twitch.tv/";
 const GET_PINNED_CHAT_HASH: &str =
     "2d099d4c9b6af80a07d8440140c4f3dbb04d516b35c401aab7ce8f60765308d5";
 
@@ -17,6 +19,9 @@ const VOTE_IN_POLL_MUTATION: &str = "mutation VoteInPoll($input:VoteInPollInput!
 const PREDICTION_CONTEXT_QUERY: &str = "query ChannelPointsPredictionContext($channelLogin:String!){channel(name:$channelLogin){id activePredictionEvents{id title status predictionWindowSeconds createdAt lockedAt outcomes{id title totalUsers totalPoints color}} lockedPredictionEvents{id title status predictionWindowSeconds createdAt lockedAt outcomes{id title totalUsers totalPoints color}}}}";
 const MAKE_PREDICTION_MUTATION: &str = "mutation MakePrediction($input:MakePredictionInput!){makePrediction(input:$input){prediction{id points outcome{id title}} error{code}}}";
 const REDEEM_CUSTOM_REWARD_MUTATION: &str = "mutation RedeemCustomReward($input:RedeemCommunityPointsCustomRewardInput!){redeemCommunityPointsCustomReward(input:$input){redemption{id} error{code}}}";
+const SEND_HIGHLIGHTED_MESSAGE_MUTATION: &str = "mutation SendHighlightedChatMessage($input:SendHighlightedChatMessageInput!){sendHighlightedChatMessage(input:$input){balance error{code}}}";
+const SEND_SUBS_ONLY_MESSAGE_MUTATION: &str = "mutation SendSubsOnlyMessage($input:SendChatMessageThroughSubscriberModeInput!){sendChatMessageThroughSubscriberMode(input:$input){balance error{code}}}";
+const UNLOCK_RANDOM_SUB_EMOTE_MUTATION: &str = "mutation UnlockRandomSubscriberEmote($input:UnlockRandomSubscriberEmoteInput!){unlockRandomSubscriberEmote(input:$input){balance emote{id token} error{code}}}";
 const FOLLOW_USER_MUTATION: &str = "mutation FollowUser($input:FollowUserInput!){followUser(input:$input){follow{disableNotifications} error{code}}}";
 const UNFOLLOW_USER_MUTATION: &str = "mutation UnfollowUser($input:UnfollowUserInput!){unfollowUser(input:$input){follow{user{id}} error{code}}}";
 const PIN_MESSAGE_MUTATION: &str = "mutation PinChatMessage($input:PinChatMessageInput!){pinChatMessage(input:$input){pinnedChatMessage{id} error{code}}}";
@@ -62,10 +67,12 @@ pub struct GqlPredictionOutcome {
 
 #[derive(Debug, Clone, Default)]
 pub struct GqlChannelPointsContext {
+    pub broadcaster_id: Option<String>,
     pub rewards: Vec<crate::platforms::twitch::helix::HelixCustomReward>,
     pub points_balance: Option<u64>,
     pub points_name: Option<String>,
     pub points_image_url: Option<String>,
+    pub viewer_is_subscriber: bool,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -99,6 +106,30 @@ impl TwitchGqlClient {
         })
     }
 
+    fn apply_gql_headers(
+        &self,
+        req: reqwest::RequestBuilder,
+        session: Option<&TwitchWebSession>,
+    ) -> reqwest::RequestBuilder {
+        let mut req = req
+            .header("X-Device-Id", &self.device_id)
+            .header("Client-Session-Id", &self.session_id)
+            .header("Client-Version", TWITCH_GQL_CLIENT_VERSION);
+        if let Some(sess) = session {
+            req = req
+                .header("Client-Id", &sess.client_id)
+                .header("Authorization", format!("OAuth {}", sess.token));
+            if sess.client_id == TWITCH_TV_CLIENT_ID {
+                req = req
+                    .header("Origin", TWITCH_TV_ORIGIN)
+                    .header("Referer", TWITCH_TV_REFERER);
+            }
+        } else {
+            req = req.header("Client-Id", TWITCH_WEB_CLIENT_ID);
+        }
+        req
+    }
+
     async fn execute(
         &self,
         session: &TwitchWebSession,
@@ -112,12 +143,7 @@ impl TwitchGqlClient {
             "variables": variables,
         });
         let resp = self
-            .http
-            .post(&self.endpoint)
-            .header("Client-Id", &session.client_id)
-            .header("Authorization", format!("OAuth {}", session.token))
-            .header("X-Device-Id", &self.device_id)
-            .header("Client-Session-Id", &self.session_id)
+            .apply_gql_headers(self.http.post(&self.endpoint), Some(session))
             .json(&payload)
             .send()
             .await?;
@@ -337,7 +363,7 @@ impl TwitchGqlClient {
 
     pub async fn fetch_channel_points_context(
         &self,
-        session: &TwitchWebSession,
+        session: Option<&TwitchWebSession>,
         channel_login: &str,
     ) -> Result<GqlChannelPointsContext, NetError> {
         let login = channel_login
@@ -358,136 +384,106 @@ impl TwitchGqlClient {
             }
         });
         let resp = self
-            .http
-            .post(&self.endpoint)
-            .header("Client-ID", &session.client_id)
-            .header("Authorization", format!("OAuth {}", session.token))
+            .apply_gql_headers(self.http.post(&self.endpoint), session)
             .json(&body)
             .send()
             .await?;
         let status = resp.status();
-        let json: serde_json::Value = resp.json().await.unwrap_or(serde_json::Value::Null);
+        let text = resp.text().await?;
+        if status.as_u16() == 401 {
+            return Err(NetError::AuthRequired(
+                "Twitch GQL web/points session rejected".to_string(),
+            ));
+        }
         if !status.is_success() {
             return Err(NetError::HttpStatus {
                 status: status.as_u16(),
                 body: format!("Twitch GQL ChannelPointsContext HTTP {status}"),
             });
         }
+        let json: serde_json::Value = serde_json::from_str(&text)?;
+        parse_channel_points_context_response(&json)
+    }
 
-        let mut ctx = GqlChannelPointsContext::default();
-        let Some(channel) = json.pointer("/data/community/channel") else {
-            return Ok(ctx);
-        };
-        let Some(settings) = channel.get("communityPointsSettings") else {
-            return Ok(ctx);
-        };
-        if settings.get("isEnabled").and_then(|v| v.as_bool()) == Some(false) {
-            return Ok(ctx);
-        }
-        ctx.points_name = settings
-            .get("name")
-            .and_then(|v| v.as_str())
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_string);
-        ctx.points_image_url = [
-            "/image/url",
-            "/image/url4x",
-            "/defaultImage/url",
-            "/defaultImage/url4x",
-        ]
-        .iter()
-        .find_map(|p| settings.pointer(p).and_then(|v| v.as_str()))
-        .filter(|s| !s.is_empty())
-        .map(str::to_string);
-        ctx.points_balance = channel
-            .pointer("/self/communityPoints/balance")
-            .and_then(|v| v.as_u64());
-
-        if let Some(autos) = settings.get("automaticRewards").and_then(|v| v.as_array()) {
-            for r in autos {
-                let id = r
-                    .get("id")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("")
-                    .to_string();
-                let rtype = r.get("type").and_then(|v| v.as_str()).unwrap_or("");
-                let title = match rtype {
-                    "SEND_HIGHLIGHTED_MESSAGE" => "Highlight My Message",
-                    "SINGLE_MESSAGE_BYPASS_SUB_MODE" => "Send a Message in Sub-Only Mode",
-                    "RANDOM_SUB_EMOTE_UNLOCK" => "Unlock a Random Sub Emote",
-                    "CHOSEN_SUB_EMOTE_UNLOCK" => "Choose an Emote to Unlock",
-                    "CHOSEN_MODIFIED_SUB_EMOTE_UNLOCK" => "Modify a Single Emote",
-                    _ => continue,
-                };
-                let cost = r
-                    .get("cost")
-                    .or_else(|| r.get("defaultCost"))
-                    .and_then(|v| v.as_u64())
-                    .unwrap_or(0);
-                let is_enabled = r.get("isEnabled").and_then(|v| v.as_bool()).unwrap_or(true);
-                if id.is_empty() || cost == 0 || !is_enabled {
-                    continue;
-                }
-                ctx.rewards
-                    .push(crate::platforms::twitch::helix::HelixCustomReward {
-                        id,
-                        title: title.to_string(),
-                        prompt: String::new(),
-                        cost,
-                        is_enabled,
-                        is_paused: false,
-                        is_user_input_required: matches!(
-                            rtype,
-                            "SEND_HIGHLIGHTED_MESSAGE" | "SINGLE_MESSAGE_BYPASS_SUB_MODE"
-                        ),
-                    });
+    pub async fn redeem_automatic_reward(
+        &self,
+        session: &TwitchWebSession,
+        channel_id: &str,
+        automatic_type: &str,
+        cost: u64,
+        text_input: Option<&str>,
+    ) -> Result<String, NetError> {
+        let tx_id = Uuid::new_v4().simple().to_string();
+        match automatic_type {
+            "SEND_HIGHLIGHTED_MESSAGE" => {
+                let message = text_input.map(str::trim).unwrap_or("");
+                let resp = self
+                    .execute(
+                        session,
+                        "SendHighlightedChatMessage",
+                        SEND_HIGHLIGHTED_MESSAGE_MUTATION,
+                        serde_json::json!({
+                            "input": {
+                                "channelID": channel_id,
+                                "cost": cost,
+                                "message": message,
+                                "transactionID": tx_id,
+                            }
+                        }),
+                    )
+                    .await?;
+                check_mutation_error(&resp, "/data/sendHighlightedChatMessage/error/code")?;
+                Ok(String::new())
             }
-        }
-
-        if let Some(customs) = settings.get("customRewards").and_then(|v| v.as_array()) {
-            for r in customs {
-                if r.get("pricingType")
-                    .and_then(|v| v.as_str())
-                    .is_some_and(|p| p != "POINTS")
-                {
-                    continue;
-                }
-                let id = r
-                    .get("id")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("")
-                    .to_string();
-                let title = r
-                    .get("title")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("")
-                    .to_string();
-                let cost = r.get("cost").and_then(|v| v.as_u64()).unwrap_or(0);
-                if id.is_empty() || title.is_empty() || cost == 0 {
-                    continue;
-                }
-                ctx.rewards
-                    .push(crate::platforms::twitch::helix::HelixCustomReward {
-                        id,
-                        title,
-                        prompt: r
-                            .get("prompt")
-                            .and_then(|v| v.as_str())
-                            .unwrap_or("")
-                            .to_string(),
-                        cost,
-                        is_enabled: r.get("isEnabled").and_then(|v| v.as_bool()).unwrap_or(true),
-                        is_paused: r.get("isPaused").and_then(|v| v.as_bool()).unwrap_or(false),
-                        is_user_input_required: r
-                            .get("isUserInputRequired")
-                            .and_then(|v| v.as_bool())
-                            .unwrap_or(false),
-                    });
+            "SINGLE_MESSAGE_BYPASS_SUB_MODE" => {
+                let message = text_input.map(str::trim).unwrap_or("");
+                let resp = self
+                    .execute(
+                        session,
+                        "SendSubsOnlyMessage",
+                        SEND_SUBS_ONLY_MESSAGE_MUTATION,
+                        serde_json::json!({
+                            "input": {
+                                "channelID": channel_id,
+                                "cost": cost,
+                                "message": message,
+                                "transactionID": tx_id,
+                            }
+                        }),
+                    )
+                    .await?;
+                check_mutation_error(
+                    &resp,
+                    "/data/sendChatMessageThroughSubscriberMode/error/code",
+                )?;
+                Ok(String::new())
             }
+            "RANDOM_SUB_EMOTE_UNLOCK" => {
+                let resp = self
+                    .execute(
+                        session,
+                        "UnlockRandomSubscriberEmote",
+                        UNLOCK_RANDOM_SUB_EMOTE_MUTATION,
+                        serde_json::json!({
+                            "input": {
+                                "channelID": channel_id,
+                                "cost": cost,
+                                "transactionID": tx_id,
+                            }
+                        }),
+                    )
+                    .await?;
+                check_mutation_error(&resp, "/data/unlockRandomSubscriberEmote/error/code")?;
+                Ok(resp
+                    .pointer("/data/unlockRandomSubscriberEmote/emote/token")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string())
+            }
+            other => Err(NetError::Protocol(format!(
+                "Automatic reward '{other}' requires emote selection on Twitch"
+            ))),
         }
-
-        Ok(ctx)
     }
 
     pub async fn redeem_custom_reward(
@@ -771,4 +767,255 @@ fn check_mutation_error(resp: &serde_json::Value, error_ptr: &str) -> Result<(),
         return Err(NetError::Protocol(format!("Twitch GQL error: {code}")));
     }
     Ok(())
+}
+
+fn automatic_reward_order(rtype: &str) -> u8 {
+    match rtype {
+        "SEND_HIGHLIGHTED_MESSAGE" => 0,
+        "RANDOM_SUB_EMOTE_UNLOCK" => 1,
+        "SINGLE_MESSAGE_BYPASS_SUB_MODE" => 2,
+        "CHOSEN_SUB_EMOTE_UNLOCK" => 3,
+        "CHOSEN_MODIFIED_SUB_EMOTE_UNLOCK" => 4,
+        _ => 99,
+    }
+}
+
+fn extract_gql_image_url(val: &serde_json::Value, pointers: &[&str]) -> Option<String> {
+    pointers
+        .iter()
+        .find_map(|p| val.pointer(p).and_then(|v| v.as_str()))
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
+fn extract_hex_color(val: &serde_json::Value) -> Option<String> {
+    let raw = val
+        .get("backgroundColor")
+        .and_then(|v| v.as_str())
+        .or_else(|| val.get("defaultBackgroundColor").and_then(|v| v.as_str()))
+        .map(str::trim)?;
+    if raw.len() == 7 && raw.starts_with('#') && raw[1..].bytes().all(|b| b.is_ascii_hexdigit()) {
+        Some(raw.to_string())
+    } else {
+        None
+    }
+}
+
+/// Parses a Twitch `ChannelPointsContext` GQL response (either single `{ ... }` or batched `[ { ... } ]`).
+pub fn parse_channel_points_context_response(
+    payload: &serde_json::Value,
+) -> Result<GqlChannelPointsContext, NetError> {
+    let json = payload
+        .as_array()
+        .and_then(|arr| arr.first())
+        .unwrap_or(payload);
+    if let Some(errors) = json.get("errors").and_then(|e| e.as_array())
+        && !errors.is_empty()
+    {
+        let msg = errors[0]
+            .get("message")
+            .and_then(|m| m.as_str())
+            .unwrap_or("Twitch GQL error");
+        return Err(NetError::Protocol(msg.to_string()));
+    }
+
+    let mut ctx = GqlChannelPointsContext {
+        broadcaster_id: json
+            .pointer("/data/community/id")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string),
+        viewer_is_subscriber: json
+            .pointer("/data/community/self/subscriptionBenefit")
+            .and_then(|v| v.as_object())
+            .is_some_and(|obj| !obj.is_empty()),
+        ..GqlChannelPointsContext::default()
+    };
+
+    let Some(channel) = json.pointer("/data/community/channel") else {
+        return Ok(ctx);
+    };
+    let Some(settings) = channel.get("communityPointsSettings") else {
+        return Ok(ctx);
+    };
+    if settings.get("isEnabled").and_then(|v| v.as_bool()) == Some(false) {
+        return Ok(ctx);
+    }
+    ctx.points_name = settings
+        .get("name")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    ctx.points_image_url = extract_gql_image_url(
+        settings,
+        &[
+            "/image/url2x",
+            "/image/url",
+            "/image/url4x",
+            "/defaultImage/url2x",
+            "/defaultImage/url",
+            "/defaultImage/url4x",
+        ],
+    );
+    ctx.points_balance = channel
+        .pointer("/self/communityPoints/balance")
+        .and_then(|v| v.as_u64());
+
+    let mut auto_rewards = Vec::new();
+    if let Some(autos) = settings.get("automaticRewards").and_then(|v| v.as_array()) {
+        for r in autos {
+            if r.get("pricingType")
+                .and_then(|v| v.as_str())
+                .is_some_and(|p| p != "POINTS")
+            {
+                continue;
+            }
+            let id = r
+                .get("id")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            let rtype = r.get("type").and_then(|v| v.as_str()).unwrap_or("");
+            let title = match rtype {
+                "SEND_HIGHLIGHTED_MESSAGE" => "Highlight My Message",
+                "SINGLE_MESSAGE_BYPASS_SUB_MODE" => "Send a Message in Sub-Only Mode",
+                "RANDOM_SUB_EMOTE_UNLOCK" => "Unlock a Random Sub Emote",
+                "CHOSEN_SUB_EMOTE_UNLOCK" => "Choose an Emote to Unlock",
+                "CHOSEN_MODIFIED_SUB_EMOTE_UNLOCK" => "Modify a Single Emote",
+                _ => continue,
+            };
+            // Twitch omits or sets `cost: null` for uncustomized automatic rewards and provides `defaultCost`.
+            let cost = r
+                .get("cost")
+                .and_then(|v| v.as_u64())
+                .or_else(|| r.get("defaultCost").and_then(|v| v.as_u64()))
+                .unwrap_or(0);
+            let is_enabled = r.get("isEnabled").and_then(|v| v.as_bool()).unwrap_or(true);
+            if id.is_empty() || cost == 0 || !is_enabled {
+                continue;
+            }
+            let image_url = extract_gql_image_url(
+                r,
+                &[
+                    "/image/url2x",
+                    "/image/url4x",
+                    "/image/url",
+                    "/defaultImage/url2x",
+                    "/defaultImage/url4x",
+                    "/defaultImage/url",
+                ],
+            );
+            let cooldown_expires_at = r
+                .get("cooldownExpiresAt")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
+            auto_rewards.push((
+                automatic_reward_order(rtype),
+                crate::platforms::twitch::helix::HelixCustomReward {
+                    id,
+                    title: title.to_string(),
+                    prompt: String::new(),
+                    cost,
+                    is_enabled,
+                    is_paused: false,
+                    is_user_input_required: matches!(
+                        rtype,
+                        "SEND_HIGHLIGHTED_MESSAGE" | "SINGLE_MESSAGE_BYPASS_SUB_MODE"
+                    ),
+                    is_in_stock: r.get("isInStock").and_then(|v| v.as_bool()).unwrap_or(true),
+                    background_color: extract_hex_color(r),
+                    image: None,
+                    default_image: None,
+                    image_url,
+                    automatic_type: Some(rtype.to_string()),
+                    is_hidden_for_subs: r
+                        .get("isHiddenForSubs")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false),
+                    cooldown_expires_at,
+                },
+            ));
+        }
+    }
+    auto_rewards.sort_by_key(|(order, _)| *order);
+    ctx.rewards
+        .extend(auto_rewards.into_iter().map(|(_, reward)| reward));
+
+    if let Some(customs) = settings.get("customRewards").and_then(|v| v.as_array()) {
+        for r in customs {
+            if r.get("pricingType")
+                .and_then(|v| v.as_str())
+                .is_some_and(|p| p != "POINTS")
+            {
+                continue;
+            }
+            let id = r
+                .get("id")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            let title = r
+                .get("title")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            let cost = r
+                .get("cost")
+                .and_then(|v| v.as_u64())
+                .or_else(|| r.get("defaultCost").and_then(|v| v.as_u64()))
+                .unwrap_or(0);
+            if id.is_empty() || title.is_empty() || cost == 0 {
+                continue;
+            }
+            let image_url = extract_gql_image_url(
+                r,
+                &[
+                    "/image/url2x",
+                    "/image/url4x",
+                    "/image/url",
+                    "/defaultImage/url2x",
+                    "/defaultImage/url4x",
+                    "/defaultImage/url",
+                ],
+            );
+            let cooldown_expires_at = r
+                .get("cooldownExpiresAt")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
+            ctx.rewards
+                .push(crate::platforms::twitch::helix::HelixCustomReward {
+                    id,
+                    title,
+                    prompt: r
+                        .get("prompt")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string(),
+                    cost,
+                    is_enabled: r.get("isEnabled").and_then(|v| v.as_bool()).unwrap_or(true),
+                    is_paused: r.get("isPaused").and_then(|v| v.as_bool()).unwrap_or(false),
+                    is_user_input_required: r
+                        .get("isUserInputRequired")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false),
+                    is_in_stock: r.get("isInStock").and_then(|v| v.as_bool()).unwrap_or(true),
+                    background_color: extract_hex_color(r),
+                    image: None,
+                    default_image: None,
+                    image_url,
+                    automatic_type: None,
+                    is_hidden_for_subs: false,
+                    cooldown_expires_at,
+                });
+        }
+    }
+
+    Ok(ctx)
 }

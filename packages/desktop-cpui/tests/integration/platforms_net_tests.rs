@@ -3464,3 +3464,334 @@ async fn twitch_gql_redeem_custom_reward_sends_prompt_and_pricing_type() {
     assert_eq!(inputs[1]["prompt"], serde_json::Value::Null);
     assert_eq!(inputs[1]["textInput"], "hello chat");
 }
+
+#[tokio::test]
+async fn twitch_gql_channel_points_context_parses_null_cost_automatic_rewards_images_and_custom_name()
+ {
+    use axum::http::HeaderMap;
+    use twirchat_cpui::net::auth::TWITCH_TV_CLIENT_ID;
+    use twirchat_cpui::platforms::twitch::{HelixCustomReward, TwitchGqlClient};
+
+    struct SeenGqlHeaders {
+        client_id: Option<String>,
+        auth: Option<String>,
+        origin: Option<String>,
+    }
+
+    let seen_headers: Arc<Mutex<Vec<SeenGqlHeaders>>> = Arc::new(Mutex::new(Vec::new()));
+    let seen_clone = seen_headers.clone();
+
+    let app = Router::new().route(
+        "/gql",
+        post(move |headers: HeaderMap, Json(body): Json<serde_json::Value>| {
+            let seen_clone = seen_clone.clone();
+            async move {
+                let client_id = headers
+                    .get("client-id")
+                    .and_then(|v| v.to_str().ok())
+                    .map(str::to_string);
+                let auth = headers
+                    .get("authorization")
+                    .and_then(|v| v.to_str().ok())
+                    .map(str::to_string);
+                let origin = headers
+                    .get("origin")
+                    .and_then(|v| v.to_str().ok())
+                    .map(str::to_string);
+                seen_clone.lock().await.push(SeenGqlHeaders {
+                    client_id,
+                    auth,
+                    origin,
+                });
+
+                let login = body
+                    .pointer("/variables/channelLogin")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                if login == "disabled_channel" {
+                    return Json(serde_json::json!({
+                        "data": {
+                            "community": {
+                                "id": "999",
+                                "channel": {
+                                    "self": { "communityPoints": { "balance": 0 } },
+                                    "communityPointsSettings": {
+                                        "isEnabled": false,
+                                        "name": "Unused"
+                                    }
+                                }
+                            }
+                        }
+                    }));
+                }
+
+                Json(serde_json::json!({
+                    "data": {
+                        "community": {
+                            "id": "108670086",
+                            "self": {
+                                "subscriptionBenefit": null
+                            },
+                            "channel": {
+                                "self": {
+                                    "communityPoints": {
+                                        "balance": 0
+                                    }
+                                },
+                                "communityPointsSettings": {
+                                    "isEnabled": true,
+                                    "name": "Souls",
+                                    "image": {
+                                        "url": "https://static-cdn.jtvnw.net/channel-points-icons/108670086/icon-1.png",
+                                        "url2x": "https://static-cdn.jtvnw.net/channel-points-icons/108670086/icon-2.png",
+                                        "url4x": "https://static-cdn.jtvnw.net/channel-points-icons/108670086/icon-4.png"
+                                    },
+                                    "automaticRewards": [
+                                        {
+                                            "id": "108670086:CELEBRATION",
+                                            "type": "CELEBRATION",
+                                            "pricingType": "BITS",
+                                            "cost": null,
+                                            "defaultCost": 0,
+                                            "isEnabled": true,
+                                            "defaultBackgroundColor": "#6EC46D",
+                                            "defaultImage": { "url2x": "https://example.invalid/flame-2.png" }
+                                        },
+                                        {
+                                            "id": "108670086:SINGLE_MESSAGE_BYPASS_SUB_MODE",
+                                            "type": "SINGLE_MESSAGE_BYPASS_SUB_MODE",
+                                            "pricingType": "POINTS",
+                                            "cost": null,
+                                            "defaultCost": 350,
+                                            "isEnabled": true,
+                                            "isHiddenForSubs": true,
+                                            "isInStock": true,
+                                            "backgroundColor": null,
+                                            "defaultBackgroundColor": "#9146FF",
+                                            "image": null,
+                                            "defaultImage": { "url2x": "https://example.invalid/subsonly-2.png" }
+                                        },
+                                        {
+                                            "id": "108670086:SEND_HIGHLIGHTED_MESSAGE",
+                                            "type": "SEND_HIGHLIGHTED_MESSAGE",
+                                            "pricingType": "POINTS",
+                                            "cost": null,
+                                            "defaultCost": 100,
+                                            "isEnabled": true,
+                                            "isHiddenForSubs": false,
+                                            "isInStock": true,
+                                            "backgroundColor": null,
+                                            "defaultBackgroundColor": "#FF6905",
+                                            "image": null,
+                                            "defaultImage": { "url2x": "https://example.invalid/highlight-2.png" }
+                                        }
+                                    ],
+                                    "customRewards": [
+                                        {
+                                            "id": "custom-1",
+                                            "title": "7TV emote",
+                                            "cost": 1024,
+                                            "pricingType": "POINTS",
+                                            "prompt": "Paste link",
+                                            "isEnabled": true,
+                                            "isPaused": false,
+                                            "isInStock": true,
+                                            "isUserInputRequired": true,
+                                            "backgroundColor": "#597C79",
+                                            "image": {
+                                                "url": "https://example.invalid/custom-1.png",
+                                                "url2x": "https://example.invalid/custom-2.png"
+                                            },
+                                            "defaultImage": {
+                                                "url2x": "https://example.invalid/default-2.png"
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    }
+                }))
+            }
+        }),
+    );
+
+    let addr = spawn_axum(app).await;
+    let gql = TwitchGqlClient::new(format!("http://{addr}/gql")).unwrap();
+    let tv_sess = TwitchWebSession {
+        token: "tv-tok".to_string(),
+        user_id: "108670086".to_string(),
+        username: "lanoreeazy".to_string(),
+        client_id: TWITCH_TV_CLIENT_ID.to_string(),
+        expires_at: None,
+        refresh_token: None,
+    };
+
+    let ctx = gql
+        .fetch_channel_points_context(Some(&tv_sess), "#Lanoreeazy")
+        .await
+        .expect("fetch authenticated context");
+    assert_eq!(ctx.broadcaster_id.as_deref(), Some("108670086"));
+    assert_eq!(ctx.points_name.as_deref(), Some("Souls"));
+    assert_eq!(
+        ctx.points_image_url.as_deref(),
+        Some("https://static-cdn.jtvnw.net/channel-points-icons/108670086/icon-2.png")
+    );
+    assert_eq!(ctx.points_balance, Some(0));
+    assert!(!ctx.viewer_is_subscriber);
+    // BITS reward excluded; automatic rewards sorted with Highlight first, then Sub-Only, then custom.
+    assert_eq!(ctx.rewards.len(), 3);
+    assert_eq!(ctx.rewards[0].title, "Highlight My Message");
+    assert_eq!(ctx.rewards[0].cost, 100);
+    assert_eq!(ctx.rewards[0].background_color.as_deref(), Some("#FF6905"));
+    assert_eq!(
+        ctx.rewards[0].resolved_image_url(),
+        Some("https://example.invalid/highlight-2.png")
+    );
+    assert_eq!(
+        ctx.rewards[0].automatic_type.as_deref(),
+        Some("SEND_HIGHLIGHTED_MESSAGE")
+    );
+    assert!(!ctx.rewards[0].is_hidden_for_subs);
+
+    assert_eq!(ctx.rewards[1].title, "Send a Message in Sub-Only Mode");
+    assert_eq!(ctx.rewards[1].cost, 350);
+    assert!(ctx.rewards[1].is_hidden_for_subs);
+
+    assert_eq!(ctx.rewards[2].id, "custom-1");
+    assert_eq!(ctx.rewards[2].background_color.as_deref(), Some("#597C79"));
+    assert_eq!(
+        ctx.rewards[2].resolved_image_url(),
+        Some("https://example.invalid/custom-2.png")
+    );
+
+    // Anonymous fetch also works (for channels without a web/points session).
+    let anon_ctx = gql
+        .fetch_channel_points_context(None, "lanoreeazy")
+        .await
+        .expect("fetch anonymous context");
+    assert_eq!(anon_ctx.rewards.len(), 3);
+    assert_eq!(anon_ctx.points_name.as_deref(), Some("Souls"));
+
+    // Disabled channel points returns empty rewards and no balance.
+    let disabled_ctx = gql
+        .fetch_channel_points_context(None, "disabled_channel")
+        .await
+        .expect("fetch disabled context");
+    assert!(disabled_ctx.rewards.is_empty());
+    assert!(disabled_ctx.points_balance.is_none());
+    assert!(disabled_ctx.points_name.is_none());
+
+    let headers = seen_headers.lock().await;
+    assert_eq!(headers[0].client_id.as_deref(), Some(TWITCH_TV_CLIENT_ID));
+    assert_eq!(headers[0].auth.as_deref(), Some("OAuth tv-tok"));
+    assert_eq!(
+        headers[0].origin.as_deref(),
+        Some("https://android.tv.twitch.tv")
+    );
+    assert_eq!(headers[1].client_id.as_deref(), Some(TWITCH_WEB_CLIENT_ID));
+    assert!(headers[1].auth.is_none());
+
+    // Helix custom reward deserialization preserves image/default_image/background_color.
+    let helix_reward: HelixCustomReward = serde_json::from_value(serde_json::json!({
+        "id": "r-helix-1",
+        "title": "Hydrate",
+        "cost": 250,
+        "prompt": "Drink water",
+        "is_enabled": true,
+        "is_paused": false,
+        "is_user_input_required": false,
+        "is_in_stock": true,
+        "background_color": "#00C7AC",
+        "image": null,
+        "default_image": {
+            "url_1x": "https://example.invalid/default-1.png",
+            "url_2x": "https://example.invalid/default-2.png",
+            "url_4x": "https://example.invalid/default-4.png"
+        }
+    }))
+    .expect("deserialize helix custom reward");
+    assert_eq!(helix_reward.background_color.as_deref(), Some("#00C7AC"));
+    assert_eq!(
+        helix_reward.resolved_image_url(),
+        Some("https://example.invalid/default-2.png")
+    );
+}
+
+#[tokio::test]
+async fn twitch_gql_redeem_automatic_reward_sends_expected_mutation() {
+    use twirchat_cpui::platforms::twitch::TwitchGqlClient;
+
+    let seen_ops: Arc<Mutex<Vec<(String, serde_json::Value)>>> = Arc::new(Mutex::new(Vec::new()));
+    let seen_clone = seen_ops.clone();
+
+    let app = Router::new().route(
+        "/gql",
+        post(move |Json(body): Json<serde_json::Value>| {
+            let seen_clone = seen_clone.clone();
+            async move {
+                let op = body
+                    .get("operationName")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let input = body
+                    .pointer("/variables/input")
+                    .cloned()
+                    .unwrap_or(serde_json::Value::Null);
+                seen_clone.lock().await.push((op.clone(), input));
+                match op.as_str() {
+                    "SendHighlightedChatMessage" => Json(serde_json::json!({
+                        "data": { "sendHighlightedChatMessage": { "balance": 900, "error": null } }
+                    })),
+                    "UnlockRandomSubscriberEmote" => Json(serde_json::json!({
+                        "data": {
+                            "unlockRandomSubscriberEmote": {
+                                "balance": 580,
+                                "emote": { "id": "em-1", "token": "lanoreeHype" },
+                                "error": null
+                            }
+                        }
+                    })),
+                    _ => Json(serde_json::json!({ "data": {} })),
+                }
+            }
+        }),
+    );
+
+    let addr = spawn_axum(app).await;
+    let gql = TwitchGqlClient::new(format!("http://{addr}/gql")).unwrap();
+    let sess = TwitchWebSession {
+        token: "tok".to_string(),
+        user_id: "10".to_string(),
+        username: "viewer".to_string(),
+        client_id: TWITCH_WEB_CLIENT_ID.to_string(),
+        expires_at: None,
+        refresh_token: None,
+    };
+
+    gql.redeem_automatic_reward(
+        &sess,
+        "108670086",
+        "SEND_HIGHLIGHTED_MESSAGE",
+        100,
+        Some("Hello!"),
+    )
+    .await
+    .expect("highlight message");
+
+    let unlocked = gql
+        .redeem_automatic_reward(&sess, "108670086", "RANDOM_SUB_EMOTE_UNLOCK", 320, None)
+        .await
+        .expect("unlock random emote");
+    assert_eq!(unlocked, "lanoreeHype");
+
+    let ops = seen_ops.lock().await;
+    assert_eq!(ops.len(), 2);
+    assert_eq!(ops[0].0, "SendHighlightedChatMessage");
+    assert_eq!(ops[0].1["channelID"], "108670086");
+    assert_eq!(ops[0].1["cost"], 100);
+    assert_eq!(ops[0].1["message"], "Hello!");
+    assert_eq!(ops[1].0, "UnlockRandomSubscriberEmote");
+    assert_eq!(ops[1].1["cost"], 320);
+}
