@@ -889,3 +889,319 @@ fn render_empty_pane_state(
         ui_state.open_add_channel(Some(panel_id.to_string()), None);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+    use std::time::{Duration, Instant};
+
+    use cpui::{Context, Offscreen, Theme};
+    use tempfile::TempDir;
+
+    use super::selection;
+    use crate::assets::fonts::build_registered_font_set;
+    use crate::config::AppConfig;
+    use crate::model::{
+        AccountUpsert, ChatAuthor, ChatTheme, MessageKind, NormalizedChatMessage, Platform,
+    };
+    use crate::platforms::events::PlatformRuntimeEvent;
+    use crate::runtime::{AppRuntime, RuntimeSignal, channel_buffer_key};
+    use crate::store::{AccountStore, Database, MessageStore};
+    use crate::ui::TwirChatApp;
+
+    fn test_config(dir: &Path) -> AppConfig {
+        let db_path = dir.join("db.sqlite").to_string_lossy().to_string();
+        AppConfig::from_lookup(
+            |k| match k {
+                "DB_PATH" => Some(db_path.clone()),
+                _ => None,
+            },
+            dir,
+        )
+    }
+
+    fn make_msg(id: &str, channel: &str, text: &str, ts_ms: i64) -> NormalizedChatMessage {
+        NormalizedChatMessage {
+            id: id.to_string(),
+            local_twitch_echo_id: None,
+            platform: Platform::Twitch,
+            channel_id: channel.to_string(),
+            author: ChatAuthor {
+                id: "100".to_string(),
+                username: Some("satont".to_string()),
+                display_name: "Satont".to_string(),
+                color: Some("#3b82f6".to_string()),
+                avatar_url: None,
+                badges: Vec::new(),
+            },
+            text: text.to_string(),
+            emotes: Vec::new(),
+            timestamp_ms: ts_ms,
+            kind: MessageKind::Message,
+            metadata: None,
+            reply: None,
+            delivery: None,
+        }
+    }
+
+    #[test]
+    fn startup_persisted_messages_are_scrolled_to_latest_row_in_modern_and_compact() {
+        for chat_theme in [ChatTheme::Modern, ChatTheme::Compact] {
+            let tmp = TempDir::new().expect("tempdir");
+            let cfg = test_config(tmp.path());
+            {
+                let db = Database::open(&cfg.db_path).expect("open db");
+                AccountStore::new(db.clone())
+                    .upsert(&AccountUpsert {
+                        id: "acc-1".to_string(),
+                        platform: Platform::Twitch,
+                        platform_user_id: "100".to_string(),
+                        username: "satont".to_string(),
+                        display_name: "Satont".to_string(),
+                        avatar_url: None,
+                        access_token: "tok".to_string(),
+                        refresh_token: None,
+                        expires_at: None,
+                        scopes: vec!["chat:read".to_string()],
+                    })
+                    .expect("upsert");
+                let store = MessageStore::new(db);
+                let msgs: Vec<NormalizedChatMessage> = (0..200)
+                    .map(|i| {
+                        let text = if i % 5 == 0 {
+                            format!(
+                                "Long wrapped message number {i} with plenty of text so row height differs significantly from the estimated row height in cpui virtual list rendering"
+                            )
+                        } else {
+                            format!("Short msg {i}")
+                        };
+                        make_msg(&format!("m-{i}"), "satont", &text, 1_700_000_000_000 + i * 1000)
+                    })
+                    .collect();
+                store.save_many(&msgs, None).expect("save_many");
+            }
+
+            let mut rt = AppRuntime::new(cfg, false).expect("runtime");
+            rt.prefs.app_settings.chat_theme = chat_theme;
+            let (font_set, reg_fonts) = build_registered_font_set(
+                &rt.prefs.app_settings.font_family,
+                &rt.prefs.app_settings.chat_font_family,
+            );
+            let mut app = TwirChatApp::new(rt, reg_fonts);
+            let mut target = Offscreen::new(1280.0, 800.0, 1.0).expect("offscreen");
+            let mut ctx = Context::new(Theme::dark());
+            ctx.set_fonts(font_set);
+
+            let t0 = Instant::now();
+            for frame in 0..4 {
+                ctx.input.time = Some(t0 + Duration::from_millis(frame * 16));
+                let _ = ctx.frame(&mut target, &mut app);
+            }
+
+            let pane_id = app
+                .ui_state
+                .active_rendered_panes
+                .iter()
+                .next()
+                .cloned()
+                .expect("pane");
+            let pane = app.ui_state.pane_mut(&pane_id);
+            let (list_rect, visible_rows) = selection::visible_rendered_rows_for_pane(&pane_id);
+            assert!(
+                !pane.scroll_paused,
+                "{chat_theme:?}: pane should not be scroll_paused on startup; list_rect={list_rect:?}, visible={visible_rows:?}"
+            );
+            assert!(
+                visible_rows.contains(&199),
+                "{chat_theme:?}: latest message (row 199) must be visible on startup; list_rect={list_rect:?}, visible={visible_rows:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn watched_channel_reopen_with_history_preload_keeps_latest_persisted_message_visible() {
+        let tmp = TempDir::new().expect("tempdir");
+        let cfg = test_config(tmp.path());
+
+        // Session 1: open watched channel, receive older messages, send latest message, close.
+        {
+            let mut rt = AppRuntime::new(cfg.clone(), false).expect("rt1");
+            let _ = rt
+                .add_watched_channel(Platform::Twitch, "targetchan", true, None)
+                .expect("add watched");
+            for i in 180..200 {
+                rt.ingest_message(
+                    make_msg(
+                        &format!("m-{i}"),
+                        "targetchan",
+                        &format!("Persisted msg {i}"),
+                        1_700_000_000_000 + i * 1000,
+                    ),
+                    true,
+                );
+            }
+            rt.flush_persistence();
+        }
+
+        // Session 2: reopen app, select watched tab, render startup frames, then receive
+        // Twitch recent-messages ChatBatch containing older messages [0..180) + [180..200).
+        let mut rt = AppRuntime::new(cfg, false).expect("rt2");
+        let watched_id = rt
+            .watched_channels
+            .iter()
+            .find(|w| w.channel_slug == "targetchan")
+            .expect("watched")
+            .id
+            .clone();
+        rt.select_tab(&watched_id);
+
+        let (font_set, reg_fonts) = build_registered_font_set(
+            &rt.prefs.app_settings.font_family,
+            &rt.prefs.app_settings.chat_font_family,
+        );
+        let mut app = TwirChatApp::new(rt, reg_fonts);
+        let mut target = Offscreen::new(1280.0, 800.0, 1.0).expect("offscreen");
+        let mut ctx = Context::new(Theme::dark());
+        ctx.set_fonts(font_set);
+
+        let t0 = Instant::now();
+        for frame in 0..3 {
+            ctx.input.time = Some(t0 + Duration::from_millis(frame * 16));
+            let _ = ctx.frame(&mut target, &mut app);
+        }
+
+        // Deliver async Twitch recent-messages preload (200 messages: 0..200).
+        let preload_batch: Vec<NormalizedChatMessage> = (0..200)
+            .map(|i| {
+                make_msg(
+                    &format!("m-{i}"),
+                    "targetchan",
+                    &format!("History msg {i}"),
+                    1_700_000_000_000 + i * 1000,
+                )
+            })
+            .collect();
+        app.runtime.enqueue_signal(RuntimeSignal::PlatformEvent(
+            PlatformRuntimeEvent::ChatBatch(preload_batch),
+        ));
+        for frame in 3..7 {
+            ctx.input.time = Some(t0 + Duration::from_millis(frame * 16));
+            let _ = ctx.frame(&mut target, &mut app);
+        }
+
+        let key = channel_buffer_key(Platform::Twitch, "targetchan");
+        let buf = app.runtime.channel_messages.get(&key).expect("buf");
+        assert_eq!(buf.len(), 200);
+        assert_eq!(
+            buf.back().expect("last").message.id,
+            "m-199",
+            "latest persisted message must remain at the bottom of the buffer after ChatBatch"
+        );
+
+        let pane_id = app
+            .ui_state
+            .active_rendered_panes
+            .iter()
+            .next()
+            .cloned()
+            .expect("pane");
+        let pane = app.ui_state.pane_mut(&pane_id);
+        let (list_rect, visible_rows) = selection::visible_rendered_rows_for_pane(&pane_id);
+        assert!(
+            !pane.scroll_paused,
+            "pane must stay unpaused after ChatBatch; list_rect={list_rect:?}, visible={visible_rows:?}"
+        );
+        assert!(
+            visible_rows.contains(&199),
+            "latest message (row 199) must remain visible at bottom of chat after ChatBatch; list_rect={list_rect:?}, visible={visible_rows:?}"
+        );
+    }
+
+    #[test]
+    fn non_overflowing_chat_stays_scrolled_to_latest_when_history_preload_prepends_older_rows() {
+        let tmp = TempDir::new().expect("tempdir");
+        let cfg = test_config(tmp.path());
+
+        // Session 1: only 5 messages persisted (shorter than viewport).
+        {
+            let mut rt = AppRuntime::new(cfg.clone(), false).expect("rt1");
+            let _ = rt
+                .add_watched_channel(Platform::Twitch, "smallchan", true, None)
+                .expect("add watched");
+            for i in 195..200 {
+                rt.ingest_message(
+                    make_msg(
+                        &format!("s-{i}"),
+                        "smallchan",
+                        &format!("Recent sent msg {i}"),
+                        1_700_000_000_000 + i * 1000,
+                    ),
+                    true,
+                );
+            }
+            rt.flush_persistence();
+        }
+
+        // Session 2: reopen, render 5 messages (no overflow), then receive 200-msg ChatBatch.
+        let mut rt = AppRuntime::new(cfg, false).expect("rt2");
+        let watched_id = rt
+            .watched_channels
+            .iter()
+            .find(|w| w.channel_slug == "smallchan")
+            .expect("watched")
+            .id
+            .clone();
+        rt.select_tab(&watched_id);
+
+        let (font_set, reg_fonts) = build_registered_font_set(
+            &rt.prefs.app_settings.font_family,
+            &rt.prefs.app_settings.chat_font_family,
+        );
+        let mut app = TwirChatApp::new(rt, reg_fonts);
+        let mut target = Offscreen::new(1280.0, 800.0, 1.0).expect("offscreen");
+        let mut ctx = Context::new(Theme::dark());
+        ctx.set_fonts(font_set);
+
+        let t0 = Instant::now();
+        for frame in 0..3 {
+            ctx.input.time = Some(t0 + Duration::from_millis(frame * 16));
+            let _ = ctx.frame(&mut target, &mut app);
+        }
+
+        let preload_batch: Vec<NormalizedChatMessage> = (0..200)
+            .map(|i| {
+                make_msg(
+                    &format!("s-{i}"),
+                    "smallchan",
+                    &format!("History msg {i}"),
+                    1_700_000_000_000 + i * 1000,
+                )
+            })
+            .collect();
+        app.runtime.enqueue_signal(RuntimeSignal::PlatformEvent(
+            PlatformRuntimeEvent::ChatBatch(preload_batch),
+        ));
+        for frame in 3..7 {
+            ctx.input.time = Some(t0 + Duration::from_millis(frame * 16));
+            let _ = ctx.frame(&mut target, &mut app);
+        }
+
+        let pane_id = app
+            .ui_state
+            .active_rendered_panes
+            .iter()
+            .next()
+            .cloned()
+            .expect("pane");
+        let pane = app.ui_state.pane_mut(&pane_id);
+        let (list_rect, visible_rows) = selection::visible_rendered_rows_for_pane(&pane_id);
+        assert!(
+            !pane.scroll_paused,
+            "pane must stay unpaused when history prepends into a short chat; list_rect={list_rect:?}, visible={visible_rows:?}"
+        );
+        assert!(
+            visible_rows.contains(&199),
+            "latest message (row 199) must remain visible at bottom; list_rect={list_rect:?}, visible={visible_rows:?}"
+        );
+    }
+}

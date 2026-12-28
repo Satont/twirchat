@@ -2179,7 +2179,7 @@ impl AppRuntime {
             if !self.channel_messages.contains_key(&buf_key) && !wc.is_plugin_transport() {
                 let query = ChatHistoryQuery {
                     platform: Some(wc.platform),
-                    channel_id: Some(wc.channel_slug.clone()),
+                    channel_id: Some(buf_channel.into_owned()),
                     limit: Some(WATCHED_BUFFER_CAPACITY),
                     ..ChatHistoryQuery::default()
                 };
@@ -2206,7 +2206,7 @@ impl AppRuntime {
         for wc in &watched_to_load {
             let query = ChatHistoryQuery {
                 platform: Some(wc.platform),
-                channel_id: Some(wc.channel_slug.clone()),
+                channel_id: Some(wc.buffer_channel_id().into_owned()),
                 limit: Some(WATCHED_BUFFER_CAPACITY),
                 ..ChatHistoryQuery::default()
             };
@@ -5248,19 +5248,21 @@ impl AppRuntime {
         let is_real_twitch_msg = row.message.platform == Platform::Twitch
             && row.message.local_twitch_echo_id.is_none()
             && !row.message.id.starts_with("local-echo-");
+        let is_synthetic_local_echo =
+            row.message.platform == Platform::Twitch && row.message.id.starts_with("local-echo-");
 
         if is_real_twitch_msg && let Some(deque) = self.channel_messages.get_mut(buffer_key) {
             if identities.contains(&identity) {
-                if let Some(existing) = deque.iter_mut().rev().find(|r| {
+                if let Some(pos) = deque.iter().rposition(|r| {
                     r.message.platform == Platform::Twitch
                         && r.message.channel_id == row.message.channel_id
                         && r.message.id == row.message.id
                         && r.message.local_twitch_echo_id.is_some()
                 }) {
-                    let preserved_key = existing.row_key;
+                    let preserved_key = deque[pos].row_key;
                     let mut upgraded = (*row).clone();
                     upgraded.row_key = preserved_key;
-                    *existing = Arc::new(upgraded);
+                    replace_row_chronologically(deque, pos, Arc::new(upgraded));
                     self.bump_buffer_revision(buffer_key);
                     return true;
                 }
@@ -5270,18 +5272,7 @@ impl AppRuntime {
             if let Some(pos) = deque.iter().rposition(|r| {
                 r.message.platform == Platform::Twitch
                     && r.message.id.starts_with("local-echo-")
-                    && r.message.channel_id == row.message.channel_id
-                    && r.message.kind == row.message.kind
-                    && r.message.text == row.message.text
-                    && (row.message.timestamp_ms - r.message.timestamp_ms).abs() <= 5_000
-                    && ((!r.message.author.id.is_empty()
-                        && r.message.author.id == row.message.author.id)
-                        || r.message
-                            .author
-                            .username
-                            .as_deref()
-                            .zip(row.message.author.username.as_deref())
-                            .is_some_and(|(a, b)| a.eq_ignore_ascii_case(b)))
+                    && matches_twitch_local_echo(&r.message, &row.message)
             }) {
                 let old_echo = &deque[pos];
                 let old_identity = chat_message_identity(
@@ -5294,19 +5285,45 @@ impl AppRuntime {
                 identities.insert(identity);
                 let mut upgraded = (*row).clone();
                 upgraded.row_key = preserved_key;
-                deque[pos] = Arc::new(upgraded);
+                replace_row_chronologically(deque, pos, Arc::new(upgraded));
                 self.bump_buffer_revision(buffer_key);
                 return true;
             }
         }
 
-        if !identities.insert(identity) {
+        // Conversely, if a synthetic `local-echo-...` arrives after its matching real Twitch
+        // PRIVMSG (live race or SQLite reload under clock skew), drop the duplicate echo.
+        if is_synthetic_local_echo
+            && let Some(deque) = self.channel_messages.get(buffer_key)
+            && deque.iter().rev().any(|r| {
+                r.message.platform == Platform::Twitch
+                    && r.message.local_twitch_echo_id.is_none()
+                    && !r.message.id.starts_with("local-echo-")
+                    && matches_twitch_local_echo(&r.message, &row.message)
+            })
+        {
+            return false;
+        }
+
+        if identities.contains(&identity) {
             return false;
         }
         let deque = self
             .channel_messages
             .entry(buffer_key.to_string())
             .or_insert_with(|| VecDeque::with_capacity(capacity));
+
+        // When a bounded buffer is already full, ignore incoming historical messages strictly
+        // older than the oldest retained row instead of evicting newer messages.
+        if deque.len() >= capacity
+            && deque
+                .front()
+                .is_some_and(|oldest| row.message.timestamp_ms < oldest.message.timestamp_ms)
+        {
+            return false;
+        }
+
+        identities.insert(identity);
         let mut evicted_authors: Vec<(Platform, String)> = Vec::new();
         while deque.len() >= capacity {
             if let Some(evicted) = deque.pop_front() {
@@ -5324,10 +5341,9 @@ impl AppRuntime {
         }
         let new_author = (!row.message.author.id.is_empty())
             .then(|| (row.message.platform, row.message.author.id.clone()));
-        if buffer_key == HOME_TAB_ID
-            && deque
-                .back()
-                .is_some_and(|last| row.message.timestamp_ms < last.message.timestamp_ms)
+        if deque
+            .back()
+            .is_some_and(|last| row.message.timestamp_ms < last.message.timestamp_ms)
         {
             let pos = deque.partition_point(|r| r.message.timestamp_ms <= row.message.timestamp_ms);
             deque.insert(pos, row);
@@ -6010,7 +6026,7 @@ impl AppRuntime {
         if !self.channel_messages.contains_key(&buf_key) {
             let query = ChatHistoryQuery {
                 platform: Some(wc.platform),
-                channel_id: Some(wc.channel_slug.clone()),
+                channel_id: Some(buf_channel.into_owned()),
                 limit: Some(WATCHED_BUFFER_CAPACITY),
                 ..ChatHistoryQuery::default()
             };
@@ -11172,5 +11188,40 @@ fn is_kick_auth_retryable(err: &crate::net::error::NetError) -> bool {
                     && (body.contains("401") || body.to_ascii_lowercase().contains("unauthorized")))
         }
         _ => false,
+    }
+}
+
+fn matches_twitch_local_echo(a: &NormalizedChatMessage, b: &NormalizedChatMessage) -> bool {
+    a.channel_id == b.channel_id
+        && a.kind == b.kind
+        && a.text == b.text
+        && (a.timestamp_ms - b.timestamp_ms).abs() <= 5_000
+        && ((!a.author.id.is_empty() && a.author.id == b.author.id)
+            || a.author
+                .username
+                .as_deref()
+                .zip(b.author.username.as_deref())
+                .is_some_and(|(lhs, rhs)| lhs.eq_ignore_ascii_case(rhs)))
+}
+
+fn replace_row_chronologically(
+    deque: &mut VecDeque<Arc<EnrichedChatRow>>,
+    pos: usize,
+    row: Arc<EnrichedChatRow>,
+) {
+    let ts = row.message.timestamp_ms;
+    let out_of_order_left = pos
+        .checked_sub(1)
+        .and_then(|prev| deque.get(prev))
+        .is_some_and(|prev| prev.message.timestamp_ms > ts);
+    let out_of_order_right = deque
+        .get(pos + 1)
+        .is_some_and(|next| next.message.timestamp_ms < ts);
+    if out_of_order_left || out_of_order_right {
+        deque.remove(pos);
+        let target = deque.partition_point(|r| r.message.timestamp_ms <= ts);
+        deque.insert(target, row);
+    } else {
+        deque[pos] = row;
     }
 }
