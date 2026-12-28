@@ -3606,6 +3606,35 @@ async fn twitch_gql_channel_points_context_parses_null_cost_automatic_rewards_im
                                                 "url2x": "https://example.invalid/default-2.png"
                                             }
                                         }
+                                    ],
+                                    "emoteVariants": [
+                                        {
+                                            "id": "emotesv2_111",
+                                            "isUnlockable": true,
+                                            "emote": {
+                                                "id": "emotesv2_111",
+                                                "token": "linaryHey"
+                                            },
+                                            "modifications": [
+                                                {
+                                                    "id": "emotesv2_111_BW",
+                                                    "emote": {
+                                                        "id": "emotesv2_111_BW",
+                                                        "token": "linaryHey_BW"
+                                                    },
+                                                    "modifier": { "id": "MOD_BW" }
+                                                }
+                                            ]
+                                        },
+                                        {
+                                            "id": "emotesv2_222",
+                                            "isUnlockable": false,
+                                            "emote": {
+                                                "id": "emotesv2_222",
+                                                "token": "linaryLamp"
+                                            },
+                                            "modifications": []
+                                        }
                                     ]
                                 }
                             }
@@ -3664,6 +3693,25 @@ async fn twitch_gql_channel_points_context_parses_null_cost_automatic_rewards_im
         ctx.rewards[2].resolved_image_url(),
         Some("https://example.invalid/custom-2.png")
     );
+    assert_eq!(ctx.unlockable_emotes.len(), 2);
+    assert_eq!(ctx.unlockable_emotes[0].id, "emotesv2_111");
+    assert_eq!(ctx.unlockable_emotes[0].token, "linaryHey");
+    assert!(ctx.unlockable_emotes[0].is_unlockable);
+    assert_eq!(ctx.unlockable_emotes[0].modifications.len(), 1);
+    assert_eq!(
+        ctx.unlockable_emotes[0].modifications[0].id,
+        "emotesv2_111_BW"
+    );
+    assert_eq!(
+        ctx.unlockable_emotes[0].modifications[0].token,
+        "linaryHey_BW"
+    );
+    assert_eq!(
+        ctx.unlockable_emotes[0].modifications[0].modifier_id,
+        "MOD_BW"
+    );
+    assert_eq!(ctx.unlockable_emotes[1].id, "emotesv2_222");
+    assert!(!ctx.unlockable_emotes[1].is_unlockable);
 
     // Anonymous fetch also works (for channels without a web/points session).
     let anon_ctx = gql
@@ -3720,7 +3768,7 @@ async fn twitch_gql_channel_points_context_parses_null_cost_automatic_rewards_im
 
 #[tokio::test]
 async fn twitch_gql_redeem_automatic_reward_sends_expected_mutation() {
-    use twirchat_cpui::platforms::twitch::TwitchGqlClient;
+    use twirchat_cpui::platforms::twitch::{RedeemAutomaticRewardInput, TwitchGqlClient};
 
     let seen_ops: Arc<Mutex<Vec<(String, serde_json::Value)>>> = Arc::new(Mutex::new(Vec::new()));
     let seen_clone = seen_ops.clone();
@@ -3753,6 +3801,22 @@ async fn twitch_gql_redeem_automatic_reward_sends_expected_mutation() {
                             }
                         }
                     })),
+                    "UnlockChosenSubscriberEmote" => Json(serde_json::json!({
+                        "data": {
+                            "unlockChosenSubscriberEmote": {
+                                "balance": 500,
+                                "error": null
+                            }
+                        }
+                    })),
+                    "UnlockChosenModifiedSubscriberEmote" => Json(serde_json::json!({
+                        "data": {
+                            "unlockChosenModifiedSubscriberEmote": {
+                                "balance": 420,
+                                "error": null
+                            }
+                        }
+                    })),
                     _ => Json(serde_json::json!({ "data": {} })),
                 }
             }
@@ -3770,28 +3834,105 @@ async fn twitch_gql_redeem_automatic_reward_sends_expected_mutation() {
         refresh_token: None,
     };
 
-    gql.redeem_automatic_reward(
-        &sess,
-        "108670086",
-        "SEND_HIGHLIGHTED_MESSAGE",
-        100,
-        Some("Hello!"),
-    )
-    .await
-    .expect("highlight message");
+    let hl = gql
+        .redeem_automatic_reward(
+            &sess,
+            RedeemAutomaticRewardInput {
+                channel_id: "108670086",
+                automatic_type: "SEND_HIGHLIGHTED_MESSAGE",
+                cost: 100,
+                text_input: Some("Hello!"),
+                emote_id: None,
+            },
+        )
+        .await
+        .expect("highlight message");
+    assert_eq!(hl.balance, Some(900));
 
     let unlocked = gql
-        .redeem_automatic_reward(&sess, "108670086", "RANDOM_SUB_EMOTE_UNLOCK", 320, None)
+        .redeem_automatic_reward(
+            &sess,
+            RedeemAutomaticRewardInput {
+                channel_id: "108670086",
+                automatic_type: "RANDOM_SUB_EMOTE_UNLOCK",
+                cost: 320,
+                text_input: None,
+                emote_id: None,
+            },
+        )
         .await
         .expect("unlock random emote");
-    assert_eq!(unlocked, "lanoreeHype");
+    assert_eq!(unlocked.unlocked_emote_id.as_deref(), Some("em-1"));
+    assert_eq!(
+        unlocked.unlocked_emote_token.as_deref(),
+        Some("lanoreeHype")
+    );
+    assert_eq!(unlocked.balance, Some(580));
+
+    // Chosen sub emote unlock requires an emote_id.
+    let missing_emote = gql
+        .redeem_automatic_reward(
+            &sess,
+            RedeemAutomaticRewardInput {
+                channel_id: "108670086",
+                automatic_type: "CHOSEN_SUB_EMOTE_UNLOCK",
+                cost: 80,
+                text_input: None,
+                emote_id: None,
+            },
+        )
+        .await;
+    assert!(missing_emote.is_err());
+
+    let chosen = gql
+        .redeem_automatic_reward(
+            &sess,
+            RedeemAutomaticRewardInput {
+                channel_id: "108670086",
+                automatic_type: "CHOSEN_SUB_EMOTE_UNLOCK",
+                cost: 80,
+                text_input: None,
+                emote_id: Some("emotesv2_111"),
+            },
+        )
+        .await
+        .expect("unlock chosen emote");
+    assert_eq!(chosen.unlocked_emote_id.as_deref(), Some("emotesv2_111"));
+    assert_eq!(chosen.balance, Some(500));
+
+    let modified = gql
+        .redeem_automatic_reward(
+            &sess,
+            RedeemAutomaticRewardInput {
+                channel_id: "108670086",
+                automatic_type: "CHOSEN_MODIFIED_SUB_EMOTE_UNLOCK",
+                cost: 80,
+                text_input: None,
+                emote_id: Some("emotesv2_111_BW"),
+            },
+        )
+        .await
+        .expect("unlock modified emote");
+    assert_eq!(
+        modified.unlocked_emote_id.as_deref(),
+        Some("emotesv2_111_BW")
+    );
+    assert_eq!(modified.balance, Some(420));
 
     let ops = seen_ops.lock().await;
-    assert_eq!(ops.len(), 2);
+    assert_eq!(ops.len(), 4);
     assert_eq!(ops[0].0, "SendHighlightedChatMessage");
     assert_eq!(ops[0].1["channelID"], "108670086");
     assert_eq!(ops[0].1["cost"], 100);
     assert_eq!(ops[0].1["message"], "Hello!");
     assert_eq!(ops[1].0, "UnlockRandomSubscriberEmote");
     assert_eq!(ops[1].1["cost"], 320);
+    assert_eq!(ops[2].0, "UnlockChosenSubscriberEmote");
+    assert_eq!(ops[2].1["channelID"], "108670086");
+    assert_eq!(ops[2].1["emoteID"], "emotesv2_111");
+    assert_eq!(ops[2].1["cost"], 80);
+    assert_eq!(ops[3].0, "UnlockChosenModifiedSubscriberEmote");
+    assert_eq!(ops[3].1["channelID"], "108670086");
+    assert_eq!(ops[3].1["emoteID"], "emotesv2_111_BW");
+    assert_eq!(ops[3].1["cost"], 80);
 }
