@@ -22,6 +22,8 @@ const REDEEM_CUSTOM_REWARD_MUTATION: &str = "mutation RedeemCustomReward($input:
 const SEND_HIGHLIGHTED_MESSAGE_MUTATION: &str = "mutation SendHighlightedChatMessage($input:SendHighlightedChatMessageInput!){sendHighlightedChatMessage(input:$input){balance error{code}}}";
 const SEND_SUBS_ONLY_MESSAGE_MUTATION: &str = "mutation SendSubsOnlyMessage($input:SendChatMessageThroughSubscriberModeInput!){sendChatMessageThroughSubscriberMode(input:$input){balance error{code}}}";
 const UNLOCK_RANDOM_SUB_EMOTE_MUTATION: &str = "mutation UnlockRandomSubscriberEmote($input:UnlockRandomSubscriberEmoteInput!){unlockRandomSubscriberEmote(input:$input){balance emote{id token} error{code}}}";
+const UNLOCK_CHOSEN_SUB_EMOTE_MUTATION: &str = "mutation UnlockChosenSubscriberEmote($input:UnlockChosenSubscriberEmoteInput!){unlockChosenSubscriberEmote(input:$input){balance error{code}}}";
+const UNLOCK_MODIFIED_SUB_EMOTE_MUTATION: &str = "mutation UnlockChosenModifiedSubscriberEmote($input:UnlockChosenModifiedSubscriberEmoteInput!){unlockChosenModifiedSubscriberEmote(input:$input){balance error{code}}}";
 const FOLLOW_USER_MUTATION: &str = "mutation FollowUser($input:FollowUserInput!){followUser(input:$input){follow{disableNotifications} error{code}}}";
 const UNFOLLOW_USER_MUTATION: &str = "mutation UnfollowUser($input:UnfollowUserInput!){unfollowUser(input:$input){follow{user{id}} error{code}}}";
 const PIN_MESSAGE_MUTATION: &str = "mutation PinChatMessage($input:PinChatMessageInput!){pinChatMessage(input:$input){pinnedChatMessage{id} error{code}}}";
@@ -65,14 +67,49 @@ pub struct GqlPredictionOutcome {
     pub color: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GqlEmoteModification {
+    pub id: String,
+    pub token: String,
+    pub modifier_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GqlUnlockableEmote {
+    pub id: String,
+    pub token: String,
+    pub is_unlockable: bool,
+    #[serde(default)]
+    pub modifications: Vec<GqlEmoteModification>,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct GqlChannelPointsContext {
     pub broadcaster_id: Option<String>,
     pub rewards: Vec<crate::platforms::twitch::helix::HelixCustomReward>,
+    pub unlockable_emotes: Vec<GqlUnlockableEmote>,
     pub points_balance: Option<u64>,
     pub points_name: Option<String>,
     pub points_image_url: Option<String>,
     pub viewer_is_subscriber: bool,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct RedeemAutomaticRewardInput<'a> {
+    pub channel_id: &'a str,
+    pub automatic_type: &'a str,
+    pub cost: u64,
+    pub text_input: Option<&'a str>,
+    pub emote_id: Option<&'a str>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RedeemAutomaticRewardResult {
+    pub unlocked_emote_id: Option<String>,
+    pub unlocked_emote_token: Option<String>,
+    pub balance: Option<u64>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -408,15 +445,12 @@ impl TwitchGqlClient {
     pub async fn redeem_automatic_reward(
         &self,
         session: &TwitchWebSession,
-        channel_id: &str,
-        automatic_type: &str,
-        cost: u64,
-        text_input: Option<&str>,
-    ) -> Result<String, NetError> {
+        params: RedeemAutomaticRewardInput<'_>,
+    ) -> Result<RedeemAutomaticRewardResult, NetError> {
         let tx_id = Uuid::new_v4().simple().to_string();
-        match automatic_type {
+        match params.automatic_type {
             "SEND_HIGHLIGHTED_MESSAGE" => {
-                let message = text_input.map(str::trim).unwrap_or("");
+                let message = params.text_input.map(str::trim).unwrap_or("");
                 let resp = self
                     .execute(
                         session,
@@ -424,8 +458,8 @@ impl TwitchGqlClient {
                         SEND_HIGHLIGHTED_MESSAGE_MUTATION,
                         serde_json::json!({
                             "input": {
-                                "channelID": channel_id,
-                                "cost": cost,
+                                "channelID": params.channel_id,
+                                "cost": params.cost,
                                 "message": message,
                                 "transactionID": tx_id,
                             }
@@ -433,10 +467,15 @@ impl TwitchGqlClient {
                     )
                     .await?;
                 check_mutation_error(&resp, "/data/sendHighlightedChatMessage/error/code")?;
-                Ok(String::new())
+                Ok(RedeemAutomaticRewardResult {
+                    balance: resp
+                        .pointer("/data/sendHighlightedChatMessage/balance")
+                        .and_then(|v| v.as_u64()),
+                    ..RedeemAutomaticRewardResult::default()
+                })
             }
             "SINGLE_MESSAGE_BYPASS_SUB_MODE" => {
-                let message = text_input.map(str::trim).unwrap_or("");
+                let message = params.text_input.map(str::trim).unwrap_or("");
                 let resp = self
                     .execute(
                         session,
@@ -444,8 +483,8 @@ impl TwitchGqlClient {
                         SEND_SUBS_ONLY_MESSAGE_MUTATION,
                         serde_json::json!({
                             "input": {
-                                "channelID": channel_id,
-                                "cost": cost,
+                                "channelID": params.channel_id,
+                                "cost": params.cost,
                                 "message": message,
                                 "transactionID": tx_id,
                             }
@@ -456,7 +495,12 @@ impl TwitchGqlClient {
                     &resp,
                     "/data/sendChatMessageThroughSubscriberMode/error/code",
                 )?;
-                Ok(String::new())
+                Ok(RedeemAutomaticRewardResult {
+                    balance: resp
+                        .pointer("/data/sendChatMessageThroughSubscriberMode/balance")
+                        .and_then(|v| v.as_u64()),
+                    ..RedeemAutomaticRewardResult::default()
+                })
             }
             "RANDOM_SUB_EMOTE_UNLOCK" => {
                 let resp = self
@@ -466,22 +510,101 @@ impl TwitchGqlClient {
                         UNLOCK_RANDOM_SUB_EMOTE_MUTATION,
                         serde_json::json!({
                             "input": {
-                                "channelID": channel_id,
-                                "cost": cost,
+                                "channelID": params.channel_id,
+                                "cost": params.cost,
                                 "transactionID": tx_id,
                             }
                         }),
                     )
                     .await?;
                 check_mutation_error(&resp, "/data/unlockRandomSubscriberEmote/error/code")?;
-                Ok(resp
+                let unlocked_emote_id = resp
+                    .pointer("/data/unlockRandomSubscriberEmote/emote/id")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string);
+                let unlocked_emote_token = resp
                     .pointer("/data/unlockRandomSubscriberEmote/emote/token")
                     .and_then(|v| v.as_str())
-                    .unwrap_or("")
-                    .to_string())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string);
+                Ok(RedeemAutomaticRewardResult {
+                    unlocked_emote_id,
+                    unlocked_emote_token,
+                    balance: resp
+                        .pointer("/data/unlockRandomSubscriberEmote/balance")
+                        .and_then(|v| v.as_u64()),
+                })
+            }
+            "CHOSEN_SUB_EMOTE_UNLOCK" => {
+                let emote_id = params
+                    .emote_id
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .ok_or_else(|| NetError::Protocol("Select an emote to unlock.".to_string()))?;
+                let resp = self
+                    .execute(
+                        session,
+                        "UnlockChosenSubscriberEmote",
+                        UNLOCK_CHOSEN_SUB_EMOTE_MUTATION,
+                        serde_json::json!({
+                            "input": {
+                                "channelID": params.channel_id,
+                                "emoteID": emote_id,
+                                "cost": params.cost,
+                                "transactionID": tx_id,
+                            }
+                        }),
+                    )
+                    .await?;
+                check_mutation_error(&resp, "/data/unlockChosenSubscriberEmote/error/code")?;
+                Ok(RedeemAutomaticRewardResult {
+                    unlocked_emote_id: Some(emote_id.to_string()),
+                    unlocked_emote_token: None,
+                    balance: resp
+                        .pointer("/data/unlockChosenSubscriberEmote/balance")
+                        .and_then(|v| v.as_u64()),
+                })
+            }
+            "CHOSEN_MODIFIED_SUB_EMOTE_UNLOCK" => {
+                let emote_id = params
+                    .emote_id
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .ok_or_else(|| {
+                        NetError::Protocol("Select an emote modification to unlock.".to_string())
+                    })?;
+                let resp = self
+                    .execute(
+                        session,
+                        "UnlockChosenModifiedSubscriberEmote",
+                        UNLOCK_MODIFIED_SUB_EMOTE_MUTATION,
+                        serde_json::json!({
+                            "input": {
+                                "channelID": params.channel_id,
+                                "emoteID": emote_id,
+                                "cost": params.cost,
+                                "transactionID": tx_id,
+                            }
+                        }),
+                    )
+                    .await?;
+                check_mutation_error(
+                    &resp,
+                    "/data/unlockChosenModifiedSubscriberEmote/error/code",
+                )?;
+                Ok(RedeemAutomaticRewardResult {
+                    unlocked_emote_id: Some(emote_id.to_string()),
+                    unlocked_emote_token: None,
+                    balance: resp
+                        .pointer("/data/unlockChosenModifiedSubscriberEmote/balance")
+                        .and_then(|v| v.as_u64()),
+                })
             }
             other => Err(NetError::Protocol(format!(
-                "Automatic reward '{other}' requires emote selection on Twitch"
+                "Unsupported automatic reward '{other}'"
             ))),
         }
     }
@@ -802,6 +925,68 @@ fn extract_hex_color(val: &serde_json::Value) -> Option<String> {
     }
 }
 
+fn parse_unlockable_emote(val: &serde_json::Value) -> Option<GqlUnlockableEmote> {
+    let emote = val.get("emote");
+    let id = emote
+        .and_then(|e| e.get("id"))
+        .and_then(|v| v.as_str())
+        .or_else(|| val.get("id").and_then(|v| v.as_str()))
+        .map(str::trim)
+        .filter(|s| !s.is_empty())?
+        .to_string();
+    let token = emote
+        .and_then(|e| e.get("token"))
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())?
+        .to_string();
+    let is_unlockable = val
+        .get("isUnlockable")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let modifications = val
+        .get("modifications")
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|entry| {
+                    let mod_emote = entry.get("emote");
+                    let mod_id = mod_emote
+                        .and_then(|e| e.get("id"))
+                        .and_then(|v| v.as_str())
+                        .or_else(|| entry.get("id").and_then(|v| v.as_str()))
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())?
+                        .to_string();
+                    let mod_token = mod_emote
+                        .and_then(|e| e.get("token"))
+                        .and_then(|v| v.as_str())
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())?
+                        .to_string();
+                    let modifier_id = entry
+                        .pointer("/modifier/id")
+                        .and_then(|v| v.as_str())
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())?
+                        .to_string();
+                    Some(GqlEmoteModification {
+                        id: mod_id,
+                        token: mod_token,
+                        modifier_id,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    Some(GqlUnlockableEmote {
+        id,
+        token,
+        is_unlockable,
+        modifications,
+    })
+}
+
 /// Parses a Twitch `ChannelPointsContext` GQL response (either single `{ ... }` or batched `[ { ... } ]`).
 pub fn parse_channel_points_context_response(
     payload: &serde_json::Value,
@@ -1015,6 +1200,10 @@ pub fn parse_channel_points_context_response(
                     cooldown_expires_at,
                 });
         }
+    }
+
+    if let Some(variants) = settings.get("emoteVariants").and_then(|v| v.as_array()) {
+        ctx.unlockable_emotes = variants.iter().filter_map(parse_unlockable_emote).collect();
     }
 
     Ok(ctx)

@@ -225,6 +225,17 @@ impl RegistryInner {
     }
 }
 
+#[derive(Debug, Clone, Default)]
+pub struct UnlockedTwitchEmoteKeys {
+    /// Emote IDs currently entitled/unlocked for the viewer (from Helix `/chat/emotes/user`
+    /// and unlocked channel catalog entries).
+    pub unlocked_ids: HashSet<String>,
+    /// Channel-scoped emote names/tokens currently entitled/unlocked for the viewer.
+    pub unlocked_tokens: HashSet<String>,
+    /// Emote IDs specifically unlocked via Channel Points (base or modified variants).
+    pub channel_points_ids: HashSet<String>,
+}
+
 /// Thread-safe coordinator for emotes, badges, 7TV paints, author-scoped personal emote sets,
 /// and `EmotePicker` catalog queries.
 #[derive(Clone, Default)]
@@ -392,6 +403,65 @@ impl CosmeticsRegistry {
             g.user_twitch_emotes.insert(uid.to_string(), interned);
             g.prune_intern_pool_if_needed(true);
         }
+    }
+
+    /// Returns the Twitch emote IDs and channel-scoped tokens currently unlocked/entitled for
+    /// `user_id` on `channel_id`, combining Helix `/chat/emotes/user` and unlocked channel emotes.
+    pub fn unlocked_twitch_emote_keys(
+        &self,
+        channel_id: &str,
+        user_id: Option<&str>,
+        broadcaster_id: Option<&str>,
+    ) -> UnlockedTwitchEmoteKeys {
+        let mut out = UnlockedTwitchEmoteKeys::default();
+        let Some(uid) = user_id.map(str::trim).filter(|s| !s.is_empty()) else {
+            return out;
+        };
+        let Ok(guard) = self.inner.read() else {
+            return out;
+        };
+        let norm = Platform::Twitch.normalize_channel_id(channel_id);
+        let chan = (!norm.is_empty())
+            .then(|| guard.channels.get(&(Platform::Twitch, norm)))
+            .flatten();
+        let effective_bid = broadcaster_id
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .or_else(|| chan.and_then(|c| c.twitch_channel_owner_id.clone()));
+
+        if let Some(user_emotes) = guard.user_twitch_emotes.get(uid) {
+            for emote in user_emotes {
+                if emote.locked {
+                    continue;
+                }
+                out.unlocked_ids.insert(emote.id.clone());
+                if emote.is_channel_points_emote() {
+                    out.channel_points_ids.insert(emote.id.clone());
+                }
+                if effective_bid
+                    .as_deref()
+                    .is_some_and(|bid| emote.owner_id() == Some(bid))
+                {
+                    out.unlocked_tokens.insert(emote.name.clone());
+                }
+            }
+        }
+
+        if let Some(chan) = chan {
+            for emote in &chan.twitch_channel {
+                if emote.locked {
+                    continue;
+                }
+                out.unlocked_ids.insert(emote.id.clone());
+                out.unlocked_tokens.insert(emote.name.clone());
+                if emote.is_channel_points_emote() {
+                    out.channel_points_ids.insert(emote.id.clone());
+                }
+            }
+        }
+
+        out
     }
 
     /// Drops all channel-scoped emotes, compiled lookup maps, and FFZ room badges when a channel closes.

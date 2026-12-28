@@ -2131,6 +2131,8 @@ fn channel_points_own_channel_infinity_custom_name_and_rewards_popup_render() {
         ChannelPointsChannelData {
             broadcaster_id: Some("108670086".to_string()),
             rewards: vec![highlight_reward.clone(), sub_only_reward],
+            unlockable_emotes: Vec::new(),
+            recently_unlocked_emote_ids: std::collections::HashSet::new(),
             points_balance: Some(0),
             points_name: Some("Souls".to_string()),
             points_image_url: None,
@@ -2158,4 +2160,300 @@ fn channel_points_own_channel_infinity_custom_name_and_rewards_popup_render() {
     app.ui_state.dialogs_ui.channel_points.selected_reward_id = Some(highlight_reward.id);
     let detail_frame = ctx.frame(&mut target, &mut app);
     assert!(detail_frame.drawn);
+}
+
+#[test]
+fn channel_points_chosen_and_modified_emote_unlock_detects_already_unlocked_and_renders() {
+    use std::collections::HashSet;
+
+    use cpui::{Context, Offscreen};
+    use twirchat_cpui::assets::fonts::build_registered_font_set;
+    use twirchat_cpui::model::{
+        Account, EmoteCatalogEntry, EmoteOwnerInfo, EmoteProvider, EmoteSource, Language,
+    };
+    use twirchat_cpui::platforms::twitch::{
+        GqlEmoteModification, GqlUnlockableEmote, HelixCustomReward,
+    };
+    use twirchat_cpui::ui::TwirChatApp;
+    use twirchat_cpui::ui::drawers_modals::{
+        ChannelPointsChannelData, is_candidate_emote_fully_unlocked, is_emote_picker_reward,
+        is_reward_emote_unlocked, reward_candidate_emotes, reward_emote_unavailable_reason,
+    };
+
+    let tmp = TempDir::new().expect("tempdir");
+    let cfg = isolated_config(tmp.path());
+    let mut runtime = AppRuntime::new(cfg, false).expect("init runtime");
+    runtime.active_accounts.insert(
+        Platform::Twitch,
+        Account {
+            id: "acc-tw-viewer".to_string(),
+            platform: Platform::Twitch,
+            platform_user_id: "555".to_string(),
+            username: "viewer".to_string(),
+            display_name: "Viewer".to_string(),
+            avatar_url: None,
+            scopes: vec![],
+            created_at: 0,
+            updated_at: 0,
+        },
+    );
+
+    // Seed Helix user emotes: viewer has already unlocked `linaryHey` and `linaryHey_BW` via
+    // Channel Points on `linaryx` (broadcaster_id = 684505240).
+    runtime.cosmetics.set_user_twitch_emotes(
+        "555",
+        vec![
+            EmoteCatalogEntry {
+                id: "emotesv2_hey".to_string(),
+                name: "linaryHey".to_string(),
+                image_url:
+                    "https://static-cdn.jtvnw.net/emoticons/v2/emotesv2_hey/default/dark/2.0"
+                        .to_string(),
+                scale_urls: None,
+                provider: Some(EmoteProvider::Twitch),
+                source: Some(EmoteSource::Channel),
+                original_name: None,
+                animated: false,
+                zero_width: false,
+                aspect_ratio: Some(1.0),
+                tier: Some(1),
+                locked: false,
+                twitch_emote_type: Some("channel_points".to_string()),
+                owner: Some(Box::new(EmoteOwnerInfo {
+                    owner_id: Some("684505240".to_string()),
+                    owner_name: Some("linaryx".to_string()),
+                    owner_avatar_url: None,
+                })),
+            },
+            EmoteCatalogEntry {
+                id: "emotesv2_hey_BW".to_string(),
+                name: "linaryHey_BW".to_string(),
+                image_url:
+                    "https://static-cdn.jtvnw.net/emoticons/v2/emotesv2_hey_BW/default/dark/2.0"
+                        .to_string(),
+                scale_urls: None,
+                provider: Some(EmoteProvider::Twitch),
+                source: Some(EmoteSource::Channel),
+                original_name: None,
+                animated: false,
+                zero_width: false,
+                aspect_ratio: Some(1.0),
+                tier: None,
+                locked: false,
+                twitch_emote_type: Some("channel_points".to_string()),
+                owner: Some(Box::new(EmoteOwnerInfo {
+                    owner_id: Some("684505240".to_string()),
+                    owner_name: Some("linaryx".to_string()),
+                    owner_avatar_url: None,
+                })),
+            },
+        ],
+    );
+
+    let chosen_reward = HelixCustomReward {
+        id: "684505240:CHOSEN_SUB_EMOTE_UNLOCK".to_string(),
+        title: "Choose an Emote to Unlock".to_string(),
+        cost: 80,
+        prompt: String::new(),
+        is_enabled: true,
+        is_paused: false,
+        is_user_input_required: false,
+        is_in_stock: true,
+        background_color: Some("#1F695E".to_string()),
+        image: None,
+        default_image: None,
+        image_url: None,
+        automatic_type: Some("CHOSEN_SUB_EMOTE_UNLOCK".to_string()),
+        is_hidden_for_subs: true,
+        cooldown_expires_at: None,
+    };
+    let modify_reward = HelixCustomReward {
+        id: "684505240:CHOSEN_MODIFIED_SUB_EMOTE_UNLOCK".to_string(),
+        title: "Modify a Single Emote".to_string(),
+        cost: 80,
+        prompt: String::new(),
+        is_enabled: true,
+        is_paused: false,
+        is_user_input_required: false,
+        is_in_stock: true,
+        background_color: Some("#1F695E".to_string()),
+        image: None,
+        default_image: None,
+        image_url: None,
+        automatic_type: Some("CHOSEN_MODIFIED_SUB_EMOTE_UNLOCK".to_string()),
+        is_hidden_for_subs: false,
+        cooldown_expires_at: None,
+    };
+
+    assert!(is_emote_picker_reward(&chosen_reward));
+    assert!(is_emote_picker_reward(&modify_reward));
+
+    let unlockable_emotes = vec![
+        GqlUnlockableEmote {
+            id: "emotesv2_hey".to_string(),
+            token: "linaryHey".to_string(),
+            is_unlockable: true,
+            modifications: vec![
+                GqlEmoteModification {
+                    id: "emotesv2_hey_BW".to_string(),
+                    token: "linaryHey_BW".to_string(),
+                    modifier_id: "MOD_BW".to_string(),
+                },
+                GqlEmoteModification {
+                    id: "emotesv2_hey_HF".to_string(),
+                    token: "linaryHey_HF".to_string(),
+                    modifier_id: "MOD_HF".to_string(),
+                },
+            ],
+        },
+        GqlUnlockableEmote {
+            id: "emotesv2_note".to_string(),
+            token: "linaryNote".to_string(),
+            is_unlockable: true,
+            modifications: vec![GqlEmoteModification {
+                id: "emotesv2_note_BW".to_string(),
+                token: "linaryNote_BW".to_string(),
+                modifier_id: "MOD_BW".to_string(),
+            }],
+        },
+        GqlUnlockableEmote {
+            id: "emotesv2_lamp".to_string(),
+            token: "linaryLamp".to_string(),
+            is_unlockable: false,
+            modifications: vec![],
+        },
+    ];
+
+    let unlocked_keys =
+        runtime
+            .cosmetics
+            .unlocked_twitch_emote_keys("linaryx", Some("555"), Some("684505240"));
+    let mut recently_unlocked = HashSet::new();
+
+    // Non-unlockable `linaryLamp` is excluded; `linaryHey` (unlocked) and `linaryNote` (locked) are shown.
+    let candidates = reward_candidate_emotes(
+        &chosen_reward,
+        &unlockable_emotes,
+        &unlocked_keys,
+        &recently_unlocked,
+        false,
+    );
+    assert_eq!(candidates.len(), 2);
+    assert!(is_candidate_emote_fully_unlocked(
+        &chosen_reward,
+        candidates[0],
+        &unlocked_keys,
+        &recently_unlocked,
+        false,
+    ));
+    assert!(!is_candidate_emote_fully_unlocked(
+        &chosen_reward,
+        candidates[1],
+        &unlocked_keys,
+        &recently_unlocked,
+        false,
+    ));
+    assert!(
+        reward_emote_unavailable_reason(
+            &chosen_reward,
+            &unlockable_emotes,
+            &unlocked_keys,
+            &recently_unlocked,
+            false,
+            false,
+            Language::Ru,
+        )
+        .is_none()
+    );
+
+    // For Modify reward: `linaryHey_BW` is already unlocked, but `linaryHey_HF` is still available.
+    assert!(is_reward_emote_unlocked(
+        "emotesv2_hey_BW",
+        "linaryHey_BW",
+        &unlocked_keys,
+        &recently_unlocked,
+    ));
+    assert!(!is_reward_emote_unlocked(
+        "emotesv2_hey_HF",
+        "linaryHey_HF",
+        &unlocked_keys,
+        &recently_unlocked,
+    ));
+    assert!(!is_candidate_emote_fully_unlocked(
+        &modify_reward,
+        &unlockable_emotes[0],
+        &unlocked_keys,
+        &recently_unlocked,
+        false,
+    ));
+
+    // Once `linaryNote` is also unlocked in-session, all chosen emotes are unlocked -> unavailable.
+    recently_unlocked.insert("emotesv2_note".to_string());
+    assert!(
+        reward_emote_unavailable_reason(
+            &chosen_reward,
+            &unlockable_emotes,
+            &unlocked_keys,
+            &recently_unlocked,
+            false,
+            false,
+            Language::Ru,
+        )
+        .is_some()
+    );
+
+    // Offscreen render both CHOSEN_SUB_EMOTE_UNLOCK and CHOSEN_MODIFIED_SUB_EMOTE_UNLOCK views.
+    let (font_set, reg_fonts) = build_registered_font_set(
+        &runtime.prefs.app_settings.font_family,
+        &runtime.prefs.app_settings.chat_font_family,
+    );
+    let mut app = TwirChatApp::new(runtime, reg_fonts);
+    let _ = app
+        .runtime
+        .add_watched_channel(Platform::Twitch, "linaryx", true, None);
+    app.ui_state.dialogs_ui.channel_points.by_channel.insert(
+        "linaryx".to_string(),
+        ChannelPointsChannelData {
+            broadcaster_id: Some("684505240".to_string()),
+            rewards: vec![chosen_reward.clone(), modify_reward.clone()],
+            unlockable_emotes,
+            recently_unlocked_emote_ids: HashSet::new(),
+            points_balance: Some(35_456),
+            points_name: Some("Компараторы".to_string()),
+            points_image_url: None,
+            viewer_is_subscriber: false,
+            loading: false,
+            session_fingerprint: 0,
+            loaded_at: None,
+        },
+    );
+    let panel_id = app
+        .runtime
+        .tab_layouts
+        .get(&app.runtime.active_tab_id)
+        .and_then(|l| l.collect_panels().into_iter().next())
+        .map(|p| p.id.to_string())
+        .expect("linaryx panel");
+    app.ui_state.pane_mut(&panel_id).rewards_popup_open = true;
+
+    let mut target = Offscreen::new(1100.0, 720.0, 1.0).expect("offscreen");
+    let mut ctx = Context::new(app.runtime.resolved_theme.to_cpui_theme(14.0));
+    ctx.set_fonts(font_set);
+
+    app.ui_state
+        .dialogs_ui
+        .channel_points
+        .select_reward(chosen_reward.id);
+    app.ui_state.dialogs_ui.channel_points.selected_emote_id = Some("emotesv2_note".to_string());
+    let chosen_frame = ctx.frame(&mut target, &mut app);
+    assert!(chosen_frame.drawn);
+
+    app.ui_state
+        .dialogs_ui
+        .channel_points
+        .select_reward(modify_reward.id);
+    app.ui_state.dialogs_ui.channel_points.selected_emote_id = Some("emotesv2_hey".to_string());
+    app.ui_state.dialogs_ui.channel_points.selected_mod_id = Some("emotesv2_hey_HF".to_string());
+    let modify_frame = ctx.frame(&mut target, &mut app);
+    assert!(modify_frame.drawn);
 }

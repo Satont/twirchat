@@ -11,6 +11,7 @@ use cpui::{
 use url::Url;
 
 use crate::assets::UiIcon;
+use crate::cosmetics::UnlockedTwitchEmoteKeys;
 use crate::domain::{CompiledSearchQuery, SearchDetails};
 use crate::i18n::tr;
 use crate::integrations::channel_stream_url;
@@ -21,8 +22,9 @@ use crate::model::{
 use crate::net::error::NetError;
 use crate::platforms::events::TwitchWhisperEvent;
 use crate::platforms::twitch::{
-    GqlPoll, GqlPrediction, HelixChatter, HelixCustomReward, HelixFollowedChannel, HelixPoll,
-    HelixPrediction, HelixRewardRedemption, HelixStream, RedeemCustomRewardInput,
+    GqlPoll, GqlPrediction, GqlUnlockableEmote, HelixChatter, HelixCustomReward,
+    HelixFollowedChannel, HelixPoll, HelixPrediction, HelixRewardRedemption, HelixStream,
+    RedeemAutomaticRewardInput, RedeemCustomRewardInput,
 };
 use crate::runtime::{AppRuntime, EnrichedChatRow, HOME_TAB_ID, channel_buffer_key};
 use crate::store::{ChatHistoryCursor, ChatHistoryQuery};
@@ -4122,14 +4124,22 @@ fn render_activities_rewards_tab(
                 });
 
                 ui.row().gap(6).children(|ui| {
-                    if action_button(
+                    let needs_emote_picker = is_emote_picker_reward(&reward);
+                    let redeem_btn = action_button(
                         ui,
                         theme,
                         "Redeem",
                         ActionButtonVariant::Accent,
-                        !reward.is_enabled || reward.is_paused,
-                    )
-                    .clicked()
+                        !reward.is_enabled || reward.is_paused || needs_emote_picker,
+                    );
+                    if needs_emote_picker {
+                        ui.tooltip(
+                            &redeem_btn,
+                            "Open the Channel Points menu in the composer to choose an emote.",
+                        );
+                    }
+                    if redeem_btn.clicked()
+                        && !needs_emote_picker
                         && let (Some(sess), Ok(gql), Some(bid)) = (
                             runtime.twitch_web_or_points_session(),
                             runtime.twitch_gql_client(),
@@ -4147,12 +4157,16 @@ fn render_activities_rewards_tab(
                             let res = if let Some(atype) = auto_type.as_deref() {
                                 gql.redeem_automatic_reward(
                                     &sess,
-                                    &bid,
-                                    atype,
-                                    rcost,
-                                    txt.as_deref(),
+                                    RedeemAutomaticRewardInput {
+                                        channel_id: &bid,
+                                        automatic_type: atype,
+                                        cost: rcost,
+                                        text_input: txt.as_deref(),
+                                        emote_id: None,
+                                    },
                                 )
                                 .await
+                                .map(|_| ())
                             } else {
                                 gql.redeem_custom_reward(
                                     &sess,
@@ -4166,10 +4180,11 @@ fn render_activities_rewards_tab(
                                     },
                                 )
                                 .await
+                                .map(|_| ())
                             };
                             let _ = tx.send(ActivitiesAsyncEvent::ActionResult {
                                 message: match &res {
-                                    Ok(_) => format!("Redeemed '{rtitle}'"),
+                                    Ok(()) => format!("Redeemed '{rtitle}'"),
                                     Err(e) => format!("Redeem failed: {e}"),
                                 },
                                 is_error: res.is_err(),
@@ -4800,12 +4815,15 @@ fn render_activities_whispers_tab(
 // ============================================================
 
 const CHANNEL_POINTS_REFRESH_TTL: Duration = Duration::from_secs(60);
+const CHANNEL_POINTS_EMOTE_REFRESH_TTL: Duration = Duration::from_secs(30);
+const REWARD_EMOTE_SEARCH_THRESHOLD: usize = 12;
 
 pub enum ChannelPointsAsyncEvent {
     Loaded {
         channel_slug: String,
         broadcaster_id: Option<String>,
         rewards: Vec<HelixCustomReward>,
+        unlockable_emotes: Vec<GqlUnlockableEmote>,
         points_balance: Option<u64>,
         points_name: Option<String>,
         points_image_url: Option<String>,
@@ -4816,6 +4834,9 @@ pub enum ChannelPointsAsyncEvent {
         channel_slug: String,
         message: String,
         is_error: bool,
+        unlocked_emote_id: Option<String>,
+        updated_balance: Option<u64>,
+        already_entitled_emote_id: Option<String>,
     },
 }
 
@@ -4823,6 +4844,8 @@ pub enum ChannelPointsAsyncEvent {
 pub struct ChannelPointsChannelData {
     pub broadcaster_id: Option<String>,
     pub rewards: Vec<HelixCustomReward>,
+    pub unlockable_emotes: Vec<GqlUnlockableEmote>,
+    pub recently_unlocked_emote_ids: HashSet<String>,
     pub points_balance: Option<u64>,
     pub points_name: Option<String>,
     pub points_image_url: Option<String>,
@@ -4835,8 +4858,13 @@ pub struct ChannelPointsChannelData {
 pub struct ChannelPointsUiState {
     pub by_channel: HashMap<String, ChannelPointsChannelData>,
     pub selected_reward_id: Option<String>,
+    pub selected_emote_id: Option<String>,
+    pub selected_mod_id: Option<String>,
+    pub emote_search: String,
     pub redeem_input: String,
+    pub redeeming: bool,
     pub feedback: Option<(String, bool)>,
+    emotes_refreshed_at: Option<Instant>,
     pending_refresh_channel: Option<String>,
     tx: mpsc::Sender<ChannelPointsAsyncEvent>,
     rx: mpsc::Receiver<ChannelPointsAsyncEvent>,
@@ -4848,12 +4876,37 @@ impl Default for ChannelPointsUiState {
         Self {
             by_channel: HashMap::new(),
             selected_reward_id: None,
+            selected_emote_id: None,
+            selected_mod_id: None,
+            emote_search: String::new(),
             redeem_input: String::new(),
+            redeeming: false,
             feedback: None,
+            emotes_refreshed_at: None,
             pending_refresh_channel: None,
             tx,
             rx,
         }
+    }
+}
+
+impl ChannelPointsUiState {
+    pub fn reset_selection(&mut self) {
+        self.selected_reward_id = None;
+        self.selected_emote_id = None;
+        self.selected_mod_id = None;
+        self.emote_search.clear();
+        self.redeem_input.clear();
+        self.feedback = None;
+    }
+
+    pub fn select_reward(&mut self, reward_id: String) {
+        self.selected_reward_id = Some(reward_id);
+        self.selected_emote_id = None;
+        self.selected_mod_id = None;
+        self.emote_search.clear();
+        self.redeem_input.clear();
+        self.feedback = None;
     }
 }
 
@@ -5012,6 +5065,258 @@ pub fn reward_unavailable_reason(
     None
 }
 
+pub fn is_emote_picker_reward(reward: &HelixCustomReward) -> bool {
+    matches!(
+        reward.automatic_type.as_deref(),
+        Some("CHOSEN_SUB_EMOTE_UNLOCK" | "CHOSEN_MODIFIED_SUB_EMOTE_UNLOCK")
+    )
+}
+
+pub fn twitch_reward_emote_image_url(emote_id: &str) -> String {
+    format!(
+        "https://static-cdn.jtvnw.net/emoticons/v2/{}/default/dark/2.0",
+        urlencoding::encode(emote_id)
+    )
+}
+
+pub fn emote_modifier_label(modifier_id: &str, lang: Language) -> String {
+    match modifier_id {
+        "MOD_BW" => tr(lang, "Greyscale", "Чёрно-белый").to_string(),
+        "MOD_HF" => tr(lang, "Horizontal Flip", "Отразить").to_string(),
+        "MOD_SG" => tr(lang, "Sunglasses", "Очки").to_string(),
+        "MOD_SQ" => tr(lang, "Squished", "Сжатый").to_string(),
+        "MOD_TK" => tr(lang, "Thinking", "Задумчивый").to_string(),
+        other => other.strip_prefix("MOD_").unwrap_or(other).to_string(),
+    }
+}
+
+pub fn is_reward_emote_unlocked(
+    emote_id: &str,
+    emote_token: &str,
+    unlocked: &UnlockedTwitchEmoteKeys,
+    recently_unlocked: &HashSet<String>,
+) -> bool {
+    unlocked.unlocked_ids.contains(emote_id)
+        || unlocked.unlocked_tokens.contains(emote_token)
+        || recently_unlocked.contains(emote_id)
+}
+
+pub fn reward_candidate_emotes<'a>(
+    reward: &HelixCustomReward,
+    unlockable_emotes: &'a [GqlUnlockableEmote],
+    unlocked: &UnlockedTwitchEmoteKeys,
+    recently_unlocked: &HashSet<String>,
+    viewer_is_subscriber: bool,
+) -> Vec<&'a GqlUnlockableEmote> {
+    match reward.automatic_type.as_deref() {
+        Some("CHOSEN_SUB_EMOTE_UNLOCK") => unlockable_emotes
+            .iter()
+            .filter(|e| {
+                e.is_unlockable
+                    || unlocked.channel_points_ids.contains(&e.id)
+                    || recently_unlocked.contains(&e.id)
+            })
+            .collect(),
+        Some("CHOSEN_MODIFIED_SUB_EMOTE_UNLOCK") => {
+            let any_unlockable = unlockable_emotes
+                .iter()
+                .any(|e| e.is_unlockable && !e.modifications.is_empty());
+            unlockable_emotes
+                .iter()
+                .filter(|e| {
+                    !e.modifications.is_empty()
+                        && (e.is_unlockable
+                            || e.modifications.iter().any(|m| {
+                                unlocked.channel_points_ids.contains(&m.id)
+                                    || recently_unlocked.contains(&m.id)
+                            })
+                            || (viewer_is_subscriber
+                                && !any_unlockable
+                                && is_reward_emote_unlocked(
+                                    &e.id,
+                                    &e.token,
+                                    unlocked,
+                                    recently_unlocked,
+                                )))
+                })
+                .collect()
+        }
+        _ => Vec::new(),
+    }
+}
+
+pub fn is_candidate_emote_fully_unlocked(
+    reward: &HelixCustomReward,
+    emote: &GqlUnlockableEmote,
+    unlocked: &UnlockedTwitchEmoteKeys,
+    recently_unlocked: &HashSet<String>,
+    is_broadcaster: bool,
+) -> bool {
+    match reward.automatic_type.as_deref() {
+        Some("CHOSEN_SUB_EMOTE_UNLOCK") => {
+            is_broadcaster
+                || !emote.is_unlockable
+                || is_reward_emote_unlocked(&emote.id, &emote.token, unlocked, recently_unlocked)
+        }
+        Some("CHOSEN_MODIFIED_SUB_EMOTE_UNLOCK") => {
+            emote.modifications.is_empty()
+                || emote
+                    .modifications
+                    .iter()
+                    .all(|m| is_reward_emote_unlocked(&m.id, &m.token, unlocked, recently_unlocked))
+        }
+        _ => false,
+    }
+}
+
+pub fn reward_emote_unavailable_reason(
+    reward: &HelixCustomReward,
+    unlockable_emotes: &[GqlUnlockableEmote],
+    unlocked: &UnlockedTwitchEmoteKeys,
+    recently_unlocked: &HashSet<String>,
+    viewer_is_subscriber: bool,
+    is_broadcaster: bool,
+    lang: Language,
+) -> Option<&'static str> {
+    match reward.automatic_type.as_deref() {
+        Some("CHOSEN_SUB_EMOTE_UNLOCK") => {
+            let candidates = reward_candidate_emotes(
+                reward,
+                unlockable_emotes,
+                unlocked,
+                recently_unlocked,
+                viewer_is_subscriber,
+            );
+            if candidates.is_empty() {
+                return Some(tr(
+                    lang,
+                    "No unlockable emotes available for this channel.",
+                    "Для этого канала нет доступных смайлов.",
+                ));
+            }
+            if candidates.iter().all(|e| {
+                is_candidate_emote_fully_unlocked(
+                    reward,
+                    e,
+                    unlocked,
+                    recently_unlocked,
+                    is_broadcaster,
+                )
+            }) {
+                return Some(tr(
+                    lang,
+                    "All available emotes are already unlocked.",
+                    "Все доступные смайлы уже разблокированы.",
+                ));
+            }
+            None
+        }
+        Some("CHOSEN_MODIFIED_SUB_EMOTE_UNLOCK") => {
+            let candidates = reward_candidate_emotes(
+                reward,
+                unlockable_emotes,
+                unlocked,
+                recently_unlocked,
+                viewer_is_subscriber,
+            );
+            if candidates.is_empty() {
+                return Some(tr(
+                    lang,
+                    "No modifiable emotes available for this channel.",
+                    "Для этого канала нет смайлов для модификации.",
+                ));
+            }
+            if candidates.iter().all(|e| {
+                is_candidate_emote_fully_unlocked(
+                    reward,
+                    e,
+                    unlocked,
+                    recently_unlocked,
+                    is_broadcaster,
+                )
+            }) {
+                return Some(tr(
+                    lang,
+                    "All available emote modifications are already unlocked.",
+                    "Все доступные модификации смайлов уже разблокированы.",
+                ));
+            }
+            None
+        }
+        Some("RANDOM_SUB_EMOTE_UNLOCK") if !unlockable_emotes.is_empty() => {
+            let eligible: Vec<&GqlUnlockableEmote> = unlockable_emotes
+                .iter()
+                .filter(|e| e.is_unlockable)
+                .collect();
+            if eligible.is_empty() {
+                return Some(tr(
+                    lang,
+                    "No unlockable emotes available for this channel.",
+                    "Для этого канала нет доступных смайлов.",
+                ));
+            }
+            if is_broadcaster
+                || eligible
+                    .iter()
+                    .all(|e| is_reward_emote_unlocked(&e.id, &e.token, unlocked, recently_unlocked))
+            {
+                return Some(tr(
+                    lang,
+                    "All available emotes are already unlocked.",
+                    "Все доступные смайлы уже разблокированы.",
+                ));
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
+fn format_reward_redeem_error(err: &NetError, lang: Language) -> String {
+    let raw = err.to_string();
+    if raw.contains("EMOTE_ALREADY_ENTITLED") {
+        tr(
+            lang,
+            "You already have access to this emote.",
+            "Этот смайл уже разблокирован.",
+        )
+        .to_string()
+    } else if raw.contains("ALREADY_UNLOCKED") || raw.contains("NO_EMOTES_TO_UNLOCK") {
+        tr(
+            lang,
+            "All available emotes are already unlocked.",
+            "Все доступные смайлы уже разблокированы.",
+        )
+        .to_string()
+    } else if raw.contains("INSUFFICIENT_POINTS") || raw.contains("NOT_ENOUGH_POINTS") {
+        tr(
+            lang,
+            "Not enough channel points.",
+            "Недостаточно баллов канала.",
+        )
+        .to_string()
+    } else if raw.contains("COOLDOWN") || raw.contains("RATE_LIMITED") {
+        tr(
+            lang,
+            "This reward is on cooldown.",
+            "Награда на перезарядке.",
+        )
+        .to_string()
+    } else if raw.contains("SUBSCRIBER_ONLY_MODE_DISABLED") {
+        tr(
+            lang,
+            "Chat is not in subscribers-only mode.",
+            "Чат не в режиме только для подписчиков.",
+        )
+        .to_string()
+    } else {
+        match lang {
+            Language::En => format!("Redeem failed: {raw}"),
+            Language::Ru => format!("Ошибка активации: {raw}"),
+        }
+    }
+}
+
 fn automatic_reward_default_prompt(
     automatic_type: Option<&str>,
     lang: Language,
@@ -5144,6 +5449,7 @@ impl ChannelPointsUiState {
                     channel_slug,
                     broadcaster_id,
                     rewards,
+                    unlockable_emotes,
                     points_balance,
                     points_name,
                     points_image_url,
@@ -5154,6 +5460,7 @@ impl ChannelPointsUiState {
                     entry.loading = false;
                     entry.broadcaster_id = broadcaster_id;
                     entry.rewards = rewards;
+                    entry.unlockable_emotes = unlockable_emotes;
                     entry.points_balance = points_balance;
                     entry.points_name = points_name;
                     entry.points_image_url = points_image_url;
@@ -5165,11 +5472,39 @@ impl ChannelPointsUiState {
                     channel_slug,
                     message,
                     is_error,
+                    unlocked_emote_id,
+                    updated_balance,
+                    already_entitled_emote_id,
                 } => {
+                    self.redeeming = false;
                     self.feedback = Some((message.clone(), is_error));
                     runtime.push_toast(message, is_error);
+                    if let Some(entry) = self.by_channel.get_mut(&channel_slug) {
+                        if let Some(bal) = updated_balance {
+                            entry.points_balance = Some(bal);
+                        }
+                        if let Some(ref eid) = unlocked_emote_id {
+                            entry.recently_unlocked_emote_ids.insert(eid.clone());
+                            if self.selected_emote_id.as_deref() == Some(eid.as_str()) {
+                                self.selected_emote_id = None;
+                            }
+                            if self.selected_mod_id.as_deref() == Some(eid.as_str()) {
+                                self.selected_mod_id = None;
+                            }
+                        }
+                        if let Some(ref eid) = already_entitled_emote_id {
+                            entry.recently_unlocked_emote_ids.insert(eid.clone());
+                            if self.selected_emote_id.as_deref() == Some(eid.as_str()) {
+                                self.selected_emote_id = None;
+                            }
+                            if self.selected_mod_id.as_deref() == Some(eid.as_str()) {
+                                self.selected_mod_id = None;
+                            }
+                        }
+                    }
                     if !is_error {
                         runtime.refresh_user_twitch_emotes(Some(&channel_slug), true);
+                        self.emotes_refreshed_at = Some(Instant::now());
                         self.pending_refresh_channel = Some(channel_slug);
                     }
                 }
@@ -5248,6 +5583,7 @@ impl ChannelPointsUiState {
         runtime.tokio_rt.spawn(async move {
             let mut broadcaster_id: Option<String> = None;
             let mut rewards = Vec::new();
+            let mut unlockable_emotes = Vec::new();
             let mut points_balance = None;
             let mut points_name = None;
             let mut points_image_url = None;
@@ -5290,6 +5626,7 @@ impl ChannelPointsUiState {
                 if let Some(ctx) = gql_ctx {
                     broadcaster_id = ctx.broadcaster_id;
                     rewards = ctx.rewards;
+                    unlockable_emotes = ctx.unlockable_emotes;
                     points_balance = ctx.points_balance;
                     points_name = ctx.points_name;
                     points_image_url = ctx.points_image_url;
@@ -5313,6 +5650,7 @@ impl ChannelPointsUiState {
                 channel_slug: norm,
                 broadcaster_id,
                 rewards,
+                unlockable_emotes,
                 points_balance,
                 points_name,
                 points_image_url,
@@ -5414,12 +5752,20 @@ pub fn render_channel_points_control(
         pane.rewards_popup_open = !pane.rewards_popup_open;
         if pane.rewards_popup_open {
             pane.emote_picker_open = false;
-            ui_state.dialogs_ui.channel_points.selected_reward_id = None;
-            ui_state.dialogs_ui.channel_points.feedback = None;
+            ui_state.dialogs_ui.channel_points.reset_selection();
             ui_state
                 .dialogs_ui
                 .channel_points
                 .refresh_if_stale(runtime, channel_slug);
+            let should_refresh_emotes = ui_state
+                .dialogs_ui
+                .channel_points
+                .emotes_refreshed_at
+                .is_none_or(|t| t.elapsed() >= CHANNEL_POINTS_EMOTE_REFRESH_TTL);
+            if should_refresh_emotes {
+                ui_state.dialogs_ui.channel_points.emotes_refreshed_at = Some(Instant::now());
+                runtime.refresh_user_twitch_emotes(Some(channel_slug), true);
+            }
         }
     }
     Some(btn_resp)
@@ -5437,28 +5783,52 @@ pub fn render_rewards_popup(
     let theme = runtime.resolved_theme;
     let lang = ui_state.effective_language(&runtime.prefs.app_settings);
     let norm = Platform::Twitch.normalize_channel_id(channel_slug);
-    let (broadcaster_id, rewards, points_balance, points_name, points_image_url, loading) =
-        match ui_state.dialogs_ui.channel_points.by_channel.get(&norm) {
-            Some(d) => (
-                d.broadcaster_id.clone(),
-                d.rewards
-                    .iter()
-                    .filter(|r| is_reward_visible_to_viewer(r, d.viewer_is_subscriber))
-                    .cloned()
-                    .collect::<Vec<_>>(),
-                d.points_balance,
-                d.points_name.clone(),
-                d.points_image_url.clone(),
-                d.loading,
-            ),
-            None => return,
-        };
+    let (
+        broadcaster_id,
+        rewards,
+        unlockable_emotes,
+        recently_unlocked,
+        viewer_is_subscriber,
+        points_balance,
+        points_name,
+        points_image_url,
+        loading,
+    ) = match ui_state.dialogs_ui.channel_points.by_channel.get(&norm) {
+        Some(d) => (
+            d.broadcaster_id.clone(),
+            d.rewards
+                .iter()
+                .filter(|r| is_reward_visible_to_viewer(r, d.viewer_is_subscriber))
+                .cloned()
+                .collect::<Vec<_>>(),
+            d.unlockable_emotes.clone(),
+            d.recently_unlocked_emote_ids.clone(),
+            d.viewer_is_subscriber,
+            d.points_balance,
+            d.points_name.clone(),
+            d.points_image_url.clone(),
+            d.loading,
+        ),
+        None => return,
+    };
+    let active_twitch_uid = runtime
+        .active_accounts
+        .get(&Platform::Twitch)
+        .map(|a| a.platform_user_id.clone())
+        .filter(|s| !s.trim().is_empty());
+    let unlocked_keys = runtime.cosmetics.unlocked_twitch_emote_keys(
+        &norm,
+        active_twitch_uid.as_deref(),
+        broadcaster_id.as_deref(),
+    );
     let is_broadcaster = is_own_twitch_channel(runtime, &norm, broadcaster_id.as_deref());
     let header_balance = format_channel_points_balance_label(points_balance, is_broadcaster);
     let currency_label = points_name
         .as_deref()
         .filter(|s| !s.trim().is_empty())
         .unwrap_or_else(|| tr(lang, "Rewards", "Награды"));
+    let frame_no = runtime.frame_no;
+    let rt_handle = runtime.tokio_rt.handle().clone();
 
     let mut close = ui.take_key(Key::Escape);
     let place = Place::Anchored {
@@ -5509,8 +5879,7 @@ pub fn render_rewards_popup(
                             )
                             .clicked()
                         {
-                            cp.selected_reward_id = None;
-                            cp.feedback = None;
+                            cp.reset_selection();
                         }
                         ui.text(format!("@{norm}"))
                             .text_size(12)
@@ -5570,167 +5939,720 @@ pub fn render_rewards_popup(
 
             if let Some(reward) = selected_reward {
                 let unavailable =
-                    reward_unavailable_reason(&reward, points_balance, is_broadcaster, lang);
+                    reward_unavailable_reason(&reward, points_balance, is_broadcaster, lang)
+                        .or_else(|| {
+                            reward_emote_unavailable_reason(
+                                &reward,
+                                &unlockable_emotes,
+                                &unlocked_keys,
+                                &recently_unlocked,
+                                viewer_is_subscriber,
+                                is_broadcaster,
+                                lang,
+                            )
+                        });
                 let prompt_text = if !reward.prompt.trim().is_empty() {
                     Some(reward.prompt.as_str())
                 } else {
                     automatic_reward_default_prompt(reward.automatic_type.as_deref(), lang)
                 };
+                let is_emote_picker = is_emote_picker_reward(&reward);
+                let modify_mode =
+                    reward.automatic_type.as_deref() == Some("CHOSEN_MODIFIED_SUB_EMOTE_UNLOCK");
+                let candidates = if is_emote_picker {
+                    reward_candidate_emotes(
+                        &reward,
+                        &unlockable_emotes,
+                        &unlocked_keys,
+                        &recently_unlocked,
+                        viewer_is_subscriber,
+                    )
+                } else {
+                    Vec::new()
+                };
+
+                // Clear stale selection if the currently selected emote/mod became unlocked.
+                if let Some(sel_id) = cp.selected_emote_id.as_deref() {
+                    let still_valid = candidates.iter().any(|e| {
+                        e.id == sel_id
+                            && !is_candidate_emote_fully_unlocked(
+                                &reward,
+                                e,
+                                &unlocked_keys,
+                                &recently_unlocked,
+                                is_broadcaster,
+                            )
+                    });
+                    if !still_valid {
+                        cp.selected_emote_id = None;
+                        cp.selected_mod_id = None;
+                    }
+                }
+                let selected_emote = cp
+                    .selected_emote_id
+                    .as_deref()
+                    .and_then(|id| candidates.iter().copied().find(|e| e.id == id));
+                if modify_mode
+                    && let Some(sel_mod_id) = cp.selected_mod_id.as_deref()
+                    && !selected_emote.is_some_and(|e| {
+                        e.modifications.iter().any(|m| {
+                            m.id == sel_mod_id
+                                && !is_reward_emote_unlocked(
+                                    &m.id,
+                                    &m.token,
+                                    &unlocked_keys,
+                                    &recently_unlocked,
+                                )
+                        })
+                    })
+                {
+                    cp.selected_mod_id = None;
+                }
+
                 // Detail Redemption View
-                ui.column().w_fill().p(14).gap(10).children(|ui| {
-                    ui.row().w_fill().gap(10).items_center().children(|ui| {
-                        render_reward_art_box(
-                            ui,
-                            runtime,
-                            &theme,
-                            &reward,
-                            RewardArtLayout {
-                                width: Some(52.0),
-                                height: 52.0,
-                                icon_size: 32.0,
-                                radius: 8.0,
-                            },
-                            unavailable.is_some(),
-                        );
-                        ui.column().w_fill().gap(4).min_w(0).children(|ui| {
-                            ui.text(&reward.title)
-                                .text_size(14)
-                                .font_bold()
-                                .text_color(theme.text);
-                            ui.row().gap(5).items_center().children(|ui| {
-                                render_points_currency_icon(
+                ui.scroll()
+                    .w_fill()
+                    .max_h(370)
+                    .scrollbar(Scrollbar::Auto)
+                    .children(|ui| {
+                        ui.column().w_fill().p(14).gap(10).children(|ui| {
+                            ui.row().w_fill().gap(10).items_center().children(|ui| {
+                                render_reward_art_box(
                                     ui,
                                     runtime,
-                                    points_image_url.as_deref(),
-                                    14.0,
-                                    if unavailable.is_some() {
-                                        theme.text2
-                                    } else {
-                                        theme.link
+                                    &theme,
+                                    &reward,
+                                    RewardArtLayout {
+                                        width: Some(52.0),
+                                        height: 52.0,
+                                        icon_size: 32.0,
+                                        radius: 8.0,
                                     },
+                                    unavailable.is_some(),
                                 );
-                                ui.text(format_reward_cost_label(
-                                    reward.cost,
-                                    points_name.as_deref(),
-                                    lang,
-                                    true,
-                                ))
-                                .text_size(12)
-                                .font_semibold()
-                                .text_color(if unavailable.is_some() {
-                                    theme.text2
-                                } else {
-                                    theme.link
-                                })
-                                .truncate();
+                                ui.column().w_fill().gap(4).min_w(0).children(|ui| {
+                                    ui.text(&reward.title)
+                                        .text_size(14)
+                                        .font_bold()
+                                        .text_color(theme.text);
+                                    ui.row().gap(5).items_center().children(|ui| {
+                                        render_points_currency_icon(
+                                            ui,
+                                            runtime,
+                                            points_image_url.as_deref(),
+                                            14.0,
+                                            if unavailable.is_some() {
+                                                theme.text2
+                                            } else {
+                                                theme.link
+                                            },
+                                        );
+                                        ui.text(format_reward_cost_label(
+                                            reward.cost,
+                                            points_name.as_deref(),
+                                            lang,
+                                            true,
+                                        ))
+                                        .text_size(12)
+                                        .font_semibold()
+                                        .text_color(if unavailable.is_some() {
+                                            theme.text2
+                                        } else {
+                                            theme.link
+                                        })
+                                        .truncate();
+                                    });
+                                });
                             });
+
+                            if let Some(prompt) = prompt_text {
+                                ui.text(prompt).text_size(12).text_color(theme.text2);
+                            }
+
+                            if is_emote_picker && !candidates.is_empty() {
+                                let unlocked_count = candidates
+                                    .iter()
+                                    .filter(|e| {
+                                        is_candidate_emote_fully_unlocked(
+                                            &reward,
+                                            e,
+                                            &unlocked_keys,
+                                            &recently_unlocked,
+                                            is_broadcaster,
+                                        )
+                                    })
+                                    .count();
+                                ui.row()
+                                    .w_fill()
+                                    .justify_between()
+                                    .items_center()
+                                    .children(|ui| {
+                                        ui.text(tr(lang, "Choose an emote", "Выберите смайл"))
+                                            .text_size(11)
+                                            .font_semibold()
+                                            .text_color(theme.text2);
+                                        if unlocked_count > 0 {
+                                            let status = match lang {
+                                                Language::En => format!(
+                                                    "{unlocked_count}/{} unlocked",
+                                                    candidates.len()
+                                                ),
+                                                Language::Ru => format!(
+                                                    "{unlocked_count}/{} открыто",
+                                                    candidates.len()
+                                                ),
+                                            };
+                                            ui.text(status)
+                                                .text_size(10)
+                                                .text_color(theme.success_text);
+                                        }
+                                    });
+
+                                if candidates.len() > REWARD_EMOTE_SEARCH_THRESHOLD {
+                                    form_input(
+                                        ui,
+                                        &theme,
+                                        &mut cp.emote_search,
+                                        tr(lang, "Filter emotes...", "Поиск смайлов..."),
+                                    );
+                                }
+
+                                let query = cp.emote_search.trim().to_ascii_lowercase();
+                                let visible_candidates: Vec<&GqlUnlockableEmote> = if query.is_empty()
+                                {
+                                    candidates.clone()
+                                } else {
+                                    candidates
+                                        .iter()
+                                        .copied()
+                                        .filter(|e| e.token.to_ascii_lowercase().contains(&query))
+                                        .collect()
+                                };
+
+                                if visible_candidates.is_empty() {
+                                    ui.text(tr(lang, "No matching emotes.", "Смайлы не найдены."))
+                                        .text_size(11)
+                                        .text_color(theme.text2);
+                                } else {
+                                    ui.scroll()
+                                        .w_fill()
+                                        .max_h(132)
+                                        .scrollbar(Scrollbar::Auto)
+                                        .children(|ui| {
+                                            ui.grid_cols(7).w_fill().gap(6).children(|ui| {
+                                                for emote in &visible_candidates {
+                                                    let fully_unlocked =
+                                                        is_candidate_emote_fully_unlocked(
+                                                            &reward,
+                                                            emote,
+                                                            &unlocked_keys,
+                                                            &recently_unlocked,
+                                                            is_broadcaster,
+                                                        );
+                                                    let selected = !fully_unlocked
+                                                        && cp.selected_emote_id.as_deref()
+                                                            == Some(emote.id.as_str());
+                                                    let img_url =
+                                                        twitch_reward_emote_image_url(&emote.id);
+                                                    let bmp = runtime
+                                                        .image_cache
+                                                        .get_or_request(
+                                                            &img_url,
+                                                            frame_no,
+                                                            Some(&rt_handle),
+                                                        )
+                                                        .map(|(b, _)| b);
+
+                                                    let border_color = if selected {
+                                                        theme.link
+                                                    } else if fully_unlocked {
+                                                        theme.success_text.alpha(0.45)
+                                                    } else {
+                                                        theme.border
+                                                    };
+                                                    let bg_color = if selected {
+                                                        theme.accent.tint15
+                                                    } else {
+                                                        theme.surface
+                                                    };
+
+                                                    let mut tile = ui
+                                                        .stack()
+                                                        .size(38, 38)
+                                                        .rounded(6)
+                                                        .bg(bg_color)
+                                                        .border(1, border_color)
+                                                        .center();
+                                                    if fully_unlocked {
+                                                        tile = tile.opacity(0.5);
+                                                    } else {
+                                                        tile = tile.hover(|s| s.bg(theme.fill_hover));
+                                                    }
+                                                    let (_, tile_r) =
+                                                        tile.children_with_response(|ui| {
+                                                            if let Some(bmp) = &bmp {
+                                                                ui.image(bmp).size(28.0, 28.0);
+                                                            } else {
+                                                                ui_icon(
+                                                                    ui,
+                                                                    &mut runtime.icon_cache,
+                                                                    UiIcon::Smile,
+                                                                    16.0,
+                                                                    theme.text2,
+                                                                );
+                                                            }
+                                                            if fully_unlocked {
+                                                                ui.row()
+                                                                    .absolute()
+                                                                    .right(1)
+                                                                    .bottom(1)
+                                                                    .size(14, 14)
+                                                                    .rounded(4)
+                                                                    .bg(theme.bg.alpha(0.88))
+                                                                    .center()
+                                                                    .children(|ui| {
+                                                                        ui_icon(
+                                                                            ui,
+                                                                            &mut runtime.icon_cache,
+                                                                            UiIcon::Check,
+                                                                            10.0,
+                                                                            theme.success_text,
+                                                                        );
+                                                                    });
+                                                            }
+                                                        });
+
+                                                    let tip = if fully_unlocked {
+                                                        if modify_mode {
+                                                            format!(
+                                                                "{} · {}",
+                                                                emote.token,
+                                                                tr(
+                                                                    lang,
+                                                                    "All modifications unlocked",
+                                                                    "Все модификации разблокированы",
+                                                                )
+                                                            )
+                                                        } else {
+                                                            format!(
+                                                                "{} · {}",
+                                                                emote.token,
+                                                                tr(
+                                                                    lang,
+                                                                    "Already unlocked",
+                                                                    "Уже разблокирован",
+                                                                )
+                                                            )
+                                                        }
+                                                    } else if modify_mode {
+                                                        let unlocked_mods = emote
+                                                            .modifications
+                                                            .iter()
+                                                            .filter(|m| {
+                                                                is_reward_emote_unlocked(
+                                                                    &m.id,
+                                                                    &m.token,
+                                                                    &unlocked_keys,
+                                                                    &recently_unlocked,
+                                                                )
+                                                            })
+                                                            .count();
+                                                        if unlocked_mods > 0 {
+                                                            match lang {
+                                                                Language::En => format!(
+                                                                    "{} · {unlocked_mods}/{} unlocked",
+                                                                    emote.token,
+                                                                    emote.modifications.len()
+                                                                ),
+                                                                Language::Ru => format!(
+                                                                    "{} · {unlocked_mods}/{} открыто",
+                                                                    emote.token,
+                                                                    emote.modifications.len()
+                                                                ),
+                                                            }
+                                                        } else {
+                                                            emote.token.clone()
+                                                        }
+                                                    } else {
+                                                        emote.token.clone()
+                                                    };
+                                                    ui.tooltip(&tile_r, &tip);
+                                                    if !fully_unlocked {
+                                                        if tile_r.hovered() {
+                                                            ui.set_cursor(CursorIcon::Pointer);
+                                                        }
+                                                        if tile_r.clicked() {
+                                                            cp.selected_emote_id =
+                                                                Some(emote.id.clone());
+                                                            cp.selected_mod_id = None;
+                                                            cp.feedback = None;
+                                                        }
+                                                    }
+                                                }
+                                            });
+                                        });
+                                }
+
+                                if let Some(sel_emote) = selected_emote {
+                                    ui.row().w_fill().gap(4).items_center().children(|ui| {
+                                        ui.text(tr(lang, "Selected:", "Выбран:"))
+                                            .text_size(11)
+                                            .text_color(theme.text2);
+                                        ui.text(&sel_emote.token)
+                                            .text_size(11)
+                                            .font_semibold()
+                                            .text_color(theme.text)
+                                            .truncate();
+                                    });
+
+                                    if modify_mode {
+                                        ui.text(tr(
+                                            lang,
+                                            "Choose a modification",
+                                            "Выберите модификацию",
+                                        ))
+                                        .text_size(11)
+                                        .font_semibold()
+                                        .text_color(theme.text2);
+
+                                        ui.grid_cols(2).w_fill().gap(6).children(|ui| {
+                                            for m in &sel_emote.modifications {
+                                                let mod_unlocked = is_reward_emote_unlocked(
+                                                    &m.id,
+                                                    &m.token,
+                                                    &unlocked_keys,
+                                                    &recently_unlocked,
+                                                );
+                                                let mod_selected = !mod_unlocked
+                                                    && cp.selected_mod_id.as_deref()
+                                                        == Some(m.id.as_str());
+                                                let label =
+                                                    emote_modifier_label(&m.modifier_id, lang);
+                                                let img_url = twitch_reward_emote_image_url(&m.id);
+                                                let bmp = runtime
+                                                    .image_cache
+                                                    .get_or_request(
+                                                        &img_url,
+                                                        frame_no,
+                                                        Some(&rt_handle),
+                                                    )
+                                                    .map(|(b, _)| b);
+                                                let border_color = if mod_selected {
+                                                    theme.link
+                                                } else if mod_unlocked {
+                                                    theme.success_text.alpha(0.45)
+                                                } else {
+                                                    theme.border
+                                                };
+                                                let bg_color = if mod_selected {
+                                                    theme.accent.tint15
+                                                } else {
+                                                    theme.surface
+                                                };
+                                                let mut mod_btn = ui
+                                                    .row()
+                                                    .w_fill()
+                                                    .p(5)
+                                                    .gap(6)
+                                                    .rounded(6)
+                                                    .bg(bg_color)
+                                                    .border(1, border_color)
+                                                    .items_center();
+                                                if mod_unlocked {
+                                                    mod_btn = mod_btn.opacity(0.5);
+                                                } else {
+                                                    mod_btn =
+                                                        mod_btn.hover(|s| s.bg(theme.fill_hover));
+                                                }
+                                                let (_, mod_r) =
+                                                    mod_btn.children_with_response(|ui| {
+                                                        if let Some(bmp) = &bmp {
+                                                            ui.image(bmp).size(24.0, 24.0);
+                                                        } else {
+                                                            ui_icon(
+                                                                ui,
+                                                                &mut runtime.icon_cache,
+                                                                UiIcon::Smile,
+                                                                14.0,
+                                                                theme.text2,
+                                                            );
+                                                        }
+                                                        ui.text(&label)
+                                                            .text_size(11)
+                                                            .text_color(theme.text)
+                                                            .truncate()
+                                                            .w_fill();
+                                                        if mod_unlocked {
+                                                            ui_icon(
+                                                                ui,
+                                                                &mut runtime.icon_cache,
+                                                                UiIcon::Check,
+                                                                11.0,
+                                                                theme.success_text,
+                                                            );
+                                                        }
+                                                    });
+                                                let tip = if mod_unlocked {
+                                                    format!(
+                                                        "{} · {}",
+                                                        m.token,
+                                                        tr(
+                                                            lang,
+                                                            "Already unlocked",
+                                                            "Уже разблокирован",
+                                                        )
+                                                    )
+                                                } else {
+                                                    format!("{label} · {}", m.token)
+                                                };
+                                                ui.tooltip(&mod_r, &tip);
+                                                if !mod_unlocked {
+                                                    if mod_r.hovered() {
+                                                        ui.set_cursor(CursorIcon::Pointer);
+                                                    }
+                                                    if mod_r.clicked() {
+                                                        cp.selected_mod_id = Some(m.id.clone());
+                                                        cp.feedback = None;
+                                                    }
+                                                }
+                                            }
+                                        });
+                                    }
+                                }
+                            }
+
+                            if reward.is_user_input_required {
+                                form_input(
+                                    ui,
+                                    &theme,
+                                    &mut cp.redeem_input,
+                                    tr(lang, "Enter message...", "Введите сообщение..."),
+                                );
+                            }
+                            if let Some(reason) = unavailable {
+                                ui.text(reason).text_size(11).text_color(theme.warning_text);
+                            }
+                            if let Some((msg, is_err)) = &cp.feedback {
+                                ui.text(msg).text_size(11).text_color(if *is_err {
+                                    theme.danger_text
+                                } else {
+                                    theme.success_text
+                                });
+                            }
+
+                            let chosen_emote_target: Option<(String, String)> = if modify_mode {
+                                selected_emote.and_then(|e| {
+                                    cp.selected_mod_id.as_deref().and_then(|mid| {
+                                        e.modifications
+                                            .iter()
+                                            .find(|m| {
+                                                m.id == mid
+                                                    && !is_reward_emote_unlocked(
+                                                        &m.id,
+                                                        &m.token,
+                                                        &unlocked_keys,
+                                                        &recently_unlocked,
+                                                    )
+                                            })
+                                            .map(|m| (m.id.clone(), m.token.clone()))
+                                    })
+                                })
+                            } else if is_emote_picker {
+                                selected_emote.map(|e| (e.id.clone(), e.token.clone()))
+                            } else {
+                                None
+                            };
+
+                            let disabled = cp.redeeming
+                                || unavailable.is_some()
+                                || (reward.is_user_input_required
+                                    && cp.redeem_input.trim().is_empty())
+                                || (is_emote_picker && chosen_emote_target.is_none());
+                            let cost_summary = format_reward_cost_label(
+                                reward.cost,
+                                points_name.as_deref(),
+                                lang,
+                                false,
+                            );
+                            let redeem_label = if cp.redeeming {
+                                tr(lang, "Redeeming...", "Активация...").to_string()
+                            } else {
+                                match lang {
+                                    Language::En => format!("Redeem ({cost_summary})"),
+                                    Language::Ru => format!("Получить ({cost_summary})"),
+                                }
+                            };
+                            if action_button(
+                                ui,
+                                &theme,
+                                &redeem_label,
+                                ActionButtonVariant::Accent,
+                                disabled,
+                            )
+                            .clicked()
+                                && !disabled
+                            {
+                                if let (Some(sess), Ok(gql), Some(bid)) = (
+                                    runtime.twitch_web_or_points_session(),
+                                    runtime.twitch_gql_client(),
+                                    broadcaster_id.clone(),
+                                ) {
+                                    cp.redeeming = true;
+                                    let tx = cp.tx.clone();
+                                    let waker = runtime.clone_waker();
+                                    let slug_for_refresh = norm.clone();
+                                    let rid = reward.id.clone();
+                                    let rtitle = reward.title.clone();
+                                    let rprompt = reward.prompt.clone();
+                                    let rcost = reward.cost;
+                                    let auto_type = reward.automatic_type.clone();
+                                    let input_txt = (!cp.redeem_input.trim().is_empty())
+                                        .then(|| cp.redeem_input.trim().to_string());
+                                    let target_emote = chosen_emote_target.clone();
+                                    cp.redeem_input.clear();
+                                    runtime.tokio_rt.spawn(async move {
+                                        if let Some(atype) = auto_type.as_deref() {
+                                            let res = gql
+                                                .redeem_automatic_reward(
+                                                    &sess,
+                                                    RedeemAutomaticRewardInput {
+                                                        channel_id: &bid,
+                                                        automatic_type: atype,
+                                                        cost: rcost,
+                                                        text_input: input_txt.as_deref(),
+                                                        emote_id: target_emote
+                                                            .as_ref()
+                                                            .map(|(id, _)| id.as_str()),
+                                                    },
+                                                )
+                                                .await;
+                                            let (
+                                                message,
+                                                is_error,
+                                                unlocked_emote_id,
+                                                updated_balance,
+                                                already_entitled_emote_id,
+                                            ) = match res {
+                                                Ok(outcome) => {
+                                                    let token = outcome
+                                                        .unlocked_emote_token
+                                                        .or_else(|| {
+                                                            target_emote
+                                                                .as_ref()
+                                                                .map(|(_, t)| t.clone())
+                                                        });
+                                                    let unlocked_id = outcome
+                                                        .unlocked_emote_id
+                                                        .or_else(|| {
+                                                            target_emote
+                                                                .as_ref()
+                                                                .map(|(id, _)| id.clone())
+                                                        });
+                                                    let msg = match token {
+                                                        Some(tok) if !tok.is_empty() => match lang {
+                                                            Language::En => {
+                                                                format!("Unlocked emote: {tok}")
+                                                            }
+                                                            Language::Ru => {
+                                                                format!("Разблокирован смайл: {tok}")
+                                                            }
+                                                        },
+                                                        _ => match lang {
+                                                            Language::En => {
+                                                                format!("Redeemed '{rtitle}'")
+                                                            }
+                                                            Language::Ru => {
+                                                                format!(
+                                                                    "Награда получена: '{rtitle}'"
+                                                                )
+                                                            }
+                                                        },
+                                                    };
+                                                    (msg, false, unlocked_id, outcome.balance, None)
+                                                }
+                                                Err(e) => {
+                                                    let already_id = if e
+                                                        .to_string()
+                                                        .contains("EMOTE_ALREADY_ENTITLED")
+                                                    {
+                                                        target_emote.as_ref().map(|(id, _)| id.clone())
+                                                    } else {
+                                                        None
+                                                    };
+                                                    (
+                                                        format_reward_redeem_error(&e, lang),
+                                                        true,
+                                                        None,
+                                                        None,
+                                                        already_id,
+                                                    )
+                                                }
+                                            };
+                                            let _ =
+                                                tx.send(ChannelPointsAsyncEvent::RedeemFinished {
+                                                    channel_slug: slug_for_refresh,
+                                                    message,
+                                                    is_error,
+                                                    unlocked_emote_id,
+                                                    updated_balance,
+                                                    already_entitled_emote_id,
+                                                });
+                                        } else {
+                                            let res = gql
+                                                .redeem_custom_reward(
+                                                    &sess,
+                                                    RedeemCustomRewardInput {
+                                                        channel_id: &bid,
+                                                        reward_id: &rid,
+                                                        title: &rtitle,
+                                                        cost: rcost,
+                                                        prompt: Some(rprompt.as_str()),
+                                                        text_input: input_txt.as_deref(),
+                                                    },
+                                                )
+                                                .await;
+                                            let _ =
+                                                tx.send(ChannelPointsAsyncEvent::RedeemFinished {
+                                                    channel_slug: slug_for_refresh,
+                                                    message: match &res {
+                                                        Ok(_) => match lang {
+                                                            Language::En => {
+                                                                format!("Redeemed '{rtitle}'")
+                                                            }
+                                                            Language::Ru => {
+                                                                format!(
+                                                                    "Награда получена: '{rtitle}'"
+                                                                )
+                                                            }
+                                                        },
+                                                        Err(e) => {
+                                                            format_reward_redeem_error(e, lang)
+                                                        }
+                                                    },
+                                                    is_error: res.is_err(),
+                                                    unlocked_emote_id: None,
+                                                    updated_balance: None,
+                                                    already_entitled_emote_id: None,
+                                                });
+                                        }
+                                        if let Some(w) = waker {
+                                            w.wake();
+                                        }
+                                    });
+                                } else {
+                                    cp.feedback = Some((
+                                        tr(
+                                            lang,
+                                            "Connect Twitch Points session in Settings -> Twitch Session",
+                                            "Подключите сессию Twitch Points в Настройках -> Сессия Twitch",
+                                        )
+                                        .to_string(),
+                                        true,
+                                    ));
+                                }
+                            }
                         });
                     });
-
-                    if let Some(prompt) = prompt_text {
-                        ui.text(prompt).text_size(12).text_color(theme.text2);
-                    }
-                    if reward.is_user_input_required {
-                        form_input(
-                            ui,
-                            &theme,
-                            &mut cp.redeem_input,
-                            tr(lang, "Enter message...", "Введите сообщение..."),
-                        );
-                    }
-                    if let Some(reason) = unavailable {
-                        ui.text(reason).text_size(11).text_color(theme.warning_text);
-                    }
-                    if let Some((msg, is_err)) = &cp.feedback {
-                        ui.text(msg).text_size(11).text_color(if *is_err {
-                            theme.danger_text
-                        } else {
-                            theme.success_text
-                        });
-                    }
-                    let disabled = unavailable.is_some()
-                        || (reward.is_user_input_required && cp.redeem_input.trim().is_empty());
-                    let cost_summary =
-                        format_reward_cost_label(reward.cost, points_name.as_deref(), lang, false);
-                    let redeem_label = match lang {
-                        Language::En => format!("Redeem ({cost_summary})"),
-                        Language::Ru => format!("Получить ({cost_summary})"),
-                    };
-                    if action_button(
-                        ui,
-                        &theme,
-                        &redeem_label,
-                        ActionButtonVariant::Accent,
-                        disabled,
-                    )
-                    .clicked()
-                        && !disabled
-                    {
-                        if let (Some(sess), Ok(gql), Some(bid)) = (
-                            runtime.twitch_web_or_points_session(),
-                            runtime.twitch_gql_client(),
-                            broadcaster_id.clone(),
-                        ) {
-                            let tx = cp.tx.clone();
-                            let waker = runtime.clone_waker();
-                            let slug_for_refresh = norm.clone();
-                            let rid = reward.id.clone();
-                            let rtitle = reward.title.clone();
-                            let rprompt = reward.prompt.clone();
-                            let rcost = reward.cost;
-                            let auto_type = reward.automatic_type.clone();
-                            let input_txt = (!cp.redeem_input.trim().is_empty())
-                                .then(|| cp.redeem_input.trim().to_string());
-                            cp.redeem_input.clear();
-                            runtime.tokio_rt.spawn(async move {
-                                let res = if let Some(atype) = auto_type.as_deref() {
-                                    gql.redeem_automatic_reward(
-                                        &sess,
-                                        &bid,
-                                        atype,
-                                        rcost,
-                                        input_txt.as_deref(),
-                                    )
-                                    .await
-                                } else {
-                                    gql.redeem_custom_reward(
-                                        &sess,
-                                        RedeemCustomRewardInput {
-                                            channel_id: &bid,
-                                            reward_id: &rid,
-                                            title: &rtitle,
-                                            cost: rcost,
-                                            prompt: Some(rprompt.as_str()),
-                                            text_input: input_txt.as_deref(),
-                                        },
-                                    )
-                                    .await
-                                };
-                                let _ = tx.send(ChannelPointsAsyncEvent::RedeemFinished {
-                                    channel_slug: slug_for_refresh,
-                                    message: match &res {
-                                        Ok(_) => format!("Redeemed '{rtitle}'"),
-                                        Err(e) => format!("Redeem failed: {e}"),
-                                    },
-                                    is_error: res.is_err(),
-                                });
-                                if let Some(w) = waker {
-                                    w.wake();
-                                }
-                            });
-                        } else {
-                            cp.feedback = Some((
-                                tr(
-                                    lang,
-                                    "Connect Twitch Points session in Settings -> Twitch Session",
-                                    "Подключите сессию Twitch Points в Настройках -> Сессия Twitch",
-                                )
-                                .to_string(),
-                                true,
-                            ));
-                        }
-                    }
-                });
             } else if rewards.is_empty() {
                 ui.column().w_fill().p(16).gap(6).children(|ui| {
                     ui.text(if loading {
@@ -5760,6 +6682,17 @@ pub fn render_rewards_popup(
                                     is_broadcaster,
                                     lang,
                                 )
+                                .or_else(|| {
+                                    reward_emote_unavailable_reason(
+                                        reward,
+                                        &unlockable_emotes,
+                                        &unlocked_keys,
+                                        &recently_unlocked,
+                                        viewer_is_subscriber,
+                                        is_broadcaster,
+                                        lang,
+                                    )
+                                })
                                 .is_some();
                                 let (_, tile_r) = ui
                                     .column()
@@ -5827,8 +6760,7 @@ pub fn render_rewards_popup(
                                     ui.set_cursor(CursorIcon::Pointer);
                                 }
                                 if tile_r.clicked() {
-                                    cp.selected_reward_id = Some(reward.id.clone());
-                                    cp.feedback = None;
+                                    cp.select_reward(reward.id.clone());
                                 }
                             }
                         });
