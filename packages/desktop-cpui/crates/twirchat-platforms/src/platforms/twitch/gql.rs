@@ -795,10 +795,7 @@ fn extract_hex_color(val: &serde_json::Value) -> Option<String> {
         .and_then(|v| v.as_str())
         .or_else(|| val.get("defaultBackgroundColor").and_then(|v| v.as_str()))
         .map(str::trim)?;
-    if raw.len() == 7
-        && raw.starts_with('#')
-        && raw[1..].bytes().all(|b| b.is_ascii_hexdigit())
-    {
+    if raw.len() == 7 && raw.starts_with('#') && raw[1..].bytes().all(|b| b.is_ascii_hexdigit()) {
         Some(raw.to_string())
     } else {
         None
