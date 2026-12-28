@@ -1,6 +1,7 @@
 pub mod donations;
 pub mod image_preview;
 pub mod image_uploader;
+pub mod notifications;
 pub mod obs_remote;
 pub mod overlay_server;
 #[cfg(feature = "plugins-js")]
@@ -54,6 +55,7 @@ pub mod tray;
 pub use donations::*;
 pub use image_preview::*;
 pub use image_uploader::*;
+pub use notifications::*;
 pub use obs_remote::*;
 pub use overlay_server::*;
 pub use plugin_js::*;

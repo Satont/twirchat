@@ -28,7 +28,7 @@ use crate::integrations::{
     ClipboardUploadImage, DonationChatEntry, DonationConnectorHandle, DonationCredential,
     DonationEndpoints, DonationProvider, DonationStatus, DonationSupervisorConfig,
     ImageUploadResult, ImageUploaderClient, ImageUploaderError, NotificationContext,
-    NotificationDispatcher, ObsRemoteClient, ObsRemoteEvent, ObsRemoteSnapshot,
+    NotificationDispatcher, NotificationTarget, ObsRemoteClient, ObsRemoteEvent, ObsRemoteSnapshot,
     OverlayServerHandle, PluginChannel, PluginCommandInput, PluginHost, PluginHostAction,
     PluginHostEvent, PluginManifest, PluginRegistration, PluginTransportMessage,
     REMOTE_UPDATE_INTERVAL, ResolvedChatPreview, ScannedPlugin, TranslationClient,
@@ -4671,29 +4671,123 @@ impl AppRuntime {
                 let streamer = self.prefs.streamer_mode.clone();
                 let window_focused = self.window_focused;
                 let msg = row.message.clone();
-                let title = format!("{} in #{}", msg.author.display_name, msg.channel_id);
+                let author_label = if msg.author.display_name.trim().is_empty() {
+                    msg.author.username.as_deref().unwrap_or("Unknown")
+                } else {
+                    msg.author.display_name.as_str()
+                };
+                let title = format!("{author_label} in #{}", msg.channel_id);
                 let body = msg.text.clone();
                 let play_sound = sound_flag && prefs.sound_enabled;
                 let streamer_active = self.is_streamer_mode_active();
+                let avatar_resolver = self.avatar_resolver.clone();
+                let twitch_auth = self.twitch_auth_context();
+                let ui_tx = self.ui_tx.clone();
+                let waker = Arc::clone(&self.waker);
                 self.tokio_rt.spawn(async move {
-                    let ctx = NotificationContext {
+                    let author_name = msg
+                        .author
+                        .username
+                        .as_deref()
+                        .unwrap_or(&msg.author.display_name);
+                    let check_ctx = NotificationContext {
                         platform: msg.platform,
                         channel_id: &msg.channel_id,
-                        author_name: msg
-                            .author
-                            .username
-                            .as_deref()
-                            .unwrap_or(&msg.author.display_name),
+                        message_id: (!msg.id.is_empty()).then_some(msg.id.as_str()),
+                        author_name,
                         author_badges: &msg.author.badges,
                         title: &title,
                         body: &body,
                         icon_path: None,
+                        icon_image: None,
                         window_focused,
                         streamer_mode_active: streamer_active,
                         is_mention: mention_flag,
                         play_sound,
                     };
-                    let _ = dispatcher.dispatch(&ctx, &prefs, &streamer).await;
+                    if !dispatcher.try_claim_dispatch(&check_ctx, &prefs, &streamer) {
+                        return;
+                    }
+
+                    // Play audio alert immediately without waiting on avatar resolution/download.
+                    let sound_fut = async {
+                        if prefs.sound_enabled && play_sound {
+                            let sound_path =
+                                prefs.sound_path.as_deref().filter(|s| !s.trim().is_empty());
+                            let _ = play_notification_sound(sound_path).await;
+                        }
+                    };
+
+                    let desktop_fut = async {
+                        if !prefs.desktop_enabled {
+                            return;
+                        }
+                        let mut avatar_url = msg
+                            .author
+                            .avatar_url
+                            .as_deref()
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .map(str::to_string);
+                        if avatar_url.is_none() {
+                            let lookup_id = match msg.platform {
+                                Platform::Twitch => (!msg.author.id.trim().is_empty())
+                                    .then(|| msg.author.id.clone())
+                                    .or_else(|| msg.author.username.clone()),
+                                Platform::Kick => msg.author.username.clone().or_else(|| {
+                                    (!msg.author.display_name.is_empty())
+                                        .then(|| msg.author.display_name.clone())
+                                }),
+                                _ => None,
+                            };
+                            if let Some(lookup_id) = lookup_id
+                                && let Ok(Some(resolved)) = tokio::time::timeout(
+                                    Duration::from_millis(1_500),
+                                    avatar_resolver.resolve(
+                                        msg.platform,
+                                        &lookup_id,
+                                        twitch_auth.as_ref(),
+                                    ),
+                                )
+                                .await
+                            {
+                                if !msg.author.id.trim().is_empty() {
+                                    Self::emit_signal_from_task(
+                                        &ui_tx,
+                                        &waker,
+                                        RuntimeSignal::AvatarResolved {
+                                            platform: msg.platform,
+                                            user_id: msg.author.id.clone(),
+                                            url: resolved.clone(),
+                                        },
+                                    );
+                                }
+                                avatar_url = Some(resolved);
+                            }
+                        }
+
+                        let icon_image = match avatar_url.as_deref() {
+                            Some(url) => dispatcher.fetch_notification_avatar(url).await,
+                            None => None,
+                        };
+
+                        let target = NotificationTarget {
+                            platform: msg.platform,
+                            channel_id: msg.platform.normalize_channel_id(&msg.channel_id),
+                            message_id: (!msg.id.is_empty()).then(|| msg.id.clone()),
+                        };
+                        let _ = dispatcher
+                            .send_desktop_notification(
+                                &title,
+                                &body,
+                                None,
+                                icon_image.as_ref(),
+                                Some(target),
+                            )
+                            .await;
+                    };
+
+                    tokio::join!(sound_fut, desktop_fut);
                 });
             }
         }
@@ -5982,6 +6076,129 @@ impl AppRuntime {
             }
         }
         None
+    }
+
+    /// Locates and activates the tab & pane displaying `(platform, channel_id)` when the user
+    /// clicks an OS desktop notification.
+    ///
+    /// Preference order: dedicated watched pane -> feed pane containing the channel -> Home pane
+    /// (for home/account channels) -> reopening a closed watched channel tab.
+    /// Returns `(tab_id, panel_id, is_home_pane)`.
+    pub fn open_channel_for_notification(
+        &mut self,
+        platform: Platform,
+        channel_id: &str,
+    ) -> Option<(String, String, bool)> {
+        let norm = platform.normalize_channel_id(channel_id);
+        let open_tabs = self.all_open_tab_ids();
+
+        let mut feed_match: Option<(String, String)> = None;
+        let mut home_match: Option<(String, String)> = None;
+        let mut unloaded_watched_tab: Option<String> = None;
+
+        for tab_id in &open_tabs {
+            if let Some(layout) = self.tab_layouts.get(tab_id) {
+                for panel in layout.collect_panels() {
+                    match panel.content {
+                        PanelContent::Watched {
+                            channel_id: wid, ..
+                        } => {
+                            if let Some(wc) = self.watched_channel_by_id(wid)
+                                && wc.platform == platform
+                                && wc.platform.normalize_channel_id(&wc.channel_slug) == norm
+                            {
+                                let tab = tab_id.clone();
+                                let pane = panel.id.to_string();
+                                self.select_tab(&tab);
+                                return Some((tab, pane, false));
+                            }
+                        }
+                        PanelContent::Feed { sources }
+                            if feed_match.is_none()
+                                && sources.iter().any(|s| {
+                                    self.watched_channel_by_id(&s.channel_id).is_some_and(|wc| {
+                                        wc.platform == platform
+                                            && wc.platform.normalize_channel_id(&wc.channel_slug)
+                                                == norm
+                                    })
+                                }) =>
+                        {
+                            feed_match = Some((tab_id.clone(), panel.id.to_string()));
+                        }
+                        PanelContent::Main
+                            if home_match.is_none() && self.is_home_channel(platform, &norm) =>
+                        {
+                            home_match = Some((tab_id.clone(), panel.id.to_string()));
+                        }
+                        _ => {}
+                    }
+                }
+            } else if unloaded_watched_tab.is_none()
+                && let Some(wc) = self.watched_channel_by_id(tab_id)
+                && wc.platform == platform
+                && wc.platform.normalize_channel_id(&wc.channel_slug) == norm
+            {
+                unloaded_watched_tab = Some(tab_id.clone());
+            }
+        }
+
+        if let Some(tab_id) = unloaded_watched_tab {
+            self.select_tab(&tab_id);
+            let panel_id = self
+                .tab_layouts
+                .get(&tab_id)
+                .and_then(|layout| layout.collect_panels().into_iter().next())
+                .map(|p| p.id.to_string())?;
+            return Some((tab_id, panel_id, false));
+        }
+
+        if let Some((tab_id, panel_id)) = feed_match {
+            self.select_tab(&tab_id);
+            return Some((tab_id, panel_id, false));
+        }
+
+        if let Some((tab_id, panel_id)) = home_match {
+            self.select_tab(&tab_id);
+            return Some((tab_id, panel_id, true));
+        }
+
+        // If the channel is a saved watched channel whose tab was closed after the mention
+        // arrived, reopen its tab and focus it.
+        if let Some(wc_id) = self
+            .watched_channels
+            .iter()
+            .find(|wc| {
+                wc.platform == platform
+                    && wc.platform.normalize_channel_id(&wc.channel_slug) == norm
+            })
+            .map(|wc| wc.id.clone())
+        {
+            if !self.prefs.chat_tabs.open_ids.contains(&wc_id) {
+                self.prefs.chat_tabs.open_ids.push(wc_id.clone());
+                let _ = self.settings_store.save_chat_tabs(&self.prefs.chat_tabs);
+                self.tab_bar_revision = self.tab_bar_revision.wrapping_add(1);
+            }
+            self.select_tab(&wc_id);
+            self.rebuild_tab_channel_index();
+            let panel_id = self
+                .tab_layouts
+                .get(&wc_id)
+                .and_then(|layout| layout.collect_panels().into_iter().next())
+                .map(|p| p.id.to_string())?;
+            return Some((wc_id, panel_id, false));
+        }
+
+        None
+    }
+
+    /// Returns how many rows from the newest end of `buffer_key` a message sits (`0` = newest row),
+    /// or `None` if the message is not currently retained in that buffer.
+    pub fn message_distance_from_end(&self, buffer_key: &str, message_id: &str) -> Option<usize> {
+        let deque = self.channel_messages.get(buffer_key)?;
+        deque
+            .iter()
+            .rev()
+            .position(|row| row.message.id == message_id)
     }
 
     pub fn reconnect_channel(&self, platform: Platform, channel_slug: &str) {
