@@ -1096,6 +1096,7 @@ fn autocomplete_bare_tab_cycling_and_composer_history_work() {
         locked: false,
         tier: None,
         twitch_emote_type: None,
+        owner: None,
     }];
     let e_sugs = suggest_emotes_and_emojis(&emotes, "joy", true, 5);
     assert!(!e_sugs.is_empty());

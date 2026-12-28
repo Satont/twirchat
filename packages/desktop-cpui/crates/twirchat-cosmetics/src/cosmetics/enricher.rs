@@ -4,7 +4,7 @@ use std::sync::{Arc, RwLock, Weak};
 use serde::{Deserialize, Serialize};
 
 use crate::cosmetics::paint::CosmeticPaint;
-use crate::cosmetics::providers::FfzRoomBadges;
+use crate::cosmetics::providers::{FfzRoomBadges, is_twitch_platform_or_event_emote_type};
 use crate::cosmetics::seventv::SevenTvUserCosmetics;
 use crate::model::{
     ChatBadge, EmoteCatalogEntry, EmoteOccurrence, EmotePreferences, EmoteProvider, EmoteSource,
@@ -16,6 +16,8 @@ use crate::model::{
 pub enum EmotePickerSectionKind {
     Favorites,
     Channel,
+    SubscribedChannel,
+    ChannelPoints,
     Global,
     SevenTv,
     Bttv,
@@ -32,8 +34,13 @@ pub struct EmotePickerSubGroup {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EmotePickerSection {
+    pub id: String,
     pub kind: EmotePickerSectionKind,
     pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_avatar_url: Option<String>,
     pub emotes: Vec<EmoteCatalogEntry>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sub_groups: Vec<EmotePickerSubGroup>,
@@ -50,6 +57,9 @@ const INTERN_POOL_PRUNE_THRESHOLD: usize = 4_096;
 #[derive(Debug, Clone, Default)]
 struct ChannelCatalogState {
     twitch_channel: Vec<Arc<EmoteCatalogEntry>>,
+    twitch_channel_owner_id: Option<String>,
+    twitch_channel_display_name: Option<String>,
+    twitch_channel_avatar_url: Option<String>,
     seventv_channel: Vec<Arc<EmoteCatalogEntry>>,
     bttv_channel: Vec<Arc<EmoteCatalogEntry>>,
     ffz_channel: Vec<Arc<EmoteCatalogEntry>>,
@@ -78,6 +88,9 @@ struct RegistryInner {
     channels: HashMap<(Platform, String), ChannelCatalogState>,
     /// Pre-compiled channel-only lookup tables keyed by `(platform, norm_channel_id)`.
     compiled_channels: HashMap<(Platform, String), (u64, CompiledEmoteMap)>,
+    /// User-scoped Twitch emotes from Helix `/chat/emotes/user`, keyed by Twitch user ID
+    /// (own channel, subscribed channels, channel-points unlocks, and platform/event emotes).
+    user_twitch_emotes: HashMap<String, Vec<Arc<EmoteCatalogEntry>>>,
     /// Author-scoped personal 7TV emote sets keyed by `(platform, user_id)` (max 256).
     personal_emotes: HashMap<(Platform, String), Vec<Arc<EmoteCatalogEntry>>>,
     /// Pre-compiled personal lookup maps keyed by `(platform, user_id)` (max 256).
@@ -125,6 +138,8 @@ impl RegistryInner {
             && existing.source == entry.source
             && existing.locked == entry.locked
             && existing.tier == entry.tier
+            && existing.twitch_emote_type == entry.twitch_emote_type
+            && existing.owner == entry.owner
         {
             return existing;
         }
@@ -311,6 +326,71 @@ impl CosmeticsRegistry {
                 EmoteProvider::Ffz => entry.ffz_channel = interned,
             }
             g.compiled_channels.remove(&key);
+        }
+    }
+
+    /// Stores resolved broadcaster identity metadata (`owner_id`, `display_name`, `avatar_url`)
+    /// for a channel so `EmotePicker` can display its username and avatar and avoid duplicating
+    /// the current channel in the user's subscribed-channel rail tabs.
+    pub fn set_channel_identity(
+        &self,
+        platform: Platform,
+        channel_id: &str,
+        owner_id: Option<String>,
+        display_name: Option<String>,
+        avatar_url: Option<String>,
+    ) {
+        let key = (platform, platform.normalize_channel_id(channel_id));
+        if let Ok(mut g) = self.inner.write() {
+            let entry = g.channels.entry(key).or_default();
+            if owner_id.is_some() {
+                entry.twitch_channel_owner_id = owner_id;
+            }
+            if display_name
+                .as_deref()
+                .is_some_and(|s| !s.trim().is_empty())
+            {
+                entry.twitch_channel_display_name = display_name;
+            }
+            if avatar_url.as_deref().is_some_and(|s| !s.trim().is_empty()) {
+                entry.twitch_channel_avatar_url = avatar_url;
+            }
+        }
+    }
+
+    /// Stores user-scoped Twitch emotes fetched from Helix `/chat/emotes/user` (own channel,
+    /// subscribed channels, channel-points unlocks, and platform/event emotes) keyed by Twitch
+    /// user ID without overwriting `global_twitch`.
+    pub fn set_user_twitch_emotes(&self, user_id: &str, emotes: Vec<EmoteCatalogEntry>) {
+        let shared: Vec<Arc<EmoteCatalogEntry>> = emotes
+            .into_iter()
+            .map(|mut e| {
+                e.provider = Some(EmoteProvider::Twitch);
+                Arc::new(e)
+            })
+            .collect();
+        self.set_user_twitch_emotes_shared(user_id, shared);
+    }
+
+    pub fn set_user_twitch_emotes_shared(
+        &self,
+        user_id: &str,
+        emotes: Vec<Arc<EmoteCatalogEntry>>,
+    ) {
+        let uid = user_id.trim();
+        if uid.is_empty() {
+            return;
+        }
+        if let Ok(mut g) = self.inner.write() {
+            if g.user_twitch_emotes.len() >= 16 && !g.user_twitch_emotes.contains_key(uid) {
+                g.user_twitch_emotes.clear();
+            }
+            let interned: Vec<Arc<EmoteCatalogEntry>> = emotes
+                .into_iter()
+                .map(|e| g.intern_arc(EmoteProvider::Twitch, e))
+                .collect();
+            g.user_twitch_emotes.insert(uid.to_string(), interned);
+            g.prune_intern_pool_if_needed(true);
         }
     }
 
@@ -836,10 +916,11 @@ impl CosmeticsRegistry {
         enriched
     }
 
-    /// Builds grouped `EmotePicker` sections in exact GPUIX order
-    /// (`Favorites` [if non-empty], `Channel` [if watched channel], `Global`, `7TV`, `FFZ`, `BTTV`)
-    /// with live case-insensitive search filtering (prefix matches ranked before substring matches)
-    /// and tier `sub_groups` for `Channel` emotes.
+    /// Builds grouped `EmotePicker` sections:
+    /// `Favorites` [if non-empty], current channel's Twitch emotes titled by its username [if any],
+    /// the user's own channel & subscribed Twitch channels (each titled by username),
+    /// a dedicated `ChannelPoints` tab organized by channel [if any], `Global`, `7TV`, `FFZ`, `BTTV`
+    /// with live case-insensitive search filtering (prefix matches ranked before substring matches).
     pub fn picker_sections(
         &self,
         platform: Platform,
@@ -852,8 +933,10 @@ impl CosmeticsRegistry {
         };
         let prefs = &guard.preferences;
         let q = query.trim().to_ascii_lowercase();
-        let has_watched_channel = !channel_id.trim().is_empty();
-        let chan_key = (platform, platform.normalize_channel_id(channel_id));
+        let raw_channel_name = channel_id.trim().trim_start_matches('#');
+        let has_watched_channel = !raw_channel_name.is_empty();
+        let norm_channel = platform.normalize_channel_id(channel_id);
+        let chan_key = (platform, norm_channel.clone());
         let chan = guard.channels.get(&chan_key);
 
         let filter_and_sort = |items: Vec<EmoteCatalogEntry>| -> Vec<EmoteCatalogEntry> {
@@ -892,19 +975,49 @@ impl CosmeticsRegistry {
         let favorites = filter_and_sort(prefs.favorites.clone());
         if !favorites.is_empty() {
             sections.push(EmotePickerSection {
+                id: "favorites".to_string(),
                 kind: EmotePickerSectionKind::Favorites,
                 title: "Favorites".to_string(),
+                owner_id: None,
+                owner_avatar_url: None,
                 emotes: favorites,
                 sub_groups: Vec::new(),
             });
         }
 
-        // 2. Channel (if watched channel has emotes or when channel is watched)
         let twitch_enabled = prefs
             .enabled
             .get(&EmoteProvider::Twitch)
             .copied()
             .unwrap_or(true);
+
+        let current_owner_id: Option<String> = chan.and_then(|c| {
+            c.twitch_channel_owner_id.clone().or_else(|| {
+                c.twitch_channel
+                    .iter()
+                    .find_map(|e| e.owner_id().map(str::to_string))
+            })
+        });
+        let current_channel_title: String = chan
+            .and_then(|c| {
+                c.twitch_channel_display_name.clone().or_else(|| {
+                    c.twitch_channel
+                        .iter()
+                        .find_map(|e| e.owner_name().map(str::to_string))
+                })
+            })
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| raw_channel_name.to_string());
+        let current_channel_avatar: Option<String> = chan.and_then(|c| {
+            c.twitch_channel_avatar_url.clone().or_else(|| {
+                c.twitch_channel
+                    .iter()
+                    .find_map(|e| e.owner_avatar_url().map(str::to_string))
+            })
+        });
+
+        // 2. Current watched channel Twitch emotes (titled with channel username, if any)
+        let mut emitted_current_channel = false;
         if twitch_enabled && has_watched_channel {
             let ch_emotes = chan
                 .map(|c| filter_and_sort(c.twitch_channel.iter().map(|e| (**e).clone()).collect()))
@@ -912,27 +1025,243 @@ impl CosmeticsRegistry {
             if !ch_emotes.is_empty() {
                 let sub_groups = build_channel_sub_groups(&ch_emotes);
                 sections.push(EmotePickerSection {
+                    id: "channel".to_string(),
                     kind: EmotePickerSectionKind::Channel,
-                    title: "Channel".to_string(),
+                    title: current_channel_title.clone(),
+                    owner_id: current_owner_id.clone(),
+                    owner_avatar_url: current_channel_avatar.clone(),
                     emotes: ch_emotes,
                     sub_groups,
+                });
+                emitted_current_channel = true;
+            }
+        }
+
+        // 3. User's own Twitch channel, subscribed channels, and dedicated Channel Points tab
+        let mut extra_twitch_globals: Vec<EmoteCatalogEntry> = Vec::new();
+        if twitch_enabled && platform == Platform::Twitch {
+            let mut owned_channels: HashMap<String, OwnedChannelBucket> = HashMap::new();
+            let mut cp_by_channel: HashMap<String, (String, Vec<EmoteCatalogEntry>)> =
+                HashMap::new();
+
+            if let Some(uid) = author_id.filter(|s| !s.is_empty())
+                && let Some(user_emotes) = guard.user_twitch_emotes.get(uid)
+            {
+                for arc_emote in user_emotes {
+                    let emote = (**arc_emote).clone();
+                    if !emote.locked && emote.is_channel_points_emote() {
+                        let key = emote
+                            .owner_id()
+                            .map(str::to_string)
+                            .or_else(|| emote.owner_name().map(str::to_ascii_lowercase))
+                            .unwrap_or_else(|| {
+                                if !norm_channel.is_empty() {
+                                    norm_channel.clone()
+                                } else {
+                                    "channel_points".to_string()
+                                }
+                            });
+                        let label = emote
+                            .owner_name()
+                            .or_else(|| emote.owner_id())
+                            .filter(|s| !s.trim().is_empty())
+                            .map(str::to_string)
+                            .unwrap_or_else(|| {
+                                if !current_channel_title.is_empty() {
+                                    current_channel_title.clone()
+                                } else {
+                                    "Channel Points".to_string()
+                                }
+                            });
+                        cp_by_channel
+                            .entry(key)
+                            .or_insert_with(|| (label, Vec::new()))
+                            .1
+                            .push(emote);
+                        continue;
+                    }
+
+                    if is_twitch_platform_or_event_emote_type(emote.twitch_emote_type.as_deref())
+                        || emote.owner_id().is_none()
+                    {
+                        extra_twitch_globals.push(emote);
+                        continue;
+                    }
+
+                    let Some(oid) = emote.owner_id().map(str::to_string) else {
+                        continue;
+                    };
+                    let matches_current_channel =
+                        current_owner_id.as_deref().is_some_and(|cur| cur == oid)
+                            || (current_owner_id.is_none()
+                                && has_watched_channel
+                                && emote
+                                    .owner_name()
+                                    .is_some_and(|n| n.eq_ignore_ascii_case(&norm_channel)));
+
+                    // Follower emotes from other channels cannot be used outside their channel.
+                    if emote
+                        .twitch_emote_type
+                        .as_deref()
+                        .is_some_and(|t| t.eq_ignore_ascii_case("follower"))
+                        && !matches_current_channel
+                    {
+                        continue;
+                    }
+
+                    if emitted_current_channel && matches_current_channel {
+                        continue;
+                    }
+
+                    let owner_name = emote.owner_name().map(str::to_string);
+                    let owner_avatar_url = emote.owner_avatar_url().map(str::to_string);
+                    let entry = owned_channels
+                        .entry(oid)
+                        .or_insert_with(|| OwnedChannelBucket {
+                            owner_name: owner_name.clone(),
+                            owner_avatar_url: owner_avatar_url.clone(),
+                            emotes: Vec::new(),
+                        });
+                    if entry.owner_name.is_none() && owner_name.is_some() {
+                        entry.owner_name = owner_name;
+                    }
+                    if entry.owner_avatar_url.is_none() && owner_avatar_url.is_some() {
+                        entry.owner_avatar_url = owner_avatar_url;
+                    }
+                    entry.emotes.push(emote);
+                }
+            }
+
+            // Also include any unlocked channel-points emotes present on the current channel.
+            if has_watched_channel && let Some(c) = chan {
+                let current_cp_key = current_owner_id
+                    .clone()
+                    .unwrap_or_else(|| norm_channel.clone());
+                let current_cp_label = if !current_channel_title.is_empty() {
+                    current_channel_title.clone()
+                } else {
+                    norm_channel.clone()
+                };
+                for arc_emote in &c.twitch_channel {
+                    if !arc_emote.locked && arc_emote.is_channel_points_emote() {
+                        cp_by_channel
+                            .entry(current_cp_key.clone())
+                            .or_insert_with(|| (current_cp_label.clone(), Vec::new()))
+                            .1
+                            .push((**arc_emote).clone());
+                    }
+                }
+            }
+
+            // Emit own channel tab first, then subscribed channel tabs sorted alphabetically.
+            let mut sorted_channels: Vec<(String, OwnedChannelBucket)> =
+                owned_channels.into_iter().collect();
+            sorted_channels.sort_by(|a, b| {
+                let a_own = author_id.is_some_and(|uid| uid == a.0);
+                let b_own = author_id.is_some_and(|uid| uid == b.0);
+                let a_label =
+                    a.1.owner_name
+                        .as_deref()
+                        .unwrap_or(&a.0)
+                        .to_ascii_lowercase();
+                let b_label =
+                    b.1.owner_name
+                        .as_deref()
+                        .unwrap_or(&b.0)
+                        .to_ascii_lowercase();
+                b_own
+                    .cmp(&a_own)
+                    .then_with(|| a_label.cmp(&b_label))
+                    .then_with(|| a.0.cmp(&b.0))
+            });
+
+            for (oid, bucket) in sorted_channels {
+                let filtered = filter_and_sort(bucket.emotes);
+                if filtered.is_empty() {
+                    continue;
+                }
+                let sub_groups = if filtered.iter().any(|e| e.tier.is_some()) {
+                    build_channel_sub_groups(&filtered)
+                } else {
+                    Vec::new()
+                };
+                let title = bucket
+                    .owner_name
+                    .filter(|s| !s.trim().is_empty())
+                    .unwrap_or_else(|| oid.clone());
+                sections.push(EmotePickerSection {
+                    id: format!("twitch_channel:{oid}"),
+                    kind: EmotePickerSectionKind::SubscribedChannel,
+                    title,
+                    owner_id: Some(oid),
+                    owner_avatar_url: bucket.owner_avatar_url,
+                    emotes: filtered,
+                    sub_groups,
+                });
+            }
+
+            // Emit dedicated Channel Points tab organized by channel.
+            let mut sorted_cp: Vec<(String, String, Vec<EmoteCatalogEntry>)> = cp_by_channel
+                .into_iter()
+                .map(|(key, (label, emotes))| (key, label, emotes))
+                .collect();
+            sorted_cp.sort_by(|a, b| {
+                let a_cur = current_owner_id.as_deref() == Some(a.0.as_str())
+                    || a.0.eq_ignore_ascii_case(&norm_channel)
+                    || a.1.eq_ignore_ascii_case(&norm_channel);
+                let b_cur = current_owner_id.as_deref() == Some(b.0.as_str())
+                    || b.0.eq_ignore_ascii_case(&norm_channel)
+                    || b.1.eq_ignore_ascii_case(&norm_channel);
+                b_cur
+                    .cmp(&a_cur)
+                    .then_with(|| a.1.to_ascii_lowercase().cmp(&b.1.to_ascii_lowercase()))
+                    .then_with(|| a.0.cmp(&b.0))
+            });
+
+            let mut cp_sub_groups = Vec::new();
+            let mut cp_all_emotes = Vec::new();
+            for (_key, label, raw_emotes) in sorted_cp {
+                let filtered = filter_and_sort(raw_emotes);
+                if filtered.is_empty() {
+                    continue;
+                }
+                cp_all_emotes.extend(filtered.iter().cloned());
+                cp_sub_groups.push(EmotePickerSubGroup {
+                    label,
+                    emotes: filtered,
+                });
+            }
+            if !cp_all_emotes.is_empty() {
+                sections.push(EmotePickerSection {
+                    id: "channel_points".to_string(),
+                    kind: EmotePickerSectionKind::ChannelPoints,
+                    title: "Channel Points".to_string(),
+                    owner_id: None,
+                    owner_avatar_url: None,
+                    emotes: cp_all_emotes,
+                    sub_groups: cp_sub_groups,
                 });
             }
         }
 
-        // 3. Global (always included when Twitch is enabled)
+        // 4. Global (always included when Twitch is enabled)
         if twitch_enabled {
-            let global_twitch =
-                filter_and_sort(guard.global_twitch.iter().map(|e| (**e).clone()).collect());
+            let mut combined_globals: Vec<EmoteCatalogEntry> =
+                guard.global_twitch.iter().map(|e| (**e).clone()).collect();
+            combined_globals.extend(extra_twitch_globals);
+            let global_twitch = filter_and_sort(combined_globals);
             sections.push(EmotePickerSection {
+                id: "global".to_string(),
                 kind: EmotePickerSectionKind::Global,
                 title: "Global".to_string(),
+                owner_id: None,
+                owner_avatar_url: None,
                 emotes: global_twitch,
                 sub_groups: Vec::new(),
             });
         }
 
-        // 4. 7TV (personal + channel + global; always included when enabled)
+        // 5. 7TV (personal + channel + global; always included when enabled)
         if prefs
             .enabled
             .get(&EmoteProvider::SevenTv)
@@ -952,14 +1281,17 @@ impl CosmeticsRegistry {
             items.extend(guard.global_seventv.iter().map(|e| (**e).clone()));
             let filtered = filter_and_sort(items);
             sections.push(EmotePickerSection {
+                id: "seventv".to_string(),
                 kind: EmotePickerSectionKind::SevenTv,
                 title: "7TV".to_string(),
+                owner_id: None,
+                owner_avatar_url: None,
                 emotes: filtered,
                 sub_groups: Vec::new(),
             });
         }
 
-        // 5. FFZ (channel + global; always included when enabled — exact GPUIX order before BTTV)
+        // 6. FFZ (channel + global; always included when enabled — exact GPUIX order before BTTV)
         if prefs
             .enabled
             .get(&EmoteProvider::Ffz)
@@ -973,14 +1305,17 @@ impl CosmeticsRegistry {
             items.extend(guard.global_ffz.iter().map(|e| (**e).clone()));
             let filtered = filter_and_sort(items);
             sections.push(EmotePickerSection {
+                id: "ffz".to_string(),
                 kind: EmotePickerSectionKind::Ffz,
                 title: "FFZ".to_string(),
+                owner_id: None,
+                owner_avatar_url: None,
                 emotes: filtered,
                 sub_groups: Vec::new(),
             });
         }
 
-        // 6. BTTV (channel + global; always included when enabled)
+        // 7. BTTV (channel + global; always included when enabled)
         if prefs
             .enabled
             .get(&EmoteProvider::Bttv)
@@ -994,8 +1329,11 @@ impl CosmeticsRegistry {
             items.extend(guard.global_bttv.iter().map(|e| (**e).clone()));
             let filtered = filter_and_sort(items);
             sections.push(EmotePickerSection {
+                id: "bttv".to_string(),
                 kind: EmotePickerSectionKind::Bttv,
                 title: "BTTV".to_string(),
+                owner_id: None,
+                owner_avatar_url: None,
                 emotes: filtered,
                 sub_groups: Vec::new(),
             });
@@ -1005,15 +1343,14 @@ impl CosmeticsRegistry {
     }
 }
 
+struct OwnedChannelBucket {
+    owner_name: Option<String>,
+    owner_avatar_url: Option<String>,
+    emotes: Vec<EmoteCatalogEntry>,
+}
+
 fn is_channel_points_emote(entry: &EmoteCatalogEntry) -> bool {
-    matches!(
-        entry
-            .twitch_emote_type
-            .as_deref()
-            .map(str::to_ascii_lowercase)
-            .as_deref(),
-        Some("channel_points" | "rewards" | "unlocked")
-    )
+    entry.is_channel_points_emote()
 }
 
 fn build_channel_sub_groups(entries: &[EmoteCatalogEntry]) -> Vec<EmotePickerSubGroup> {
@@ -1092,6 +1429,26 @@ fn merged_catalog_inner(
             EmoteProvider::Twitch => {
                 if let Some(c) = chan {
                     provider_entries.extend(c.twitch_channel.iter().cloned());
+                }
+                if platform == Platform::Twitch
+                    && let Some(uid) = author_id.filter(|s| !s.is_empty())
+                    && let Some(user_emotes) = guard.user_twitch_emotes.get(uid)
+                {
+                    let current_owner_id = chan.and_then(|c| {
+                        c.twitch_channel_owner_id
+                            .as_deref()
+                            .or_else(|| c.twitch_channel.iter().find_map(|e| e.owner_id()))
+                    });
+                    for e in user_emotes {
+                        let is_other_follower = e
+                            .twitch_emote_type
+                            .as_deref()
+                            .is_some_and(|t| t.eq_ignore_ascii_case("follower"))
+                            && e.owner_id() != current_owner_id;
+                        if !is_other_follower {
+                            provider_entries.push(Arc::clone(e));
+                        }
+                    }
                 }
                 provider_entries.extend(guard.global_twitch.iter().cloned());
             }

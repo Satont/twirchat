@@ -13,13 +13,17 @@ use crate::config::{
     DESKTOP_CLIENT_SECRET_HEADER,
 };
 use crate::model::{
-    ChatBadge, CommunityBadgePreferences, EmoteCatalogEntry, EmoteProvider, EmoteScaleUrls,
-    EmoteSource, InlineEmoteScale, Platform,
+    ChatBadge, CommunityBadgePreferences, EmoteCatalogEntry, EmoteOwnerInfo, EmoteProvider,
+    EmoteScaleUrls, EmoteSource, InlineEmoteScale, Platform,
 };
 use crate::store::{GLOBAL_TWITCH_BADGE_SCOPE, TwitchBadgeCatalogStore};
 
 const TWITCH_GLOBAL_BADGE_TTL_SECS: i64 = 2 * 60 * 60;
 const TWITCH_CHANNEL_BADGE_TTL_SECS: i64 = 45 * 60;
+const TWITCH_USER_EMOTES_TTL: Duration = Duration::from_secs(5 * 60);
+const MAX_TWITCH_USER_EMOTE_PAGES: usize = 100;
+const MAX_TWITCH_USER_EMOTES: usize = 20_000;
+const MAX_TWITCH_OWNER_PROFILES: usize = 2_000;
 const PROCESS_GLOBAL_CATALOG_TTL: Duration = Duration::from_secs(365 * 24 * 60 * 60);
 const COMMUNITY_BADGE_ERROR_TTL: Duration = Duration::from_secs(60);
 const AVATAR_CACHE_CAPACITY: usize = 2_000;
@@ -618,6 +622,7 @@ fn build_bttv_emotes(payload: BttvEmotesWire, global: bool) -> Vec<EmoteCatalogE
                 locked: false,
                 tier: None,
                 twitch_emote_type: None,
+                owner: None,
             })
         })
         .collect()
@@ -866,6 +871,7 @@ fn build_ffz_emotes(
                 locked: false,
                 tier: None,
                 twitch_emote_type: None,
+                owner: None,
             });
         }
     }
@@ -1622,6 +1628,33 @@ struct TwitchHelixEmoteWire {
     tier: Option<String>,
     #[serde(default)]
     emote_type: Option<String>,
+    #[serde(default)]
+    owner_id: Option<String>,
+}
+
+fn normalize_twitch_owner_id(raw: Option<&str>) -> Option<String> {
+    let trimmed = raw?.trim();
+    if trimmed.is_empty() || trimmed == "0" || trimmed.eq_ignore_ascii_case("twitch") {
+        None
+    } else {
+        Some(trimmed.to_string())
+    }
+}
+
+pub(crate) fn is_twitch_platform_or_event_emote_type(emote_type: Option<&str>) -> bool {
+    matches!(
+        emote_type.map(str::to_ascii_lowercase).as_deref(),
+        Some(
+            "globals"
+                | "smilies"
+                | "twofactor"
+                | "prime"
+                | "turbo"
+                | "hypetrain"
+                | "limitedtime"
+                | "owl2019"
+        )
+    )
 }
 
 #[derive(Deserialize)]
@@ -1688,6 +1721,26 @@ fn build_twitch_helix_emotes(
             let is_sub_emote =
                 item.emote_type.as_deref() == Some("subscriptions") || tier.is_some();
             let locked = is_sub_emote && unlocked_ids.is_some_and(|set| !set.contains(&id));
+            let raw_owner_id = normalize_twitch_owner_id(item.owner_id.as_deref());
+            let (effective_source, owner_id) = if source == EmoteSource::Collectibles {
+                if is_twitch_platform_or_event_emote_type(item.emote_type.as_deref())
+                    || raw_owner_id.is_none()
+                {
+                    (EmoteSource::Global, None)
+                } else {
+                    (EmoteSource::Collectibles, raw_owner_id)
+                }
+            } else {
+                (source, raw_owner_id)
+            };
+
+            let owner = owner_id.map(|oid| {
+                Box::new(EmoteOwnerInfo {
+                    owner_id: Some(oid),
+                    owner_name: None,
+                    owner_avatar_url: None,
+                })
+            });
 
             Some(TwitchSubEmoteEntry {
                 entry: EmoteCatalogEntry {
@@ -1699,11 +1752,12 @@ fn build_twitch_helix_emotes(
                     zero_width: false,
                     aspect_ratio: Some(1.0),
                     provider: Some(EmoteProvider::Twitch),
-                    source: Some(source),
+                    source: Some(effective_source),
                     original_name: None,
                     locked,
                     tier,
                     twitch_emote_type: item.emote_type,
+                    owner,
                 },
                 tier,
             })
@@ -1770,6 +1824,11 @@ impl Default for CommunityBadgeUrls {
     }
 }
 
+type TimedUserEmotesEntry = (Arc<Vec<EmoteCatalogEntry>>, Instant);
+type TwitchUserEmotesCache = Arc<StdRwLock<HashMap<String, TimedUserEmotesEntry>>>;
+type TwitchOwnerProfile = (String, Option<String>);
+type TwitchOwnerProfilesCache = Arc<StdRwLock<HashMap<String, TwitchOwnerProfile>>>;
+
 #[derive(Clone)]
 pub struct EmoteProvidersClient {
     http: reqwest::Client,
@@ -1791,6 +1850,9 @@ pub struct EmoteProvidersClient {
     ffz_global_emotes_cache: SingleFlightCache<Vec<EmoteCatalogEntry>>,
     twitch_global_badges_cache: SingleFlightCache<HashMap<String, ChatBadge>>,
     twitch_global_emotes_cache: SingleFlightCache<Vec<EmoteCatalogEntry>>,
+    twitch_user_emotes_lock: Arc<Mutex<()>>,
+    twitch_user_emotes_cache: TwitchUserEmotesCache,
+    twitch_owner_profiles_cache: TwitchOwnerProfilesCache,
 }
 
 impl EmoteProvidersClient {
@@ -1823,6 +1885,9 @@ impl EmoteProvidersClient {
             ffz_global_emotes_cache: SingleFlightCache::default(),
             twitch_global_badges_cache: SingleFlightCache::default(),
             twitch_global_emotes_cache: SingleFlightCache::default(),
+            twitch_user_emotes_lock: Arc::new(Mutex::new(())),
+            twitch_user_emotes_cache: Arc::new(StdRwLock::new(HashMap::new())),
+            twitch_owner_profiles_cache: Arc::new(StdRwLock::new(HashMap::new())),
         }
     }
 
@@ -2247,6 +2312,178 @@ impl EmoteProvidersClient {
             .await
     }
 
+    /// Batch-resolves Twitch user IDs to `(display_name, avatar_url)` via Helix `GET /users?id=...`
+    /// in chunks of 100, caching resolved profiles in-memory.
+    async fn resolve_twitch_owner_profiles(
+        &self,
+        auth: &TwitchAuthContext,
+        owner_ids: &[String],
+    ) -> HashMap<String, (String, Option<String>)> {
+        let mut resolved = HashMap::new();
+        let mut missing = Vec::new();
+        if let Ok(cache) = self.twitch_owner_profiles_cache.read() {
+            for id in owner_ids {
+                if let Some(hit) = cache.get(id) {
+                    resolved.insert(id.clone(), hit.clone());
+                } else {
+                    missing.push(id.clone());
+                }
+            }
+        } else {
+            missing.extend(owner_ids.iter().cloned());
+        }
+
+        if !missing.is_empty() {
+            let mut newly_resolved = Vec::new();
+            for chunk in missing.chunks(100) {
+                let mut url = format!("{}/users?", self.twitch_helix_url);
+                for (idx, id) in chunk.iter().enumerate() {
+                    if idx > 0 {
+                        url.push('&');
+                    }
+                    url.push_str("id=");
+                    url.push_str(&urlencoding::encode(id));
+                }
+                if let Ok(bytes) = self.get_helix_bytes(&url, auth).await
+                    && let Ok(parsed) = serde_json::from_slice::<TwitchUsersAvatarResponse>(&bytes)
+                {
+                    for user in parsed.data {
+                        let Some(id) = user.id.filter(|s| !s.is_empty()) else {
+                            continue;
+                        };
+                        let name = user
+                            .display_name
+                            .filter(|s| !s.trim().is_empty())
+                            .or_else(|| user.login.filter(|s| !s.trim().is_empty()))
+                            .unwrap_or_else(|| id.clone());
+                        let avatar = user
+                            .profile_image_url
+                            .filter(|s| s.starts_with("https://") || s.starts_with("http://"));
+                        newly_resolved.push((id, (name, avatar)));
+                    }
+                }
+            }
+
+            if !newly_resolved.is_empty() {
+                if let Ok(mut cache) = self.twitch_owner_profiles_cache.write() {
+                    if cache.len() + newly_resolved.len() > MAX_TWITCH_OWNER_PROFILES {
+                        cache.clear();
+                    }
+                    for (id, profile) in &newly_resolved {
+                        cache.insert(id.clone(), profile.clone());
+                    }
+                }
+                for (id, profile) in newly_resolved {
+                    resolved.insert(id, profile);
+                }
+            }
+        }
+
+        resolved
+    }
+
+    /// Invalidates cached `/chat/emotes/user` entries for `user_id` so the next fetch pulls fresh
+    /// unlocked emotes immediately.
+    pub fn invalidate_twitch_user_emotes(&self, user_id: &str) {
+        let uid = user_id.trim();
+        if !uid.is_empty()
+            && let Ok(mut guard) = self.twitch_user_emotes_cache.write()
+        {
+            guard.remove(uid);
+        }
+    }
+
+    /// Fetches all Twitch emotes available to `user_id` via paginated Helix `/chat/emotes/user`,
+    /// resolves channel owner names & avatars via batched `/users?id=...`, and caches the result
+    /// per user with single-flight deduplication (5 min TTL unless `force` is true).
+    pub async fn fetch_twitch_user_emotes(
+        &self,
+        auth: &TwitchAuthContext,
+        user_id: &str,
+        force: bool,
+    ) -> Result<Arc<Vec<EmoteCatalogEntry>>, ProviderError> {
+        let uid = user_id.trim();
+        if uid.is_empty() {
+            return Ok(Arc::new(Vec::new()));
+        }
+        if !force
+            && let Ok(guard) = self.twitch_user_emotes_cache.read()
+            && let Some((cached, exp)) = guard.get(uid)
+            && *exp > Instant::now()
+        {
+            return Ok(Arc::clone(cached));
+        }
+
+        let _flight = self.twitch_user_emotes_lock.lock().await;
+        if !force
+            && let Ok(guard) = self.twitch_user_emotes_cache.read()
+            && let Some((cached, exp)) = guard.get(uid)
+            && *exp > Instant::now()
+        {
+            return Ok(Arc::clone(cached));
+        }
+
+        let mut user_emotes = Vec::new();
+        let mut seen_cursors = HashSet::new();
+        let mut cursor: Option<String> = None;
+        for _ in 0..MAX_TWITCH_USER_EMOTE_PAGES {
+            let mut url = format!(
+                "{}/chat/emotes/user?user_id={}",
+                self.twitch_helix_url,
+                urlencoding::encode(uid)
+            );
+            if let Some(ref c) = cursor {
+                url.push_str("&after=");
+                url.push_str(&urlencoding::encode(c));
+            }
+            let bytes = self.get_helix_bytes(&url, auth).await?;
+            let (parsed, next_cursor) =
+                parse_twitch_helix_emotes_bytes(&bytes, EmoteSource::Collectibles, None)?;
+            user_emotes.extend(parsed.into_iter().map(|item| item.entry));
+            if user_emotes.len() >= MAX_TWITCH_USER_EMOTES {
+                break;
+            }
+            match next_cursor {
+                Some(next) if seen_cursors.insert(next.clone()) => cursor = Some(next),
+                _ => break,
+            }
+        }
+
+        let mut owner_id_set = HashSet::new();
+        let mut owner_ids = Vec::new();
+        for emote in &user_emotes {
+            if let Some(oid) = emote.owner_id()
+                && owner_id_set.insert(oid.to_string())
+            {
+                owner_ids.push(oid.to_string());
+            }
+        }
+        if !owner_ids.is_empty() {
+            let profiles = self.resolve_twitch_owner_profiles(auth, &owner_ids).await;
+            for emote in &mut user_emotes {
+                if let Some(oid) = emote.owner_id().map(str::to_string)
+                    && let Some((name, avatar)) = profiles.get(&oid)
+                {
+                    let owner = emote.owner_mut();
+                    owner.owner_name = Some(name.clone());
+                    owner.owner_avatar_url = avatar.clone();
+                }
+            }
+        }
+
+        let built = Arc::new(user_emotes);
+        if let Ok(mut guard) = self.twitch_user_emotes_cache.write() {
+            if guard.len() >= 16 && !guard.contains_key(uid) {
+                guard.clear();
+            }
+            guard.insert(
+                uid.to_string(),
+                (Arc::clone(&built), Instant::now() + TWITCH_USER_EMOTES_TTL),
+            );
+        }
+        Ok(built)
+    }
+
     /// Fetches channel-scoped (and optional user-unlocked) Twitch Helix emotes WITHOUT re-fetching
     /// `/chat/emotes/global`.
     pub async fn fetch_twitch_channel_helix_emotes(
@@ -2258,33 +2495,11 @@ impl EmoteProvidersClient {
         let mut user_emotes = Vec::new();
         let mut unlocked_ids = HashSet::new();
         if let Some(uid) = user_id.filter(|s| !s.is_empty()) {
-            let mut cursor: Option<String> = None;
-            for _ in 0..8 {
-                let mut url = format!(
-                    "{}/chat/emotes/user?user_id={}",
-                    self.twitch_helix_url,
-                    urlencoding::encode(uid)
-                );
-                if let Some(bid) = broadcaster_id.filter(|s| !s.is_empty()) {
-                    url.push_str("&broadcaster_id=");
-                    url.push_str(&urlencoding::encode(bid));
-                }
-                if let Some(ref c) = cursor {
-                    url.push_str("&after=");
-                    url.push_str(&urlencoding::encode(c));
-                }
-                let bytes = self.get_helix_bytes(&url, auth).await?;
-                let (parsed, next_cursor) =
-                    parse_twitch_helix_emotes_bytes(&bytes, EmoteSource::Collectibles, None)?;
-                for item in parsed {
-                    unlocked_ids.insert(item.entry.id.clone());
-                    user_emotes.push(item.entry);
-                }
-                cursor = next_cursor;
-                if cursor.is_none() {
-                    break;
-                }
+            let fetched = self.fetch_twitch_user_emotes(auth, uid, false).await?;
+            for item in fetched.iter() {
+                unlocked_ids.insert(item.id.clone());
             }
+            user_emotes = (*fetched).clone();
         }
 
         let mut channel_emotes = Vec::new();
@@ -2295,13 +2510,64 @@ impl EmoteProvidersClient {
                 urlencoding::encode(bid)
             );
             let bytes = self.get_helix_bytes(&ch_url, auth).await?;
-            let unlocked_ref = if user_id.is_some() {
+            let is_own_channel = user_id.is_some_and(|uid| uid == bid);
+            let unlocked_ref = if user_id.is_some() && !is_own_channel {
                 Some(&unlocked_ids)
             } else {
                 None
             };
-            let (parsed, _) =
+            let (mut parsed, _) =
                 parse_twitch_helix_emotes_bytes(&bytes, EmoteSource::Channel, unlocked_ref)?;
+
+            let cached_owner = self
+                .twitch_owner_profiles_cache
+                .read()
+                .ok()
+                .and_then(|c| c.get(bid).cloned());
+            for item in &mut parsed {
+                if item.entry.owner_id().is_none() {
+                    item.entry.owner_mut().owner_id = Some(bid.to_string());
+                }
+                if let Some((name, avatar)) = &cached_owner {
+                    let owner = item.entry.owner_mut();
+                    if owner.owner_name.is_none() {
+                        owner.owner_name = Some(name.clone());
+                    }
+                    if owner.owner_avatar_url.is_none() {
+                        owner.owner_avatar_url = avatar.clone();
+                    }
+                }
+            }
+
+            // Apply unlocked channel-points emotes for this broadcaster (including modified emotes
+            // like `<emote>_BW` that do not appear in `/chat/emotes?broadcaster_id=`).
+            let cp_for_channel: Vec<&EmoteCatalogEntry> = user_emotes
+                .iter()
+                .filter(|e| e.owner_id() == Some(bid) && e.is_channel_points_emote())
+                .collect();
+            if !cp_for_channel.is_empty() {
+                let mut existing_idx: HashMap<String, usize> = parsed
+                    .iter()
+                    .enumerate()
+                    .map(|(i, item)| (item.entry.id.clone(), i))
+                    .collect();
+                for cp in cp_for_channel {
+                    if let Some(&idx) = existing_idx.get(&cp.id) {
+                        parsed[idx].entry.locked = false;
+                        parsed[idx].entry.twitch_emote_type = Some("channel_points".to_string());
+                    } else {
+                        let mut extra = cp.clone();
+                        extra.source = Some(EmoteSource::Channel);
+                        extra.locked = false;
+                        existing_idx.insert(extra.id.clone(), parsed.len());
+                        parsed.push(TwitchSubEmoteEntry {
+                            tier: extra.tier,
+                            entry: extra,
+                        });
+                    }
+                }
+            }
+
             channel_emotes = parsed;
         }
 

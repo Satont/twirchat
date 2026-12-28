@@ -500,6 +500,7 @@ async fn seventv_eventapi_v3_loopback_subscribe_and_dispatch() {
                 locked: false,
                 tier: None,
                 twitch_emote_type: None,
+                owner: None,
             },
             EmoteCatalogEntry {
                 id: "em-gone".to_string(),
@@ -515,6 +516,7 @@ async fn seventv_eventapi_v3_loopback_subscribe_and_dispatch() {
                 locked: false,
                 tier: None,
                 twitch_emote_type: None,
+                owner: None,
             },
         ],
     );
@@ -612,6 +614,7 @@ fn cosmetics_registry_precedence_personal_zero_width_badges_and_picker() {
         locked: false,
         tier: None,
         twitch_emote_type: None,
+        owner: None,
     });
     prefs.community_badges.dankchat = false;
 
@@ -634,6 +637,7 @@ fn cosmetics_registry_precedence_personal_zero_width_badges_and_picker() {
             locked: false,
             tier: None,
             twitch_emote_type: None,
+            owner: None,
         }],
     );
     reg.set_channel_emotes(
@@ -655,6 +659,7 @@ fn cosmetics_registry_precedence_personal_zero_width_badges_and_picker() {
                 locked: false,
                 tier: None,
                 twitch_emote_type: None,
+                owner: None,
             },
             EmoteCatalogEntry {
                 id: "7tv-zw-hat".to_string(),
@@ -670,6 +675,7 @@ fn cosmetics_registry_precedence_personal_zero_width_badges_and_picker() {
                 locked: false,
                 tier: None,
                 twitch_emote_type: None,
+                owner: None,
             },
         ],
     );
@@ -691,6 +697,7 @@ fn cosmetics_registry_precedence_personal_zero_width_badges_and_picker() {
             locked: false,
             tier: None,
             twitch_emote_type: None,
+            owner: None,
         }],
     );
 
@@ -712,6 +719,7 @@ fn cosmetics_registry_precedence_personal_zero_width_badges_and_picker() {
             locked: false,
             tier: None,
             twitch_emote_type: None,
+            owner: None,
         }],
     );
 
@@ -814,6 +822,7 @@ fn cosmetics_registry_precedence_personal_zero_width_badges_and_picker() {
                 locked: false,
                 tier: None,
                 twitch_emote_type: Some("channel_points".to_string()),
+                owner: None,
             },
             EmoteCatalogEntry {
                 id: "ch-notier".to_string(),
@@ -829,6 +838,7 @@ fn cosmetics_registry_precedence_personal_zero_width_badges_and_picker() {
                 locked: false,
                 tier: None,
                 twitch_emote_type: None,
+                owner: None,
             },
             EmoteCatalogEntry {
                 id: "ch-t1".to_string(),
@@ -844,6 +854,7 @@ fn cosmetics_registry_precedence_personal_zero_width_badges_and_picker() {
                 locked: false,
                 tier: Some(1),
                 twitch_emote_type: Some("subscriptions".to_string()),
+                owner: None,
             },
             EmoteCatalogEntry {
                 id: "ch-t2".to_string(),
@@ -859,6 +870,7 @@ fn cosmetics_registry_precedence_personal_zero_width_badges_and_picker() {
                 locked: false,
                 tier: Some(2),
                 twitch_emote_type: Some("subscriptions".to_string()),
+                owner: None,
             },
             EmoteCatalogEntry {
                 id: "ch-t3".to_string(),
@@ -874,6 +886,7 @@ fn cosmetics_registry_precedence_personal_zero_width_badges_and_picker() {
                 locked: false,
                 tier: Some(3),
                 twitch_emote_type: Some("subscriptions".to_string()),
+                owner: None,
             },
         ],
     );
@@ -884,6 +897,7 @@ fn cosmetics_registry_precedence_personal_zero_width_badges_and_picker() {
         vec![
             EmotePickerSectionKind::Favorites,
             EmotePickerSectionKind::Channel,
+            EmotePickerSectionKind::ChannelPoints,
             EmotePickerSectionKind::Global,
             EmotePickerSectionKind::SevenTv,
             EmotePickerSectionKind::Ffz,
@@ -894,11 +908,20 @@ fn cosmetics_registry_precedence_personal_zero_width_badges_and_picker() {
         .iter()
         .find(|s| s.kind == EmotePickerSectionKind::Channel)
         .expect("channel section");
+    assert_eq!(ch_sec.title, "forsen");
     let sub_labels: Vec<&str> = ch_sec.sub_groups.iter().map(|g| g.label.as_str()).collect();
     assert_eq!(
         sub_labels,
         vec!["CHANNEL POINTS", "NO TIER", "TIER 1", "TIER 2", "TIER 3"]
     );
+    let cp_sec = all_sections
+        .iter()
+        .find(|s| s.kind == EmotePickerSectionKind::ChannelPoints)
+        .expect("channel points section");
+    assert_eq!(cp_sec.sub_groups.len(), 1);
+    assert_eq!(cp_sec.sub_groups[0].label, "forsen");
+    assert_eq!(cp_sec.sub_groups[0].emotes.len(), 1);
+    assert_eq!(cp_sec.sub_groups[0].emotes[0].name, "ChanPts");
 }
 
 // ============================================================
@@ -2772,4 +2795,520 @@ fn streamlabs_cloudbot_and_streamelements_parsers_and_bot_presence() {
             "missing icon for {source:?}"
         );
     }
+}
+
+#[tokio::test]
+async fn twitch_emote_picker_tabs_show_username_own_channel_subscriptions_and_channel_points() {
+    use axum::extract::Query;
+    use axum::routing::get;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use twirchat_cpui::cosmetics::TwitchAuthContext;
+
+    let user_emotes_hits = Arc::new(AtomicUsize::new(0));
+    let users_hits = Arc::new(AtomicUsize::new(0));
+    let c_user_emotes = Arc::clone(&user_emotes_hits);
+    let c_users = Arc::clone(&users_hits);
+
+    let app = Router::new()
+        .route(
+            "/helix/chat/emotes/global",
+            get(|| async {
+                axum::Json(json!({
+                    "template": "https://static-cdn.jtvnw.net/emoticons/v2/{{id}}/{{format}}/{{theme_mode}}/{{scale}}",
+                    "data": [{
+                        "id": "glob-1",
+                        "name": "Kappa",
+                        "format": ["static"],
+                        "scale": ["1.0", "2.0", "3.0"],
+                        "emote_type": "globals"
+                    }]
+                }))
+            }),
+        )
+        .route(
+            "/helix/chat/emotes/user",
+            get(move |Query(params): Query<HashMap<String, String>>| {
+                let c = Arc::clone(&c_user_emotes);
+                async move {
+                    c.fetch_add(1, Ordering::SeqCst);
+                    let after = params.get("after").map(String::as_str);
+                    if after.is_none() {
+                        axum::Json(json!({
+                            "template": "https://static-cdn.jtvnw.net/emoticons/v2/{{id}}/{{format}}/{{theme_mode}}/{{scale}}",
+                            "data": [
+                                {
+                                    "id": "alice-1",
+                                    "name": "aliceWave",
+                                    "format": ["static"],
+                                    "scale": ["1.0", "2.0", "3.0"],
+                                    "emote_type": "subscriptions",
+                                    "owner_id": "100"
+                                },
+                                {
+                                    "id": "bob-1",
+                                    "name": "bobTierOne",
+                                    "format": ["static"],
+                                    "scale": ["1.0", "2.0", "3.0"],
+                                    "emote_type": "subscriptions",
+                                    "owner_id": "200"
+                                },
+                                {
+                                    "id": "dave-cp-1",
+                                    "name": "davePoints",
+                                    "format": ["static"],
+                                    "scale": ["1.0", "2.0", "3.0"],
+                                    "emote_type": "channelpoints",
+                                    "owner_id": "400"
+                                }
+                            ],
+                            "pagination": { "cursor": "page-2" }
+                        }))
+                    } else {
+                        axum::Json(json!({
+                            "template": "https://static-cdn.jtvnw.net/emoticons/v2/{{id}}/{{format}}/{{theme_mode}}/{{scale}}",
+                            "data": [
+                                {
+                                    "id": "charlie-1",
+                                    "name": "charlieT1",
+                                    "format": ["static"],
+                                    "scale": ["1.0", "2.0", "3.0"],
+                                    "emote_type": "subscriptions",
+                                    "owner_id": "300"
+                                },
+                                {
+                                    "id": "charlie-2",
+                                    "name": "charlieT2",
+                                    "format": ["static"],
+                                    "scale": ["1.0", "2.0", "3.0"],
+                                    "emote_type": "subscriptions",
+                                    "owner_id": "300"
+                                },
+                                {
+                                    "id": "frank-1",
+                                    "name": "frankSubOne",
+                                    "format": ["static"],
+                                    "scale": ["1.0", "2.0", "3.0"],
+                                    "emote_type": "channel_points",
+                                    "owner_id": "600"
+                                },
+                                {
+                                    "id": "frank-1_BW",
+                                    "name": "frankSubOne_BW",
+                                    "format": ["static"],
+                                    "scale": ["1.0", "2.0", "3.0"],
+                                    "emote_type": "channel_points",
+                                    "owner_id": "600"
+                                },
+                                {
+                                    "id": "smiley-1",
+                                    "name": "SmileyFace",
+                                    "format": ["static"],
+                                    "scale": ["1.0", "2.0", "3.0"],
+                                    "emote_type": "smilies",
+                                    "owner_id": "0"
+                                }
+                            ],
+                            "pagination": {}
+                        }))
+                    }
+                }
+            }),
+        )
+        .route(
+            "/helix/users",
+            get(move || {
+                let c = Arc::clone(&c_users);
+                async move {
+                    c.fetch_add(1, Ordering::SeqCst);
+                    axum::Json(json!({
+                        "data": [
+                            { "id": "100", "login": "alice", "display_name": "Alice", "profile_image_url": "https://cdn.example/alice.png" },
+                            { "id": "200", "login": "bob", "display_name": "Bob", "profile_image_url": "https://cdn.example/bob.png" },
+                            { "id": "300", "login": "charlie", "display_name": "Charlie", "profile_image_url": "https://cdn.example/charlie.png" },
+                            { "id": "400", "login": "dave", "display_name": "Dave", "profile_image_url": "https://cdn.example/dave.png" },
+                            { "id": "600", "login": "frank", "display_name": "Frank", "profile_image_url": "https://cdn.example/frank.png" }
+                        ]
+                    }))
+                }
+            }),
+        )
+        .route(
+            "/helix/chat/emotes",
+            get(|Query(params): Query<HashMap<String, String>>| async move {
+                let bid = params.get("broadcaster_id").map(String::as_str).unwrap_or("");
+                if bid == "600" {
+                    axum::Json(json!({
+                        "template": "https://static-cdn.jtvnw.net/emoticons/v2/{{id}}/{{format}}/{{theme_mode}}/{{scale}}",
+                        "data": [
+                            {
+                                "id": "frank-1",
+                                "name": "frankSubOne",
+                                "format": ["static"],
+                                "scale": ["1.0", "2.0", "3.0"],
+                                "tier": "1000",
+                                "emote_type": "subscriptions"
+                            },
+                            {
+                                "id": "frank-2",
+                                "name": "frankLockedT2",
+                                "format": ["static"],
+                                "scale": ["1.0", "2.0", "3.0"],
+                                "tier": "2000",
+                                "emote_type": "subscriptions"
+                            },
+                            {
+                                "id": "frank-follow",
+                                "name": "frankFollow",
+                                "format": ["static"],
+                                "scale": ["1.0", "2.0", "3.0"],
+                                "emote_type": "follower"
+                            }
+                        ]
+                    }))
+                } else {
+                    axum::Json(json!({
+                        "template": "https://static-cdn.jtvnw.net/emoticons/v2/{{id}}/{{format}}/{{theme_mode}}/{{scale}}",
+                        "data": [
+                            {
+                                "id": "alice-1",
+                                "name": "aliceWave",
+                                "format": ["static"],
+                                "scale": ["1.0", "2.0", "3.0"],
+                                "tier": "1000",
+                                "emote_type": "subscriptions"
+                            },
+                            {
+                                "id": "alice-3",
+                                "name": "aliceTierThree",
+                                "format": ["static"],
+                                "scale": ["1.0", "2.0", "3.0"],
+                                "tier": "3000",
+                                "emote_type": "subscriptions"
+                            }
+                        ]
+                    }))
+                }
+            }),
+        );
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+
+    let providers = EmoteProvidersClient::new(
+        format!("http://{addr}/bttv"),
+        format!("http://{addr}/ffz"),
+        format!("http://{addr}/helix"),
+        format!("http://{addr}/backend"),
+        None,
+        None,
+    );
+    let auth = TwitchAuthContext {
+        access_token: "tok".to_string(),
+        client_id: "cid".to_string(),
+    };
+
+    let global_emotes = (*providers
+        .fetch_twitch_global_emotes(&auth)
+        .await
+        .expect("global"))
+    .clone();
+    let (frank_ch, user_emotes) = providers
+        .fetch_twitch_channel_helix_emotes(&auth, Some("600"), Some("100"))
+        .await
+        .expect("frank emotes");
+    // Second channel fetch MUST reuse cached `/chat/emotes/user` without re-paginating.
+    let (alice_ch, _) = providers
+        .fetch_twitch_channel_helix_emotes(&auth, Some("100"), Some("100"))
+        .await
+        .expect("alice emotes");
+    assert_eq!(user_emotes_hits.load(Ordering::SeqCst), 2); // 2 pages fetched once
+    assert_eq!(users_hits.load(Ordering::SeqCst), 1);
+
+    let reg = CosmeticsRegistry::new(EmotePreferences::default());
+    reg.set_global_emotes(EmoteProvider::Twitch, global_emotes);
+    reg.set_user_twitch_emotes("100", user_emotes);
+    reg.set_channel_identity(
+        Platform::Twitch,
+        "frank",
+        Some("600".to_string()),
+        Some("Frank".to_string()),
+        Some("https://cdn.example/frank.png".to_string()),
+    );
+    reg.set_channel_emotes(
+        Platform::Twitch,
+        "frank",
+        EmoteProvider::Twitch,
+        frank_ch.into_iter().map(|e| e.entry).collect(),
+    );
+    reg.set_channel_identity(
+        Platform::Twitch,
+        "alice",
+        Some("100".to_string()),
+        Some("Alice".to_string()),
+        Some("https://cdn.example/alice.png".to_string()),
+    );
+    reg.set_channel_emotes(
+        Platform::Twitch,
+        "alice",
+        EmoteProvider::Twitch,
+        alice_ch.into_iter().map(|e| e.entry).collect(),
+    );
+
+    // 1. Viewing another channel ("frank") as Alice (user 100):
+    let frank_sections = reg.picker_sections(Platform::Twitch, "frank", Some("100"), "");
+    let frank_summary: Vec<(EmotePickerSectionKind, &str)> = frank_sections
+        .iter()
+        .map(|s| (s.kind, s.title.as_str()))
+        .collect();
+    assert_eq!(
+        frank_summary,
+        vec![
+            (EmotePickerSectionKind::Channel, "Frank"),
+            (EmotePickerSectionKind::SubscribedChannel, "Alice"),
+            (EmotePickerSectionKind::SubscribedChannel, "Bob"),
+            (EmotePickerSectionKind::SubscribedChannel, "Charlie"),
+            (EmotePickerSectionKind::ChannelPoints, "Channel Points"),
+            (EmotePickerSectionKind::Global, "Global"),
+            (EmotePickerSectionKind::SevenTv, "7TV"),
+            (EmotePickerSectionKind::Ffz, "FFZ"),
+            (EmotePickerSectionKind::Bttv, "BTTV"),
+        ]
+    );
+
+    // Frank's tab has channel-points unlocked sub emote + modified emote unlocked, Tier 2 locked.
+    let frank_tab = &frank_sections[0];
+    assert_eq!(
+        frank_tab.owner_avatar_url.as_deref(),
+        Some("https://cdn.example/frank.png")
+    );
+    let frank_by_name: HashMap<&str, &EmoteCatalogEntry> = frank_tab
+        .emotes
+        .iter()
+        .map(|e| (e.name.as_str(), e))
+        .collect();
+    assert!(!frank_by_name["frankSubOne"].locked);
+    assert!(frank_by_name["frankSubOne"].is_channel_points_emote());
+    assert!(!frank_by_name["frankSubOne_BW"].locked);
+    assert!(frank_by_name["frankLockedT2"].locked);
+    assert!(!frank_by_name["frankFollow"].locked);
+
+    // Alice's own channel tab appears first among user channel tabs with her avatar and emotes.
+    let alice_tab = &frank_sections[1];
+    assert_eq!(alice_tab.title, "Alice");
+    assert_eq!(
+        alice_tab.owner_avatar_url.as_deref(),
+        Some("https://cdn.example/alice.png")
+    );
+    assert_eq!(
+        alice_tab
+            .emotes
+            .iter()
+            .map(|e| e.name.as_str())
+            .collect::<Vec<_>>(),
+        vec!["aliceWave"]
+    );
+
+    // Subscribed channels show only tier-available emotes returned for the subscription.
+    let bob_tab = &frank_sections[2];
+    assert_eq!(bob_tab.title, "Bob");
+    assert_eq!(
+        bob_tab
+            .emotes
+            .iter()
+            .map(|e| e.name.as_str())
+            .collect::<Vec<_>>(),
+        vec!["bobTierOne"]
+    );
+    let charlie_tab = &frank_sections[3];
+    assert_eq!(charlie_tab.title, "Charlie");
+    assert_eq!(
+        charlie_tab
+            .emotes
+            .iter()
+            .map(|e| e.name.as_str())
+            .collect::<Vec<_>>(),
+        vec!["charlieT1", "charlieT2"]
+    );
+
+    // Channel Points tab is organized by channel (current channel first, then alphabetical).
+    let cp_tab = &frank_sections[4];
+    let cp_groups: Vec<(&str, Vec<&str>)> = cp_tab
+        .sub_groups
+        .iter()
+        .map(|g| {
+            (
+                g.label.as_str(),
+                g.emotes.iter().map(|e| e.name.as_str()).collect(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        cp_groups,
+        vec![
+            ("Frank", vec!["frankSubOne", "frankSubOne_BW"]),
+            ("Dave", vec!["davePoints"]),
+        ]
+    );
+
+    // Global tab only contains global/platform emotes (never polluted with sub/CP emotes).
+    let global_tab = &frank_sections[5];
+    let global_names: Vec<&str> = global_tab.emotes.iter().map(|e| e.name.as_str()).collect();
+    assert_eq!(global_names, vec!["Kappa", "SmileyFace"]);
+
+    // 2. Switching to Alice's own channel ("alice"): no duplicate Alice tab, all own emotes unlocked.
+    let alice_sections = reg.picker_sections(Platform::Twitch, "alice", Some("100"), "");
+    let alice_summary: Vec<(EmotePickerSectionKind, &str)> = alice_sections
+        .iter()
+        .map(|s| (s.kind, s.title.as_str()))
+        .collect();
+    assert_eq!(
+        alice_summary,
+        vec![
+            (EmotePickerSectionKind::Channel, "Alice"),
+            (EmotePickerSectionKind::SubscribedChannel, "Bob"),
+            (EmotePickerSectionKind::SubscribedChannel, "Charlie"),
+            (EmotePickerSectionKind::ChannelPoints, "Channel Points"),
+            (EmotePickerSectionKind::Global, "Global"),
+            (EmotePickerSectionKind::SevenTv, "7TV"),
+            (EmotePickerSectionKind::Ffz, "FFZ"),
+            (EmotePickerSectionKind::Bttv, "BTTV"),
+        ]
+    );
+    assert!(alice_sections[0].emotes.iter().all(|e| !e.locked));
+}
+
+#[tokio::test]
+async fn image_cache_picker_tier_isolates_chat_badges_and_emotes_from_eviction() {
+    use axum::extract::Path as AxumPath;
+    use axum::routing::get;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use twirchat_cpui::cosmetics::PICKER_CACHE_STALE_FRAMES;
+    use twirchat_cpui::model::InlineEmoteScale;
+
+    let mut png_bytes = Vec::new();
+    {
+        let enc = image::codecs::png::PngEncoder::new(&mut png_bytes);
+        enc.write_image(&[255, 0, 128, 255], 1, 1, ColorType::Rgba8.into())
+            .expect("encode png");
+    }
+    let png_shared = Arc::new(png_bytes);
+    let chat_hits = Arc::new(AtomicUsize::new(0));
+    let picker_hits = Arc::new(AtomicUsize::new(0));
+    let c_chat = Arc::clone(&chat_hits);
+    let c_picker = Arc::clone(&picker_hits);
+    let p1 = Arc::clone(&png_shared);
+    let p2 = Arc::clone(&png_shared);
+
+    let app = Router::new()
+        .route(
+            "/chat/{id}",
+            get(move |AxumPath(_id): AxumPath<String>| {
+                let c = Arc::clone(&c_chat);
+                let body = Arc::clone(&p1);
+                async move {
+                    c.fetch_add(1, Ordering::SeqCst);
+                    Bytes::from((*body).clone())
+                }
+            }),
+        )
+        .route(
+            "/picker/{id}",
+            get(move |AxumPath(_id): AxumPath<String>| {
+                let c = Arc::clone(&c_picker);
+                let body = Arc::clone(&p2);
+                async move {
+                    c.fetch_add(1, Ordering::SeqCst);
+                    Bytes::from((*body).clone())
+                }
+            }),
+        );
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+
+    let dir = tempdir().expect("tempdir");
+    let mut cache = ImageCache::with_options(dir.path().to_path_buf(), 12, 16, 4)
+        .with_picker_budgets(12, 4 * 1024 * 1024);
+    let handle = tokio::runtime::Handle::current();
+
+    // Load 5 chat badges + 5 chat inline emotes into the primary LRU (`max_entries = 12`).
+    let badge_urls: Vec<String> = (0..5)
+        .map(|i| format!("http://{addr}/chat/badge-{i}.png"))
+        .collect();
+    let chat_emote_urls: Vec<String> = (0..5)
+        .map(|i| format!("http://{addr}/chat/emote-{i}.png"))
+        .collect();
+    for url in &badge_urls {
+        let _ = cache.get_or_request_badge(url, 1, Some(&handle));
+    }
+    for url in &chat_emote_urls {
+        let _ = cache.get_or_request_emote(url, InlineEmoteScale::Scale1x, 1, Some(&handle));
+    }
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while cache.stats().0 < 10 && Instant::now() < deadline {
+        cache.poll_completed();
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(cache.stats().0, 10);
+    assert_eq!(chat_hits.load(Ordering::SeqCst), 10);
+
+    // Flood the EmotePicker cache with 32 picker-only emotes (> both primary and picker caps).
+    let picker_urls: Vec<String> = (0..32)
+        .map(|i| format!("http://{addr}/picker/emote-{i}.png"))
+        .collect();
+    for url in &picker_urls {
+        let _ = cache.get_or_request_picker_emote(url, InlineEmoteScale::Scale1x, 2, Some(&handle));
+    }
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while cache.picker_stats().1 > 0 && Instant::now() < deadline {
+        cache.poll_completed();
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    cache.poll_completed();
+    assert!(cache.picker_stats().0 <= 12);
+    assert!(cache.picker_stats().0 > 0);
+
+    // Every single chat badge and chat emote MUST still be a cache hit with ZERO re-fetches!
+    for url in &badge_urls {
+        assert!(
+            cache.get_or_request_badge(url, 3, Some(&handle)).is_some(),
+            "chat badge {url} was evicted by EmotePicker"
+        );
+    }
+    for url in &chat_emote_urls {
+        assert!(
+            cache
+                .get_or_request_emote(url, InlineEmoteScale::Scale1x, 3, Some(&handle))
+                .is_some(),
+            "chat emote {url} was evicted by EmotePicker"
+        );
+    }
+    assert_eq!(chat_hits.load(Ordering::SeqCst), 10);
+
+    // Picker also reuses already-cached chat emotes without duplicating them in picker_entries.
+    let picker_count_before = cache.picker_stats().0;
+    assert!(
+        cache
+            .get_or_request_picker_emote(
+                &chat_emote_urls[0],
+                InlineEmoteScale::Scale1x,
+                4,
+                Some(&handle)
+            )
+            .is_some()
+    );
+    assert_eq!(cache.picker_stats().0, picker_count_before);
+
+    // Idle eviction drops stale picker_entries after PICKER_CACHE_STALE_FRAMES while keeping chat.
+    let stale_frame = 4 + PICKER_CACHE_STALE_FRAMES + 2;
+    cache.set_frame_no(stale_frame);
+    let _ = cache.advance_animations(Instant::now(), stale_frame);
+    assert_eq!(cache.picker_stats().0, 0);
+    assert_eq!(cache.stats().0, 10);
 }

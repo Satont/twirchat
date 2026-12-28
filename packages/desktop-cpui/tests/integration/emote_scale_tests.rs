@@ -405,6 +405,7 @@ fn enricher_preserves_scale_urls_and_legacy_entries_rewrite_known_cdns() {
         locked: false,
         tier: None,
         twitch_emote_type: None,
+        owner: None,
     };
     assert_eq!(
         legacy_bttv.inline_url(InlineEmoteScale::Scale1x).as_ref(),
@@ -433,6 +434,7 @@ fn enricher_preserves_scale_urls_and_legacy_entries_rewrite_known_cdns() {
         locked: false,
         tier: None,
         twitch_emote_type: None,
+        owner: None,
     };
     assert_eq!(
         legacy_ffz.hover_preview_url().as_ref(),

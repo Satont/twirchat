@@ -141,6 +141,7 @@ fn runtime_loads_persisted_sqlite_messages_enriches_and_pretokenizes_once() {
             locked: false,
             tier: None,
             twitch_emote_type: None,
+            owner: None,
         }],
     );
 
@@ -307,6 +308,7 @@ fn autocomplete_favorites_local_commands_and_formatters_work() {
         locked: false,
         tier: None,
         twitch_emote_type: None,
+        owner: None,
     };
     rt.cosmetics.set_channel_emotes(
         Platform::Twitch,
