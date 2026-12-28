@@ -1,5 +1,8 @@
+use std::collections::hash_map::DefaultHasher;
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::hash::{Hash, Hasher};
 use std::sync::mpsc;
+use std::time::{Duration, Instant};
 
 use chrono::{DateTime, NaiveDate, TimeZone, Utc};
 use cpui::{
@@ -15,6 +18,7 @@ use crate::model::{
     Language, LayoutNode, MAX_FEED_SOURCES, NormalizedChatMessage, PanelContent, Platform,
     SplitDirection, WatchedPaneSource,
 };
+use crate::net::error::NetError;
 use crate::platforms::events::TwitchWhisperEvent;
 use crate::platforms::twitch::{
     GqlPoll, GqlPrediction, HelixChatter, HelixCustomReward, HelixFollowedChannel, HelixPoll,
@@ -23,7 +27,7 @@ use crate::platforms::twitch::{
 use crate::runtime::{AppRuntime, EnrichedChatRow, HOME_TAB_ID, channel_buffer_key};
 use crate::store::{ChatHistoryCursor, ChatHistoryQuery};
 use crate::theme::ResolvedTheme;
-use crate::theme::color::readable_color_on;
+use crate::theme::color::{parse_color, readable_color_on};
 use crate::ui::state::{ActiveMainView, ModalKind, ReplyTarget, UiState};
 use crate::ui::user_card::UserCardUiState;
 use crate::ui::widgets::{
@@ -2819,6 +2823,7 @@ pub enum ActivitiesAsyncEvent {
         helix_predictions: Vec<HelixPrediction>,
         gql_predictions: Vec<GqlPrediction>,
         rewards: Vec<HelixCustomReward>,
+        points_name: Option<String>,
         redemptions: Vec<HelixRewardRedemption>,
         followed: Vec<FollowedChannelRow>,
         error: Option<String>,
@@ -2859,6 +2864,7 @@ pub struct TwitchActivitiesUiState {
 
     // Rewards & Queue
     pub rewards: Vec<HelixCustomReward>,
+    pub points_name: Option<String>,
     pub reward_input_text: String,
     pub redemptions: Vec<HelixRewardRedemption>,
     pub queue_reward_filter: Option<String>,
@@ -2901,6 +2907,7 @@ impl Default for TwitchActivitiesUiState {
             pin_message_id_input: String::new(),
             pin_duration_secs: "1200".to_string(),
             rewards: Vec::new(),
+            points_name: None,
             reward_input_text: String::new(),
             redemptions: Vec::new(),
             queue_reward_filter: None,
@@ -2930,6 +2937,7 @@ impl TwitchActivitiesUiState {
                     helix_predictions,
                     gql_predictions,
                     rewards,
+                    points_name,
                     redemptions,
                     followed,
                     error,
@@ -2942,6 +2950,7 @@ impl TwitchActivitiesUiState {
                         self.helix_predictions = helix_predictions;
                         self.gql_predictions = gql_predictions;
                         self.rewards = rewards;
+                        self.points_name = points_name;
                         self.redemptions = redemptions;
                         self.followed = followed;
                         self.error = error;
@@ -3009,6 +3018,7 @@ impl TwitchActivitiesUiState {
             let mut helix_predictions = Vec::new();
             let mut gql_predictions = Vec::new();
             let mut rewards = Vec::new();
+            let mut points_name: Option<String> = None;
             let mut redemptions = Vec::new();
             let mut followed = Vec::new();
             let mut err_opt: Option<String> = None;
@@ -3065,18 +3075,48 @@ impl TwitchActivitiesUiState {
                 }
             }
 
-            if let (Some(session), Some(gql)) = (&gql_session, &gql_client)
+            if let Some(gql) = &gql_client
                 && !ch.is_empty()
             {
-                let (gp, gpr) = tokio::join!(
-                    gql.fetch_poll_context(session, &ch),
-                    gql.fetch_prediction_context(session, &ch),
-                );
-                if let Ok(p) = gp {
-                    gql_poll = p;
+                if let Some(session) = &gql_session {
+                    let (gp, gpr) = tokio::join!(
+                        gql.fetch_poll_context(session, &ch),
+                        gql.fetch_prediction_context(session, &ch),
+                    );
+                    if let Ok(p) = gp {
+                        gql_poll = p;
+                    }
+                    if let Ok(pr) = gpr {
+                        gql_predictions = pr;
+                    }
                 }
-                if let Ok(pr) = gpr {
-                    gql_predictions = pr;
+
+                let cp_ctx = match gql
+                    .fetch_channel_points_context(gql_session.as_ref(), &ch)
+                    .await
+                {
+                    Ok(ctx) => Some(ctx),
+                    Err(_) if gql_session.is_some() => {
+                        gql.fetch_channel_points_context(None, &ch).await.ok()
+                    }
+                    Err(_) => None,
+                };
+                if let Some(ctx) = cp_ctx {
+                    if broadcaster_id.is_none() {
+                        broadcaster_id = ctx.broadcaster_id;
+                    }
+                    points_name = ctx.points_name;
+                    if rewards.is_empty() {
+                        rewards = ctx.rewards;
+                    } else {
+                        let existing_ids: HashSet<String> =
+                            rewards.iter().map(|r| r.id.clone()).collect();
+                        for extra in ctx.rewards {
+                            if !existing_ids.contains(&extra.id) {
+                                rewards.push(extra);
+                            }
+                        }
+                    }
                 }
             }
 
@@ -3092,6 +3132,7 @@ impl TwitchActivitiesUiState {
                 helix_predictions,
                 gql_predictions,
                 rewards,
+                points_name,
                 redemptions,
                 followed,
                 error: err_opt,
@@ -4036,7 +4077,13 @@ fn render_activities_rewards_tab(
         return;
     }
 
+    let points_name = act.points_name.clone();
     for reward in act.rewards.clone() {
+        let is_automatic = reward.automatic_type.is_some();
+        let cost_pill = match points_name.as_deref() {
+            Some(name) if !name.is_empty() => format!("{} {name}", reward.cost),
+            _ => format!("{} pts", reward.cost),
+        };
         ui.row()
             .w_fill()
             .p(12)
@@ -4053,14 +4100,7 @@ fn render_activities_rewards_tab(
                             .text_size(13)
                             .font_bold()
                             .text_color(theme.text);
-                        badge_pill(
-                            ui,
-                            &format!("{} pts", reward.cost),
-                            theme.accent.tint15,
-                            theme.link,
-                            None,
-                            10.0,
-                        );
+                        badge_pill(ui, &cost_pill, theme.accent.tint15, theme.link, None, 10.0);
                         if reward.is_paused {
                             ui.text("PAUSED")
                                 .text_size(10)
@@ -4102,9 +4142,19 @@ fn render_activities_rewards_tab(
                         let rtitle = reward.title.clone();
                         let rprompt = reward.prompt.clone();
                         let rcost = reward.cost;
+                        let auto_type = reward.automatic_type.clone();
                         spawn_activity_task(runtime, act.tx.clone(), |tx, waker| async move {
-                            let res = gql
-                                .redeem_custom_reward(
+                            let res = if let Some(atype) = auto_type.as_deref() {
+                                gql.redeem_automatic_reward(
+                                    &sess,
+                                    &bid,
+                                    atype,
+                                    rcost,
+                                    txt.as_deref(),
+                                )
+                                .await
+                            } else {
+                                gql.redeem_custom_reward(
                                     &sess,
                                     RedeemCustomRewardInput {
                                         channel_id: &bid,
@@ -4115,7 +4165,8 @@ fn render_activities_rewards_tab(
                                         text_input: txt.as_deref(),
                                     },
                                 )
-                                .await;
+                                .await
+                            };
                             let _ = tx.send(ActivitiesAsyncEvent::ActionResult {
                                 message: match &res {
                                     Ok(_) => format!("Redeemed '{rtitle}'"),
@@ -4130,14 +4181,15 @@ fn render_activities_rewards_tab(
                         });
                     }
 
-                    if action_button(
-                        ui,
-                        theme,
-                        if reward.is_paused { "Resume" } else { "Pause" },
-                        ActionButtonVariant::Default,
-                        false,
-                    )
-                    .clicked()
+                    if !is_automatic
+                        && action_button(
+                            ui,
+                            theme,
+                            if reward.is_paused { "Resume" } else { "Pause" },
+                            ActionButtonVariant::Default,
+                            false,
+                        )
+                        .clicked()
                         && let (Some(creds), Some(bid)) = (
                             runtime.twitch_helix_credentials(),
                             act.broadcaster_id.clone(),
@@ -4170,18 +4222,19 @@ fn render_activities_rewards_tab(
                         });
                     }
 
-                    if action_button(
-                        ui,
-                        theme,
-                        if reward.is_enabled {
-                            "Disable"
-                        } else {
-                            "Enable"
-                        },
-                        ActionButtonVariant::Default,
-                        false,
-                    )
-                    .clicked()
+                    if !is_automatic
+                        && action_button(
+                            ui,
+                            theme,
+                            if reward.is_enabled {
+                                "Disable"
+                            } else {
+                                "Enable"
+                            },
+                            ActionButtonVariant::Default,
+                            false,
+                        )
+                        .clicked()
                         && let (Some(creds), Some(bid)) = (
                             runtime.twitch_helix_credentials(),
                             act.broadcaster_id.clone(),
@@ -4743,8 +4796,10 @@ fn render_activities_whispers_tab(
 }
 
 // ============================================================
-// ChannelPointsControl & RewardsPopup (`344px` Anchored Popup in Composer)
+// ChannelPointsControl & RewardsPopup (`360px` Anchored Popup in Composer)
 // ============================================================
+
+const CHANNEL_POINTS_REFRESH_TTL: Duration = Duration::from_secs(60);
 
 pub enum ChannelPointsAsyncEvent {
     Loaded {
@@ -4752,7 +4807,10 @@ pub enum ChannelPointsAsyncEvent {
         broadcaster_id: Option<String>,
         rewards: Vec<HelixCustomReward>,
         points_balance: Option<u64>,
+        points_name: Option<String>,
         points_image_url: Option<String>,
+        viewer_is_subscriber: bool,
+        session_fingerprint: u64,
     },
     RedeemFinished {
         channel_slug: String,
@@ -4766,8 +4824,12 @@ pub struct ChannelPointsChannelData {
     pub broadcaster_id: Option<String>,
     pub rewards: Vec<HelixCustomReward>,
     pub points_balance: Option<u64>,
+    pub points_name: Option<String>,
     pub points_image_url: Option<String>,
+    pub viewer_is_subscriber: bool,
     pub loading: bool,
+    pub session_fingerprint: u64,
+    pub loaded_at: Option<Instant>,
 }
 
 pub struct ChannelPointsUiState {
@@ -4775,6 +4837,7 @@ pub struct ChannelPointsUiState {
     pub selected_reward_id: Option<String>,
     pub redeem_input: String,
     pub feedback: Option<(String, bool)>,
+    pending_refresh_channel: Option<String>,
     tx: mpsc::Sender<ChannelPointsAsyncEvent>,
     rx: mpsc::Receiver<ChannelPointsAsyncEvent>,
 }
@@ -4787,10 +4850,288 @@ impl Default for ChannelPointsUiState {
             selected_reward_id: None,
             redeem_input: String::new(),
             feedback: None,
+            pending_refresh_channel: None,
             tx,
             rx,
         }
     }
+}
+
+fn channel_points_session_fingerprint(runtime: &AppRuntime) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    if let Some(acc) = runtime.active_accounts.get(&Platform::Twitch) {
+        acc.platform_user_id.hash(&mut hasher);
+        acc.username.hash(&mut hasher);
+    }
+    if let Some(sess) = &runtime.twitch_points_session {
+        "points".hash(&mut hasher);
+        sess.user_id.hash(&mut hasher);
+        sess.token.hash(&mut hasher);
+    }
+    if let Some(sess) = &runtime.twitch_web_session {
+        "web".hash(&mut hasher);
+        sess.user_id.hash(&mut hasher);
+        sess.token.hash(&mut hasher);
+    }
+    hasher.finish()
+}
+
+pub fn is_own_twitch_channel(
+    runtime: &AppRuntime,
+    norm_channel_slug: &str,
+    broadcaster_id: Option<&str>,
+) -> bool {
+    runtime
+        .active_accounts
+        .get(&Platform::Twitch)
+        .is_some_and(|acc| {
+            let own_login = Platform::Twitch.normalize_channel_id(&acc.username);
+            (!own_login.is_empty() && own_login == norm_channel_slug)
+                || (!acc.platform_user_id.trim().is_empty()
+                    && broadcaster_id
+                        .map(str::trim)
+                        .is_some_and(|bid| bid == acc.platform_user_id.trim()))
+        })
+}
+
+pub fn is_reward_visible_to_viewer(reward: &HelixCustomReward, viewer_is_subscriber: bool) -> bool {
+    reward.is_enabled && !(reward.is_hidden_for_subs && viewer_is_subscriber)
+}
+
+pub fn format_channel_points_badge(
+    points_balance: Option<u64>,
+    visible_count: usize,
+    is_broadcaster: bool,
+) -> String {
+    if is_broadcaster {
+        return "\u{221e}".to_string();
+    }
+    match points_balance {
+        Some(bal) if bal >= 1_000_000 => format!("{:.1}M", bal as f64 / 1_000_000.0),
+        Some(bal) if bal >= 1_000 => format!("{:.1}K", bal as f64 / 1_000.0),
+        Some(bal) => bal.to_string(),
+        None => visible_count.to_string(),
+    }
+}
+
+pub fn format_channel_points_balance_label(
+    points_balance: Option<u64>,
+    is_broadcaster: bool,
+) -> Option<String> {
+    if is_broadcaster {
+        return Some("\u{221e}".to_string());
+    }
+    points_balance.map(format_grouped_u64)
+}
+
+fn format_grouped_u64(value: u64) -> String {
+    let digits = value.to_string();
+    let len = digits.len();
+    if len <= 3 {
+        return digits;
+    }
+    let mut out = String::with_capacity(len + (len - 1) / 3);
+    for (idx, ch) in digits.chars().enumerate() {
+        if idx > 0 && (len - idx).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(ch);
+    }
+    out
+}
+
+pub fn format_reward_cost_label(
+    cost: u64,
+    points_name: Option<&str>,
+    lang: Language,
+    include_default_unit: bool,
+) -> String {
+    let formatted_cost = format_grouped_u64(cost);
+    if let Some(name) = points_name.map(str::trim).filter(|s| !s.is_empty()) {
+        format!("{formatted_cost} {name}")
+    } else if include_default_unit {
+        format!("{formatted_cost} {}", tr(lang, "points", "баллов"))
+    } else {
+        formatted_cost
+    }
+}
+
+pub fn format_channel_points_tooltip(
+    points_name: Option<&str>,
+    points_balance: Option<u64>,
+    is_broadcaster: bool,
+    lang: Language,
+) -> String {
+    let label = points_name
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| tr(lang, "Channel Points", "Баллы канала"));
+    match format_channel_points_balance_label(points_balance, is_broadcaster) {
+        Some(bal) => format!("{label} · {bal}"),
+        None => label.to_string(),
+    }
+}
+
+pub fn reward_unavailable_reason(
+    reward: &HelixCustomReward,
+    points_balance: Option<u64>,
+    is_broadcaster: bool,
+    lang: Language,
+) -> Option<&'static str> {
+    if reward.is_paused {
+        return Some(tr(
+            lang,
+            "This reward is currently paused.",
+            "Эта награда сейчас на паузе.",
+        ));
+    }
+    if !reward.is_in_stock {
+        return Some(tr(
+            lang,
+            "This reward is out of stock.",
+            "Эта награда закончилась.",
+        ));
+    }
+    if let Some(cooldown) = reward.cooldown_expires_at.as_deref()
+        && let Ok(expires_at) = DateTime::parse_from_rfc3339(cooldown)
+        && expires_at.with_timezone(&Utc) > Utc::now()
+    {
+        return Some(tr(
+            lang,
+            "This reward is on cooldown.",
+            "Награда на перезарядке.",
+        ));
+    }
+    if !is_broadcaster && points_balance.is_some_and(|bal| bal < reward.cost) {
+        return Some(tr(
+            lang,
+            "Not enough points to redeem this reward.",
+            "Недостаточно баллов для этой награды.",
+        ));
+    }
+    None
+}
+
+fn automatic_reward_default_prompt(
+    automatic_type: Option<&str>,
+    lang: Language,
+) -> Option<&'static str> {
+    match automatic_type {
+        Some("SEND_HIGHLIGHTED_MESSAGE") => Some(tr(
+            lang,
+            "Highlight your message in chat.",
+            "Выделить ваше сообщение в чате.",
+        )),
+        Some("SINGLE_MESSAGE_BYPASS_SUB_MODE") => Some(tr(
+            lang,
+            "Send one message while subscribers-only mode is active.",
+            "Отправить одно сообщение в режиме только для подписчиков.",
+        )),
+        Some("RANDOM_SUB_EMOTE_UNLOCK") => Some(tr(
+            lang,
+            "Unlock a random subscriber emote for 24 hours.",
+            "Открыть случайный смайл подписчика на 24 часа.",
+        )),
+        Some("CHOSEN_SUB_EMOTE_UNLOCK") => Some(tr(
+            lang,
+            "Choose a subscriber emote to unlock for 24 hours.",
+            "Выберите смайл подписчика для разблокировки на 24 часа.",
+        )),
+        Some("CHOSEN_MODIFIED_SUB_EMOTE_UNLOCK") => Some(tr(
+            lang,
+            "Modify a single emote for 24 hours.",
+            "Модифицировать один смайл на 24 часа.",
+        )),
+        _ => None,
+    }
+}
+
+fn reward_art_bg(reward: &HelixCustomReward, theme: &ResolvedTheme, unavailable: bool) -> Color {
+    let alpha = if unavailable { 0.18 } else { 0.52 };
+    reward
+        .background_color
+        .as_deref()
+        .and_then(parse_color)
+        .map(|c| c.alpha(alpha))
+        .unwrap_or(theme.accent.tint15)
+}
+
+fn render_points_currency_icon(
+    ui: &mut Ui<'_>,
+    runtime: &mut AppRuntime,
+    points_image_url: Option<&str>,
+    size: f32,
+    fallback_color: Color,
+) {
+    let frame_no = runtime.frame_no;
+    let rt_handle = runtime.tokio_rt.handle().clone();
+    let custom_bmp = points_image_url.and_then(|u| {
+        runtime
+            .image_cache
+            .get_or_request_badge(u, frame_no, Some(&rt_handle))
+            .map(|(b, _)| b)
+    });
+    if let Some(bmp) = custom_bmp {
+        ui.image(&bmp).size(size, size);
+    } else {
+        ui_icon(
+            ui,
+            &mut runtime.icon_cache,
+            UiIcon::ChannelPoints,
+            size,
+            fallback_color,
+        );
+    }
+}
+
+#[derive(Clone, Copy)]
+struct RewardArtLayout {
+    width: Option<f32>,
+    height: f32,
+    icon_size: f32,
+    radius: f32,
+}
+
+fn render_reward_art_box(
+    ui: &mut Ui<'_>,
+    runtime: &mut AppRuntime,
+    theme: &ResolvedTheme,
+    reward: &HelixCustomReward,
+    layout: RewardArtLayout,
+    unavailable: bool,
+) {
+    let frame_no = runtime.frame_no;
+    let rt_handle = runtime.tokio_rt.handle().clone();
+    let art_bmp = reward.resolved_image_url().and_then(|u| {
+        runtime
+            .image_cache
+            .get_or_request(u, frame_no, Some(&rt_handle))
+            .map(|(b, _)| b)
+    });
+    let bg = reward_art_bg(reward, theme, unavailable);
+    let mut box_row = ui
+        .row()
+        .h(layout.height)
+        .rounded(layout.radius)
+        .bg(bg)
+        .center();
+    box_row = match layout.width {
+        Some(w) => box_row.w(w),
+        None => box_row.w_fill(),
+    };
+    box_row.children(|ui| {
+        if let Some(bmp) = art_bmp {
+            ui.image(&bmp).size(layout.icon_size, layout.icon_size);
+        } else {
+            ui_icon(
+                ui,
+                &mut runtime.icon_cache,
+                UiIcon::Gift,
+                layout.icon_size * 0.78,
+                if unavailable { theme.text2 } else { theme.link },
+            );
+        }
+    });
 }
 
 impl ChannelPointsUiState {
@@ -4804,14 +5145,21 @@ impl ChannelPointsUiState {
                     broadcaster_id,
                     rewards,
                     points_balance,
+                    points_name,
                     points_image_url,
+                    viewer_is_subscriber,
+                    session_fingerprint,
                 } => {
                     let entry = self.by_channel.entry(channel_slug).or_default();
                     entry.loading = false;
                     entry.broadcaster_id = broadcaster_id;
                     entry.rewards = rewards;
                     entry.points_balance = points_balance;
+                    entry.points_name = points_name;
                     entry.points_image_url = points_image_url;
+                    entry.viewer_is_subscriber = viewer_is_subscriber;
+                    entry.session_fingerprint = session_fingerprint;
+                    entry.loaded_at = Some(Instant::now());
                 }
                 ChannelPointsAsyncEvent::RedeemFinished {
                     channel_slug,
@@ -4822,67 +5170,154 @@ impl ChannelPointsUiState {
                     runtime.push_toast(message, is_error);
                     if !is_error {
                         runtime.refresh_user_twitch_emotes(Some(&channel_slug), true);
+                        self.pending_refresh_channel = Some(channel_slug);
                     }
                 }
             }
+        }
+        if let Some(slug) = self.pending_refresh_channel.take() {
+            self.load_channel(runtime, &slug, true);
         }
         changed
     }
 
     pub fn ensure_loaded(&mut self, runtime: &AppRuntime, channel_slug: &str) {
+        self.load_channel(runtime, channel_slug, false);
+    }
+
+    pub fn refresh_if_stale(&mut self, runtime: &AppRuntime, channel_slug: &str) {
+        let norm = Platform::Twitch.normalize_channel_id(channel_slug);
+        let stale = self.by_channel.get(&norm).is_none_or(|entry| {
+            !entry.loading
+                && (entry.rewards.is_empty()
+                    || entry
+                        .loaded_at
+                        .is_none_or(|t| t.elapsed() >= CHANNEL_POINTS_REFRESH_TTL))
+        });
+        if stale {
+            self.load_channel(runtime, channel_slug, true);
+        }
+    }
+
+    fn load_channel(&mut self, runtime: &AppRuntime, channel_slug: &str, force: bool) {
         if channel_slug.is_empty() || !runtime.network_enabled {
             return;
         }
         let norm = Platform::Twitch.normalize_channel_id(channel_slug);
-        if self.by_channel.contains_key(&norm) {
-            return;
+        let fingerprint = channel_points_session_fingerprint(runtime);
+        if let Some(existing) = self.by_channel.get(&norm) {
+            if existing.loading {
+                return;
+            }
+            if !force && existing.session_fingerprint == fingerprint {
+                return;
+            }
         }
+
         let creds = runtime.twitch_helix_credentials();
-        let gql_session = runtime.twitch_web_or_points_session();
+        let points_session = runtime.twitch_points_session.clone().or_else(|| {
+            runtime
+                .twitch_auth
+                .as_ref()
+                .and_then(|a| a.load_points_session().ok().flatten())
+        });
+        let web_session = runtime.twitch_web_session.clone().or_else(|| {
+            runtime
+                .twitch_auth
+                .as_ref()
+                .and_then(|a| a.load_web_session().ok().flatten())
+        });
+        let twitch_auth = runtime.twitch_auth.clone();
+        let expected_uid = runtime
+            .active_accounts
+            .get(&Platform::Twitch)
+            .map(|a| a.platform_user_id.clone())
+            .filter(|id| !id.trim().is_empty());
         let gql_client = runtime.twitch_gql_client().ok();
-        if creds.is_none() && gql_session.is_none() {
+        if creds.is_none() && gql_client.is_none() {
             return;
         }
-        self.by_channel.insert(
-            norm.clone(),
-            ChannelPointsChannelData {
-                broadcaster_id: None,
-                rewards: Vec::new(),
-                points_balance: None,
-                points_image_url: None,
-                loading: true,
-            },
-        );
+
+        let entry = self.by_channel.entry(norm.clone()).or_default();
+        entry.loading = true;
+        entry.session_fingerprint = fingerprint;
+
         let helix = runtime.coordinator.helix().clone();
         let tx = self.tx.clone();
         let waker = runtime.clone_waker();
         runtime.tokio_rt.spawn(async move {
-            let broadcaster_id = match creds.as_ref() {
-                Some(c) => helix.resolve_user_id(c, &norm).await.ok(),
-                None => None,
-            };
+            let mut broadcaster_id: Option<String> = None;
             let mut rewards = Vec::new();
             let mut points_balance = None;
+            let mut points_name = None;
             let mut points_image_url = None;
+            let mut viewer_is_subscriber = false;
 
-            if let (Some(sess), Some(gql)) = (gql_session.as_ref(), gql_client.as_ref())
-                && let Ok(ctx) = gql.fetch_channel_points_context(sess, &norm).await
-            {
-                rewards = ctx.rewards;
-                points_balance = ctx.points_balance;
-                points_image_url = ctx.points_image_url;
+            if let Some(gql) = gql_client.as_ref() {
+                let mut gql_ctx = None;
+
+                if let Some(sess) = points_session.as_ref() {
+                    match gql.fetch_channel_points_context(Some(sess), &norm).await {
+                        Ok(ctx) => gql_ctx = Some(ctx),
+                        Err(NetError::AuthRequired(_)) => {
+                            if let (Some(auth), Some(uid)) =
+                                (twitch_auth.as_ref(), expected_uid.as_deref())
+                                && let Ok(refreshed) = auth.refresh_points_session(uid).await
+                                && let Ok(ctx) = gql
+                                    .fetch_channel_points_context(Some(&refreshed), &norm)
+                                    .await
+                            {
+                                gql_ctx = Some(ctx);
+                            }
+                        }
+                        Err(_) => {}
+                    }
+                }
+
+                if gql_ctx.is_none()
+                    && let Some(sess) = web_session.as_ref()
+                    && let Ok(ctx) = gql.fetch_channel_points_context(Some(sess), &norm).await
+                {
+                    gql_ctx = Some(ctx);
+                }
+
+                if gql_ctx.is_none()
+                    && let Ok(ctx) = gql.fetch_channel_points_context(None, &norm).await
+                {
+                    gql_ctx = Some(ctx);
+                }
+
+                if let Some(ctx) = gql_ctx {
+                    broadcaster_id = ctx.broadcaster_id;
+                    rewards = ctx.rewards;
+                    points_balance = ctx.points_balance;
+                    points_name = ctx.points_name;
+                    points_image_url = ctx.points_image_url;
+                    viewer_is_subscriber = ctx.viewer_is_subscriber;
+                }
             }
+
+            if broadcaster_id.is_none()
+                && let Some(c) = creds.as_ref()
+            {
+                broadcaster_id = helix.resolve_user_id(c, &norm).await.ok();
+            }
+
             if rewards.is_empty()
                 && let (Some(c), Some(bid)) = (creds.as_ref(), broadcaster_id.as_deref())
             {
                 rewards = helix.get_custom_rewards(c, bid).await.unwrap_or_default();
             }
+
             let _ = tx.send(ChannelPointsAsyncEvent::Loaded {
                 channel_slug: norm,
                 broadcaster_id,
                 rewards,
                 points_balance,
+                points_name,
                 points_image_url,
+                viewer_is_subscriber,
+                session_fingerprint: fingerprint,
             });
             if let Some(w) = waker {
                 w.wake();
@@ -4907,31 +5342,35 @@ pub fn render_channel_points_control(
         .ensure_loaded(runtime, channel_slug);
 
     let norm = Platform::Twitch.normalize_channel_id(channel_slug);
-    let (enabled_count, points_balance, points_image_url) = ui_state
+    let (broadcaster_id, visible_count, points_balance, points_name, points_image_url) = ui_state
         .dialogs_ui
         .channel_points
         .by_channel
         .get(&norm)
         .map(|d| {
+            let visible = d
+                .rewards
+                .iter()
+                .filter(|r| is_reward_visible_to_viewer(r, d.viewer_is_subscriber))
+                .count();
             (
-                d.rewards.iter().filter(|r| r.is_enabled).count(),
+                d.broadcaster_id.clone(),
+                visible,
                 d.points_balance,
+                d.points_name.clone(),
                 d.points_image_url.clone(),
             )
         })
-        .unwrap_or((0, None, None));
-    if enabled_count == 0 && points_balance.is_none() {
+        .unwrap_or((None, 0, None, None, None));
+    if visible_count == 0 && points_balance.is_none() {
         return None;
     }
 
-    let badge_text = match points_balance {
-        Some(bal) if bal >= 1_000_000 => format!("{:.1}M", bal as f64 / 1_000_000.0),
-        Some(bal) if bal >= 1_000 => format!("{:.1}K", bal as f64 / 1_000.0),
-        Some(bal) => bal.to_string(),
-        None => enabled_count.to_string(),
-    };
+    let is_broadcaster = is_own_twitch_channel(runtime, &norm, broadcaster_id.as_deref());
+    let badge_text = format_channel_points_badge(points_balance, visible_count, is_broadcaster);
 
     let theme = runtime.resolved_theme;
+    let lang = ui_state.effective_language(&runtime.prefs.app_settings);
     let open = ui_state.pane_mut(panel_id).rewards_popup_open;
     let frame_no = runtime.frame_no;
     let rt_handle = runtime.tokio_rt.handle().clone();
@@ -4967,7 +5406,9 @@ pub fn render_channel_points_control(
         false,
         icon_bmp.as_ref(),
     );
-    ui.tooltip(&btn_resp, "Channel Points Rewards");
+    let tip =
+        format_channel_points_tooltip(points_name.as_deref(), points_balance, is_broadcaster, lang);
+    ui.tooltip(&btn_resp, &tip);
     if btn_resp.clicked() {
         let pane = ui_state.pane_mut(panel_id);
         pane.rewards_popup_open = !pane.rewards_popup_open;
@@ -4975,12 +5416,16 @@ pub fn render_channel_points_control(
             pane.emote_picker_open = false;
             ui_state.dialogs_ui.channel_points.selected_reward_id = None;
             ui_state.dialogs_ui.channel_points.feedback = None;
+            ui_state
+                .dialogs_ui
+                .channel_points
+                .refresh_if_stale(runtime, channel_slug);
         }
     }
     Some(btn_resp)
 }
 
-/// Renders the anchored `344px` `RewardsPopup` catalog & detail redemption overlay.
+/// Renders the anchored `360px` `RewardsPopup` catalog & detail redemption overlay.
 pub fn render_rewards_popup(
     ui: &mut Ui<'_>,
     runtime: &mut AppRuntime,
@@ -4990,18 +5435,30 @@ pub fn render_rewards_popup(
     channel_slug: &str,
 ) {
     let theme = runtime.resolved_theme;
+    let lang = ui_state.effective_language(&runtime.prefs.app_settings);
     let norm = Platform::Twitch.normalize_channel_id(channel_slug);
-    let (broadcaster_id, rewards) = match ui_state.dialogs_ui.channel_points.by_channel.get(&norm) {
-        Some(d) => (
-            d.broadcaster_id.clone(),
-            d.rewards
-                .iter()
-                .filter(|r| r.is_enabled)
-                .cloned()
-                .collect::<Vec<_>>(),
-        ),
-        None => return,
-    };
+    let (broadcaster_id, rewards, points_balance, points_name, points_image_url, loading) =
+        match ui_state.dialogs_ui.channel_points.by_channel.get(&norm) {
+            Some(d) => (
+                d.broadcaster_id.clone(),
+                d.rewards
+                    .iter()
+                    .filter(|r| is_reward_visible_to_viewer(r, d.viewer_is_subscriber))
+                    .cloned()
+                    .collect::<Vec<_>>(),
+                d.points_balance,
+                d.points_name.clone(),
+                d.points_image_url.clone(),
+                d.loading,
+            ),
+            None => return,
+        };
+    let is_broadcaster = is_own_twitch_channel(runtime, &norm, broadcaster_id.as_deref());
+    let header_balance = format_channel_points_balance_label(points_balance, is_broadcaster);
+    let currency_label = points_name
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| tr(lang, "Rewards", "Награды"));
 
     let mut close = ui.take_key(Key::Escape);
     let place = Place::Anchored {
@@ -5012,8 +5469,8 @@ pub fn render_rewards_popup(
 
     let (_, pop_resp) = ui
         .overlay_for(anchor, place)
-        .w(344)
-        .max_h(398)
+        .w(360)
+        .max_h(430)
         .bg(theme.surface2)
         .border(1, theme.dialog_border)
         .rounded(10)
@@ -5032,10 +5489,11 @@ pub fn render_rewards_popup(
                 .w_fill()
                 .px(12)
                 .py(10)
+                .gap(8)
                 .justify_between()
                 .items_center()
                 .children(|ui| {
-                    ui.row().gap(6).items_center().children(|ui| {
+                    ui.row().gap(6).items_center().min_w(0).children(|ui| {
                         if selected_reward.is_some()
                             && icon_button(
                                 ui,
@@ -5047,69 +5505,141 @@ pub fn render_rewards_popup(
                                 4.0,
                                 false,
                                 false,
-                                Some("Back to catalog"),
+                                Some(tr(lang, "Back to catalog", "Назад к каталогу")),
                             )
                             .clicked()
                         {
                             cp.selected_reward_id = None;
                             cp.feedback = None;
                         }
-                        ui.text(format!("@{norm} · Rewards"))
+                        ui.text(format!("@{norm}"))
                             .text_size(12)
                             .font_bold()
-                            .text_color(theme.text);
+                            .text_color(theme.text)
+                            .truncate();
                     });
-                    if icon_button(
-                        ui,
-                        &mut runtime.icon_cache,
-                        &theme,
-                        UiIcon::Close,
-                        22.0,
-                        13.0,
-                        4.0,
-                        false,
-                        false,
-                        Some("Close"),
-                    )
-                    .clicked()
-                    {
-                        close = true;
-                    }
+
+                    ui.row().gap(6).items_center().children(|ui| {
+                        if let Some(bal_text) = &header_balance {
+                            ui.text(bal_text)
+                                .text_size(12)
+                                .font_bold()
+                                .text_color(theme.text);
+                        }
+                        ui.row()
+                            .px(6)
+                            .py(2)
+                            .gap(4)
+                            .rounded_full()
+                            .bg(theme.fill)
+                            .items_center()
+                            .max_w(150)
+                            .children(|ui| {
+                                render_points_currency_icon(
+                                    ui,
+                                    runtime,
+                                    points_image_url.as_deref(),
+                                    13.0,
+                                    theme.link,
+                                );
+                                ui.text(currency_label)
+                                    .text_size(11)
+                                    .font_semibold()
+                                    .text_color(theme.text2)
+                                    .truncate();
+                            });
+                        if icon_button(
+                            ui,
+                            &mut runtime.icon_cache,
+                            &theme,
+                            UiIcon::Close,
+                            22.0,
+                            13.0,
+                            4.0,
+                            false,
+                            false,
+                            Some(tr(lang, "Close", "Закрыть")),
+                        )
+                        .clicked()
+                        {
+                            close = true;
+                        }
+                    });
                 });
             hairline_h(ui, theme.border);
 
             if let Some(reward) = selected_reward {
+                let unavailable =
+                    reward_unavailable_reason(&reward, points_balance, is_broadcaster, lang);
+                let prompt_text = if !reward.prompt.trim().is_empty() {
+                    Some(reward.prompt.as_str())
+                } else {
+                    automatic_reward_default_prompt(reward.automatic_type.as_deref(), lang)
+                };
                 // Detail Redemption View
                 ui.column().w_fill().p(14).gap(10).children(|ui| {
-                    ui.text(&reward.title)
-                        .text_size(15)
-                        .font_bold()
-                        .text_color(theme.text);
-                    ui.row().gap(6).items_center().children(|ui| {
-                        ui_icon(
+                    ui.row().w_fill().gap(10).items_center().children(|ui| {
+                        render_reward_art_box(
                             ui,
-                            &mut runtime.icon_cache,
-                            UiIcon::ChannelPoints,
-                            14.0,
-                            theme.link,
+                            runtime,
+                            &theme,
+                            &reward,
+                            RewardArtLayout {
+                                width: Some(52.0),
+                                height: 52.0,
+                                icon_size: 32.0,
+                                radius: 8.0,
+                            },
+                            unavailable.is_some(),
                         );
-                        ui.text(format!("{} points", reward.cost))
-                            .text_size(12)
-                            .font_semibold()
-                            .text_color(theme.link);
+                        ui.column().w_fill().gap(4).min_w(0).children(|ui| {
+                            ui.text(&reward.title)
+                                .text_size(14)
+                                .font_bold()
+                                .text_color(theme.text);
+                            ui.row().gap(5).items_center().children(|ui| {
+                                render_points_currency_icon(
+                                    ui,
+                                    runtime,
+                                    points_image_url.as_deref(),
+                                    14.0,
+                                    if unavailable.is_some() {
+                                        theme.text2
+                                    } else {
+                                        theme.link
+                                    },
+                                );
+                                ui.text(format_reward_cost_label(
+                                    reward.cost,
+                                    points_name.as_deref(),
+                                    lang,
+                                    true,
+                                ))
+                                .text_size(12)
+                                .font_semibold()
+                                .text_color(if unavailable.is_some() {
+                                    theme.text2
+                                } else {
+                                    theme.link
+                                })
+                                .truncate();
+                            });
+                        });
                     });
-                    if !reward.prompt.is_empty() {
-                        ui.text(&reward.prompt)
-                            .text_size(12)
-                            .text_color(theme.text2);
+
+                    if let Some(prompt) = prompt_text {
+                        ui.text(prompt).text_size(12).text_color(theme.text2);
                     }
                     if reward.is_user_input_required {
-                        form_input(ui, &theme, &mut cp.redeem_input, "Enter message...");
+                        form_input(
+                            ui,
+                            &theme,
+                            &mut cp.redeem_input,
+                            tr(lang, "Enter message...", "Введите сообщение..."),
+                        );
                     }
-                    if reward.is_paused {
-                        ui.text("This reward is currently paused.")
-                            .text_size(11)
-                            .text_color(theme.warning_text);
+                    if let Some(reason) = unavailable {
+                        ui.text(reason).text_size(11).text_color(theme.warning_text);
                     }
                     if let Some((msg, is_err)) = &cp.feedback {
                         ui.text(msg).text_size(11).text_color(if *is_err {
@@ -5118,12 +5648,18 @@ pub fn render_rewards_popup(
                             theme.success_text
                         });
                     }
-                    let disabled = reward.is_paused
+                    let disabled = unavailable.is_some()
                         || (reward.is_user_input_required && cp.redeem_input.trim().is_empty());
+                    let cost_summary =
+                        format_reward_cost_label(reward.cost, points_name.as_deref(), lang, false);
+                    let redeem_label = match lang {
+                        Language::En => format!("Redeem ({cost_summary})"),
+                        Language::Ru => format!("Получить ({cost_summary})"),
+                    };
                     if action_button(
                         ui,
                         &theme,
-                        &format!("Redeem ({})", reward.cost),
+                        &redeem_label,
                         ActionButtonVariant::Accent,
                         disabled,
                     )
@@ -5142,12 +5678,22 @@ pub fn render_rewards_popup(
                             let rtitle = reward.title.clone();
                             let rprompt = reward.prompt.clone();
                             let rcost = reward.cost;
+                            let auto_type = reward.automatic_type.clone();
                             let input_txt = (!cp.redeem_input.trim().is_empty())
                                 .then(|| cp.redeem_input.trim().to_string());
                             cp.redeem_input.clear();
                             runtime.tokio_rt.spawn(async move {
-                                let res = gql
-                                    .redeem_custom_reward(
+                                let res = if let Some(atype) = auto_type.as_deref() {
+                                    gql.redeem_automatic_reward(
+                                        &sess,
+                                        &bid,
+                                        atype,
+                                        rcost,
+                                        input_txt.as_deref(),
+                                    )
+                                    .await
+                                } else {
+                                    gql.redeem_custom_reward(
                                         &sess,
                                         RedeemCustomRewardInput {
                                             channel_id: &bid,
@@ -5158,7 +5704,8 @@ pub fn render_rewards_popup(
                                             text_input: input_txt.as_deref(),
                                         },
                                     )
-                                    .await;
+                                    .await
+                                };
                                 let _ = tx.send(ChannelPointsAsyncEvent::RedeemFinished {
                                     channel_slug: slug_for_refresh,
                                     message: match &res {
@@ -5173,49 +5720,107 @@ pub fn render_rewards_popup(
                             });
                         } else {
                             cp.feedback = Some((
-                                "Connect Twitch Points session in Settings -> Twitch Session"
-                                    .to_string(),
+                                tr(
+                                    lang,
+                                    "Connect Twitch Points session in Settings -> Twitch Session",
+                                    "Подключите сессию Twitch Points в Настройках -> Сессия Twitch",
+                                )
+                                .to_string(),
                                 true,
                             ));
                         }
                     }
                 });
+            } else if rewards.is_empty() {
+                ui.column().w_fill().p(16).gap(6).children(|ui| {
+                    ui.text(if loading {
+                        tr(lang, "Loading rewards...", "Загрузка наград...")
+                    } else {
+                        tr(
+                            lang,
+                            "No channel point rewards available.",
+                            "Награды за баллы канала недоступны.",
+                        )
+                    })
+                    .text_size(12)
+                    .text_color(theme.text2);
+                });
             } else {
-                // 2-column Reward Catalog Grid
+                // 2-column Reward Catalog Grid with taller Twitch-styled artwork cards
                 ui.scroll()
                     .w_fill()
-                    .max_h(340)
+                    .max_h(370)
                     .scrollbar(Scrollbar::Auto)
                     .children(|ui| {
                         ui.grid_cols(2).w_fill().p(10).gap(8).children(|ui| {
                             for reward in &rewards {
+                                let unavailable = reward_unavailable_reason(
+                                    reward,
+                                    points_balance,
+                                    is_broadcaster,
+                                    lang,
+                                )
+                                .is_some();
                                 let (_, tile_r) = ui
                                     .column()
                                     .w_fill()
-                                    .p(10)
+                                    .p(7)
                                     .gap(6)
                                     .rounded(8)
                                     .bg(theme.surface)
                                     .border(1, theme.border)
                                     .hover(|s| s.bg(theme.fill_hover))
                                     .children_with_response(|ui| {
+                                        render_reward_art_box(
+                                            ui,
+                                            runtime,
+                                            &theme,
+                                            reward,
+                                            RewardArtLayout {
+                                                width: None,
+                                                height: 68.0,
+                                                icon_size: 36.0,
+                                                radius: 6.0,
+                                            },
+                                            unavailable,
+                                        );
                                         ui.text(&reward.title)
                                             .text_size(12)
                                             .font_semibold()
                                             .text_color(theme.text)
                                             .truncate();
-                                        ui.row().gap(4).items_center().children(|ui| {
-                                            ui_icon(
+                                        ui.row().w_fill().gap(4).items_center().children(|ui| {
+                                            render_points_currency_icon(
                                                 ui,
-                                                &mut runtime.icon_cache,
-                                                UiIcon::ChannelPoints,
+                                                runtime,
+                                                points_image_url.as_deref(),
                                                 12.0,
-                                                theme.link,
+                                                if unavailable { theme.text2 } else { theme.link },
                                             );
-                                            ui.text(reward.cost.to_string())
-                                                .text_size(11)
-                                                .font_bold()
-                                                .text_color(theme.link);
+                                            ui.text(format_reward_cost_label(
+                                                reward.cost,
+                                                points_name.as_deref(),
+                                                lang,
+                                                false,
+                                            ))
+                                            .text_size(11)
+                                            .font_semibold()
+                                            .text_color(if unavailable {
+                                                theme.text2
+                                            } else {
+                                                theme.link
+                                            })
+                                            .truncate()
+                                            .w_fill();
+                                            if unavailable {
+                                                ui_icon(
+                                                    ui,
+                                                    &mut runtime.icon_cache,
+                                                    UiIcon::Lock,
+                                                    12.0,
+                                                    theme.text2,
+                                                );
+                                            }
                                         });
                                     });
                                 if tile_r.hovered() {

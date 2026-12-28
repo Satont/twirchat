@@ -1384,10 +1384,11 @@ fn render_feed_target_popover(
     });
 
     if let Some(cid) = pick_channel {
-        ui_state
-            .pane_mut(panel_id)
-            .composer
-            .active_watched_channel_id = Some(cid);
+        let pane = ui_state.pane_mut(panel_id);
+        pane.composer.active_watched_channel_id = Some(cid);
+        pane.rewards_popup_open = false;
+        ui_state.dialogs_ui.channel_points.selected_reward_id = None;
+        ui_state.dialogs_ui.channel_points.feedback = None;
     }
 }
 

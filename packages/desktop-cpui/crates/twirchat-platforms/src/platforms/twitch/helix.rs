@@ -201,6 +201,41 @@ pub struct HelixPrediction {
     pub outcomes: Vec<HelixPredictionOutcome>,
 }
 
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+pub struct HelixRewardImage {
+    #[serde(default)]
+    pub url_1x: Option<String>,
+    #[serde(default)]
+    pub url_2x: Option<String>,
+    #[serde(default)]
+    pub url_4x: Option<String>,
+}
+
+impl HelixRewardImage {
+    pub fn best_url(&self) -> Option<&str> {
+        self.url_2x
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .or_else(|| {
+                self.url_4x
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+            })
+            .or_else(|| {
+                self.url_1x
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+            })
+    }
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct HelixCustomReward {
     pub id: String,
@@ -214,6 +249,41 @@ pub struct HelixCustomReward {
     pub is_paused: bool,
     #[serde(default)]
     pub is_user_input_required: bool,
+    #[serde(default = "default_true")]
+    pub is_in_stock: bool,
+    #[serde(default)]
+    pub background_color: Option<String>,
+    #[serde(default)]
+    pub image: Option<HelixRewardImage>,
+    #[serde(default)]
+    pub default_image: Option<HelixRewardImage>,
+    /// Resolved reward artwork URL (populated from GQL or Helix image fields).
+    #[serde(default)]
+    pub image_url: Option<String>,
+    /// Twitch automatic reward type (e.g. `SEND_HIGHLIGHTED_MESSAGE`) when loaded via GQL.
+    #[serde(default)]
+    pub automatic_type: Option<String>,
+    /// Whether Twitch hides this automatic reward from channel subscribers.
+    #[serde(default)]
+    pub is_hidden_for_subs: bool,
+    /// Optional ISO-8601 cooldown expiration timestamp.
+    #[serde(default)]
+    pub cooldown_expires_at: Option<String>,
+}
+
+impl HelixCustomReward {
+    pub fn resolved_image_url(&self) -> Option<&str> {
+        self.image_url
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .or_else(|| self.image.as_ref().and_then(HelixRewardImage::best_url))
+            .or_else(|| {
+                self.default_image
+                    .as_ref()
+                    .and_then(HelixRewardImage::best_url)
+            })
+    }
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]

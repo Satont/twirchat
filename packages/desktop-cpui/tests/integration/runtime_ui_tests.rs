@@ -1998,3 +1998,164 @@ fn home_buffer_at_capacity_does_not_evict_newer_messages_when_older_history_arri
     assert_eq!(home_buf.front().expect("first").message.id, "home-100");
     assert_eq!(home_buf.back().expect("last").message.id, "home-599");
 }
+
+#[test]
+fn channel_points_own_channel_infinity_custom_name_and_rewards_popup_render() {
+    use cpui::{Context, Offscreen};
+    use twirchat_cpui::assets::fonts::build_registered_font_set;
+    use twirchat_cpui::model::{Account, Language};
+    use twirchat_cpui::platforms::twitch::HelixCustomReward;
+    use twirchat_cpui::ui::TwirChatApp;
+    use twirchat_cpui::ui::drawers_modals::{
+        ChannelPointsChannelData, format_channel_points_badge, format_channel_points_balance_label,
+        format_channel_points_tooltip, format_reward_cost_label, is_own_twitch_channel,
+        is_reward_visible_to_viewer, reward_unavailable_reason,
+    };
+
+    let tmp = TempDir::new().expect("tempdir");
+    let cfg = isolated_config(tmp.path());
+    let mut runtime = AppRuntime::new(cfg, false).expect("init runtime");
+    runtime.active_accounts.insert(
+        Platform::Twitch,
+        Account {
+            id: "acc-tw-1".to_string(),
+            platform: Platform::Twitch,
+            platform_user_id: "108670086".to_string(),
+            username: "lanoreeazy".to_string(),
+            display_name: "Lanoreeazy".to_string(),
+            avatar_url: None,
+            scopes: vec![],
+            created_at: 0,
+            updated_at: 0,
+        },
+    );
+
+    assert!(is_own_twitch_channel(&runtime, "lanoreeazy", None));
+    assert!(is_own_twitch_channel(&runtime, "other", Some("108670086")));
+    assert!(!is_own_twitch_channel(
+        &runtime,
+        "linaryx",
+        Some("684505240")
+    ));
+
+    // Own channel must always display infinity (`∞`) regardless of numeric balance.
+    assert_eq!(format_channel_points_badge(Some(0), 5, true), "\u{221e}");
+    assert_eq!(format_channel_points_badge(None, 5, true), "\u{221e}");
+    assert_eq!(
+        format_channel_points_balance_label(Some(0), true).as_deref(),
+        Some("\u{221e}")
+    );
+    assert_eq!(format_channel_points_badge(Some(1250), 5, false), "1.2K");
+    assert_eq!(
+        format_channel_points_balance_label(Some(1250), false).as_deref(),
+        Some("1,250")
+    );
+
+    // Custom points name must be used in cost labels and tooltips.
+    assert_eq!(
+        format_reward_cost_label(1024, Some("Компараторы"), Language::Ru, false),
+        "1,024 Компараторы"
+    );
+    assert_eq!(
+        format_reward_cost_label(100, Some("Souls"), Language::En, true),
+        "100 Souls"
+    );
+    assert_eq!(
+        format_reward_cost_label(100, None, Language::En, true),
+        "100 points"
+    );
+    assert_eq!(
+        format_channel_points_tooltip(Some("Souls"), Some(0), true, Language::En),
+        "Souls · \u{221e}"
+    );
+    assert_eq!(
+        format_channel_points_tooltip(Some("Компараторы"), Some(2500), false, Language::Ru),
+        "Компараторы · 2,500"
+    );
+
+    let highlight_reward = HelixCustomReward {
+        id: "108670086:SEND_HIGHLIGHTED_MESSAGE".to_string(),
+        title: "Highlight My Message".to_string(),
+        cost: 100,
+        prompt: String::new(),
+        is_enabled: true,
+        is_paused: false,
+        is_user_input_required: true,
+        is_in_stock: true,
+        background_color: Some("#FF6905".to_string()),
+        image: None,
+        default_image: None,
+        image_url: Some(
+            "https://static-cdn.jtvnw.net/automatic-reward-images/highlight-2.png".to_string(),
+        ),
+        automatic_type: Some("SEND_HIGHLIGHTED_MESSAGE".to_string()),
+        is_hidden_for_subs: false,
+        cooldown_expires_at: None,
+    };
+    let sub_only_reward = HelixCustomReward {
+        id: "108670086:SINGLE_MESSAGE_BYPASS_SUB_MODE".to_string(),
+        title: "Send a Message in Sub-Only Mode".to_string(),
+        cost: 350,
+        prompt: String::new(),
+        is_enabled: true,
+        is_paused: false,
+        is_user_input_required: true,
+        is_in_stock: true,
+        background_color: Some("#9146FF".to_string()),
+        image: None,
+        default_image: None,
+        image_url: Some(
+            "https://static-cdn.jtvnw.net/automatic-reward-images/subsonly-2.png".to_string(),
+        ),
+        automatic_type: Some("SINGLE_MESSAGE_BYPASS_SUB_MODE".to_string()),
+        is_hidden_for_subs: true,
+        cooldown_expires_at: None,
+    };
+
+    assert!(is_reward_visible_to_viewer(&highlight_reward, true));
+    assert!(!is_reward_visible_to_viewer(&sub_only_reward, true));
+    assert!(is_reward_visible_to_viewer(&sub_only_reward, false));
+
+    // Broadcaster has unlimited points; viewer with 50 points cannot redeem 100-point reward.
+    assert!(reward_unavailable_reason(&highlight_reward, Some(0), true, Language::En).is_none());
+    assert!(reward_unavailable_reason(&highlight_reward, Some(50), false, Language::En).is_some());
+
+    // Render Home ("My channels") with the rewards popup open (catalog + detail views).
+    let (font_set, reg_fonts) = build_registered_font_set(
+        &runtime.prefs.app_settings.font_family,
+        &runtime.prefs.app_settings.chat_font_family,
+    );
+    let mut app = TwirChatApp::new(runtime, reg_fonts);
+    app.ui_state.dialogs_ui.channel_points.by_channel.insert(
+        "lanoreeazy".to_string(),
+        ChannelPointsChannelData {
+            broadcaster_id: Some("108670086".to_string()),
+            rewards: vec![highlight_reward.clone(), sub_only_reward],
+            points_balance: Some(0),
+            points_name: Some("Souls".to_string()),
+            points_image_url: None,
+            viewer_is_subscriber: false,
+            loading: false,
+            session_fingerprint: 0,
+            loaded_at: None,
+        },
+    );
+    let home_panel_id = app
+        .runtime
+        .tab_layouts
+        .get(&app.runtime.active_tab_id)
+        .and_then(|l| l.collect_panels().into_iter().next())
+        .map(|p| p.id.to_string())
+        .expect("home panel");
+    app.ui_state.pane_mut(&home_panel_id).rewards_popup_open = true;
+
+    let mut target = Offscreen::new(1100.0, 720.0, 1.0).expect("offscreen");
+    let mut ctx = Context::new(app.runtime.resolved_theme.to_cpui_theme(14.0));
+    ctx.set_fonts(font_set);
+    let catalog_frame = ctx.frame(&mut target, &mut app);
+    assert!(catalog_frame.drawn);
+
+    app.ui_state.dialogs_ui.channel_points.selected_reward_id = Some(highlight_reward.id);
+    let detail_frame = ctx.frame(&mut target, &mut app);
+    assert!(detail_frame.drawn);
+}
