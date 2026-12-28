@@ -690,7 +690,7 @@ pub fn render_chat_category(
                     ),
                     tr(
                         lang,
-                        "Dispatch native OS desktop alerts via notify-send",
+                        "Show native OS desktop alerts",
                         "Отправлять системные уведомления ОС",
                     ),
                     &mut notif.desktop_enabled,

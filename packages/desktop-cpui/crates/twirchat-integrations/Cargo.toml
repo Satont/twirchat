@@ -48,3 +48,6 @@ twirchat-store.workspace = true
 url.workspace = true
 urlencoding.workspace = true
 uuid.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus.workspace = true

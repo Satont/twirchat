@@ -1672,11 +1672,13 @@ fn system_url_validation_and_notification_filtering() {
     let focused_ctx = NotificationContext {
         platform: Platform::Twitch,
         channel_id: "forsen",
+        message_id: Some("msg-1"),
         author_name: "viewer1",
         author_badges: &[],
         title: "Mention",
         body: "hi",
         icon_path: None,
+        icon_image: None,
         window_focused: true,
         streamer_mode_active: false,
         is_mention: true,

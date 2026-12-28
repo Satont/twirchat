@@ -31,12 +31,13 @@ use crate::assets::fonts::RegisteredFonts;
 use crate::cosmetics::MIN_ANIMATION_REPAINT_INTERVAL;
 use crate::i18n::cpui_locale;
 use crate::integrations::{
-    SystemTray, TrayAction, TrayError, TrayMenuState, drain_tray_actions,
-    mention_notifications_active, set_single_instance_waker, set_tray_waker,
-    take_activation_requested, tray_unavailable_notice,
+    NotificationAction, SystemTray, TrayAction, TrayError, TrayMenuState,
+    drain_notification_actions, drain_tray_actions, mention_notifications_active,
+    set_notification_waker, set_single_instance_waker, set_tray_waker, take_activation_requested,
+    tray_unavailable_notice,
 };
 use crate::model::{CustomPalette, Language, Platform, ThemeMode, ThemeSelection};
-use crate::runtime::{AppRuntime, ToastNotice, UiRuntimeCallback};
+use crate::runtime::{AppRuntime, HOME_TAB_ID, ToastNotice, UiRuntimeCallback, channel_buffer_key};
 use crate::theme::{clamp_app_font_size, resolve_theme_from_settings};
 use crate::ui::drawers_modals::{
     ComposerImageUploadState, handle_composer_clipboard_images, render_image_preview_window,
@@ -276,6 +277,17 @@ impl TwirChatApp {
                 app.focus_window_with_token(Window::MAIN, token);
             }
         }
+    }
+
+    fn handle_notification_action(&mut self, app: &mut AppControl<'_>, action: NotificationAction) {
+        self.show_and_focus_main_window(app, action.activation_token.as_deref());
+        activate_notification_chat(
+            &mut self.runtime,
+            &mut self.ui_state,
+            action.platform,
+            &action.channel_id,
+            action.message_id.as_deref(),
+        );
     }
 
     pub fn sync_preview_app_settings(&mut self) {
@@ -643,6 +655,7 @@ impl TwirChatApp {
 
 impl Drop for TwirChatApp {
     fn drop(&mut self) {
+        set_notification_waker(None);
         if self.system_tray_enabled || self.simulated_tray_active {
             set_tray_waker(None);
         }
@@ -654,6 +667,8 @@ impl cpui::App for TwirChatApp {
         if !self.waker_bound {
             let waker = app.waker();
             self.runtime.set_waker(waker.clone());
+            set_single_instance_waker(Some(waker.clone()));
+            set_notification_waker(Some(waker.clone()));
             if self.system_tray_enabled || self.simulated_tray_active {
                 set_tray_waker(Some(waker));
             }
@@ -690,6 +705,12 @@ impl cpui::App for TwirChatApp {
 
         if app.reopened() || take_activation_requested() {
             self.show_and_focus_main_window(app, None);
+            window_visible_after = true;
+            visual_dirty = true;
+        }
+
+        for action in drain_notification_actions() {
+            self.handle_notification_action(app, action);
             window_visible_after = true;
             visual_dirty = true;
         }
@@ -789,6 +810,7 @@ impl cpui::App for TwirChatApp {
             let waker = ui.waker();
             self.runtime.set_waker(waker.clone());
             set_single_instance_waker(Some(waker.clone()));
+            set_notification_waker(Some(waker.clone()));
             if self.system_tray_enabled || self.simulated_tray_active {
                 set_tray_waker(Some(waker));
             }
@@ -1200,6 +1222,49 @@ pub(crate) fn render_toast_notice(ui: &mut Ui<'_>, toast: &ToastNotice) -> (Rect
         clicked = true;
     }
     (pill_rect, clicked)
+}
+
+/// Switches the UI to the chat tab and pane where a mention notification occurred, revealing and
+/// scrolling to the mentioned message when still retained in the buffer.
+pub fn activate_notification_chat(
+    runtime: &mut AppRuntime,
+    ui_state: &mut UiState,
+    platform: Platform,
+    channel_id: &str,
+    message_id: Option<&str>,
+) -> Option<(String, String)> {
+    ui_state.main_view = ActiveMainView::Chat;
+    if !matches!(
+        ui_state.modal,
+        ModalKind::None | ModalKind::TwitchDeviceCode
+    ) {
+        ui_state.modal = ModalKind::None;
+    }
+
+    let (target_tab, target_pane, is_home_pane) =
+        runtime.open_channel_for_notification(platform, channel_id)?;
+    ui_state.focused_pane_id = Some(target_pane.clone());
+
+    let pane = ui_state.pane_mut(&target_pane);
+    pane.focus_composer_next = true;
+
+    if let Some(mid) = message_id.filter(|s| !s.is_empty()) {
+        let norm = platform.normalize_channel_id(channel_id);
+        let buffer_key = if is_home_pane {
+            HOME_TAB_ID.to_string()
+        } else {
+            channel_buffer_key(platform, &norm)
+        };
+        if let Some(distance_from_end) = runtime.message_distance_from_end(&buffer_key, mid) {
+            pane.revealed_message_id = Some(mid.to_string());
+            pane.scroll_to_message_id = Some(mid.to_string());
+            if distance_from_end > 5 {
+                pane.manual_paused = true;
+            }
+        }
+    }
+
+    Some((target_tab, target_pane))
 }
 
 #[cfg(test)]
@@ -1738,5 +1803,101 @@ mod tests {
         assert_eq!(updater.ready_banner_version(), None);
         assert!(updater.has_attention_indicator());
         updater.shutdown();
+    }
+
+    #[test]
+    fn clicking_notification_opens_watched_channel_and_reveals_mention() {
+        use crate::model::{ChatAuthor, MessageKind, NormalizedChatMessage};
+
+        let (_dir, mut runtime) = isolated_test_runtime();
+        let wc = runtime
+            .add_watched_channel(Platform::Twitch, "forsen", true, None)
+            .expect("add watched channel");
+
+        // Switch back to Home + Settings view + open a modal so the click must restore Chat & tab.
+        runtime.select_tab(HOME_TAB_ID);
+        let mut ui_state = UiState {
+            main_view: ActiveMainView::Settings,
+            modal: ModalKind::AddChannel {
+                target_panel_id: None,
+                split_direction: None,
+            },
+            ..UiState::default()
+        };
+
+        let make_msg = |id: &str, text: &str| NormalizedChatMessage {
+            id: id.to_string(),
+            local_twitch_echo_id: None,
+            platform: Platform::Twitch,
+            channel_id: "forsen".to_string(),
+            author: ChatAuthor {
+                id: "100".to_string(),
+                username: Some("alice".to_string()),
+                display_name: "Alice".to_string(),
+                color: None,
+                avatar_url: None,
+                badges: Vec::new(),
+            },
+            text: text.to_string(),
+            timestamp_ms: 1_700_000_000_000,
+            kind: MessageKind::Message,
+            emotes: Vec::new(),
+            reply: None,
+            metadata: None,
+            delivery: None,
+        };
+
+        // Case 1: Recent mention near the bottom of chat -> reveals & scrolls without pausing.
+        runtime.ingest_message(make_msg("mention-recent", "@me hello!"), false);
+        let (tab_id, pane_id) = activate_notification_chat(
+            &mut runtime,
+            &mut ui_state,
+            Platform::Twitch,
+            "forsen",
+            Some("mention-recent"),
+        )
+        .expect("notification click should resolve watched channel");
+        assert_eq!(tab_id, wc.id);
+        assert_eq!(runtime.active_tab_id, wc.id);
+        assert_eq!(ui_state.main_view, ActiveMainView::Chat);
+        assert!(matches!(ui_state.modal, ModalKind::None));
+        assert_eq!(ui_state.focused_pane_id.as_deref(), Some(pane_id.as_str()));
+        {
+            let pane = ui_state.pane_mut(&pane_id);
+            assert!(pane.focus_composer_next);
+            assert!(!pane.manual_paused);
+            assert_eq!(pane.revealed_message_id.as_deref(), Some("mention-recent"));
+            assert_eq!(pane.scroll_to_message_id.as_deref(), Some("mention-recent"));
+        }
+
+        // Case 2: Older mention scrolled past 8 newer messages -> pauses pane so mention stays visible.
+        for idx in 0..8 {
+            runtime.ingest_message(make_msg(&format!("later-{idx}"), "chatter"), false);
+        }
+        runtime.select_tab(HOME_TAB_ID);
+        let (_tab2, pane_id2) = activate_notification_chat(
+            &mut runtime,
+            &mut ui_state,
+            Platform::Twitch,
+            "forsen",
+            Some("mention-recent"),
+        )
+        .expect("notification click should resolve older mention");
+        assert_eq!(runtime.active_tab_id, wc.id);
+        assert!(ui_state.pane_mut(&pane_id2).manual_paused);
+
+        // Case 3: Closed watched channel tab -> reopens tab when notification is clicked.
+        runtime.close_tab(&wc.id);
+        assert_eq!(runtime.active_tab_id, HOME_TAB_ID);
+        let (reopened_tab, _) = activate_notification_chat(
+            &mut runtime,
+            &mut ui_state,
+            Platform::Twitch,
+            "forsen",
+            Some("mention-recent"),
+        )
+        .expect("notification click should reopen closed watched tab");
+        assert_eq!(reopened_tab, wc.id);
+        assert_eq!(runtime.active_tab_id, wc.id);
     }
 }
