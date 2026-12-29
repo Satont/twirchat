@@ -50,7 +50,7 @@ use crate::model::{
     ModerationAction, ModerationOutcome, NormalizedChatMessage, NoticeKind, PanelContent, Platform,
     PlatformConnectionState, PlatformStatus, RoomState, SplitDirection, StreamStatus,
     TimestampFormat, TranslationProvider, UsernameDisplayMode, WatchedChannel,
-    WatchedChannelsLayout, chat_message_identity,
+    WatchedChannelsLayout, chat_message_identity, normalize_unix_timestamp_ms,
 };
 use crate::net::auth::{
     AuthSignInEvent, DeviceCodePrompt, KickAuth, TwitchAuth, TwitchWebSession, VkPlayAuth,
@@ -4424,6 +4424,7 @@ impl AppRuntime {
 
     fn ingest_message_inner(&mut self, mut raw: NormalizedChatMessage, is_live: bool) -> bool {
         raw.channel_id = raw.platform.normalize_channel_id(&raw.channel_id);
+        raw.timestamp_ms = normalize_unix_timestamp_ms(raw.timestamp_ms);
 
         // Seed or hydrate author avatar URLs across SQLite history and live IRC traffic.
         let incoming_avatar = raw

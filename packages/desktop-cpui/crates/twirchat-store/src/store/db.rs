@@ -6,6 +6,7 @@ use rusqlite::{Connection, OptionalExtension};
 use uuid::Uuid;
 
 use super::crypto::{CryptoError, aes_decrypt, aes_encrypt};
+use crate::model::{MICROSECOND_TIMESTAMP_THRESHOLD, NANOSECOND_TIMESTAMP_THRESHOLD};
 
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
@@ -340,7 +341,34 @@ fn run_migrations(conn: &Connection) -> Result<(), StoreError> {
             ON chat_messages(platform, lower(ltrim(channel_id, '#@')), id);
         CREATE INDEX IF NOT EXISTS idx_chat_messages_chronology
             ON chat_messages(created_at DESC, id DESC, platform DESC, channel_id DESC);
+        "#,
+    )?;
 
+    // Repair legacy `chat_messages` rows whose `created_at` was stored in microseconds or
+    // nanoseconds instead of Unix milliseconds. Uses `idx_chat_messages_chronology` so healthy
+    // databases pay only a single covering-index probe on startup.
+    let has_oversized_timestamps: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM chat_messages WHERE created_at >= ?1)",
+        [MICROSECOND_TIMESTAMP_THRESHOLD],
+        |row| row.get(0),
+    )?;
+    if has_oversized_timestamps {
+        conn.execute(
+            "UPDATE chat_messages
+             SET created_at = CASE
+                 WHEN created_at >= ?1 THEN created_at / 1000000
+                 ELSE created_at / 1000
+             END
+             WHERE created_at >= ?2",
+            [
+                NANOSECOND_TIMESTAMP_THRESHOLD,
+                MICROSECOND_TIMESTAMP_THRESHOLD,
+            ],
+        )?;
+    }
+
+    conn.execute_batch(
+        r#"
         CREATE TABLE IF NOT EXISTS channel_connections (
             platform TEXT NOT NULL,
             channel_slug TEXT NOT NULL,
