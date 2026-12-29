@@ -17,7 +17,7 @@ use sha2::{Digest, Sha256};
 use super::db::{Database, StoreError};
 use crate::model::{
     ChatAuthor, ChatLogRotation, ChatLoggingSettings, MessageKind, NormalizedChatMessage, Platform,
-    chat_message_identity,
+    chat_message_identity, normalize_unix_timestamp_ms,
 };
 
 const MAX_PENDING_MESSAGES: usize = 5_000;
@@ -102,6 +102,7 @@ impl HistoryRow {
 
     fn into_message(self) -> Option<NormalizedChatMessage> {
         let normalized_channel = self.platform.normalize_channel_id(&self.channel_id);
+        let timestamp_ms = normalize_unix_timestamp_ms(self.created_at);
         let Some(raw_json) = self.data else {
             return Some(NormalizedChatMessage {
                 id: self.id,
@@ -118,7 +119,7 @@ impl HistoryRow {
                 },
                 text: self.text,
                 emotes: Vec::new(),
-                timestamp_ms: self.created_at,
+                timestamp_ms,
                 kind: self.kind,
                 metadata: None,
                 reply: None,
@@ -130,7 +131,7 @@ impl HistoryRow {
         parsed.id = self.id;
         parsed.platform = self.platform;
         parsed.channel_id = normalized_channel;
-        parsed.timestamp_ms = self.created_at;
+        parsed.timestamp_ms = timestamp_ms;
         parsed.local_twitch_echo_id = self.local_twitch_echo_id;
         Some(parsed)
     }
@@ -432,8 +433,10 @@ fn save_many_on_conn(
         )?;
         for msg in messages {
             let channel = msg.platform.normalize_channel_id(&msg.channel_id);
+            let timestamp_ms = normalize_unix_timestamp_ms(msg.timestamp_ms);
             let mut stored = msg.clone();
             stored.channel_id = channel.clone();
+            stored.timestamp_ms = timestamp_ms;
             let data_json = serde_json::to_string(&stored)?;
             stmt.execute(params![
                 msg.id,
@@ -443,7 +446,7 @@ fn save_many_on_conn(
                 msg.author.display_name,
                 msg.text,
                 msg.kind.as_str(),
-                msg.timestamp_ms,
+                timestamp_ms,
                 data_json,
                 msg.local_twitch_echo_id,
             ])?;

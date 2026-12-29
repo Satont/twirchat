@@ -2457,3 +2457,142 @@ fn channel_points_chosen_and_modified_emote_unlock_detects_already_unlocked_and_
     let modify_frame = ctx.frame(&mut target, &mut app);
     assert!(modify_frame.drawn);
 }
+
+#[test]
+fn legacy_microsecond_db_timestamps_migrate_and_do_not_block_home_messages() {
+    use twirchat_cpui::model::normalize_unix_timestamp_ms;
+    use twirchat_cpui::store::{ChannelStore, MessageStore};
+
+    assert_eq!(normalize_unix_timestamp_ms(0), 0);
+    assert_eq!(
+        normalize_unix_timestamp_ms(1_798_547_845_708),
+        1_798_547_845_708
+    );
+    assert_eq!(
+        normalize_unix_timestamp_ms(1_783_880_670_902_000),
+        1_783_880_670_902
+    );
+    assert_eq!(
+        normalize_unix_timestamp_ms(1_783_880_670_902_123_456),
+        1_783_880_670_902
+    );
+
+    let tmp = TempDir::new().expect("tempdir");
+    let cfg = isolated_config(tmp.path());
+
+    // Seed a database containing legacy microsecond and nanosecond `created_at` values on a
+    // saved Home channel alongside normal millisecond rows on another Home channel.
+    {
+        let db = Database::open(&cfg.db_path).expect("open initial db");
+        let channel_store = ChannelStore::new(db.clone());
+        channel_store
+            .save(Platform::Twitch, "legacy_home")
+            .expect("save legacy_home");
+        channel_store
+            .save(Platform::Twitch, "active_home")
+            .expect("save active_home");
+
+        let conn = db.lock().expect("lock db");
+        for i in 0..30i64 {
+            let ms = 1_783_880_000_000 + i * 1_000;
+            let raw_created_at = if i == 29 { ms * 1_000_000 } else { ms * 1_000 };
+            let msg = sample_message(
+                &format!("legacy-{i}"),
+                Platform::Twitch,
+                "legacy_home",
+                "100",
+                "Dapzer",
+                &format!("legacy msg {i}"),
+                ms,
+            );
+            let data = serde_json::to_string(&msg).expect("serialize legacy msg");
+            conn.execute(
+                "INSERT INTO chat_messages
+                 (id, platform, channel_id, author_id, author_name, text, type, created_at, data)
+                 VALUES (?1, 'twitch', 'legacy_home', '100', 'Dapzer', ?2, 'message', ?3, ?4)",
+                rusqlite::params![msg.id, msg.text, raw_created_at, data],
+            )
+            .expect("insert legacy row");
+        }
+
+        drop(conn);
+        let msg_store = MessageStore::new(db);
+        msg_store
+            .save(&sample_message(
+                "recent-1",
+                Platform::Twitch,
+                "active_home",
+                "200",
+                "OceanOfApathy",
+                "persisted recent",
+                1_798_547_800_000,
+            ))
+            .expect("save recent msg");
+    }
+
+    // Reopening via AppRuntime runs migrations and must repair all oversized `created_at` rows.
+    let mut rt = AppRuntime::new(cfg.clone(), false).expect("reopen runtime");
+    {
+        let db = Database::open(&cfg.db_path).expect("reopen db for verification");
+        let conn = db.lock().expect("lock db");
+        let oversized: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM chat_messages WHERE created_at >= 100000000000000",
+                [],
+                |row| row.get(0),
+            )
+            .expect("count oversized");
+        assert_eq!(oversized, 0);
+    }
+
+    // Live messages on active_home must now land at the bottom of Home ("My channels"), after
+    // both the repaired legacy rows and earlier persisted rows.
+    rt.ingest_message(
+        sample_message(
+            "live-now",
+            Platform::Twitch,
+            "active_home",
+            "200",
+            "OceanOfApathy",
+            "fresh live message",
+            1_798_547_900_000,
+        ),
+        true,
+    );
+    // Ingesting a message with a microsecond timestamp must also normalize in-memory & on save.
+    rt.ingest_message(
+        sample_message(
+            "plugin-micros",
+            Platform::Twitch,
+            "active_home",
+            "200",
+            "OceanOfApathy",
+            "microsecond input",
+            1_798_547_950_000_000,
+        ),
+        true,
+    );
+    rt.flush_persistence();
+
+    let home_buf = rt.channel_messages.get(HOME_TAB_ID).expect("home buf");
+    assert!(
+        home_buf
+            .iter()
+            .zip(home_buf.iter().skip(1))
+            .all(|(a, b)| a.message.timestamp_ms <= b.message.timestamp_ms),
+        "Home buffer must remain chronologically sorted"
+    );
+    let last_two: Vec<(&str, i64)> = home_buf
+        .iter()
+        .rev()
+        .take(2)
+        .map(|r| (r.message.id.as_str(), r.message.timestamp_ms))
+        .collect();
+    assert_eq!(
+        last_two,
+        vec![
+            ("plugin-micros", 1_798_547_950_000),
+            ("live-now", 1_798_547_900_000),
+        ]
+    );
+}

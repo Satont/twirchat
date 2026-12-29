@@ -427,6 +427,29 @@ impl MessageKind {
     }
 }
 
+/// Threshold above which a Unix timestamp is in microseconds rather than milliseconds
+/// (`100_000_000_000_000` ms ≈ year 5138 AD, while 16-digit microsecond timestamps since 2001
+/// are `>= 1_000_000_000_000_000`).
+pub const MICROSECOND_TIMESTAMP_THRESHOLD: i64 = 100_000_000_000_000;
+
+/// Threshold above which a Unix timestamp is in nanoseconds rather than microseconds
+/// (`100_000_000_000_000_000` µs ≈ year 5138 AD, while 19-digit nanosecond timestamps since 2001
+/// are `>= 1_000_000_000_000_000_000`).
+pub const NANOSECOND_TIMESTAMP_THRESHOLD: i64 = 100_000_000_000_000_000;
+
+/// Normalizes a Unix timestamp to milliseconds when legacy rows or external inputs provide
+/// microseconds (16 digits) or nanoseconds (19 digits). Millisecond timestamps and small
+/// synthetic timestamps are returned unchanged.
+pub const fn normalize_unix_timestamp_ms(ts: i64) -> i64 {
+    if ts >= NANOSECOND_TIMESTAMP_THRESHOLD {
+        ts / 1_000_000
+    } else if ts >= MICROSECOND_TIMESTAMP_THRESHOLD {
+        ts / 1_000
+    } else {
+        ts
+    }
+}
+
 fn serialize_timestamp_ms<S>(ts_ms: &i64, serializer: S) -> Result<S::Ok, S::Error>
 where
     S: Serializer,
@@ -447,11 +470,11 @@ where
     }
 
     match RawTimestamp::deserialize(deserializer)? {
-        RawTimestamp::Millis(ms) => Ok(ms),
-        RawTimestamp::Float(ms) => Ok(ms.round() as i64),
+        RawTimestamp::Millis(ms) => Ok(normalize_unix_timestamp_ms(ms)),
+        RawTimestamp::Float(ms) => Ok(normalize_unix_timestamp_ms(ms.round() as i64)),
         RawTimestamp::Iso(s) => {
             if let Ok(ms) = s.parse::<i64>() {
-                return Ok(ms);
+                return Ok(normalize_unix_timestamp_ms(ms));
             }
             DateTime::parse_from_rfc3339(&s)
                 .map(|dt| dt.timestamp_millis())
