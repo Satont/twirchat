@@ -84,3 +84,26 @@ fn clamp_snaps_to_char_boundaries() {
     let cursor = Cursor::span(99, 2);
     assert_eq!(cursor.clamp("中文"), Cursor::span(6, 0));
 }
+
+#[test]
+fn backward_word_and_forward_word_delete_words_or_selection() {
+    let text = "hello, big world";
+    assert_eq!(backward_word(text, Cursor::at(text.len())), 11..16);
+    assert_eq!(backward_word(text, Cursor::at(11)), 7..11);
+    assert_eq!(backward_word(text, Cursor::at(7)), 0..7);
+    assert_eq!(backward_word(text, Cursor::at(0)), 0..0);
+    assert_eq!(backward_word(text, Cursor::span(7, 10)), 7..10);
+
+    assert_eq!(forward_word(text, Cursor::at(0)), 0..5);
+    assert_eq!(forward_word(text, Cursor::at(5)), 5..10);
+    assert_eq!(forward_word(text, Cursor::at(text.len())), 16..16);
+    assert_eq!(forward_word(text, Cursor::span(7, 10)), 7..10);
+
+    let cyrillic = "привет мир";
+    let space_end = "привет ".len();
+    assert_eq!(
+        backward_word(cyrillic, Cursor::at(cyrillic.len())),
+        space_end..cyrillic.len()
+    );
+    assert_eq!(backward_word(cyrillic, Cursor::at(space_end)), 0..space_end);
+}

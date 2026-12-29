@@ -83,3 +83,23 @@ fn insert_and_delete_copy_paste_and_cut_outside_apple_platforms() {
     };
     assert_eq!((copy.editing(), paste.pastes(), cut.editing()), expected);
 }
+
+#[test]
+fn word_backspace_and_word_delete_follow_platform_word_modifier() {
+    let with_word_mod = |key| Shortcut {
+        mods: Mods {
+            ctrl: !apple(),
+            alt: apple(),
+            ..Mods::default()
+        },
+        key: KeyCode::Named(key),
+    };
+    let back = with_word_mod(Key::Backspace);
+    let del = with_word_mod(Key::Delete);
+    assert_eq!(back.editing(), Some(Key::WordBackspace));
+    assert_eq!(del.editing(), Some(Key::WordDelete));
+    assert!(KeySet::EDITING.covers(back));
+    assert!(KeySet::EDITING.covers(del));
+    assert_eq!(Shortcut::new(Key::Backspace).editing(), Some(Key::Backspace));
+    assert_eq!(Shortcut::new(Key::Delete).editing(), Some(Key::Delete));
+}
