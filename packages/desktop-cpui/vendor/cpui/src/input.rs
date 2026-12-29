@@ -23,6 +23,10 @@ pub enum Key {
     Backspace,
     /// Forward delete.
     Delete,
+    /// Delete previous word (Option / Ctrl + Backspace).
+    WordBackspace,
+    /// Delete next word (Option / Ctrl + Delete).
+    WordDelete,
     /// Insert.
     Insert,
     /// Left arrow.
@@ -134,6 +138,8 @@ impl KeySet {
         KeySet::of(&[
             Key::Backspace,
             Key::Delete,
+            Key::WordBackspace,
+            Key::WordDelete,
             Key::Left,
             Key::Right,
             Key::Up,
@@ -311,8 +317,9 @@ pub enum KeyCode {
     Char(char),
     /// A named key.
     ///
-    /// The editing actions (`WordLeft`, `WordRight`, `SelectAll`, `Copy`, `Cut`, `Undo`, `Redo`)
-    /// never appear here. Bind the keys that produce them, such as `mod-a`.
+    /// The editing actions (`WordBackspace`, `WordDelete`, `WordLeft`, `WordRight`, `SelectAll`,
+    /// `Copy`, `Cut`, `Undo`, `Redo`) never appear here. Bind the keys that produce them, such as
+    /// `mod-a`.
     Named(Key),
 }
 
@@ -392,8 +399,8 @@ impl std::fmt::Display for Shortcut {
 
 fn key_label(key: Key) -> &'static str {
     let (apple, other) = match key {
-        Key::Backspace => ("⌫", "Backspace"),
-        Key::Delete => ("⌦", "Delete"),
+        Key::Backspace | Key::WordBackspace => ("⌫", "Backspace"),
+        Key::Delete | Key::WordDelete => ("⌦", "Delete"),
         Key::Insert => ("Insert", "Insert"),
         Key::Left | Key::WordLeft => ("←", "Left"),
         Key::Right | Key::WordRight => ("→", "Right"),
@@ -636,6 +643,8 @@ impl Shortcut {
             KeyCode::Named(Key::Right) if apple() && cmd => Some(Key::End),
             KeyCode::Named(Key::Left) if word => Some(Key::WordLeft),
             KeyCode::Named(Key::Right) if word => Some(Key::WordRight),
+            KeyCode::Named(Key::Backspace) if word => Some(Key::WordBackspace),
+            KeyCode::Named(Key::Delete) if word => Some(Key::WordDelete),
             KeyCode::Named(Key::Space) if command => None,
             KeyCode::Named(key) => Some(key),
             KeyCode::Char('a') if command => Some(Key::SelectAll),

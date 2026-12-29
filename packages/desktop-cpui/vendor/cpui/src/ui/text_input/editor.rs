@@ -739,7 +739,15 @@ impl<'v> Editor<'v, '_> {
         for i in 0..ctx.input.widget_keys().len() {
             let key = ctx.input.widget_keys()[i];
             let edited = match key {
-                Key::Backspace | Key::Delete | Key::Cut | Key::Undo | Key::Redo if read_only => {
+                Key::Backspace
+                | Key::Delete
+                | Key::WordBackspace
+                | Key::WordDelete
+                | Key::Cut
+                | Key::Undo
+                | Key::Redo
+                    if read_only =>
+                {
                     false
                 }
                 Key::Enter if multiline && read_only => false,
@@ -750,6 +758,20 @@ impl<'v> Editor<'v, '_> {
                 Key::Delete => {
                     let range = edit::forward(self.value, self.cursor);
                     self.delete(ctx, range, Join::Deleting)
+                }
+                Key::WordBackspace => {
+                    let range = match (password, self.cursor.has_selection()) {
+                        (true, false) => 0..self.cursor.caret,
+                        _ => edit::backward_word(self.value, self.cursor),
+                    };
+                    self.delete(ctx, range, Join::Never)
+                }
+                Key::WordDelete => {
+                    let range = match (password, self.cursor.has_selection()) {
+                        (true, false) => self.cursor.caret..self.value.len(),
+                        _ => edit::forward_word(self.value, self.cursor),
+                    };
+                    self.delete(ctx, range, Join::Never)
                 }
                 Key::Cut if self.cursor.has_selection() && !password => {
                     ctx.clipboard = Some(self.value[self.cursor.selection()].to_owned());

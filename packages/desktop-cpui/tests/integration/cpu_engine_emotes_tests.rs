@@ -708,3 +708,107 @@ fn caret_blink_damages_only_caret_strip_and_pauses_after_10s_idle() {
         "typing in an idle focused input must immediately resume caret blinking"
     );
 }
+
+struct ConfigurableInputApp {
+    text: String,
+    password: bool,
+    read_only: bool,
+}
+
+impl App for ConfigurableInputApp {
+    fn ui(&mut self, ui: &mut Ui<'_>) {
+        ui.container(Style::column().w(600).h(120).p(8))
+            .children(|ui| {
+                let mut input = ui.text_input(&mut self.text).w_fill().autofocus();
+                if self.password {
+                    input = input.password();
+                }
+                if self.read_only {
+                    input = input.read_only();
+                }
+                let _ = input.response();
+            });
+    }
+}
+
+fn word_shortcut(key: cpui::Key) -> cpui::Shortcut {
+    if cfg!(target_vendor = "apple") {
+        cpui::Shortcut::new(key).alt()
+    } else {
+        cpui::Shortcut::new(key).ctrl()
+    }
+}
+
+#[test]
+fn ctrl_backspace_and_ctrl_delete_remove_words_and_support_undo() {
+    use cpui::{Key, Shortcut};
+
+    let mut target = Offscreen::new(600.0, 120.0, 1.0).expect("offscreen");
+    let mut ctx = Context::new(Theme::dark());
+    let mut app = ConfigurableInputApp {
+        text: "привет, hello world".to_string(),
+        password: false,
+        read_only: false,
+    };
+
+    // Initial frame focuses input with caret at end.
+    ctx.frame(&mut target, &mut app);
+
+    // Delete "world" via Ctrl+Backspace (Option+Backspace on Apple).
+    ctx.input.push_shortcut(word_shortcut(Key::Backspace));
+    ctx.frame(&mut target, &mut app);
+    assert_eq!(app.text, "привет, hello ");
+
+    // Delete "hello " via second Ctrl+Backspace.
+    ctx.input.push_shortcut(word_shortcut(Key::Backspace));
+    ctx.frame(&mut target, &mut app);
+    assert_eq!(app.text, "привет, ");
+
+    // Undo restores one word at a time.
+    ctx.input.push_shortcut(Shortcut::command('z'));
+    ctx.frame(&mut target, &mut app);
+    assert_eq!(app.text, "привет, hello ");
+
+    // Move to start and delete first word forward with Ctrl+Delete.
+    ctx.input.push_shortcut(Shortcut::new(Key::Home));
+    ctx.frame(&mut target, &mut app);
+    ctx.input.push_shortcut(word_shortcut(Key::Delete));
+    ctx.frame(&mut target, &mut app);
+    assert_eq!(app.text, ", hello ");
+
+    // Delete next word forward (skips ", " and removes "hello").
+    ctx.input.push_shortcut(word_shortcut(Key::Delete));
+    ctx.frame(&mut target, &mut app);
+    assert_eq!(app.text, " ");
+}
+
+#[test]
+fn ctrl_backspace_respects_password_and_read_only_inputs() {
+    use cpui::Key;
+
+    let mut target = Offscreen::new(600.0, 120.0, 1.0).expect("offscreen");
+
+    // Password input treats entire text as one word to hide word boundaries.
+    let mut ctx = Context::new(Theme::dark());
+    let mut pwd_app = ConfigurableInputApp {
+        text: "secret pass phrase".to_string(),
+        password: true,
+        read_only: false,
+    };
+    ctx.frame(&mut target, &mut pwd_app);
+    ctx.input.push_shortcut(word_shortcut(Key::Backspace));
+    ctx.frame(&mut target, &mut pwd_app);
+    assert_eq!(pwd_app.text, "");
+
+    // Read-only input ignores word deletion.
+    let mut ro_ctx = Context::new(Theme::dark());
+    let mut ro_app = ConfigurableInputApp {
+        text: "cannot edit me".to_string(),
+        password: false,
+        read_only: true,
+    };
+    ro_ctx.frame(&mut target, &mut ro_app);
+    ro_ctx.input.push_shortcut(word_shortcut(Key::Backspace));
+    ro_ctx.frame(&mut target, &mut ro_app);
+    assert_eq!(ro_app.text, "cannot edit me");
+}

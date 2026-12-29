@@ -115,6 +115,22 @@ pub(crate) fn forward(text: &str, cursor: Cursor) -> Range<usize> {
     }
 }
 
+/// What WordBackspace deletes: the selection, or from the start of the previous word to the caret.
+pub(crate) fn backward_word(text: &str, cursor: Cursor) -> Range<usize> {
+    match cursor.has_selection() {
+        true => cursor.selection(),
+        false => prev_word(text, cursor.caret)..cursor.caret,
+    }
+}
+
+/// What WordDelete deletes: the selection, or from the caret to the end of the next word.
+pub(crate) fn forward_word(text: &str, cursor: Cursor) -> Range<usize> {
+    match cursor.has_selection() {
+        true => cursor.selection(),
+        false => cursor.caret..next_word(text, cursor.caret),
+    }
+}
+
 /// How an edit joins the undo step before it.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Join {
