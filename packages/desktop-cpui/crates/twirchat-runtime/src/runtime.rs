@@ -5934,14 +5934,101 @@ impl AppRuntime {
     }
 
     pub fn twitch_helix_credentials(&self) -> Option<TwitchHelixCredentials> {
+        self.twitch_helix_credentials_for(None)
+            .map(|(creds, _)| creds)
+    }
+
+    /// Resolves Twitch Helix credentials and OAuth scopes for `account_id` (falling back to the
+    /// active Twitch account when `account_id` is `None` or not found).
+    pub fn twitch_helix_credentials_for(
+        &self,
+        account_id: Option<&str>,
+    ) -> Option<(TwitchHelixCredentials, Vec<String>)> {
         let client_id = self.current_twitch_client_id()?;
-        let acc = self.active_accounts.get(&Platform::Twitch)?;
+        let acc = account_id
+            .and_then(|aid| {
+                self.accounts
+                    .iter()
+                    .find(|a| a.platform == Platform::Twitch && a.id == aid)
+            })
+            .or_else(|| self.active_accounts.get(&Platform::Twitch))?;
         let tok = self.account_store.get_tokens(&acc.id).ok().flatten()?;
-        Some(TwitchHelixCredentials {
-            access_token: tok.access_token,
-            client_id,
-            user_id: acc.platform_user_id.clone(),
-        })
+        Some((
+            TwitchHelixCredentials {
+                access_token: tok.access_token,
+                client_id,
+                user_id: acc.platform_user_id.clone(),
+            },
+            acc.scopes.clone(),
+        ))
+    }
+
+    /// Builds deduplicated Twitch/Kick chatters targets for `content` (matching GPUIX
+    /// `buildChattersTargets`: watched Twitch/Kick channel, combined feed channels, or connected
+    /// Twitch/Kick accounts on the Home (`My channels`) pane).
+    pub fn build_chatters_targets(
+        &self,
+        content: &PanelContent,
+    ) -> Vec<crate::model::ChattersTarget> {
+        use crate::model::{ChattersTarget, supports_chatters};
+
+        let mut targets = Vec::new();
+        let mut seen: HashSet<(Platform, String)> = HashSet::new();
+        let mut push_unique = |platform: Platform, slug: &str, account_id: Option<String>| {
+            if !supports_chatters(platform) {
+                return;
+            }
+            let norm = platform.normalize_channel_id(slug);
+            if norm.is_empty() || !seen.insert((platform, norm)) {
+                return;
+            }
+            targets.push(ChattersTarget {
+                platform,
+                channel_slug: slug.trim().to_string(),
+                account_id,
+            });
+        };
+
+        match content {
+            PanelContent::Watched {
+                channel_id,
+                account_id,
+            } => {
+                if let Some(wc) = self.watched_channel_by_id(channel_id)
+                    && !wc.is_plugin_transport()
+                {
+                    push_unique(wc.platform, &wc.channel_slug, account_id.clone());
+                }
+            }
+            PanelContent::Feed { sources } => {
+                for src in sources {
+                    if let Some(wc) = self.watched_channel_by_id(&src.channel_id)
+                        && !wc.is_plugin_transport()
+                    {
+                        push_unique(wc.platform, &wc.channel_slug, None);
+                    }
+                }
+            }
+            PanelContent::Main => {
+                // Active accounts first (deterministic platform order: Twitch then Kick),
+                // then any additional connected Twitch/Kick accounts.
+                for platform in [Platform::Twitch, Platform::Kick] {
+                    if let Some(acc) = self.active_accounts.get(&platform)
+                        && !acc.username.trim().is_empty()
+                    {
+                        push_unique(platform, &acc.username, Some(acc.id.clone()));
+                    }
+                }
+                for acc in &self.accounts {
+                    if supports_chatters(acc.platform) && !acc.username.trim().is_empty() {
+                        push_unique(acc.platform, &acc.username, Some(acc.id.clone()));
+                    }
+                }
+            }
+            PanelContent::Empty => {}
+        }
+
+        targets
     }
 
     pub fn twitch_web_or_points_session(&self) -> Option<crate::net::auth::TwitchWebSession> {

@@ -326,6 +326,10 @@ impl PlatformCoordinator {
         &self.kick_api
     }
 
+    pub fn kick_resolver(&self) -> &KickChannelResolver {
+        &self.kick_resolver
+    }
+
     pub fn history_client(&self) -> &TwitchHistoryClient {
         &self.twitch_history
     }

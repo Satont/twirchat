@@ -1,3 +1,4 @@
+pub mod chatters;
 pub mod commands;
 pub mod eventsub;
 pub mod gql;
@@ -8,6 +9,7 @@ pub mod normalize;
 pub mod sender_pool;
 pub mod tags;
 
+pub use chatters::*;
 pub use commands::*;
 pub use eventsub::*;
 pub use gql::*;

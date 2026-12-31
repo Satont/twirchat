@@ -1,4 +1,5 @@
 mod autoscroll_tests;
+mod chatters_tests;
 mod cosmetics_integrations_tests;
 mod cpu_engine_emotes_tests;
 mod cpu_wakeups_ui_tests;

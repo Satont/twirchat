@@ -308,6 +308,7 @@ pub fn render_pane_header_and_subbars(
     let hide_viewers = runtime.is_streamer_mode_active()
         && runtime.prefs.streamer_mode.hide_viewer_count_and_duration;
     let pinned_actions = runtime.prefs.app_settings.chat_header_actions.clone();
+    let chatters_targets = runtime.build_chatters_targets(content);
     let twitch_activities_channel: Option<String> = match content {
         PanelContent::Watched { .. } => watched_ch
             .as_ref()
@@ -750,7 +751,7 @@ pub fn render_pane_header_and_subbars(
                                 }
                             }
                             ChatHeaderAction::Chatters => {
-                                if let Some(wc) = &watched_ch
+                                if !chatters_targets.is_empty()
                                     && header_icon_button(
                                         ui,
                                         &mut runtime.icon_cache,
@@ -762,8 +763,7 @@ pub fn render_pane_header_and_subbars(
                                     .clicked()
                                 {
                                     open_modal = Some(ModalKind::Chatters {
-                                        platform: wc.platform,
-                                        channel_id: wc.channel_slug.clone(),
+                                        targets: chatters_targets.clone(),
                                     });
                                 }
                             }
@@ -913,6 +913,7 @@ pub fn render_pane_header_and_subbars(
             &anchor,
             &pinned_actions,
             watched_ch.as_ref(),
+            &chatters_targets,
             twitch_activities_channel.as_deref(),
             buffer_key.as_deref(),
             total_panels,
@@ -1645,6 +1646,7 @@ fn render_pane_more_menu(
     anchor: &cpui::Response,
     pinned_actions: &[ChatHeaderAction],
     watched_ch: Option<&WatchedChannel>,
+    chatters_targets: &[crate::model::ChattersTarget],
     twitch_activities_channel: Option<&str>,
     buffer_key: Option<&str>,
     total_panels: usize,
@@ -1766,7 +1768,7 @@ fn render_pane_more_menu(
                                 }
                             }
                             ChatHeaderAction::Chatters => {
-                                if watched_ch.is_some() {
+                                if !chatters_targets.is_empty() {
                                     rendered_any_header_action = true;
                                     let bmp =
                                         icon_bmp(&mut runtime.icon_cache, UiIcon::Users, false);
@@ -2002,10 +2004,9 @@ fn render_pane_more_menu(
                 ui_state.modal = ModalKind::Diagnostics;
             }
             PaneMenuAction::Chatters => {
-                if let Some(wc) = watched_ch {
+                if !chatters_targets.is_empty() {
                     ui_state.modal = ModalKind::Chatters {
-                        platform: wc.platform,
-                        channel_id: wc.channel_slug.clone(),
+                        targets: chatters_targets.to_vec(),
                     };
                 }
             }

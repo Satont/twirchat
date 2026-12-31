@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 
+use super::chatters::ChattersTarget;
 use super::layout::SplitDirection;
 use super::platform::Platform;
 
@@ -154,8 +155,7 @@ pub enum ModalKind {
     ChatAppearance,
     FontPicker,
     Chatters {
-        platform: Platform,
-        channel_id: String,
+        targets: Vec<ChattersTarget>,
     },
     TwitchActivities {
         channel_id: String,
