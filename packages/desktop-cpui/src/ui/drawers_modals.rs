@@ -1,5 +1,5 @@
 use std::collections::hash_map::DefaultHasher;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
@@ -13,18 +13,20 @@ use url::Url;
 use crate::assets::UiIcon;
 use crate::cosmetics::UnlockedTwitchEmoteKeys;
 use crate::domain::{CompiledSearchQuery, SearchDetails};
-use crate::i18n::tr;
+use crate::i18n::{plural_ru, tr};
 use crate::integrations::channel_stream_url;
 use crate::model::{
+    ChannelChatters, ChatterGroup, ChatterRole, ChatterUser, ChattersSource, ChattersTarget,
     Language, LayoutNode, MAX_FEED_SOURCES, NormalizedChatMessage, PanelContent, Platform,
-    SplitDirection, WatchedPaneSource,
+    SplitDirection, WatchedPaneSource, filter_chatter_groups, paginate_chatter_groups,
 };
 use crate::net::error::NetError;
 use crate::platforms::events::TwitchWhisperEvent;
+use crate::platforms::kick::fetch_kick_chatters;
 use crate::platforms::twitch::{
-    GqlPoll, GqlPrediction, GqlUnlockableEmote, HelixChatter, HelixCustomReward,
-    HelixFollowedChannel, HelixPoll, HelixPrediction, HelixRewardRedemption, HelixStream,
-    RedeemAutomaticRewardInput, RedeemCustomRewardInput,
+    GqlPoll, GqlPrediction, GqlUnlockableEmote, HelixCustomReward, HelixFollowedChannel, HelixPoll,
+    HelixPrediction, HelixRewardRedemption, HelixStream, RedeemAutomaticRewardInput,
+    RedeemCustomRewardInput, fetch_twitch_chatters,
 };
 use crate::runtime::{AppRuntime, EnrichedChatRow, HOME_TAB_ID, channel_buffer_key};
 use crate::store::{ChatHistoryCursor, ChatHistoryQuery};
@@ -2298,53 +2300,26 @@ pub fn render_chat_history_panel(
 }
 
 // ============================================================
-// 5. ChattersDialog (`480px`, Live Helix + Seen Chatters Grouped by Role)
+// 5. ChattersDialog (`480px`, Twitch Helix/Community + Kick Active Chatters)
 // ============================================================
 
-#[derive(Debug, Clone)]
-pub struct ChatterRow {
-    pub user_id: String,
-    pub username: String,
-    pub display_name: String,
-    pub avatar_url: Option<String>,
-    pub role: ChatterRole,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub enum ChatterRole {
-    Broadcaster,
-    Moderator,
-    Vip,
-    Viewer,
-}
-
-impl ChatterRole {
-    fn heading_for(self, lang: Language) -> &'static str {
-        match self {
-            ChatterRole::Broadcaster => tr(lang, "BROADCASTER", "СТРИМЕР"),
-            ChatterRole::Moderator => tr(lang, "MODERATORS", "МОДЕРАТОРЫ"),
-            ChatterRole::Vip => tr(lang, "VIPS", "VIP"),
-            ChatterRole::Viewer => tr(lang, "VIEWERS", "ЗРИТЕЛИ"),
-        }
-    }
-}
+const CHATTERS_PAGE_SIZE: usize = 100;
 
 pub enum ChattersAsyncResult {
     Loaded {
-        key: (Platform, String),
-        total: u64,
-        rows: Vec<ChatterRow>,
-        error: Option<String>,
+        request_id: u64,
+        results: Vec<ChannelChatters>,
     },
 }
 
 pub struct ChattersUiState {
-    pub active_key: Option<(Platform, String)>,
+    pub selected_platform: Platform,
+    pub active_targets: Vec<ChattersTarget>,
+    pub active_request_id: u64,
     pub search_query: String,
     pub loading: bool,
-    pub total_count: u64,
-    pub live_rows: Vec<ChatterRow>,
-    pub error: Option<String>,
+    pub results: Vec<ChannelChatters>,
+    pub page_by_channel: HashMap<String, usize>,
     tx: mpsc::Sender<ChattersAsyncResult>,
     rx: mpsc::Receiver<ChattersAsyncResult>,
 }
@@ -2353,12 +2328,13 @@ impl Default for ChattersUiState {
     fn default() -> Self {
         let (tx, rx) = mpsc::channel();
         Self {
-            active_key: None,
+            selected_platform: Platform::Twitch,
+            active_targets: Vec::new(),
+            active_request_id: 0,
             search_query: String::new(),
             loading: false,
-            total_count: 0,
-            live_rows: Vec::new(),
-            error: None,
+            results: Vec::new(),
+            page_by_channel: HashMap::new(),
             tx,
             rx,
         }
@@ -2371,16 +2347,12 @@ impl ChattersUiState {
         while let Ok(res) = self.rx.try_recv() {
             match res {
                 ChattersAsyncResult::Loaded {
-                    key,
-                    total,
-                    rows,
-                    error,
+                    request_id,
+                    results,
                 } => {
-                    if self.active_key.as_ref() == Some(&key) {
+                    if request_id == self.active_request_id {
                         self.loading = false;
-                        self.total_count = total;
-                        self.live_rows = rows;
-                        self.error = error;
+                        self.results = results;
                         changed = true;
                     }
                 }
@@ -2389,103 +2361,181 @@ impl ChattersUiState {
         changed
     }
 
-    fn fetch(&mut self, runtime: &AppRuntime, platform: Platform, channel_id: &str, force: bool) {
-        let key = (platform, channel_id.to_string());
-        if !force && self.active_key.as_ref() == Some(&key) {
-            return;
-        }
-        self.active_key = Some(key.clone());
+    /// Resets transient dialog state and invalidates any in-flight fetch when the dialog closes.
+    pub fn reset(&mut self) {
+        self.active_targets.clear();
+        self.active_request_id = self.active_request_id.wrapping_add(1);
         self.search_query.clear();
-        self.live_rows.clear();
-        self.error = None;
-        self.total_count = 0;
+        self.loading = false;
+        self.results.clear();
+        self.page_by_channel.clear();
+    }
 
-        if platform != Platform::Twitch || !runtime.network_enabled {
+    fn fetch(
+        &mut self,
+        runtime: &AppRuntime,
+        targets: &[ChattersTarget],
+        lang: Language,
+        force: bool,
+    ) {
+        let same_targets = self.active_targets == targets;
+        if !force && same_targets {
+            return;
+        }
+        self.active_targets = targets.to_vec();
+        self.active_request_id = self.active_request_id.wrapping_add(1);
+        if !same_targets {
+            self.search_query.clear();
+        }
+        self.page_by_channel.clear();
+        self.results.clear();
+
+        if targets.is_empty() || !runtime.network_enabled {
             self.loading = false;
             return;
         }
-
-        let Some(creds) = runtime.twitch_helix_credentials() else {
-            self.loading = false;
-            self.error = Some(
-                "Sign in to Twitch to load live Helix chatters (showing seen chatters)."
-                    .to_string(),
-            );
-            return;
-        };
 
         self.loading = true;
-        let helix = runtime.coordinator.helix().clone();
+        let request_id = self.active_request_id;
         let tx = self.tx.clone();
         let waker = runtime.clone_waker();
-        let ch = channel_id.to_string();
+        let helix = runtime.coordinator.helix().clone();
+        let kick_resolver = runtime.coordinator.kick_resolver().clone();
+        struct ChatterFetchJob {
+            target: ChattersTarget,
+            twitch_creds: Option<(
+                crate::platforms::twitch::TwitchHelixCredentials,
+                Vec<String>,
+            )>,
+        }
+
+        let target_jobs: Vec<ChatterFetchJob> = targets
+            .iter()
+            .map(|target| {
+                let twitch_creds = if target.platform == Platform::Twitch {
+                    runtime.twitch_helix_credentials_for(target.account_id.as_deref())
+                } else {
+                    None
+                };
+                ChatterFetchJob {
+                    target: target.clone(),
+                    twitch_creds,
+                }
+            })
+            .collect();
 
         runtime.tokio_rt.spawn(async move {
-            let res: Result<(u64, Vec<ChatterRow>), String> = async {
-                let bid = helix
-                    .resolve_user_id(&creds, &ch)
-                    .await
-                    .map_err(|e| e.to_string())?;
-                let (chatters_res, mods_res, vips_res) = tokio::join!(
-                    helix.get_chatters(&creds, &bid, None),
-                    helix.get_moderators(&creds, &bid),
-                    helix.get_vips(&creds, &bid),
-                );
-                let mod_ids: HashSet<String> = mods_res
-                    .unwrap_or_default()
-                    .into_iter()
-                    .map(|u| u.user_id)
-                    .collect();
-                let vip_ids: HashSet<String> = vips_res
-                    .unwrap_or_default()
-                    .into_iter()
-                    .map(|u| u.user_id)
-                    .collect();
-                let page = chatters_res.map_err(|e| e.to_string())?;
-                let rows: Vec<ChatterRow> = page
-                    .chatters
-                    .into_iter()
-                    .map(|c: HelixChatter| {
-                        let role = if c.user_id == bid {
-                            ChatterRole::Broadcaster
-                        } else if mod_ids.contains(&c.user_id) {
-                            ChatterRole::Moderator
-                        } else if vip_ids.contains(&c.user_id) {
-                            ChatterRole::Vip
-                        } else {
-                            ChatterRole::Viewer
-                        };
-                        ChatterRow {
-                            user_id: c.user_id,
-                            username: c.user_login,
-                            display_name: c.user_name,
-                            avatar_url: None,
-                            role,
-                        }
-                    })
-                    .collect();
-                Ok((page.total, rows))
-            }
-            .await;
+            let mut join_set = tokio::task::JoinSet::new();
+            let count = target_jobs.len();
 
-            match res {
-                Ok((total, rows)) => {
-                    let _ = tx.send(ChattersAsyncResult::Loaded {
-                        key,
-                        total,
-                        rows,
-                        error: None,
-                    });
-                }
-                Err(err) => {
-                    let _ = tx.send(ChattersAsyncResult::Loaded {
-                        key,
-                        total: 0,
-                        rows: Vec::new(),
-                        error: Some(err),
-                    });
+            for (
+                idx,
+                ChatterFetchJob {
+                    target,
+                    twitch_creds,
+                },
+            ) in target_jobs.into_iter().enumerate()
+            {
+                let helix = helix.clone();
+                let kick_resolver = kick_resolver.clone();
+                join_set.spawn(async move {
+                    let channel_result = match target.platform {
+                        Platform::Twitch => {
+                            let creds_ref = twitch_creds.as_ref().map(|(c, _)| c);
+                            let scopes_ref: &[String] = twitch_creds
+                                .as_ref()
+                                .map(|(_, s)| s.as_slice())
+                                .unwrap_or(&[]);
+                            match fetch_twitch_chatters(
+                                &helix,
+                                &target.channel_slug,
+                                creds_ref,
+                                scopes_ref,
+                                None,
+                            )
+                            .await
+                            {
+                                Ok(ch) => ch,
+                                Err(err) => {
+                                    tracing::warn!(
+                                        channel = %target.channel_slug,
+                                        error = %err,
+                                        "failed to fetch Twitch chatters"
+                                    );
+                                    let msg = if matches!(err, NetError::NotFound(_)) {
+                                        tr(lang, "Channel not found.", "Канал не найден.")
+                                    } else {
+                                        tr(
+                                            lang,
+                                            "Twitch chatters are currently unavailable.",
+                                            "Список зрителей Twitch сейчас недоступен.",
+                                        )
+                                    };
+                                    ChannelChatters::with_error(
+                                        Platform::Twitch,
+                                        target.channel_slug,
+                                        msg.to_string(),
+                                    )
+                                }
+                            }
+                        }
+                        Platform::Kick => {
+                            match fetch_kick_chatters(&kick_resolver, &target.channel_slug, None)
+                                .await
+                            {
+                                Ok(ch) => ch,
+                                Err(err) => {
+                                    tracing::warn!(
+                                        channel = %target.channel_slug,
+                                        error = %err,
+                                        "failed to fetch Kick chatters"
+                                    );
+                                    ChannelChatters::with_error(
+                                        Platform::Kick,
+                                        target.channel_slug,
+                                        tr(
+                                            lang,
+                                            "Kick chatters are currently unavailable.",
+                                            "Список зрителей Kick сейчас недоступен.",
+                                        )
+                                        .to_string(),
+                                    )
+                                }
+                            }
+                        }
+                        other => ChannelChatters::with_error(
+                            other,
+                            target.channel_slug,
+                            match lang {
+                                Language::En => format!(
+                                    "Chatters are not supported for {}.",
+                                    other.display_name()
+                                ),
+                                Language::Ru => format!(
+                                    "Список зрителей не поддерживается для {}.",
+                                    other.display_name()
+                                ),
+                            },
+                        ),
+                    };
+                    (idx, channel_result)
+                });
+            }
+
+            let mut ordered: Vec<Option<ChannelChatters>> = vec![None; count];
+            while let Some(joined) = join_set.join_next().await {
+                if let Ok((idx, res)) = joined
+                    && let Some(slot) = ordered.get_mut(idx)
+                {
+                    *slot = Some(res);
                 }
             }
+            let results: Vec<ChannelChatters> = ordered.into_iter().flatten().collect();
+
+            let _ = tx.send(ChattersAsyncResult::Loaded {
+                request_id,
+                results,
+            });
             if let Some(w) = waker {
                 w.wake();
             }
@@ -2493,96 +2543,125 @@ impl ChattersUiState {
     }
 }
 
+fn chatters_channel_key(channel: &ChannelChatters) -> String {
+    format!("{}:{}", channel.platform.as_str(), channel.channel_slug)
+}
+
+fn chatters_summary_label(lang: Language, total_chatting: usize, channel_count: usize) -> String {
+    match lang {
+        Language::En => {
+            let ch_word = if channel_count == 1 {
+                "channel"
+            } else {
+                "channels"
+            };
+            format!("{total_chatting} chatting · across {channel_count} {ch_word}")
+        }
+        Language::Ru => {
+            let verb = plural_ru(total_chatting, "пишет", "пишут", "пишут");
+            let ch_word = plural_ru(channel_count, "канале", "каналах", "каналах");
+            format!("{total_chatting} {verb} · в {channel_count} {ch_word}")
+        }
+    }
+}
+
+fn render_chatters_state_box(
+    ui: &mut Ui<'_>,
+    theme: &ResolvedTheme,
+    small: bool,
+    is_error: bool,
+    message: &str,
+    retry_label: Option<&str>,
+) -> bool {
+    let mut retried = false;
+    let min_h = if small { 56.0 } else { 150.0 };
+    ui.column()
+        .w_fill()
+        .min_h(min_h)
+        .p(16)
+        .gap(10)
+        .rounded(10)
+        .bg(theme.fill)
+        .border(1, theme.hairline)
+        .center()
+        .children(|ui| {
+            ui.text(message).text_size(12).text_color(if is_error {
+                theme.danger_text
+            } else {
+                theme.text2
+            });
+            if let Some(label) = retry_label
+                && action_button(ui, theme, label, ActionButtonVariant::Default, false).clicked()
+            {
+                retried = true;
+            }
+        });
+    retried
+}
+
 pub fn render_chatters_dialog(
     ui: &mut Ui<'_>,
     runtime: &mut AppRuntime,
     ui_state: &mut UiState,
-    platform: Platform,
-    channel_id: &str,
+    targets: &[ChattersTarget],
 ) {
+    let theme = runtime.resolved_theme;
+    let lang = ui_state.effective_language(&runtime.prefs.app_settings);
+
     ui_state.dialogs_ui.chatters.poll();
+
+    let mut available_platforms: Vec<Platform> = Vec::new();
+    for plat in [Platform::Twitch, Platform::Kick] {
+        if targets.iter().any(|t| t.platform == plat) {
+            available_platforms.push(plat);
+        }
+    }
+    if available_platforms.is_empty() {
+        ui_state.modal = ModalKind::None;
+        return;
+    }
+
+    let active_platform =
+        if available_platforms.contains(&ui_state.dialogs_ui.chatters.selected_platform) {
+            ui_state.dialogs_ui.chatters.selected_platform
+        } else {
+            available_platforms[0]
+        };
+    ui_state.dialogs_ui.chatters.selected_platform = active_platform;
+
+    let active_targets: Vec<ChattersTarget> = targets
+        .iter()
+        .filter(|t| t.platform == active_platform)
+        .cloned()
+        .collect();
+
     ui_state
         .dialogs_ui
         .chatters
-        .fetch(runtime, platform, channel_id, false);
+        .fetch(runtime, &active_targets, lang, false);
 
-    let theme = runtime.resolved_theme;
-    let lang = ui_state.effective_language(&runtime.prefs.app_settings);
     let (_, win_h) = ui.window_size();
-    let list_h = ((win_h * 0.85).max(200.0) - 210.0).clamp(140.0, 340.0);
-    let buf_key = channel_buffer_key(platform, channel_id);
+    let list_h = ((win_h * 0.85).max(220.0) - 220.0).clamp(160.0, 380.0);
 
-    // Merge live Helix chatters with seen authors in this channel buffer.
-    let mut merged_map: HashMap<String, ChatterRow> = HashMap::new();
-    for row in &ui_state.dialogs_ui.chatters.live_rows {
-        merged_map.insert(row.username.to_ascii_lowercase(), row.clone());
-    }
-    if let Some(authors) = runtime.recent_authors.get(&buf_key) {
-        for a in authors {
-            let uname = a.username.clone().unwrap_or_else(|| a.display_name.clone());
-            let key = uname.to_ascii_lowercase();
-            let role = infer_role_from_buffer(runtime, &buf_key, &a.user_id, &uname, channel_id);
-            merged_map
-                .entry(key)
-                .and_modify(|existing| {
-                    if existing.avatar_url.is_none() {
-                        existing.avatar_url = a.avatar_url.clone();
-                    }
-                    if role < existing.role {
-                        existing.role = role;
-                    }
-                })
-                .or_insert(ChatterRow {
-                    user_id: a.user_id.clone(),
-                    username: uname,
-                    display_name: a.display_name.clone(),
-                    avatar_url: a.avatar_url.clone(),
-                    role,
-                });
-        }
-    }
+    let is_loading = ui_state.dialogs_ui.chatters.loading;
+    let results_snapshot = ui_state.dialogs_ui.chatters.results.clone();
+    let total_chatting: usize = results_snapshot.iter().map(|c| c.total).sum();
+    let has_query = !ui_state.dialogs_ui.chatters.search_query.trim().is_empty();
 
-    let q = ui_state
-        .dialogs_ui
-        .chatters
-        .search_query
-        .trim()
-        .to_ascii_lowercase();
-    let mut grouped: BTreeMap<ChatterRole, Vec<ChatterRow>> = BTreeMap::new();
-    for row in merged_map.into_values() {
-        if !q.is_empty()
-            && !row.display_name.to_ascii_lowercase().contains(&q)
-            && !row.username.to_ascii_lowercase().contains(&q)
-        {
-            continue;
-        }
-        grouped.entry(row.role).or_default().push(row);
-    }
-    for list in grouped.values_mut() {
-        list.sort_by_key(|a| a.display_name.to_lowercase());
-    }
-
-    let shown_total: usize = grouped.values().map(Vec::len).sum();
-    let header_total = ui_state
-        .dialogs_ui
-        .chatters
-        .total_count
-        .max(shown_total as u64);
-
-    let mut open_user: Option<ChatterRow> = None;
+    let mut switched_platform: Option<Platform> = None;
+    let mut open_user: Option<(Platform, String, ChatterUser)> = None;
     let mut do_refresh = false;
+    let mut page_change: Option<(String, usize)> = None;
+    let mut query_changed = false;
     let rt_handle = runtime.tokio_rt.handle().clone();
 
     let dismissed = modal_backdrop_and_card(
         ui,
         &theme,
         480.0,
-        &match lang {
-            Language::En => format!("Chatters — #{channel_id}"),
-            Language::Ru => format!("Зрители в чате — #{channel_id}"),
-        },
+        tr(lang, "Chatters", "Зрители в чате"),
         &mut runtime.icon_cache,
-        |ui, _| {
+        |ui, icon_cache| {
             let gradient = Gradient::linear(135.0, theme.surface2, theme.dialog);
             ui.row()
                 .w_fill()
@@ -2593,22 +2672,26 @@ pub fn render_chatters_dialog(
                 .items_center()
                 .children(|ui| {
                     ui.column().gap(2).children(|ui| {
-                        ui.text(match lang {
-                            Language::En => format!("{header_total} chatters"),
-                            Language::Ru => format!("Зрителей: {header_total}"),
-                        })
-                        .text_size(15)
-                        .font_bold()
-                        .text_color(theme.text);
-                        ui.text(if ui_state.dialogs_ui.chatters.loading {
-                            tr(lang, "Loading live chatters…", "Загрузка списка зрителей…")
+                        ui.text(if is_loading {
+                            tr(lang, "Loading chatters…", "Загрузка зрителей…").to_string()
+                        } else if !results_snapshot.is_empty() {
+                            chatters_summary_label(lang, total_chatting, results_snapshot.len())
                         } else {
                             tr(
                                 lang,
-                                "Click any user to open their User Card",
-                                "Нажмите на пользователя, чтобы открыть его карточку",
+                                "No active chatters right now.",
+                                "Сейчас в чате никого нет.",
                             )
+                            .to_string()
                         })
+                        .text_size(14)
+                        .font_bold()
+                        .text_color(theme.text);
+                        ui.text(tr(
+                            lang,
+                            "Click any user to open their User Card",
+                            "Нажмите на пользователя, чтобы открыть его карточку",
+                        ))
                         .text_size(11)
                         .text_color(theme.text2);
                     });
@@ -2617,7 +2700,7 @@ pub fn render_chatters_dialog(
                         &theme,
                         tr(lang, "Refresh", "Обновить"),
                         ActionButtonVariant::Default,
-                        ui_state.dialogs_ui.chatters.loading,
+                        is_loading,
                     )
                     .clicked()
                     {
@@ -2627,84 +2710,281 @@ pub fn render_chatters_dialog(
             hairline_h(ui, theme.hairline);
 
             ui.column().w_fill().p(16).gap(10).children(|ui| {
+                if available_platforms.len() > 1 {
+                    let mut selected = active_platform;
+                    let options: Vec<(Platform, &str)> = available_platforms
+                        .iter()
+                        .map(|&p| (p, p.display_name()))
+                        .collect();
+                    ui.row().w_fill().items_center().children(|ui| {
+                        if toggle_group(ui, &theme, &mut selected, &options)
+                            && selected != active_platform
+                        {
+                            switched_platform = Some(selected);
+                        }
+                    });
+                }
+
+                let prev_query = ui_state.dialogs_ui.chatters.search_query.clone();
                 let mut focus_chatters = ui_state.focus_modal_input_next;
                 form_input_autofocus(
                     ui,
                     &theme,
                     &mut ui_state.dialogs_ui.chatters.search_query,
-                    tr(lang, "Filter chatters...", "Поиск зрителей..."),
+                    tr(lang, "Search chatters…", "Поиск зрителей…"),
                     &mut focus_chatters,
                 );
                 ui_state.focus_modal_input_next = focus_chatters;
-                if let Some(err) = &ui_state.dialogs_ui.chatters.error {
-                    ui.text(err).text_size(11).text_color(theme.warning_text);
+                if ui_state.dialogs_ui.chatters.search_query != prev_query {
+                    query_changed = true;
                 }
 
+                let query_now = ui_state.dialogs_ui.chatters.search_query.clone();
                 ui.scroll()
                     .w_fill()
                     .h(list_h)
                     .scrollbar(Scrollbar::Auto)
                     .children(|ui| {
-                        ui.column().w_fill().gap(14).children(|ui| {
-                            if grouped.is_empty() {
-                                ui.text(tr(lang, "No chatters found.", "Зрители не найдены."))
-                                    .text_size(12)
-                                    .text_color(theme.text2);
+                        ui.column().w_fill().gap(16).children(|ui| {
+                            if is_loading {
+                                render_chatters_state_box(
+                                    ui,
+                                    &theme,
+                                    false,
+                                    false,
+                                    tr(lang, "Loading chatters…", "Загрузка зрителей…"),
+                                    None,
+                                );
+                            } else if results_snapshot.is_empty() {
+                                render_chatters_state_box(
+                                    ui,
+                                    &theme,
+                                    false,
+                                    false,
+                                    tr(
+                                        lang,
+                                        "No active chatters right now.",
+                                        "Сейчас в чате никого нет.",
+                                    ),
+                                    None,
+                                );
                             } else {
-                                for (role, users) in &grouped {
-                                    ui.column().w_fill().gap(4).children(|ui| {
-                                        ui.row().gap(6).items_center().children(|ui| {
-                                            ui.text(role.heading_for(lang))
-                                                .text_size(11)
-                                                .font_bold()
-                                                .text_color(theme.text2);
-                                            badge_pill(
-                                                ui,
-                                                &users.len().to_string(),
-                                                theme.fill,
-                                                theme.text,
-                                                None,
-                                                10.0,
-                                            );
-                                        });
-                                        for u in users.iter().take(200) {
-                                            let (_, row_r) = ui
-                                                .row()
-                                                .w_fill()
-                                                .px(8)
-                                                .py(5)
-                                                .gap(8)
-                                                .rounded(6)
-                                                .hover(|s| s.bg(theme.fill))
-                                                .items_center()
-                                                .children_with_response(|ui| {
-                                                    avatar_circle(
+                                for channel in &results_snapshot {
+                                    let ch_key = chatters_channel_key(channel);
+                                    let filtered_groups =
+                                        filter_chatter_groups(&channel.groups, &query_now);
+                                    let full_group_counts: HashMap<ChatterRole, usize> =
+                                        filtered_groups
+                                            .iter()
+                                            .map(|g| (g.role, g.users.len()))
+                                            .collect();
+                                    let saved_page = ui_state
+                                        .dialogs_ui
+                                        .chatters
+                                        .page_by_channel
+                                        .get(&ch_key)
+                                        .copied()
+                                        .unwrap_or(0);
+                                    let (page_groups, page_idx, page_count) =
+                                        paginate_chatter_groups(
+                                            &filtered_groups,
+                                            saved_page,
+                                            CHATTERS_PAGE_SIZE,
+                                        );
+
+                                    ui.column().w_fill().gap(8).children(|ui| {
+                                        // Channel header row
+                                        ui.column().w_fill().gap(6).children(|ui| {
+                                            ui.row().w_fill().gap(8).items_center().children(
+                                                |ui| {
+                                                    platform_icon(
                                                         ui,
-                                                        &mut runtime.image_cache,
-                                                        Some(&rt_handle),
-                                                        u.avatar_url.as_deref(),
-                                                        &u.display_name,
-                                                        None,
-                                                        24.0,
+                                                        icon_cache,
+                                                        &theme,
+                                                        channel.platform,
+                                                        16.0,
                                                     );
-                                                    ui.text(&u.display_name)
+                                                    ui.text(&channel.channel_slug)
                                                         .text_size(13)
-                                                        .font_medium()
-                                                        .text_color(theme.text);
-                                                    if !u
-                                                        .display_name
-                                                        .eq_ignore_ascii_case(&u.username)
-                                                    {
-                                                        ui.text(format!("@{}", u.username))
+                                                        .font_bold()
+                                                        .text_color(theme.text)
+                                                        .truncate();
+                                                    ui.text(match lang {
+                                                        Language::En => {
+                                                            format!("· {} chatting", channel.total)
+                                                        }
+                                                        Language::Ru => {
+                                                            format!("· {} в чате", channel.total)
+                                                        }
+                                                    })
+                                                    .text_size(12)
+                                                    .text_color(theme.text2);
+                                                },
+                                            );
+                                            hairline_h(ui, theme.hairline);
+                                        });
+
+                                        if channel.source == ChattersSource::Community {
+                                            ui.text(tr(
+                                                lang,
+                                                "Community data from api.tackling.cc",
+                                                "По данным api.tackling.cc",
+                                            ))
+                                            .text_size(11)
+                                            .text_color(theme.text2);
+                                        }
+
+                                        if let Some(err) = &channel.error {
+                                            if render_chatters_state_box(
+                                                ui,
+                                                &theme,
+                                                true,
+                                                true,
+                                                err,
+                                                Some(tr(lang, "Retry", "Повторить")),
+                                            ) {
+                                                do_refresh = true;
+                                            }
+                                            return;
+                                        }
+
+                                        if page_count > 1 {
+                                            ui.row().gap(8).items_center().children(|ui| {
+                                                if action_button(
+                                                    ui,
+                                                    &theme,
+                                                    tr(lang, "Back", "Назад"),
+                                                    ActionButtonVariant::Default,
+                                                    page_idx == 0,
+                                                )
+                                                .clicked()
+                                                    && page_idx > 0
+                                                {
+                                                    page_change =
+                                                        Some((ch_key.clone(), page_idx - 1));
+                                                }
+                                                ui.text(match lang {
+                                                    Language::En => format!(
+                                                        "Page {} of {page_count}",
+                                                        page_idx + 1
+                                                    ),
+                                                    Language::Ru => format!(
+                                                        "Страница {} из {page_count}",
+                                                        page_idx + 1
+                                                    ),
+                                                })
+                                                .text_size(12)
+                                                .text_color(theme.text2);
+                                                if action_button(
+                                                    ui,
+                                                    &theme,
+                                                    tr(lang, "Next", "Далее"),
+                                                    ActionButtonVariant::Default,
+                                                    page_idx + 1 >= page_count,
+                                                )
+                                                .clicked()
+                                                    && page_idx + 1 < page_count
+                                                {
+                                                    page_change =
+                                                        Some((ch_key.clone(), page_idx + 1));
+                                                }
+                                            });
+                                        }
+
+                                        if page_groups.is_empty() {
+                                            render_chatters_state_box(
+                                                ui,
+                                                &theme,
+                                                true,
+                                                false,
+                                                if has_query {
+                                                    tr(
+                                                        lang,
+                                                        "No chatters match your search.",
+                                                        "Нет зрителей, подходящих под поиск.",
+                                                    )
+                                                } else {
+                                                    tr(
+                                                        lang,
+                                                        "No active chatters right now.",
+                                                        "Сейчас в чате никого нет.",
+                                                    )
+                                                },
+                                                None,
+                                            );
+                                        } else {
+                                            for ChatterGroup { role, users } in &page_groups {
+                                                let group_total = full_group_counts
+                                                    .get(role)
+                                                    .copied()
+                                                    .unwrap_or(users.len());
+                                                ui.column().w_fill().gap(4).children(|ui| {
+                                                    ui.row().gap(6).items_center().children(|ui| {
+                                                        ui.text(role.heading_for(lang))
                                                             .text_size(11)
+                                                            .font_bold()
                                                             .text_color(theme.text2);
+                                                        badge_pill(
+                                                            ui,
+                                                            &group_total.to_string(),
+                                                            theme.fill,
+                                                            theme.text2,
+                                                            None,
+                                                            10.0,
+                                                        );
+                                                    });
+                                                    for user in users {
+                                                        let (_, row_r) = ui
+                                                            .row()
+                                                            .w_fill()
+                                                            .px(8)
+                                                            .py(5)
+                                                            .gap(8)
+                                                            .rounded(6)
+                                                            .hover(|s| s.bg(theme.fill))
+                                                            .items_center()
+                                                            .children_with_response(|ui| {
+                                                                avatar_circle(
+                                                                    ui,
+                                                                    &mut runtime.image_cache,
+                                                                    Some(&rt_handle),
+                                                                    user.avatar_url.as_deref(),
+                                                                    &user.display_name,
+                                                                    None,
+                                                                    24.0,
+                                                                );
+                                                                ui.text(&user.display_name)
+                                                                    .text_size(13)
+                                                                    .font_medium()
+                                                                    .text_color(theme.text)
+                                                                    .truncate();
+                                                                if !user
+                                                                    .display_name
+                                                                    .eq_ignore_ascii_case(
+                                                                        &user.username,
+                                                                    )
+                                                                {
+                                                                    ui.text(format!(
+                                                                        "@{}",
+                                                                        user.username
+                                                                    ))
+                                                                    .text_size(11)
+                                                                    .text_color(theme.text2)
+                                                                    .truncate();
+                                                                }
+                                                            });
+                                                        if row_r.hovered() {
+                                                            ui.set_cursor(CursorIcon::Pointer);
+                                                        }
+                                                        if row_r.clicked() {
+                                                            open_user = Some((
+                                                                channel.platform,
+                                                                channel.channel_slug.clone(),
+                                                                user.clone(),
+                                                            ));
+                                                        }
                                                     }
                                                 });
-                                            if row_r.hovered() {
-                                                ui.set_cursor(CursorIcon::Pointer);
-                                            }
-                                            if row_r.clicked() {
-                                                open_user = Some(u.clone());
                                             }
                                         }
                                     });
@@ -2716,58 +2996,45 @@ pub fn render_chatters_dialog(
         },
     );
 
-    if do_refresh {
+    if query_changed {
+        ui_state.dialogs_ui.chatters.page_by_channel.clear();
+    }
+    if let Some((key, next_page)) = page_change {
         ui_state
             .dialogs_ui
             .chatters
-            .fetch(runtime, platform, channel_id, true);
+            .page_by_channel
+            .insert(key, next_page);
     }
-    if let Some(u) = open_user {
+    if let Some(next_platform) = switched_platform {
+        ui_state.dialogs_ui.chatters.selected_platform = next_platform;
+        let next_targets: Vec<ChattersTarget> = targets
+            .iter()
+            .filter(|t| t.platform == next_platform)
+            .cloned()
+            .collect();
+        ui_state
+            .dialogs_ui
+            .chatters
+            .fetch(runtime, &next_targets, lang, true);
+    } else if do_refresh {
+        ui_state
+            .dialogs_ui
+            .chatters
+            .fetch(runtime, &active_targets, lang, true);
+    }
+
+    if let Some((platform, channel_slug, user)) = open_user {
         ui_state.modal = ModalKind::UserCard {
             platform,
-            user_id: u.user_id,
-            username: u.username,
-            display_name: u.display_name,
-            channel_id: channel_id.to_string(),
+            user_id: user.user_id.unwrap_or_default(),
+            username: user.username,
+            display_name: user.display_name,
+            channel_id: channel_slug,
         };
     } else if dismissed {
         ui_state.modal = ModalKind::None;
     }
-}
-
-fn infer_role_from_buffer(
-    runtime: &AppRuntime,
-    buf_key: &str,
-    user_id: &str,
-    username: &str,
-    channel_id: &str,
-) -> ChatterRole {
-    if username.eq_ignore_ascii_case(channel_id) {
-        return ChatterRole::Broadcaster;
-    }
-    if let Some(deque) = runtime.channel_messages.get(buf_key) {
-        for row in deque.iter().rev() {
-            if (!user_id.is_empty() && row.message.author.id == user_id)
-                || row
-                    .message
-                    .author
-                    .username
-                    .as_deref()
-                    .is_some_and(|u| u.eq_ignore_ascii_case(username))
-            {
-                for b in &row.message.author.badges {
-                    match b.badge_type.as_str() {
-                        "broadcaster" => return ChatterRole::Broadcaster,
-                        "moderator" => return ChatterRole::Moderator,
-                        "vip" => return ChatterRole::Vip,
-                        _ => {}
-                    }
-                }
-                break;
-            }
-        }
-    }
-    ChatterRole::Viewer
 }
 
 // ============================================================

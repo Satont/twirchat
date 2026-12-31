@@ -936,6 +936,11 @@ impl cpui::App for TwirChatApp {
         // 3. Global floating overlays & modals
         // When transitioning into a modal, drop background composer focus and flush SQLite if needed.
         if self.ui_state.modal != self.ui_state.last_modal {
+            if matches!(self.ui_state.last_modal, ModalKind::Chatters { .. })
+                && !matches!(self.ui_state.modal, ModalKind::Chatters { .. })
+            {
+                self.ui_state.dialogs_ui.chatters.reset();
+            }
             if !matches!(self.ui_state.modal, ModalKind::None) {
                 ui.clear_focus();
                 self.ui_state.focus_modal_input_next = true;

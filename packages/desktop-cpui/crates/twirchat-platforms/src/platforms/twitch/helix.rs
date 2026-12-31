@@ -884,18 +884,54 @@ impl TwitchHelixClient {
         self.request_empty(Method::DELETE, &path, creds, None).await
     }
 
+    async fn get_paginated_role_users(
+        &self,
+        creds: &TwitchHelixCredentials,
+        endpoint: &str,
+        broadcaster_id: &str,
+    ) -> Result<Vec<HelixRoleUser>, NetError> {
+        const MAX_ROLE_PAGES: usize = 20;
+        let mut users = Vec::new();
+        let mut seen_cursors = std::collections::HashSet::new();
+        let mut cursor: Option<String> = None;
+
+        for _ in 0..MAX_ROLE_PAGES {
+            let mut path = format!(
+                "{endpoint}?broadcaster_id={}&first=100",
+                urlencoding::encode(broadcaster_id)
+            );
+            if let Some(c) = cursor.as_deref() {
+                path.push_str("&after=");
+                path.push_str(&urlencoding::encode(c));
+            }
+            let env: DataEnvelope<HelixRoleUser> =
+                self.request_json(Method::GET, &path, creds, None).await?;
+            users.extend(env.data);
+
+            let Some(next) = env
+                .pagination
+                .and_then(|p| p.cursor)
+                .filter(|c| !c.is_empty())
+            else {
+                break;
+            };
+            if !seen_cursors.insert(next.clone()) {
+                return Err(NetError::Protocol(
+                    "Twitch role list repeated a pagination cursor".to_string(),
+                ));
+            }
+            cursor = Some(next);
+        }
+        Ok(users)
+    }
+
     pub async fn get_moderators(
         &self,
         creds: &TwitchHelixCredentials,
         broadcaster_id: &str,
     ) -> Result<Vec<HelixRoleUser>, NetError> {
-        let path = format!(
-            "/moderation/moderators?broadcaster_id={}&first=100",
-            urlencoding::encode(broadcaster_id)
-        );
-        let env: DataEnvelope<HelixRoleUser> =
-            self.request_json(Method::GET, &path, creds, None).await?;
-        Ok(env.data)
+        self.get_paginated_role_users(creds, "/moderation/moderators", broadcaster_id)
+            .await
     }
 
     pub async fn add_vip(
@@ -931,13 +967,8 @@ impl TwitchHelixClient {
         creds: &TwitchHelixCredentials,
         broadcaster_id: &str,
     ) -> Result<Vec<HelixRoleUser>, NetError> {
-        let path = format!(
-            "/channels/vips?broadcaster_id={}&first=100",
-            urlencoding::encode(broadcaster_id)
-        );
-        let env: DataEnvelope<HelixRoleUser> =
-            self.request_json(Method::GET, &path, creds, None).await?;
-        Ok(env.data)
+        self.get_paginated_role_users(creds, "/channels/vips", broadcaster_id)
+            .await
     }
 
     pub async fn start_raid(

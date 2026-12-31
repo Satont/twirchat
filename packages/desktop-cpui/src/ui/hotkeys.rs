@@ -1143,11 +1143,9 @@ fn execute_split_action(
             true
         }
         ActionKind::OpenViewerList => {
-            if let Some(wc) = &watched_ch {
-                ui_state.modal = ModalKind::Chatters {
-                    platform: wc.platform,
-                    channel_id: wc.channel_slug.clone(),
-                };
+            let targets = runtime.build_chatters_targets(&content);
+            if !targets.is_empty() {
+                ui_state.modal = ModalKind::Chatters { targets };
             }
             true
         }

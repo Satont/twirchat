@@ -847,10 +847,7 @@ pub fn render_active_modal(ui: &mut Ui<'_>, runtime: &mut AppRuntime, ui_state: 
             panel_id,
             split_direction,
         } => render_feed_sources_modal(ui, runtime, ui_state, &panel_id, split_direction),
-        ModalKind::Chatters {
-            platform,
-            channel_id,
-        } => render_chatters_dialog(ui, runtime, ui_state, platform, &channel_id),
+        ModalKind::Chatters { targets } => render_chatters_dialog(ui, runtime, ui_state, &targets),
         ModalKind::TwitchActivities { channel_id } => {
             render_twitch_activities_panel(ui, runtime, ui_state, &channel_id)
         }
