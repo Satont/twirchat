@@ -239,6 +239,32 @@ pub fn action_button_with_padding(
     )
 }
 
+/// Full-width action button backed by native `cpui::Ui::button`.
+pub fn action_button_fill(
+    ui: &mut Ui<'_>,
+    theme: &ResolvedTheme,
+    label: &str,
+    variant: ActionButtonVariant,
+    disabled: bool,
+) -> Response {
+    let (bg, hover_bg, fg, border_color) = action_button_colors(theme, variant);
+    styled_button(
+        ui,
+        label,
+        bg,
+        hover_bg,
+        fg,
+        border_color,
+        12.0,
+        8.0,
+        12.0,
+        7.0,
+        disabled,
+        true,
+        None,
+    )
+}
+
 /// GPUIX-styled button with a leading monochrome icon, backed by native `cpui::Ui::button`.
 #[allow(clippy::too_many_arguments)]
 pub fn action_button_with_icon(

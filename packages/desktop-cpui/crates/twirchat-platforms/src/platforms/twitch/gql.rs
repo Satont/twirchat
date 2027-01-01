@@ -937,12 +937,15 @@ fn parse_unlockable_emote(val: &serde_json::Value) -> Option<GqlUnlockableEmote>
     let token = emote
         .and_then(|e| e.get("token"))
         .and_then(|v| v.as_str())
+        .or_else(|| val.get("token").and_then(|v| v.as_str()))
         .map(str::trim)
-        .filter(|s| !s.is_empty())?
+        .filter(|s| !s.is_empty())
+        .unwrap_or(&id)
         .to_string();
     let is_unlockable = val
         .get("isUnlockable")
         .and_then(|v| v.as_bool())
+        .or_else(|| val.get("unlockable").and_then(|v| v.as_bool()))
         .unwrap_or(false);
     let modifications = val
         .get("modifications")
@@ -961,14 +964,20 @@ fn parse_unlockable_emote(val: &serde_json::Value) -> Option<GqlUnlockableEmote>
                     let mod_token = mod_emote
                         .and_then(|e| e.get("token"))
                         .and_then(|v| v.as_str())
+                        .or_else(|| entry.get("token").and_then(|v| v.as_str()))
                         .map(str::trim)
-                        .filter(|s| !s.is_empty())?
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or(&mod_id)
                         .to_string();
-                    let modifier_id = entry
-                        .pointer("/modifier/id")
+                    let modifier = entry.get("modifier");
+                    let modifier_id = modifier
+                        .and_then(|m| m.get("id"))
                         .and_then(|v| v.as_str())
+                        .or_else(|| entry.pointer("/modifier/id").and_then(|v| v.as_str()))
+                        .or_else(|| entry.get("modifierId").and_then(|v| v.as_str()))
                         .map(str::trim)
-                        .filter(|s| !s.is_empty())?
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or("UNKNOWN")
                         .to_string();
                     Some(GqlEmoteModification {
                         id: mod_id,

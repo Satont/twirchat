@@ -2117,8 +2117,20 @@ fn channel_points_own_channel_infinity_custom_name_and_rewards_popup_render() {
     assert!(is_reward_visible_to_viewer(&sub_only_reward, false));
 
     // Broadcaster has unlimited points; viewer with 50 points cannot redeem 100-point reward.
-    assert!(reward_unavailable_reason(&highlight_reward, Some(0), true, Language::En).is_none());
-    assert!(reward_unavailable_reason(&highlight_reward, Some(50), false, Language::En).is_some());
+    assert!(
+        reward_unavailable_reason(&highlight_reward, Some(0), true, false, Language::En).is_none()
+    );
+    assert!(
+        reward_unavailable_reason(&highlight_reward, Some(50), false, false, Language::En)
+            .is_some()
+    );
+    assert!(
+        reward_unavailable_reason(&sub_only_reward, Some(500), false, false, Language::En)
+            .is_some()
+    );
+    assert!(
+        reward_unavailable_reason(&sub_only_reward, Some(500), false, true, Language::En).is_none()
+    );
 
     // Render Home ("My channels") with the rewards popup open (catalog + detail views).
     let (font_set, reg_fonts) = build_registered_font_set(

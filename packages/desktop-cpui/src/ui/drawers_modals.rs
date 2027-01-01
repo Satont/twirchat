@@ -35,10 +35,10 @@ use crate::theme::color::{parse_color, readable_color_on};
 use crate::ui::state::{ActiveMainView, ModalKind, ReplyTarget, UiState};
 use crate::ui::user_card::UserCardUiState;
 use crate::ui::widgets::{
-    ActionButtonVariant, action_button, alert_banner, avatar_circle, badge_pill, checkbox_input,
-    clicked_outside_rects, form_input, form_input_autofocus, format_reply_preview_snippet,
-    format_timestamp, format_viewer_count, hairline_h, icon_button, modal_backdrop_and_card,
-    platform_icon, styled_button, toggle_group, ui_icon,
+    ActionButtonVariant, action_button, action_button_fill, alert_banner, avatar_circle,
+    badge_pill, checkbox_input, clicked_outside_rects, form_input, form_input_autofocus,
+    format_reply_preview_snippet, format_timestamp, format_viewer_count, hairline_h, icon_button,
+    modal_backdrop_and_card, platform_icon, styled_button, toggle_group, ui_icon,
 };
 
 // ============================================================
@@ -5296,6 +5296,7 @@ pub fn reward_unavailable_reason(
     reward: &HelixCustomReward,
     points_balance: Option<u64>,
     is_broadcaster: bool,
+    subs_only_active: bool,
     lang: Language,
 ) -> Option<&'static str> {
     if reward.is_paused {
@@ -5327,6 +5328,15 @@ pub fn reward_unavailable_reason(
             lang,
             "Not enough points to redeem this reward.",
             "Недостаточно баллов для этой награды.",
+        ));
+    }
+    if reward.automatic_type.as_deref() == Some("SINGLE_MESSAGE_BYPASS_SUB_MODE")
+        && !subs_only_active
+    {
+        return Some(tr(
+            lang,
+            "Chat is not in subscribers-only mode.",
+            "Чат не в режиме только для подписчиков.",
         ));
     }
     None
@@ -5376,14 +5386,27 @@ pub fn reward_candidate_emotes<'a>(
     viewer_is_subscriber: bool,
 ) -> Vec<&'a GqlUnlockableEmote> {
     match reward.automatic_type.as_deref() {
-        Some("CHOSEN_SUB_EMOTE_UNLOCK") => unlockable_emotes
-            .iter()
-            .filter(|e| {
-                e.is_unlockable
-                    || unlocked.channel_points_ids.contains(&e.id)
-                    || recently_unlocked.contains(&e.id)
-            })
-            .collect(),
+        Some("CHOSEN_SUB_EMOTE_UNLOCK") => {
+            let has_unlockable_flag = unlockable_emotes.iter().any(|e| e.is_unlockable);
+            unlockable_emotes
+                .iter()
+                .filter(|e| {
+                    if has_unlockable_flag {
+                        e.is_unlockable
+                            || is_reward_emote_unlocked(
+                                &e.id,
+                                &e.token,
+                                unlocked,
+                                recently_unlocked,
+                            )
+                    } else {
+                        // Fallback: some ChannelPointsContext payloads omit/false isUnlockable.
+                        // Show all variants so the reward remains usable.
+                        true
+                    }
+                })
+                .collect()
+        }
         Some("CHOSEN_MODIFIED_SUB_EMOTE_UNLOCK") => {
             let any_unlockable = unlockable_emotes
                 .iter()
@@ -5394,8 +5417,12 @@ pub fn reward_candidate_emotes<'a>(
                     !e.modifications.is_empty()
                         && (e.is_unlockable
                             || e.modifications.iter().any(|m| {
-                                unlocked.channel_points_ids.contains(&m.id)
-                                    || recently_unlocked.contains(&m.id)
+                                is_reward_emote_unlocked(
+                                    &m.id,
+                                    &m.token,
+                                    unlocked,
+                                    recently_unlocked,
+                                )
                             })
                             || (viewer_is_subscriber
                                 && !any_unlockable
@@ -5404,7 +5431,8 @@ pub fn reward_candidate_emotes<'a>(
                                     &e.token,
                                     unlocked,
                                     recently_unlocked,
-                                )))
+                                ))
+                            || !any_unlockable)
                 })
                 .collect()
         }
@@ -5421,9 +5449,14 @@ pub fn is_candidate_emote_fully_unlocked(
 ) -> bool {
     match reward.automatic_type.as_deref() {
         Some("CHOSEN_SUB_EMOTE_UNLOCK") => {
-            is_broadcaster
-                || !emote.is_unlockable
+            if is_broadcaster
                 || is_reward_emote_unlocked(&emote.id, &emote.token, unlocked, recently_unlocked)
+            {
+                return true;
+            }
+            // When API provides isUnlockable signal, false means already unlocked on Twitch.
+            // When all variants lack the signal, don't assume unlocked (would hide usable emotes).
+            false
         }
         Some("CHOSEN_MODIFIED_SUB_EMOTE_UNLOCK") => {
             emote.modifications.is_empty()
@@ -5511,9 +5544,22 @@ pub fn reward_emote_unavailable_reason(
             None
         }
         Some("RANDOM_SUB_EMOTE_UNLOCK") if !unlockable_emotes.is_empty() => {
+            let has_unlockable_flag = unlockable_emotes.iter().any(|e| e.is_unlockable);
             let eligible: Vec<&GqlUnlockableEmote> = unlockable_emotes
                 .iter()
-                .filter(|e| e.is_unlockable)
+                .filter(|e| {
+                    if has_unlockable_flag {
+                        e.is_unlockable
+                            || is_reward_emote_unlocked(
+                                &e.id,
+                                &e.token,
+                                unlocked,
+                                recently_unlocked,
+                            )
+                    } else {
+                        true
+                    }
+                })
                 .collect();
             if eligible.is_empty() {
                 return Some(tr(
@@ -6089,6 +6135,10 @@ pub fn render_rewards_popup(
         broadcaster_id.as_deref(),
     );
     let is_broadcaster = is_own_twitch_channel(runtime, &norm, broadcaster_id.as_deref());
+    let subs_only_active = runtime
+        .room_states
+        .get(&(Platform::Twitch, norm.clone()))
+        .is_some_and(|s| s.subscribers_only);
     let header_balance = format_channel_points_balance_label(points_balance, is_broadcaster);
     let currency_label = points_name
         .as_deref()
@@ -6205,9 +6255,14 @@ pub fn render_rewards_popup(
             hairline_h(ui, theme.border);
 
             if let Some(reward) = selected_reward {
-                let unavailable =
-                    reward_unavailable_reason(&reward, points_balance, is_broadcaster, lang)
-                        .or_else(|| {
+                let unavailable = reward_unavailable_reason(
+                    &reward,
+                    points_balance,
+                    is_broadcaster,
+                    subs_only_active,
+                    lang,
+                )
+                .or_else(|| {
                             reward_emote_unavailable_reason(
                                 &reward,
                                 &unlockable_emotes,
@@ -6749,7 +6804,7 @@ pub fn render_rewards_popup(
                                     Language::Ru => format!("Получить ({cost_summary})"),
                                 }
                             };
-                            if action_button(
+                            if action_button_fill(
                                 ui,
                                 &theme,
                                 &redeem_label,
@@ -6947,6 +7002,7 @@ pub fn render_rewards_popup(
                                     reward,
                                     points_balance,
                                     is_broadcaster,
+                                    subs_only_active,
                                     lang,
                                 )
                                 .or_else(|| {
