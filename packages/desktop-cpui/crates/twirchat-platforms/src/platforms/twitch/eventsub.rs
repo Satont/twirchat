@@ -6,19 +6,29 @@ use futures_util::StreamExt;
 use serde::Deserialize;
 use tokio::sync::{Mutex, mpsc, watch};
 use tokio::task::JoinHandle;
+use tokio::time::MissedTickBehavior;
 use tokio_tungstenite::connect_async;
 use tokio_tungstenite::tungstenite::Message as WsMessage;
-use tracing::{debug, info, warn};
+use tracing::{info, warn};
 use url::Url;
 
 use super::helix::{TwitchHelixClient, TwitchHelixCredentials};
+use super::irc_reader::{
+    close_ws_with_timeout, flush_ws_with_timeout, is_routine_ws_eof, jittered_duration,
+};
 use super::normalize::build_system_notice;
 use crate::model::{ModerationAction, ModerationOutcome, NoticeKind, Platform, StreamStatus};
 use crate::net::http::now_unix_ms;
 use crate::platforms::events::{AutoModHeldEvent, PlatformRuntimeEvent, TwitchWhisperEvent};
 
 const MAX_SEEN_IDS: usize = 2_000;
-const RECONNECT_DELAY: Duration = Duration::from_secs(5);
+const INITIAL_RECONNECT_DELAY: Duration = Duration::from_secs(2);
+const MAX_RECONNECT_DELAY: Duration = Duration::from_secs(30);
+const HEALTHY_UPTIME_FOR_BACKOFF_RESET: Duration = Duration::from_secs(15);
+const RECONNECT_JITTER_FRACTION: f64 = 0.25;
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+const WRITE_TIMEOUT: Duration = Duration::from_secs(10);
+const CLOSE_TIMEOUT: Duration = Duration::from_secs(2);
 
 #[derive(Debug, Deserialize)]
 struct EventSubEnvelope {
@@ -195,27 +205,57 @@ async fn run_eventsub_loop(
     let mut seen_ids = BoundedIdSet::new(MAX_SEEN_IDS);
     let mut next_url = initial_ws_url.clone();
     let mut migrating = false;
+    let mut backoff = INITIAL_RECONNECT_DELAY;
+    let mut reg_task: Option<JoinHandle<()>> = None;
 
     loop {
         if *shutdown_rx.borrow() {
+            if let Some(task) = reg_task.take() {
+                task.abort();
+            }
             break;
         }
 
-        match connect_async(&next_url).await {
-            Ok((ws_stream, _)) => {
+        let connect_res = {
+            let connect_fut = tokio::time::timeout(CONNECT_TIMEOUT, connect_async(&next_url));
+            tokio::pin!(connect_fut);
+            tokio::select! {
+                changed = shutdown_rx.changed() => {
+                    if changed.is_err() || *shutdown_rx.borrow() {
+                        if let Some(task) = reg_task.take() {
+                            task.abort();
+                        }
+                        *active_session.lock().await = None;
+                        return;
+                    }
+                    continue;
+                }
+                res = &mut connect_fut => res,
+            }
+        };
+
+        let mut welcomed_at: Option<Instant> = None;
+
+        match connect_res {
+            Ok(Ok((ws_stream, _))) => {
                 info!(url = %next_url, migrating, "Twitch EventSub WebSocket connected");
-                let (_, mut reader) = ws_stream.split();
-                let mut keepalive_timeout = Duration::from_secs(12);
+                let (mut writer, mut reader) = ws_stream.split();
+                let mut keepalive_timeout = Duration::from_secs(15);
                 let mut last_activity = Instant::now();
                 let mut reconnect_target: Option<String> = None;
 
                 let mut watchdog = tokio::time::interval(Duration::from_secs(1));
+                watchdog.set_missed_tick_behavior(MissedTickBehavior::Delay);
                 watchdog.tick().await;
 
                 loop {
                     tokio::select! {
                         changed = shutdown_rx.changed() => {
                             if changed.is_err() || *shutdown_rx.borrow() {
+                                if let Some(task) = reg_task.take() {
+                                    task.abort();
+                                }
+                                close_ws_with_timeout(&mut writer, CLOSE_TIMEOUT).await;
                                 *active_session.lock().await = None;
                                 return;
                             }
@@ -241,31 +281,60 @@ async fn run_eventsub_loop(
                                     match env.metadata.message_type.as_str() {
                                         "session_welcome" => {
                                             if let Some(session) = env.payload.session {
+                                                welcomed_at = Some(Instant::now());
                                                 let ka = session.keepalive_timeout_seconds.unwrap_or(10);
                                                 keepalive_timeout = Duration::from_secs(ka + 2);
                                                 *active_session.lock().await = Some(session.id.clone());
 
                                                 if !migrating {
-                                                    subscriptions.lock().await.clear();
-                                                    // Subscribe to whispers for this account.
-                                                    let _ = helix.create_eventsub_subscription(
-                                                        &creds,
-                                                        "user.whisper.message",
-                                                        "1",
-                                                        serde_json::json!({ "user_id": creds.user_id }),
-                                                        &session.id,
-                                                    ).await;
-                                                    let targets: Vec<EventSubWatchTarget> =
-                                                        watched.lock().await.values().cloned().collect();
-                                                    for target in targets {
-                                                        let ids = register_channel_subscriptions(
-                                                            &helix,
-                                                            &creds,
-                                                            &session.id,
-                                                            &target,
-                                                        ).await;
-                                                        subscriptions.lock().await.insert(target.channel_slug, ids);
+                                                    if let Some(prev) = reg_task.take() {
+                                                        prev.abort();
                                                     }
+                                                    subscriptions.lock().await.clear();
+                                                    // Register subscriptions asynchronously so slow Helix HTTP
+                                                    // calls never stall reader polling past keepalive_timeout.
+                                                    let helix_c = helix.clone();
+                                                    let creds_c = creds.clone();
+                                                    let watched_c = Arc::clone(&watched);
+                                                    let active_c = Arc::clone(&active_session);
+                                                    let subs_c = Arc::clone(&subscriptions);
+                                                    let session_id = session.id;
+                                                    reg_task = Some(tokio::spawn(async move {
+                                                        let _ = helix_c
+                                                            .create_eventsub_subscription(
+                                                                &creds_c,
+                                                                "user.whisper.message",
+                                                                "1",
+                                                                serde_json::json!({ "user_id": creds_c.user_id }),
+                                                                &session_id,
+                                                            )
+                                                            .await;
+                                                        let targets: Vec<EventSubWatchTarget> =
+                                                            watched_c.lock().await.values().cloned().collect();
+                                                        for target in targets {
+                                                            if active_c.lock().await.as_deref()
+                                                                != Some(session_id.as_str())
+                                                            {
+                                                                return;
+                                                            }
+                                                            let ids = register_channel_subscriptions(
+                                                                &helix_c,
+                                                                &creds_c,
+                                                                &session_id,
+                                                                &target,
+                                                            )
+                                                            .await;
+                                                            if active_c.lock().await.as_deref()
+                                                                != Some(session_id.as_str())
+                                                            {
+                                                                return;
+                                                            }
+                                                            subs_c
+                                                                .lock()
+                                                                .await
+                                                                .insert(target.channel_slug, ids);
+                                                        }
+                                                    }));
                                                 }
                                                 migrating = false;
                                             }
@@ -290,9 +359,26 @@ async fn run_eventsub_loop(
                                         _ => {}
                                     }
                                 }
-                                Some(Ok(WsMessage::Close(_))) | None => break,
+                                Some(Ok(WsMessage::Ping(_)))
+                                    if !flush_ws_with_timeout(&mut writer, WRITE_TIMEOUT).await =>
+                                {
+                                    warn!("Twitch EventSub Pong flush failed; reconnecting");
+                                    break;
+                                }
+                                Some(Ok(WsMessage::Close(frame))) => {
+                                    info!(close_frame = ?frame, "Twitch EventSub WS closed by server; reconnecting");
+                                    break;
+                                }
+                                None => {
+                                    info!("Twitch EventSub WS stream ended; reconnecting");
+                                    break;
+                                }
                                 Some(Err(err)) => {
-                                    warn!(error = %err, "Twitch EventSub WS error");
+                                    if is_routine_ws_eof(&err) {
+                                        info!(error = %err, "Twitch EventSub WS closed by peer; reconnecting");
+                                    } else {
+                                        warn!(error = %err, "Twitch EventSub WS error; reconnecting");
+                                    }
                                     break;
                                 }
                                 _ => {}
@@ -302,19 +388,35 @@ async fn run_eventsub_loop(
                 }
 
                 if let Some(target_url) = reconnect_target {
+                    backoff = INITIAL_RECONNECT_DELAY;
                     next_url = target_url;
                     migrating = true;
                     continue;
                 }
             }
-            Err(err) => {
-                debug!(error = %err, "Twitch EventSub connect failed");
+            Ok(Err(err)) => {
+                warn!(error = %err, "Twitch EventSub connect failed");
+            }
+            Err(_elapsed) => {
+                warn!(
+                    timeout_secs = CONNECT_TIMEOUT.as_secs(),
+                    "Twitch EventSub connect timed out"
+                );
             }
         }
 
+        if let Some(task) = reg_task.take() {
+            task.abort();
+        }
         *active_session.lock().await = None;
         next_url = initial_ws_url.clone();
         migrating = false;
+
+        if welcomed_at.is_some_and(|t| t.elapsed() >= HEALTHY_UPTIME_FOR_BACKOFF_RESET) {
+            backoff = INITIAL_RECONNECT_DELAY;
+        }
+        let sleep_dur = jittered_duration(backoff, RECONNECT_JITTER_FRACTION);
+        backoff = (backoff * 2).min(MAX_RECONNECT_DELAY);
 
         tokio::select! {
             changed = shutdown_rx.changed() => {
@@ -322,7 +424,7 @@ async fn run_eventsub_loop(
                     break;
                 }
             }
-            _ = tokio::time::sleep(RECONNECT_DELAY) => {}
+            _ = tokio::time::sleep(sleep_dur) => {}
         }
     }
 }
@@ -331,11 +433,26 @@ fn is_valid_reconnect_url(url_str: &str, expected: Option<&(String, Option<Strin
     let Ok(parsed) = Url::parse(url_str) else {
         return false;
     };
+    let host = parsed.host_str();
     match expected {
-        Some((scheme, host)) => {
-            parsed.scheme() == scheme && parsed.host_str().map(str::to_string) == *host
+        Some((scheme, expected_host)) => {
+            if parsed.scheme() != scheme {
+                return false;
+            }
+            if host.map(str::to_string) == *expected_host {
+                return true;
+            }
+            // Twitch may redirect EventSub reconnects to regional `*.wss.twitch.tv` edges.
+            scheme == "wss"
+                && expected_host.as_deref() == Some("eventsub.wss.twitch.tv")
+                && host.is_some_and(|h| h.ends_with(".wss.twitch.tv"))
         }
-        None => parsed.scheme() == "wss" && parsed.host_str() == Some("eventsub.wss.twitch.tv"),
+        None => {
+            parsed.scheme() == "wss"
+                && host.is_some_and(|h| {
+                    h == "eventsub.wss.twitch.tv" || h.ends_with(".wss.twitch.tv")
+                })
+        }
     }
 }
 

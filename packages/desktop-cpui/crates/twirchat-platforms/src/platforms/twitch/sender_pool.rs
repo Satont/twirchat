@@ -2,13 +2,17 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use futures_util::{SinkExt, StreamExt};
+use futures_util::StreamExt;
 use tokio::sync::{Mutex, mpsc, oneshot, watch};
 use tokio_tungstenite::connect_async;
 use tokio_tungstenite::tungstenite::Message as WsMessage;
-use tracing::{debug, warn};
+use tracing::{info, warn};
 use uuid::Uuid;
 
+use super::irc_reader::{
+    close_ws_with_timeout, flush_ws_with_timeout, is_routine_ws_eof, jittered_duration,
+    send_ws_text_with_timeout,
+};
 use super::tags::{IrcMessage, TwitchBadgeCatalog, parse_irc_line};
 use crate::model::{
     Account, ChatAuthor, ChatBadge, MessageDelivery, MessageDeliveryState, MessageKind,
@@ -25,6 +29,15 @@ const PRIVILEGED_WINDOW_LIMIT: usize = 100;
 const NORMAL_CHANNEL_SPACING: Duration = Duration::from_millis(1_200);
 const DEFAULT_OUTCOME_TIMEOUT: Duration = Duration::from_millis(2_500);
 const DEFAULT_AUTH_TIMEOUT: Duration = Duration::from_secs(10);
+const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+const DEFAULT_WRITE_TIMEOUT: Duration = Duration::from_secs(10);
+const DEFAULT_CLOSE_TIMEOUT: Duration = Duration::from_secs(2);
+const DEFAULT_IDLE_PING_INTERVAL: Duration = Duration::from_secs(30);
+const DEFAULT_PONG_TIMEOUT: Duration = Duration::from_secs(10);
+const DEFAULT_INITIAL_RECONNECT_DELAY: Duration = Duration::from_secs(2);
+const DEFAULT_MAX_RECONNECT_DELAY: Duration = Duration::from_secs(30);
+const HEALTHY_UPTIME_FOR_BACKOFF_RESET: Duration = Duration::from_secs(15);
+const RECONNECT_JITTER_FRACTION: f64 = 0.25;
 
 const HOLD_MSG_IDS: [&str; 2] = ["msg_automod_held", "msg_rejected"];
 const REJECT_MSG_IDS: [(&str, &str); 15] = [
@@ -194,6 +207,12 @@ pub struct TwitchSenderPool {
     badges: TwitchBadgeCatalog,
     outcome_timeout: Duration,
     auth_timeout: Duration,
+    connect_timeout: Duration,
+    write_timeout: Duration,
+    idle_ping_interval: Duration,
+    pong_timeout: Duration,
+    initial_reconnect_delay: Duration,
+    max_reconnect_delay: Duration,
     senders: Arc<Mutex<HashMap<String, AccountSenderHandle>>>,
     channel_states: Arc<Mutex<HashMap<(String, String), SenderChannelState>>>,
 }
@@ -207,6 +226,12 @@ impl TwitchSenderPool {
             badges: TwitchBadgeCatalog::new(),
             outcome_timeout: DEFAULT_OUTCOME_TIMEOUT,
             auth_timeout: DEFAULT_AUTH_TIMEOUT,
+            connect_timeout: DEFAULT_CONNECT_TIMEOUT,
+            write_timeout: DEFAULT_WRITE_TIMEOUT,
+            idle_ping_interval: DEFAULT_IDLE_PING_INTERVAL,
+            pong_timeout: DEFAULT_PONG_TIMEOUT,
+            initial_reconnect_delay: DEFAULT_INITIAL_RECONNECT_DELAY,
+            max_reconnect_delay: DEFAULT_MAX_RECONNECT_DELAY,
             senders: Arc::new(Mutex::new(HashMap::new())),
             channel_states: Arc::new(Mutex::new(HashMap::new())),
         }
@@ -229,6 +254,23 @@ impl TwitchSenderPool {
 
     pub fn with_auth_timeout(mut self, timeout: Duration) -> Self {
         self.auth_timeout = timeout;
+        self
+    }
+
+    pub fn with_connect_timeout(mut self, timeout: Duration) -> Self {
+        self.connect_timeout = timeout;
+        self
+    }
+
+    pub fn with_heartbeat(mut self, idle_ping_interval: Duration, pong_timeout: Duration) -> Self {
+        self.idle_ping_interval = idle_ping_interval;
+        self.pong_timeout = pong_timeout;
+        self
+    }
+
+    pub fn with_reconnect_delays(mut self, initial: Duration, max: Duration) -> Self {
+        self.initial_reconnect_delay = initial;
+        self.max_reconnect_delay = max.max(initial);
         self
     }
 
@@ -411,6 +453,11 @@ impl TwitchSenderPool {
         retain_channel: Option<&str>,
     ) -> Result<mpsc::Sender<SenderCommand>, NetError> {
         let mut senders = self.senders.lock().await;
+        if let Some(existing) = senders.get(account_id)
+            && existing.cmd_tx.is_closed()
+        {
+            senders.remove(account_id);
+        }
         if let Some(existing) = senders.get_mut(account_id) {
             if let Some(ch) = retain_channel {
                 *existing.channel_refs.entry(ch.to_string()).or_insert(0) += 1;
@@ -442,8 +489,16 @@ impl TwitchSenderPool {
         let login = account.username.to_lowercase();
         let accounts = self.accounts.clone();
         let twitch_auth = self.twitch_auth.clone();
-        let outcome_timeout = self.outcome_timeout;
-        let auth_timeout = self.auth_timeout;
+        let timing = SenderTimingConfig {
+            outcome_timeout: self.outcome_timeout,
+            auth_timeout: self.auth_timeout,
+            connect_timeout: self.connect_timeout,
+            write_timeout: self.write_timeout,
+            idle_ping_interval: self.idle_ping_interval,
+            pong_timeout: self.pong_timeout,
+            initial_reconnect_delay: self.initial_reconnect_delay,
+            max_reconnect_delay: self.max_reconnect_delay,
+        };
         let limiter_clone = limiter.clone();
         let channel_states = self.channel_states.clone();
 
@@ -453,8 +508,7 @@ impl TwitchSenderPool {
             login,
             accounts,
             twitch_auth,
-            outcome_timeout,
-            auth_timeout,
+            timing,
             limiter_clone,
             channel_states,
             cmd_rx,
@@ -583,6 +637,18 @@ struct PendingOutcome {
     tx: oneshot::Sender<TwitchSendOutcome>,
 }
 
+#[derive(Debug, Clone, Copy)]
+struct SenderTimingConfig {
+    outcome_timeout: Duration,
+    auth_timeout: Duration,
+    connect_timeout: Duration,
+    write_timeout: Duration,
+    idle_ping_interval: Duration,
+    pong_timeout: Duration,
+    initial_reconnect_delay: Duration,
+    max_reconnect_delay: Duration,
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn run_sender_socket(
     ws_url: String,
@@ -590,17 +656,39 @@ async fn run_sender_socket(
     login: String,
     accounts: AccountStore,
     twitch_auth: Option<TwitchAuth>,
-    outcome_timeout: Duration,
-    auth_timeout: Duration,
+    timing: SenderTimingConfig,
     limiter: Arc<Mutex<TwitchSendLimiter>>,
     channel_states: Arc<Mutex<HashMap<(String, String), SenderChannelState>>>,
     mut cmd_rx: mpsc::Receiver<SenderCommand>,
     mut shutdown_rx: watch::Receiver<bool>,
 ) {
+    let initial_delay = if timing.initial_reconnect_delay.is_zero() {
+        DEFAULT_INITIAL_RECONNECT_DELAY
+    } else {
+        timing.initial_reconnect_delay
+    };
+    let max_delay = timing.max_reconnect_delay.max(initial_delay);
+    let connect_timeout = if timing.connect_timeout.is_zero() {
+        DEFAULT_CONNECT_TIMEOUT
+    } else {
+        timing.connect_timeout
+    };
+    let write_timeout = if timing.write_timeout.is_zero() {
+        DEFAULT_WRITE_TIMEOUT
+    } else {
+        timing.write_timeout
+    };
+    let pong_timeout = if timing.pong_timeout.is_zero() {
+        DEFAULT_PONG_TIMEOUT
+    } else {
+        timing.pong_timeout
+    };
+
     let mut joined_channels: HashSet<String> = HashSet::new();
     let mut buffered_sends: VecDeque<OutboundSendRequest> = VecDeque::new();
     let mut force_refresh_next = false;
     let mut auth_retried = false;
+    let mut backoff = initial_delay;
 
     loop {
         if *shutdown_rx.borrow() {
@@ -610,14 +698,26 @@ async fn run_sender_socket(
 
         // Resolve fresh token from AccountStore before every connect/reconnect, refreshing if
         // expiring within 5 minutes or if the previous attempt saw an IRC auth failure.
-        let access_token = match resolve_sender_access_token(
-            &accounts,
-            twitch_auth.as_ref(),
-            &account_id,
-            force_refresh_next,
-        )
-        .await
-        {
+        let token_res = {
+            let fut = resolve_sender_access_token(
+                &accounts,
+                twitch_auth.as_ref(),
+                &account_id,
+                force_refresh_next,
+            );
+            tokio::pin!(fut);
+            tokio::select! {
+                changed = shutdown_rx.changed() => {
+                    if changed.is_err() || *shutdown_rx.borrow() {
+                        fail_all_buffered(&mut buffered_sends, TwitchSendOutcome::Disconnected);
+                        return;
+                    }
+                    continue;
+                }
+                res = &mut fut => res,
+            }
+        };
+        let access_token = match token_res {
             Ok(tok) => {
                 force_refresh_next = false;
                 tok
@@ -634,54 +734,80 @@ async fn run_sender_socket(
                         reason,
                     },
                 );
+                let sleep_dur = jittered_duration(backoff, RECONNECT_JITTER_FRACTION);
+                backoff = (backoff * 2).min(max_delay);
                 tokio::select! {
                     changed = shutdown_rx.changed() => {
                         if changed.is_err() || *shutdown_rx.borrow() {
                             return;
                         }
                     }
-                    _ = tokio::time::sleep(Duration::from_secs(3)) => {}
+                    _ = tokio::time::sleep(sleep_dur) => {}
                 }
                 continue;
             }
         };
 
         let mut reconnect_immediately = false;
+        let mut authenticated_at: Option<Instant> = None;
 
-        match connect_async(&ws_url).await {
-            Ok((ws_stream, _)) => {
+        let connect_res = {
+            let connect_fut = tokio::time::timeout(connect_timeout, connect_async(&ws_url));
+            tokio::pin!(connect_fut);
+            tokio::select! {
+                changed = shutdown_rx.changed() => {
+                    if changed.is_err() || *shutdown_rx.borrow() {
+                        fail_all_buffered(&mut buffered_sends, TwitchSendOutcome::Disconnected);
+                        return;
+                    }
+                    continue;
+                }
+                res = &mut connect_fut => res,
+            }
+        };
+
+        match connect_res {
+            Ok(Ok((ws_stream, _))) => {
+                info!(login = %login, url = %ws_url, "Twitch sender WebSocket connected");
                 let (mut writer, mut reader) = ws_stream.split();
-                let handshake_ok = writer
-                    .send(WsMessage::Text(
-                        "CAP REQ :twitch.tv/tags twitch.tv/commands\r\n".into(),
-                    ))
+                let handshake_ok = send_ws_text_with_timeout(
+                    &mut writer,
+                    "CAP REQ :twitch.tv/tags twitch.tv/commands\r\n",
+                    write_timeout,
+                )
+                .await
+                    && send_ws_text_with_timeout(
+                        &mut writer,
+                        format!("PASS oauth:{access_token}\r\n"),
+                        write_timeout,
+                    )
                     .await
-                    .is_ok()
-                    && writer
-                        .send(WsMessage::Text(
-                            format!("PASS oauth:{access_token}\r\n").into(),
-                        ))
-                        .await
-                        .is_ok()
-                    && writer
-                        .send(WsMessage::Text(format!("NICK {login}\r\n").into()))
-                        .await
-                        .is_ok();
+                    && send_ws_text_with_timeout(
+                        &mut writer,
+                        format!("NICK {login}\r\n"),
+                        write_timeout,
+                    )
+                    .await;
 
                 if !handshake_ok {
                     warn!(login = %login, "Twitch sender handshake failed");
                     fail_all_buffered(&mut buffered_sends, TwitchSendOutcome::Disconnected);
                 } else {
                     let mut authenticated = false;
-                    let auth_deadline = Instant::now() + auth_timeout;
+                    let auth_deadline = Instant::now() + timing.auth_timeout;
+                    let mut last_inbound_at = Instant::now();
+                    let mut pong_deadline: Option<Instant> = None;
                     let mut pending: VecDeque<PendingOutcome> = VecDeque::new();
 
                     'conn: loop {
-                        let next_deadline = if !authenticated {
-                            Some(auth_deadline)
-                        } else {
-                            pending.iter().map(|entry| entry.deadline).min()
-                        };
+                        let next_deadline = compute_next_sender_deadline(
+                            authenticated,
+                            auth_deadline,
+                            last_inbound_at,
+                            timing.idle_ping_interval,
+                            pong_deadline,
+                            &pending,
+                        );
                         let deadline_sleep = async {
                             match next_deadline {
                                 Some(deadline) => {
@@ -699,7 +825,7 @@ async fn run_sender_socket(
                                 if changed.is_err() || *shutdown_rx.borrow() {
                                     fail_all_pending(&mut pending);
                                     fail_all_buffered(&mut buffered_sends, TwitchSendOutcome::Disconnected);
-                                    let _ = writer.close().await;
+                                    close_ws_with_timeout(&mut writer, DEFAULT_CLOSE_TIMEOUT).await;
                                     return;
                                 }
                             }
@@ -717,26 +843,69 @@ async fn run_sender_socket(
                                     auth_retried = false;
                                     break 'conn;
                                 }
+                                if pong_deadline.is_some_and(|d| now >= d) {
+                                    warn!(login = %login, "Twitch sender PONG timeout; reconnecting");
+                                    break 'conn;
+                                }
+                                let mut had_outcome_timeout = false;
                                 let mut remaining = VecDeque::with_capacity(pending.len());
                                 while let Some(entry) = pending.pop_front() {
                                     if now >= entry.deadline {
+                                        had_outcome_timeout = true;
                                         let _ = entry.tx.send(TwitchSendOutcome::Sent { message_id: None });
                                     } else {
                                         remaining.push_back(entry);
                                     }
                                 }
                                 pending = remaining;
+                                let needs_idle_ping = authenticated
+                                    && pong_deadline.is_none()
+                                    && !timing.idle_ping_interval.is_zero()
+                                    && now >= last_inbound_at + timing.idle_ping_interval;
+                                let needs_probe_ping =
+                                    authenticated && pong_deadline.is_none() && had_outcome_timeout;
+                                if needs_idle_ping || needs_probe_ping {
+                                    if !send_ws_text_with_timeout(
+                                        &mut writer,
+                                        "PING :tmi.twitch.tv\r\n",
+                                        write_timeout,
+                                    )
+                                    .await
+                                    {
+                                        warn!(login = %login, "Twitch sender failed sending PING; reconnecting");
+                                        break 'conn;
+                                    }
+                                    pong_deadline = Some(Instant::now() + pong_timeout);
+                                }
                             }
                             cmd = cmd_rx.recv() => {
                                 match cmd {
                                     Some(SenderCommand::Join(ch)) => {
-                                        if joined_channels.insert(ch.clone()) && authenticated {
-                                            let _ = writer.send(WsMessage::Text(format!("JOIN #{ch}\r\n").into())).await;
+                                        if joined_channels.insert(ch.clone())
+                                            && authenticated
+                                            && !send_ws_text_with_timeout(
+                                                &mut writer,
+                                                format!("JOIN #{ch}\r\n"),
+                                                write_timeout,
+                                            )
+                                            .await
+                                        {
+                                            warn!(login = %login, "Twitch sender JOIN write failed; reconnecting");
+                                            break 'conn;
                                         }
                                     }
                                     Some(SenderCommand::Part(ch)) => {
-                                        if joined_channels.remove(&ch) && authenticated {
-                                            let _ = writer.send(WsMessage::Text(format!("PART #{ch}\r\n").into())).await;
+                                        if joined_channels.remove(&ch)
+                                            && authenticated
+                                            && !send_ws_text_with_timeout(
+                                                &mut writer,
+                                                format!("PART #{ch}\r\n"),
+                                                write_timeout,
+                                            )
+                                            .await
+                                        {
+                                            warn!(login = %login, "Twitch sender PART write failed; reconnecting");
+                                            break 'conn;
                                         }
                                     }
                                     Some(SenderCommand::Send(req)) => {
@@ -745,15 +914,30 @@ async fn run_sender_socket(
                                         } else {
                                             if !joined_channels.contains(&req.channel) {
                                                 joined_channels.insert(req.channel.clone());
-                                                let _ = writer.send(WsMessage::Text(format!("JOIN #{}\r\n", req.channel).into())).await;
+                                                if !send_ws_text_with_timeout(
+                                                    &mut writer,
+                                                    format!("JOIN #{}\r\n", req.channel),
+                                                    write_timeout,
+                                                )
+                                                .await
+                                                {
+                                                    let _ = req.outcome_tx.send(TwitchSendOutcome::Disconnected);
+                                                    break 'conn;
+                                                }
                                             }
-                                            if writer.send(WsMessage::Text(req.line.into())).await.is_err() {
+                                            if !send_ws_text_with_timeout(
+                                                &mut writer,
+                                                req.line,
+                                                write_timeout,
+                                            )
+                                            .await
+                                            {
                                                 let _ = req.outcome_tx.send(TwitchSendOutcome::Disconnected);
                                                 break 'conn;
                                             }
                                             pending.push_back(PendingOutcome {
                                                 channel: req.channel,
-                                                deadline: Instant::now() + outcome_timeout,
+                                                deadline: Instant::now() + timing.outcome_timeout,
                                                 tx: req.outcome_tx,
                                             });
                                         }
@@ -761,7 +945,7 @@ async fn run_sender_socket(
                                     None => {
                                         fail_all_pending(&mut pending);
                                         fail_all_buffered(&mut buffered_sends, TwitchSendOutcome::Disconnected);
-                                        let _ = writer.close().await;
+                                        close_ws_with_timeout(&mut writer, DEFAULT_CLOSE_TIMEOUT).await;
                                         return;
                                     }
                                 }
@@ -769,6 +953,8 @@ async fn run_sender_socket(
                             frame = reader.next() => {
                                 match frame {
                                     Some(Ok(WsMessage::Text(payload))) => {
+                                        last_inbound_at = Instant::now();
+                                        pong_deadline = None;
                                         for raw_line in payload.split("\r\n") {
                                             let trimmed = raw_line.trim_end_matches('\n');
                                             if trimmed.is_empty() {
@@ -780,36 +966,68 @@ async fn run_sender_socket(
                                             match parsed.command.as_str() {
                                                 "PING" => {
                                                     let token = parsed.params.first().map(String::as_str).unwrap_or("tmi.twitch.tv");
-                                                    if writer.send(WsMessage::Text(format!("PONG :{token}\r\n").into())).await.is_err() {
+                                                    if !send_ws_text_with_timeout(
+                                                        &mut writer,
+                                                        format!("PONG :{token}\r\n"),
+                                                        write_timeout,
+                                                    )
+                                                    .await
+                                                    {
+                                                        warn!(login = %login, "Twitch sender failed sending PONG; reconnecting");
                                                         break 'conn;
                                                     }
+                                                }
+                                                "PONG" => {
+                                                    pong_deadline = None;
                                                 }
                                                 "001" | "376" if !authenticated => {
                                                     authenticated = true;
                                                     auth_retried = false;
+                                                    authenticated_at = Some(Instant::now());
                                                     for ch in &joined_channels {
-                                                        if writer.send(WsMessage::Text(format!("JOIN #{ch}\r\n").into())).await.is_err() {
+                                                        if !send_ws_text_with_timeout(
+                                                            &mut writer,
+                                                            format!("JOIN #{ch}\r\n"),
+                                                            write_timeout,
+                                                        )
+                                                        .await
+                                                        {
                                                             break 'conn;
                                                         }
                                                     }
                                                     while let Some(req) = buffered_sends.pop_front() {
                                                         if !joined_channels.contains(&req.channel) {
                                                             joined_channels.insert(req.channel.clone());
-                                                            let _ = writer.send(WsMessage::Text(format!("JOIN #{}\r\n", req.channel).into())).await;
+                                                            if !send_ws_text_with_timeout(
+                                                                &mut writer,
+                                                                format!("JOIN #{}\r\n", req.channel),
+                                                                write_timeout,
+                                                            )
+                                                            .await
+                                                            {
+                                                                let _ = req.outcome_tx.send(TwitchSendOutcome::Disconnected);
+                                                                break 'conn;
+                                                            }
                                                         }
-                                                        if writer.send(WsMessage::Text(req.line.into())).await.is_err() {
+                                                        if !send_ws_text_with_timeout(
+                                                            &mut writer,
+                                                            req.line,
+                                                            write_timeout,
+                                                        )
+                                                        .await
+                                                        {
                                                             let _ = req.outcome_tx.send(TwitchSendOutcome::Disconnected);
                                                             break 'conn;
                                                         }
                                                         pending.push_back(PendingOutcome {
                                                             channel: req.channel,
-                                                            deadline: Instant::now() + outcome_timeout,
+                                                            deadline: Instant::now() + timing.outcome_timeout,
                                                             tx: req.outcome_tx,
                                                         });
                                                     }
                                                 }
                                                 "RECONNECT" => {
-                                                    debug!(login = %login, "received Twitch IRC RECONNECT on sender socket");
+                                                    info!(login = %login, "received Twitch IRC RECONNECT on sender socket");
                                                     reconnect_immediately = true;
                                                     break 'conn;
                                                 }
@@ -889,12 +1107,32 @@ async fn run_sender_socket(
                                             }
                                         }
                                     }
-                                    Some(Ok(WsMessage::Ping(p))) => {
-                                        let _ = writer.send(WsMessage::Pong(p)).await;
+                                    Some(Ok(WsMessage::Ping(_))) => {
+                                        last_inbound_at = Instant::now();
+                                        pong_deadline = None;
+                                        if !flush_ws_with_timeout(&mut writer, write_timeout).await {
+                                            warn!(login = %login, "Twitch sender Pong flush failed; reconnecting");
+                                            break 'conn;
+                                        }
                                     }
-                                    Some(Ok(WsMessage::Close(_))) | None => break 'conn,
+                                    Some(Ok(WsMessage::Pong(_))) => {
+                                        last_inbound_at = Instant::now();
+                                        pong_deadline = None;
+                                    }
+                                    Some(Ok(WsMessage::Close(frame))) => {
+                                        info!(login = %login, close_frame = ?frame, "Twitch sender WebSocket closed by server; reconnecting");
+                                        break 'conn;
+                                    }
+                                    None => {
+                                        info!(login = %login, "Twitch sender WebSocket stream ended; reconnecting");
+                                        break 'conn;
+                                    }
                                     Some(Err(err)) => {
-                                        debug!(login = %login, error = %err, "Twitch sender WS error");
+                                        if is_routine_ws_eof(&err) {
+                                            info!(login = %login, error = %err, "Twitch sender WebSocket closed by peer; reconnecting");
+                                        } else {
+                                            warn!(login = %login, error = %err, "Twitch sender WS error; reconnecting");
+                                        }
                                         break 'conn;
                                     }
                                     _ => {}
@@ -904,33 +1142,102 @@ async fn run_sender_socket(
                     }
 
                     fail_all_pending(&mut pending);
-                    if !force_refresh_next {
+                    if !force_refresh_next && !reconnect_immediately {
                         fail_all_buffered(&mut buffered_sends, TwitchSendOutcome::Disconnected);
                     }
                 }
             }
-            Err(err) => {
-                debug!(login = %login, error = %err, "Twitch sender connect failed");
+            Ok(Err(err)) => {
+                warn!(login = %login, error = %err, "Twitch sender connect failed");
+                if !force_refresh_next {
+                    fail_all_buffered(&mut buffered_sends, TwitchSendOutcome::Disconnected);
+                }
+            }
+            Err(_elapsed) => {
+                warn!(
+                    login = %login,
+                    timeout_secs = connect_timeout.as_secs(),
+                    "Twitch sender connect timed out"
+                );
                 if !force_refresh_next {
                     fail_all_buffered(&mut buffered_sends, TwitchSendOutcome::Disconnected);
                 }
             }
         }
 
+        if authenticated_at.is_some_and(|t| t.elapsed() >= HEALTHY_UPTIME_FOR_BACKOFF_RESET) {
+            backoff = initial_delay;
+        }
+
         if reconnect_immediately {
             continue;
         }
 
-        tokio::select! {
-            changed = shutdown_rx.changed() => {
-                if changed.is_err() || *shutdown_rx.borrow() {
-                    fail_all_buffered(&mut buffered_sends, TwitchSendOutcome::Disconnected);
-                    return;
+        let sleep_dur = jittered_duration(backoff, RECONNECT_JITTER_FRACTION);
+        backoff = (backoff * 2).min(max_delay);
+
+        let sleep = tokio::time::sleep(sleep_dur);
+        tokio::pin!(sleep);
+        loop {
+            tokio::select! {
+                changed = shutdown_rx.changed() => {
+                    if changed.is_err() || *shutdown_rx.borrow() {
+                        fail_all_buffered(&mut buffered_sends, TwitchSendOutcome::Disconnected);
+                        return;
+                    }
+                }
+                cmd = cmd_rx.recv() => {
+                    match cmd {
+                        Some(SenderCommand::Join(ch)) => {
+                            joined_channels.insert(ch);
+                        }
+                        Some(SenderCommand::Part(ch)) => {
+                            joined_channels.remove(&ch);
+                        }
+                        Some(SenderCommand::Send(req)) => {
+                            // User tried to send while backing off: queue and reconnect immediately.
+                            buffered_sends.push_back(req);
+                            backoff = initial_delay;
+                            break;
+                        }
+                        None => {
+                            fail_all_buffered(&mut buffered_sends, TwitchSendOutcome::Disconnected);
+                            return;
+                        }
+                    }
+                }
+                _ = &mut sleep => {
+                    break;
                 }
             }
-            _ = tokio::time::sleep(Duration::from_secs(3)) => {}
         }
     }
+}
+
+fn compute_next_sender_deadline(
+    authenticated: bool,
+    auth_deadline: Instant,
+    last_inbound_at: Instant,
+    idle_ping_interval: Duration,
+    pong_deadline: Option<Instant>,
+    pending: &VecDeque<PendingOutcome>,
+) -> Option<Instant> {
+    if !authenticated {
+        return Some(auth_deadline);
+    }
+    let mut earliest = pending.iter().map(|entry| entry.deadline).min();
+    let mut consider = |due: Instant| {
+        earliest = Some(match earliest {
+            Some(prev) => prev.min(due),
+            None => due,
+        });
+    };
+    if let Some(pd) = pong_deadline {
+        consider(pd);
+    } else if !idle_ping_interval.is_zero() {
+        consider(last_inbound_at + idle_ping_interval);
+    }
+    earliest
 }
 
 async fn resolve_sender_access_token(
@@ -972,7 +1279,10 @@ pub(crate) fn extract_irc_auth_failure(parsed: &IrcMessage) -> Option<String> {
     }
     let trailing = parsed.trailing().unwrap_or("").trim();
     let lower = trailing.to_ascii_lowercase();
-    if lower.contains("login authentication failed") || lower.contains("improperly formatted auth")
+    if lower.contains("login authentication failed")
+        || lower.contains("improperly formatted auth")
+        || lower.contains("login unsuccessful")
+        || lower.contains("invalid nick")
     {
         Some(trailing.to_string())
     } else {

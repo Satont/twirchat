@@ -6311,6 +6311,13 @@ impl AppRuntime {
             .flat_map(|l| l.active_watched_channel_ids())
             .collect();
         self.tokio_rt.spawn(async move {
+            if platform == Platform::Twitch
+                && coord
+                    .force_reconnect_twitch_channel(&slug, watched_id.as_deref())
+                    .await
+            {
+                return;
+            }
             if let Some(wid) = watched_id {
                 let without: Vec<String> = active_ids
                     .iter()

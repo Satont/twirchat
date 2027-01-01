@@ -3936,3 +3936,475 @@ async fn twitch_gql_redeem_automatic_reward_sends_expected_mutation() {
     assert_eq!(ops[3].1["emoteID"], "emotesv2_111_BW");
     assert_eq!(ops[3].1["cost"], 80);
 }
+
+#[tokio::test]
+async fn twitch_irc_reader_pool_reconnects_after_silent_pong_timeout_and_connect_stall() {
+    // Part A: Silent half-open drop (server stops answering PING) triggers PONG timeout & reconnect.
+    let conn_count = Arc::new(AtomicUsize::new(0));
+    let conn_count_c = Arc::clone(&conn_count);
+
+    let app = Router::new().route(
+        "/irc",
+        get(move |ws: WebSocketUpgrade| {
+            let count = Arc::clone(&conn_count_c);
+            async move {
+                ws.on_upgrade(move |mut socket: WebSocket| async move {
+                    let conn_num = count.fetch_add(1, Ordering::SeqCst) + 1;
+                    while let Some(Ok(msg)) = socket.recv().await {
+                        let AxumWsMessage::Text(text) = msg else {
+                            continue;
+                        };
+                        for line in text.split("\r\n").filter(|l| !l.is_empty()) {
+                            if let Some(nick) = line.strip_prefix("NICK ") {
+                                let _ = socket
+                                    .send(AxumWsMessage::Text(
+                                        format!(":tmi.twitch.tv 001 {nick} :Welcome, GLHF!\r\n")
+                                            .into(),
+                                    ))
+                                    .await;
+                            } else if line.starts_with("JOIN #forsen") {
+                                if conn_num == 1 {
+                                    // First connection goes completely silent (no PONG to client PING).
+                                    tokio::time::sleep(Duration::from_secs(5)).await;
+                                    return;
+                                }
+                                let _ = socket
+                                    .send(AxumWsMessage::Text(
+                                        "@id=after-silent-drop;tmi-sent-ts=1730000030000;user-id=201;display-name=Recoverer \
+                                         :recoverer!recoverer@recoverer.tmi.twitch.tv PRIVMSG #forsen :back online\r\n"
+                                            .into(),
+                                    ))
+                                    .await;
+                            } else if line.starts_with("PING ") && conn_num >= 2 {
+                                let _ = socket
+                                    .send(AxumWsMessage::Text(
+                                        ":tmi.twitch.tv PONG tmi.twitch.tv :tmi.twitch.tv\r\n"
+                                            .into(),
+                                    ))
+                                    .await;
+                            }
+                        }
+                    }
+                })
+            }
+        }),
+    );
+
+    let addr = spawn_axum(app).await;
+    let mut cfg = TwitchIrcReaderPoolConfig::new(format!("ws://{addr}/irc"));
+    cfg.idle_ping_interval = Duration::from_millis(120);
+    cfg.pong_timeout = Duration::from_millis(120);
+    cfg.initial_reconnect_delay = Duration::from_millis(50);
+    cfg.max_reconnect_delay = Duration::from_millis(100);
+
+    let (ev_tx, mut ev_rx) = mpsc::channel(64);
+    let pool = TwitchIrcReaderPool::new(cfg, TwitchBadgeCatalog::new(), None, None, ev_tx);
+    let sub = pool.subscribe("owner-silent".to_string(), "forsen".to_string(), None);
+
+    let mut recovered = false;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline && !recovered {
+        if let Ok(Some(PlatformRuntimeEvent::ChatMessage(m))) =
+            tokio::time::timeout(Duration::from_millis(300), ev_rx.recv()).await
+            && m.id == "after-silent-drop"
+        {
+            assert_eq!(m.text, "back online");
+            recovered = true;
+        }
+    }
+    assert!(
+        recovered,
+        "reader pool must detect silent half-open connection via PONG timeout and reconnect"
+    );
+    assert!(conn_count.load(Ordering::SeqCst) >= 2);
+    sub.disconnect().await;
+
+    // Part B: Stalled TCP/WS handshake must time out instead of hanging forever.
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let stall_addr = listener.local_addr().unwrap();
+    let accepted = Arc::new(AtomicUsize::new(0));
+    let accepted_c = Arc::clone(&accepted);
+    let stall_task = tokio::spawn(async move {
+        let mut held = Vec::new();
+        while let Ok((stream, _)) = listener.accept().await {
+            accepted_c.fetch_add(1, Ordering::SeqCst);
+            // Hold the TCP socket open without replying to the WebSocket HTTP upgrade.
+            held.push(stream);
+        }
+    });
+
+    let mut stall_cfg = TwitchIrcReaderPoolConfig::new(format!("ws://{stall_addr}/irc"));
+    stall_cfg.connect_timeout = Duration::from_millis(150);
+    stall_cfg.initial_reconnect_delay = Duration::from_millis(50);
+    stall_cfg.max_reconnect_delay = Duration::from_millis(80);
+
+    let (ev_tx2, mut ev_rx2) = mpsc::channel(64);
+    let stall_pool =
+        TwitchIrcReaderPool::new(stall_cfg, TwitchBadgeCatalog::new(), None, None, ev_tx2);
+    let stall_sub = stall_pool.subscribe("owner-stall".to_string(), "forsen".to_string(), None);
+
+    let mut saw_timeout_error = false;
+    let stall_deadline = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < stall_deadline
+        && (!saw_timeout_error || accepted.load(Ordering::SeqCst) < 2)
+    {
+        if let Ok(Some(PlatformRuntimeEvent::ConnectionState { state, .. })) =
+            tokio::time::timeout(Duration::from_millis(200), ev_rx2.recv()).await
+            && state.status == PlatformStatus::Error
+            && state.error.as_deref() == Some("Connection timed out")
+        {
+            saw_timeout_error = true;
+        }
+    }
+    assert!(
+        saw_timeout_error,
+        "stalled connect_async must emit a timeout error instead of hanging"
+    );
+    assert!(
+        accepted.load(Ordering::SeqCst) >= 2,
+        "reader pool must retry after a stalled connect_async times out"
+    );
+    stall_sub.disconnect().await;
+    stall_task.abort();
+}
+
+#[tokio::test]
+async fn twitch_irc_reader_pool_force_reconnect_and_unexpected_self_part_recovery() {
+    let conn_count = Arc::new(AtomicUsize::new(0));
+    let join_count = Arc::new(AtomicUsize::new(0));
+    let conn_count_c = Arc::clone(&conn_count);
+    let join_count_c = Arc::clone(&join_count);
+
+    let app = Router::new().route(
+        "/irc",
+        get(move |ws: WebSocketUpgrade| {
+            let conns = Arc::clone(&conn_count_c);
+            let joins = Arc::clone(&join_count_c);
+            async move {
+                ws.on_upgrade(move |mut socket: WebSocket| async move {
+                    let conn_num = conns.fetch_add(1, Ordering::SeqCst) + 1;
+                    let mut active_nick = String::new();
+                    let mut sent_self_part = false;
+                    while let Some(Ok(msg)) = socket.recv().await {
+                        let AxumWsMessage::Text(text) = msg else {
+                            continue;
+                        };
+                        for line in text.split("\r\n").filter(|l| !l.is_empty()) {
+                            if let Some(nick) = line.strip_prefix("NICK ") {
+                                active_nick = nick.to_string();
+                                let _ = socket
+                                    .send(AxumWsMessage::Text(
+                                        format!(":tmi.twitch.tv 001 {nick} :Welcome, GLHF!\r\n")
+                                            .into(),
+                                    ))
+                                    .await;
+                            } else if line.starts_with("JOIN #forsen") {
+                                let n = joins.fetch_add(1, Ordering::SeqCst) + 1;
+                                if conn_num == 1 && !sent_self_part {
+                                    sent_self_part = true;
+                                    // Unexpectedly PART our own nick to verify automatic rejoin.
+                                    let _ = socket
+                                        .send(AxumWsMessage::Text(
+                                            format!(
+                                                ":{active_nick}!{active_nick}@{active_nick}.tmi.twitch.tv PART #forsen\r\n"
+                                            )
+                                            .into(),
+                                        ))
+                                        .await;
+                                } else {
+                                    let _ = socket
+                                        .send(AxumWsMessage::Text(
+                                            format!(
+                                                "@id=msg-conn{conn_num}-join{n};tmi-sent-ts=1730000040000;user-id=202;display-name=Bot \
+                                                 :bot!bot@bot.tmi.twitch.tv PRIVMSG #forsen :joined {conn_num}/{n}\r\n"
+                                            )
+                                            .into(),
+                                        ))
+                                        .await;
+                                }
+                            }
+                        }
+                    }
+                })
+            }
+        }),
+    );
+
+    let addr = spawn_axum(app).await;
+    let mut cfg = TwitchIrcReaderPoolConfig::new(format!("ws://{addr}/irc"));
+    cfg.join_batch_interval = Duration::from_millis(20);
+    let (ev_tx, mut ev_rx) = mpsc::channel(64);
+    let pool = TwitchIrcReaderPool::new(cfg, TwitchBadgeCatalog::new(), None, None, ev_tx);
+
+    // Subscribe two channels on the same shard to verify force_reconnect tears down the shared WS.
+    let sub_a = pool.subscribe("owner-a".to_string(), "forsen".to_string(), None);
+    let sub_b = pool.subscribe("owner-b".to_string(), "otherchan".to_string(), None);
+
+    // First wait for automatic rejoin after unexpected self-PART on connection 1.
+    let mut saw_rejoin = false;
+    let deadline = Instant::now() + Duration::from_secs(4);
+    while Instant::now() < deadline && !saw_rejoin {
+        if let Ok(Some(PlatformRuntimeEvent::ChatMessage(m))) =
+            tokio::time::timeout(Duration::from_millis(250), ev_rx.recv()).await
+            && m.id.starts_with("msg-conn1-join2")
+        {
+            saw_rejoin = true;
+        }
+    }
+    assert!(
+        saw_rejoin,
+        "reader pool must automatically rejoin after an unexpected server-side self-PART"
+    );
+    assert_eq!(conn_count.load(Ordering::SeqCst), 1);
+
+    // Now trigger force_reconnect_channel and verify a fresh WebSocket (conn 2) is established.
+    assert!(pool.force_reconnect_channel("forsen"));
+    let mut saw_conn2 = false;
+    let deadline2 = Instant::now() + Duration::from_secs(4);
+    while Instant::now() < deadline2 && !saw_conn2 {
+        if let Ok(Some(PlatformRuntimeEvent::ChatMessage(m))) =
+            tokio::time::timeout(Duration::from_millis(250), ev_rx.recv()).await
+            && m.id.starts_with("msg-conn2-")
+        {
+            saw_conn2 = true;
+        }
+    }
+    assert!(
+        saw_conn2,
+        "force_reconnect_channel must tear down the shared socket and reconnect immediately"
+    );
+    assert_eq!(conn_count.load(Ordering::SeqCst), 2);
+
+    sub_a.disconnect().await;
+    sub_b.disconnect().await;
+}
+
+#[tokio::test]
+async fn twitch_sender_pool_reconnects_after_silent_pong_timeout() {
+    let conn_count = Arc::new(AtomicUsize::new(0));
+    let conn_count_c = Arc::clone(&conn_count);
+
+    let app = Router::new().route(
+        "/irc",
+        get(move |ws: WebSocketUpgrade| {
+            let count = Arc::clone(&conn_count_c);
+            async move {
+                ws.on_upgrade(move |mut socket: WebSocket| async move {
+                    let conn_num = count.fetch_add(1, Ordering::SeqCst) + 1;
+                    while let Some(Ok(msg)) = socket.recv().await {
+                        let AxumWsMessage::Text(text) = msg else {
+                            continue;
+                        };
+                        for line in text.split("\r\n").filter(|l| !l.is_empty()) {
+                            if let Some(nick) = line.strip_prefix("NICK ") {
+                                let _ = socket
+                                    .send(AxumWsMessage::Text(
+                                        format!(":tmi.twitch.tv 001 {nick} :Welcome, GLHF!\r\n")
+                                            .into(),
+                                    ))
+                                    .await;
+                            } else if line.starts_with("JOIN #forsen") {
+                                if conn_num == 1 {
+                                    // Connection 1 goes silent after JOIN and ignores PING.
+                                    tokio::time::sleep(Duration::from_secs(5)).await;
+                                    return;
+                                }
+                                let _ = socket
+                                    .send(AxumWsMessage::Text(
+                                        "@badges=moderator/1;mod=1 :tmi.twitch.tv USERSTATE #forsen\r\n"
+                                            .into(),
+                                    ))
+                                    .await;
+                            } else if line.starts_with("PING ") && conn_num >= 2 {
+                                let _ = socket
+                                    .send(AxumWsMessage::Text(
+                                        ":tmi.twitch.tv PONG tmi.twitch.tv :tmi.twitch.tv\r\n"
+                                            .into(),
+                                    ))
+                                    .await;
+                            } else if line.contains("PRIVMSG #forsen :") && conn_num >= 2 {
+                                let _ = socket
+                                    .send(AxumWsMessage::Text(
+                                        "@id=after-drop-1;mod=1 :tmi.twitch.tv USERSTATE #forsen\r\n"
+                                            .into(),
+                                    ))
+                                    .await;
+                            }
+                        }
+                    }
+                })
+            }
+        }),
+    );
+
+    let addr = spawn_axum(app).await;
+    let db = Database::open_in_memory().unwrap();
+    let accounts = AccountStore::new(db);
+    accounts
+        .upsert(&AccountUpsert {
+            id: "twitch:300".to_string(),
+            platform: Platform::Twitch,
+            platform_user_id: "300".to_string(),
+            username: "senderwatch".to_string(),
+            display_name: "SenderWatch".to_string(),
+            avatar_url: None,
+            access_token: "tok-watch".to_string(),
+            refresh_token: Some("ref-watch".to_string()),
+            expires_at: None,
+            scopes: vec!["chat:edit".to_string()],
+        })
+        .unwrap();
+
+    let pool = TwitchSenderPool::new(format!("ws://{addr}/irc"), accounts)
+        .with_outcome_timeout(Duration::from_secs(2))
+        .with_heartbeat(Duration::from_millis(120), Duration::from_millis(120))
+        .with_reconnect_delays(Duration::from_millis(50), Duration::from_millis(100));
+
+    pool.retain_channel("twitch:300", "forsen").await.unwrap();
+
+    // Wait for silent connection #1 to time out on PONG and reconnect as connection #2.
+    let deadline = Instant::now() + Duration::from_secs(4);
+    while Instant::now() < deadline && conn_count.load(Ordering::SeqCst) < 2 {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(
+        conn_count.load(Ordering::SeqCst) >= 2,
+        "sender pool must detect silent half-open connection via PONG timeout and reconnect"
+    );
+
+    let outcome = pool
+        .send_message("twitch:300", "forsen", "hello after reconnect", None, false)
+        .await
+        .unwrap();
+    assert_eq!(
+        outcome,
+        TwitchSendOutcome::Sent {
+            message_id: Some("after-drop-1".to_string())
+        }
+    );
+
+    pool.shutdown_all().await;
+}
+
+#[tokio::test]
+async fn twitch_eventsub_does_not_drop_keepalive_during_slow_subscription_registration() {
+    let ws_conns = Arc::new(AtomicUsize::new(0));
+    let sub_calls = Arc::new(AtomicUsize::new(0));
+    let ws_conns_c = Arc::clone(&ws_conns);
+    let sub_calls_c = Arc::clone(&sub_calls);
+
+    let app = Router::new()
+        .route(
+            "/helix/eventsub/subscriptions",
+            post(move |Json(body): Json<serde_json::Value>| {
+                let calls = Arc::clone(&sub_calls_c);
+                async move {
+                    let n = calls.fetch_add(1, Ordering::SeqCst) + 1;
+                    // Simulate slow Helix API (5 * 700ms = 3.5s > 3s keepalive_timeout).
+                    tokio::time::sleep(Duration::from_millis(700)).await;
+                    let sub_type = body.get("type").and_then(|v| v.as_str()).unwrap_or("");
+                    Json(serde_json::json!({
+                        "data": [{
+                            "id": format!("sub-{n}-{sub_type}"),
+                            "type": sub_type,
+                            "status": "enabled"
+                        }]
+                    }))
+                }
+            }),
+        )
+        .route(
+            "/eventsub",
+            get(move |ws: WebSocketUpgrade| {
+                let conns = Arc::clone(&ws_conns_c);
+                async move {
+                    ws.on_upgrade(move |mut socket: WebSocket| async move {
+                        conns.fetch_add(1, Ordering::SeqCst);
+                        // keepalive_timeout_seconds = 1 -> client timeout is 3s.
+                        let welcome = serde_json::json!({
+                            "metadata": { "message_type": "session_welcome", "message_id": "es-w-1" },
+                            "payload": { "session": { "id": "sess-slow-reg", "keepalive_timeout_seconds": 1 } }
+                        });
+                        let _ = socket
+                            .send(AxumWsMessage::Text(welcome.to_string().into()))
+                            .await;
+                        for i in 0..8 {
+                            tokio::time::sleep(Duration::from_millis(500)).await;
+                            let ka = serde_json::json!({
+                                "metadata": {
+                                    "message_type": "session_keepalive",
+                                    "message_id": format!("es-ka-{i}")
+                                },
+                                "payload": {}
+                            });
+                            if socket
+                                .send(AxumWsMessage::Text(ka.to_string().into()))
+                                .await
+                                .is_err()
+                            {
+                                return;
+                            }
+                        }
+                        let whisper = serde_json::json!({
+                            "metadata": {
+                                "message_type": "notification",
+                                "message_id": "es-wh-after-reg",
+                                "subscription_type": "user.whisper.message"
+                            },
+                            "payload": {
+                                "event": {
+                                    "whisper_id": "w-slow-1",
+                                    "from_user_id": "8",
+                                    "from_user_login": "friend",
+                                    "from_user_name": "Friend",
+                                    "to_user_id": "10",
+                                    "to_user_login": "me",
+                                    "to_user_name": "Me",
+                                    "whisper": { "text": "still alive" }
+                                }
+                            }
+                        });
+                        let _ = socket
+                            .send(AxumWsMessage::Text(whisper.to_string().into()))
+                            .await;
+                        tokio::time::sleep(Duration::from_secs(2)).await;
+                    })
+                }
+            }),
+        );
+
+    let addr = spawn_axum(app).await;
+    let helix = TwitchHelixClient::new(format!("http://{addr}/helix")).unwrap();
+    let creds = TwitchHelixCredentials {
+        access_token: "tok".to_string(),
+        client_id: "cid".to_string(),
+        user_id: "10".to_string(),
+    };
+    let (ev_tx, mut ev_rx) = mpsc::channel(32);
+    let es = TwitchEventSubClient::spawn(format!("ws://{addr}/eventsub"), helix, creds, ev_tx);
+    es.watch_channel("forsen", "1").await;
+
+    let mut got_whisper = false;
+    let deadline = Instant::now() + Duration::from_secs(8);
+    while Instant::now() < deadline && !got_whisper {
+        if let Ok(Some(PlatformRuntimeEvent::Whisper(w))) =
+            tokio::time::timeout(Duration::from_millis(400), ev_rx.recv()).await
+            && w.whisper_id == "w-slow-1"
+        {
+            assert_eq!(w.text, "still alive");
+            got_whisper = true;
+        }
+    }
+    assert!(
+        got_whisper,
+        "EventSub must keep receiving keepalives and notifications while Helix registrations run"
+    );
+    assert_eq!(
+        ws_conns.load(Ordering::SeqCst),
+        1,
+        "EventSub must not drop and reconnect due to slow subscription registration"
+    );
+    assert!(sub_calls.load(Ordering::SeqCst) >= 5);
+
+    es.shutdown().await;
+}
