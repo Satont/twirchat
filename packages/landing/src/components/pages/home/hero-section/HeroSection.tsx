@@ -34,7 +34,8 @@ export function HeroSection() {
         <div className="flex flex-col items-center gap-12 lg:flex-row lg:items-start lg:justify-between lg:gap-16 xl:gap-24">
           <div className="flex w-full flex-col items-center text-center lg:max-w-[620px] lg:items-start lg:text-left">
             <h1 className="mx-auto mt-6 max-w-2xl text-[72px] leading-[0.92] font-bold tracking-[0.04em] text-white min-[400px]:text-[96px] sm:text-[120px] lg:mx-0">
-              <span className="flex items-center gap-[0.2em]">
+              <span className="sr-only">TwirChat</span>
+              <span className="flex items-center gap-[0.2em]" aria-hidden="true">
                 <span className="hero-title-word [text-shadow:0_2px_0_rgba(0,0,0,0.85),0_10px_30px_rgba(0,0,0,0.6)]">
                   Twir
                 </span>
@@ -46,14 +47,19 @@ export function HeroSection() {
                   <TwirLogo sizeClass="relative h-[0.82em] w-[0.82em]" />
                 </span>
               </span>
-              <span className="hero-title-word hero-title-chat block bg-linear-to-b from-white to-black bg-clip-text pl-[0.9em] text-transparent min-[400px]:pl-[1.4em] sm:pl-[1.8em]">
+              <span
+                aria-hidden="true"
+                className="hero-title-word hero-title-chat block bg-linear-to-b from-white to-black bg-clip-text pl-[0.9em] text-transparent min-[400px]:pl-[1.4em] sm:pl-[1.8em]"
+              >
                 Chat
               </span>
             </h1>
 
             <div className="mt-5 flex w-fit max-w-[80%] flex-col gap-7 lg:mx-0">
               <p className="hero-description reveal-item reveal-d3 hero-line hero-line-1 w-full text-lg leading-relaxed font-medium text-zinc-400 sm:text-xl lg:pl-4">
-                A chat client designed for conversations on streams across popular platforms.
+                TwirChat is a free, open-source native desktop live chat client for Twitch, YouTube,
+                Kick, and VK Video Live. Read public live chats without signing in, or connect your
+                account to send messages and moderate streams.
               </p>
 
               <div className="flex w-full flex-col gap-2">
