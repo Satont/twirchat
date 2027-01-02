@@ -1,0 +1,182 @@
+---
+import LegalPageLayout from '@/components/layouts/LegalPageLayout.astro'
+---
+
+<LegalPageLayout
+  title="Privacy Policy — TwirChat"
+  description="How TwirChat handles local data, platform accounts, and Google / YouTube API Services user data."
+  heading="Privacy Policy"
+  updatedAt="January 2, 2027"
+>
+  <section class="space-y-3">
+    <h2 class="text-lg font-semibold text-white">1. Overview</h2>
+    <p>
+      TwirChat is a native desktop chat client for Twitch, YouTube, Kick, and VK Video Live. This
+      Privacy Policy explains what data TwirChat accesses, how it is stored, and how you can revoke
+      access or delete your data at any time.
+    </p>
+    <p>
+      TwirChat is designed to be local-first: your settings, watchlists, chat history, and OAuth
+      tokens are stored locally on your own device. We do not sell, rent, or trade user data, and we
+      do not display ads or run tracking profiles on your chat activity.
+    </p>
+  </section>
+
+  <section class="space-y-3">
+    <h2 class="text-lg font-semibold text-white">2. Google &amp; YouTube API Services Data</h2>
+    <p>
+      TwirChat uses{' '}
+      <a
+        href="https://developers.google.com/youtube/v3"
+        target="_blank"
+        rel="noopener noreferrer"
+        class="text-brand-soft underline underline-offset-4 transition hover:text-white"
+      >
+        YouTube API Services
+      </a>{' '}
+      only when you explicitly choose to sign in with your Google account inside the desktop app.
+      Reading public YouTube live chats works without signing in.
+    </p>
+    <p>When you sign in to YouTube in TwirChat, we request only the following OAuth scopes:</p>
+    <ul class="list-disc space-y-2 pl-5 text-ink-secondary">
+      <li>
+        <code class="rounded bg-white/8 px-1.5 py-0.5 font-mono text-xs text-white">openid</code>
+        and{' '}
+        <code class="rounded bg-white/8 px-1.5 py-0.5 font-mono text-xs text-white">profile</code>:
+        used to identify your signed-in account and display your channel name and avatar inside
+        TwirChat.
+      </li>
+      <li>
+        <code class="rounded bg-white/8 px-1.5 py-0.5 font-mono text-xs text-white">
+          https://www.googleapis.com/auth/youtube.force-ssl
+        </code>
+        : used strictly when you interact with a YouTube live chat — specifically to resolve the
+        active live chat ID for the broadcast you are viewing, send live chat messages that you
+        explicitly compose, and perform live chat moderation actions (deleting messages, timing out,
+        or banning users) that you explicitly trigger.
+      </li>
+    </ul>
+    <p>
+      TwirChat does <strong>not</strong> upload, edit, or delete your YouTube videos, modify your
+      channel settings, access private playlists, or perform automated actions on your behalf.
+    </p>
+  </section>
+
+  <section class="space-y-3">
+    <h2 class="text-lg font-semibold text-white">
+      3. Google API Services User Data Policy (Limited Use)
+    </h2>
+    <p>
+      TwirChat&apos;s use and transfer to any other app of information received from Google APIs
+      will adhere to the{' '}
+      <a
+        href="https://developers.google.com/terms/api-services-user-data-policy"
+        target="_blank"
+        rel="noopener noreferrer"
+        class="text-brand-soft underline underline-offset-4 transition hover:text-white"
+      >
+        Google API Services User Data Policy
+      </a>
+      , including the Limited Use requirements.
+    </p>
+    <ul class="list-disc space-y-2 pl-5 text-ink-secondary">
+      <li>
+        Google OAuth access tokens and refresh tokens are obtained directly on your computer via
+        OAuth 2.0 PKCE with a local loopback redirect (<code>127.0.0.1</code>) and are stored
+        encrypted in TwirChat&apos;s local database on your device.
+      </li>
+      <li>
+        Google / YouTube user data and OAuth tokens are never sent to TwirChat&apos;s backend
+        servers, never shared with third parties, and never used for advertising or AI/ML model
+        training.
+      </li>
+    </ul>
+    <p>
+      By using YouTube features in TwirChat, you are also subject to the{' '}
+      <a
+        href="https://policies.google.com/privacy"
+        target="_blank"
+        rel="noopener noreferrer"
+        class="text-brand-soft underline underline-offset-4 transition hover:text-white"
+      >
+        Google Privacy Policy
+      </a>{' '}
+      and the{' '}
+      <a
+        href="https://www.youtube.com/t/terms"
+        target="_blank"
+        rel="noopener noreferrer"
+        class="text-brand-soft underline underline-offset-4 transition hover:text-white"
+      >
+        YouTube Terms of Service
+      </a>
+      .
+    </p>
+  </section>
+
+  <section class="space-y-3">
+    <h2 class="text-lg font-semibold text-white">4. Other Streaming Platforms &amp; Local Storage</h2>
+    <p>
+      When you connect Twitch, Kick, or VK Video Live accounts, your credentials and preferences are
+      likewise stored locally on your machine. TwirChat connects directly from your computer to
+      streaming platform APIs, chat servers, and third-party emote/badge providers (such as 7TV,
+      BetterTTV, and FrankerFaceZ).
+    </p>
+    <p>
+      If you use optional backend-assisted features (such as Kick OAuth relay or live stream status
+      aggregation), only the minimum request parameters required to perform those operations are
+      processed in memory.
+    </p>
+  </section>
+
+  <section class="space-y-3">
+    <h2 class="text-lg font-semibold text-white">5. Data Retention &amp; Revoking Access</h2>
+    <p>
+      All account tokens and local chat logs remain under your direct control on your device until
+      you sign out, clear app data, or uninstall TwirChat.
+    </p>
+    <ul class="list-disc space-y-2 pl-5 text-ink-secondary">
+      <li>
+        <strong>Inside TwirChat:</strong> open <em>Settings → Platforms</em> and sign out of your
+        YouTube account to immediately delete locally stored Google OAuth tokens.
+      </li>
+      <li>
+        <strong>In your Google Account:</strong> you can revoke TwirChat&apos;s access to your
+        Google and YouTube data at any time via{' '}
+        <a
+          href="https://myaccount.google.com/permissions"
+          target="_blank"
+          rel="noopener noreferrer"
+          class="text-brand-soft underline underline-offset-4 transition hover:text-white"
+        >
+          Google Security Settings (Third-party apps &amp; services)
+        </a>
+        .
+      </li>
+    </ul>
+  </section>
+
+  <section class="space-y-3">
+    <h2 class="text-lg font-semibold text-white">6. Contact</h2>
+    <p>
+      If you have questions about this Privacy Policy or how TwirChat handles your data, contact us
+      at{' '}
+      <a
+        href="mailto:satontworldwide@gmail.com"
+        class="text-brand-soft underline underline-offset-4 transition hover:text-white"
+      >
+        satontworldwide@gmail.com
+      </a>{' '}
+      or open an issue on{' '}
+      <a
+        href="https://github.com/Satont/twirchat"
+        target="_blank"
+        rel="noopener noreferrer"
+        class="text-brand-soft underline underline-offset-4 transition hover:text-white"
+      >
+        github.com/Satont/twirchat
+      </a>
+      .
+    </p>
+  </section>
+</LegalPageLayout>

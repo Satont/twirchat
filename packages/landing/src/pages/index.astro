@@ -1,4 +1,5 @@
 ---
+import SiteFooter from '@/components/layouts/SiteFooter.astro'
 import { SiteHeader } from '@/components/layouts/SiteHeader'
 import BotsSection from '@/components/pages/home/bots-section/BotsSection.astro'
 import ChatAppearanceSection from '@/components/pages/home/chat-appearance-section/ChatAppearanceSection.astro'
@@ -48,5 +49,6 @@ import Layout from '@/layouts/Layout.astro'
         <DownloadSection client:visible />
       </PeripheralCircuitNav>
     </main>
+    <SiteFooter />
   </div>
 </Layout>
