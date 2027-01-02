@@ -28,7 +28,7 @@ use crate::platforms::twitch::{
     TwitchSenderPool,
 };
 use crate::platforms::vkplay::{VkPlayAdapter, VkPlayAdapterConfig};
-use crate::platforms::youtube::{YouTubeAdapter, YouTubeAdapterConfig};
+use crate::platforms::youtube::{YouTubeActionHandle, YouTubeAdapter, YouTubeAdapterConfig};
 use crate::store::{AccountStore, Database, WatchedChannelStore};
 
 pub const HOME_BUFFER_CAPACITY: usize = 500;
@@ -779,26 +779,11 @@ impl PlatformCoordinator {
                 })
             }
             Platform::YouTube => {
-                let active = self.watched_active.lock().await;
-                if let Some(wid) = watched_channel_id
-                    && let Some(ActiveWatchedEntry {
-                        adapter: ActiveAdapter::YouTube(yt),
-                        ..
-                    }) = active.get(wid)
-                {
-                    let msg_id = yt.send_message(&sender.id, text).await?;
-                    return Ok(SendChatOutcome::YouTubeSent { message_id: msg_id });
-                }
-                drop(active);
-
-                let home = self.home_adapters.lock().await;
-                if let Some((_, ActiveAdapter::YouTube(yt))) = home.get(&Platform::YouTube) {
-                    let msg_id = yt.send_message(&sender.id, text).await?;
-                    return Ok(SendChatOutcome::YouTubeSent { message_id: msg_id });
-                }
-                Err(NetError::NotFound(
-                    "no active YouTube chat session for sending".to_string(),
-                ))
+                let handle = self
+                    .find_youtube_action_handle(channel_slug, watched_channel_id)
+                    .await?;
+                let msg_id = handle.send_message(&sender.id, text).await?;
+                Ok(SendChatOutcome::YouTubeSent { message_id: msg_id })
             }
             Platform::VkPlay => {
                 let active = self.watched_active.lock().await;
@@ -944,10 +929,80 @@ impl PlatformCoordinator {
                     }
                 }
             }
+            Platform::YouTube => {
+                let handle = self
+                    .find_youtube_action_handle(channel_slug, watched_channel_id)
+                    .await?;
+                match action {
+                    ModerationAction::DeleteMessage => {
+                        let mid = message_id.ok_or_else(|| {
+                            NetError::InvalidArgument("message_id required for delete".to_string())
+                        })?;
+                        handle.delete_message(&sender.id, mid).await
+                    }
+                    ModerationAction::Timeout => {
+                        let uid = target_user_id.ok_or_else(|| {
+                            NetError::InvalidArgument(
+                                "target_user_id required for YouTube timeout".to_string(),
+                            )
+                        })?;
+                        handle
+                            .ban_user(&sender.id, uid, Some(duration_seconds.unwrap_or(600)))
+                            .await?;
+                        Ok(())
+                    }
+                    ModerationAction::Ban => {
+                        let uid = target_user_id.ok_or_else(|| {
+                            NetError::InvalidArgument(
+                                "target_user_id required for YouTube ban".to_string(),
+                            )
+                        })?;
+                        handle.ban_user(&sender.id, uid, None).await?;
+                        Ok(())
+                    }
+                }
+            }
             _ => Err(NetError::InvalidArgument(format!(
                 "moderation is not supported on {platform}"
             ))),
         }
+    }
+
+    async fn find_youtube_action_handle(
+        &self,
+        channel_slug: &str,
+        watched_channel_id: Option<&str>,
+    ) -> Result<YouTubeActionHandle, NetError> {
+        let norm_slug = Platform::YouTube.normalize_channel_slug(channel_slug);
+        {
+            let active = self.watched_active.lock().await;
+            if let Some(wid) = watched_channel_id
+                && let Some(ActiveWatchedEntry {
+                    adapter: ActiveAdapter::YouTube(yt),
+                    ..
+                }) = active.get(wid)
+            {
+                return Ok(yt.action_handle());
+            }
+            if !norm_slug.is_empty() {
+                for entry in active.values() {
+                    if let ActiveAdapter::YouTube(yt) = &entry.adapter
+                        && Platform::YouTube.normalize_channel_slug(&entry.channel.channel_slug)
+                            == norm_slug
+                    {
+                        return Ok(yt.action_handle());
+                    }
+                }
+            }
+        }
+
+        let home = self.home_adapters.lock().await;
+        if let Some((_, ActiveAdapter::YouTube(yt))) = home.get(&Platform::YouTube) {
+            return Ok(yt.action_handle());
+        }
+        Err(NetError::NotFound(
+            "no active YouTube chat session for sending".to_string(),
+        ))
     }
 
     pub async fn shutdown(mut self) {

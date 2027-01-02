@@ -20,10 +20,9 @@ pub const DEFAULT_YOUTUBE_AUTH_URL: &str = "https://accounts.google.com/o/oauth2
 pub const DEFAULT_YOUTUBE_TOKEN_URL: &str = "https://oauth2.googleapis.com/token";
 pub const DEFAULT_YOUTUBE_API_BASE: &str = "https://www.googleapis.com";
 
-const YOUTUBE_SCOPES: [&str; 4] = [
+const YOUTUBE_SCOPES: [&str; 3] = [
     "openid",
     "profile",
-    "https://www.googleapis.com/auth/youtube.readonly",
     "https://www.googleapis.com/auth/youtube.force-ssl",
 ];
 const SESSION_TTL: Duration = Duration::from_secs(10 * 60);
