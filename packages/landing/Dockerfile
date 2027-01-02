@@ -18,7 +18,8 @@ COPY packages/shared ./packages/shared
 COPY packages/landing ./packages/landing
 
 WORKDIR /app/packages/landing
-RUN NODE_ENV=production bun run build
+RUN NODE_ENV=production bun run build && \
+    find dist -type f \( -name '*.html' -o -name '*.css' -o -name '*.js' -o -name '*.json' -o -name '*.svg' -o -name '*.xml' -o -name '*.txt' \) -size +256c -exec gzip -k -9 {} +
 
 # Stage 2: Minimal unprivileged static web server
 FROM nginxinc/nginx-unprivileged:1.28-alpine-slim@sha256:47288214e27cc88b5b3c5277f4fcdb58bc29059f86121b59b9c1e1171938216e AS runner
