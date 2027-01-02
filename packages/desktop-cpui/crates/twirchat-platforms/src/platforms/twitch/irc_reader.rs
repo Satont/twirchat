@@ -22,13 +22,20 @@ use crate::model::{
     ConnectionMode, NoticeKind, Platform, PlatformConnectionState, PlatformStatus, RoomState,
 };
 use crate::net::auth::TwitchAuth;
+use crate::net::error::NetError;
 use crate::net::http::{now_unix_ms, now_unix_secs};
 use crate::platforms::events::PlatformRuntimeEvent;
 use crate::store::AccountStore;
 
 const MEMBERSHIP_WINDOW: Duration = Duration::from_secs(1);
 const MEMBERSHIP_BATCH_SIZE: usize = 20;
-const CLIENT_PING_INTERVAL: Duration = Duration::from_secs(60);
+const IDLE_PING_INTERVAL: Duration = Duration::from_secs(25);
+const PONG_TIMEOUT: Duration = Duration::from_secs(10);
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+const WRITE_TIMEOUT: Duration = Duration::from_secs(10);
+const CLOSE_TIMEOUT: Duration = Duration::from_secs(2);
+const JOIN_RATE_WINDOW: Duration = Duration::from_secs(10);
+const JOIN_RATE_LIMIT: usize = 20;
 const INITIAL_RECONNECT_DELAY: Duration = Duration::from_secs(2);
 const MAX_RECONNECT_DELAY: Duration = Duration::from_secs(30);
 const HEALTHY_UPTIME_FOR_BACKOFF_RESET: Duration = Duration::from_secs(15);
@@ -65,6 +72,10 @@ pub struct TwitchIrcReaderPoolConfig {
     pub join_batch_interval: Duration,
     pub initial_reconnect_delay: Duration,
     pub max_reconnect_delay: Duration,
+    pub connect_timeout: Duration,
+    pub write_timeout: Duration,
+    pub idle_ping_interval: Duration,
+    pub pong_timeout: Duration,
 }
 
 impl TwitchIrcReaderPoolConfig {
@@ -77,6 +88,10 @@ impl TwitchIrcReaderPoolConfig {
             join_batch_interval: DEFAULT_JOIN_BATCH_INTERVAL,
             initial_reconnect_delay: INITIAL_RECONNECT_DELAY,
             max_reconnect_delay: MAX_RECONNECT_DELAY,
+            connect_timeout: CONNECT_TIMEOUT,
+            write_timeout: WRITE_TIMEOUT,
+            idle_ping_interval: IDLE_PING_INTERVAL,
+            pong_timeout: PONG_TIMEOUT,
         }
     }
 }
@@ -115,6 +130,7 @@ enum ShardCommand {
         close_if_empty: bool,
         ack: Option<oneshot::Sender<()>>,
     },
+    ForceReconnect,
 }
 
 struct ShardEntry {
@@ -196,6 +212,12 @@ impl TwitchIrcReaderPool {
                 .inner
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
+            // Prune any shard whose task has unexpectedly terminated so new subscriptions
+            // never attach to a dead socket loop.
+            inner.shards.retain(|_, shard| {
+                !shard.cmd_tx.is_closed()
+                    && !shard.task.as_ref().is_some_and(JoinHandle::is_finished)
+            });
             let sub_id = inner.next_sub_id;
             inner.next_sub_id = inner.next_sub_id.wrapping_add(1).max(1);
 
@@ -297,6 +319,35 @@ impl TwitchIrcReaderPool {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         inner.shards.values().map(|s| s.channels.len()).sum()
+    }
+
+    /// Forces an immediate WebSocket reconnect on every live shard tracking `channel_slug`,
+    /// resetting reconnect backoff and anonymous fallback state.
+    pub fn force_reconnect_channel(&self, channel_slug: &str) -> bool {
+        let channel = Platform::Twitch.normalize_channel_id(channel_slug);
+        let senders: Vec<mpsc::UnboundedSender<ShardCommand>> = {
+            let inner = self
+                .inner
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            inner
+                .shards
+                .values()
+                .filter(|shard| {
+                    shard.channels.contains_key(&channel)
+                        && !shard.cmd_tx.is_closed()
+                        && !shard.task.as_ref().is_some_and(JoinHandle::is_finished)
+                })
+                .map(|shard| shard.cmd_tx.clone())
+                .collect()
+        };
+        let mut signaled = false;
+        for tx in senders {
+            if tx.send(ShardCommand::ForceReconnect).is_ok() {
+                signaled = true;
+            }
+        }
+        signaled
     }
 
     pub fn stop_all_now(&self) {
@@ -446,6 +497,10 @@ impl TwitchIrcReader {
             join_batch_interval: Duration::ZERO,
             initial_reconnect_delay: initial_delay,
             max_reconnect_delay: initial_delay.max(MAX_RECONNECT_DELAY),
+            connect_timeout: CONNECT_TIMEOUT,
+            write_timeout: WRITE_TIMEOUT,
+            idle_ping_interval: IDLE_PING_INTERVAL,
+            pong_timeout: PONG_TIMEOUT,
         };
         let pool = TwitchIrcReaderPool::new(pool_config, badges, accounts, twitch_auth, event_tx);
         let subscription = pool.subscribe(config.owner_id, config.channel_slug, config.auth);
@@ -612,6 +667,16 @@ impl ShardLocalState {
         }
     }
 
+    fn requeue_channel(&mut self, channel: &str) {
+        self.joined_channels.remove(channel);
+        self.room_states.remove(channel);
+        if self.channel_subs.contains_key(channel)
+            && self.pending_join_set.insert(channel.to_string())
+        {
+            self.pending_joins.push_back(channel.to_string());
+        }
+    }
+
     fn pop_join_batch(&mut self, max_batch: usize) -> Vec<String> {
         let mut batch = Vec::with_capacity(max_batch.min(self.pending_joins.len()));
         while batch.len() < max_batch {
@@ -665,6 +730,22 @@ async fn run_pooled_irc_socket(
     let max_delay = config.max_reconnect_delay.max(initial_delay);
     let join_batch_size = config.join_batch_size.max(1);
     let join_batch_interval = config.join_batch_interval;
+    let connect_timeout = if config.connect_timeout.is_zero() {
+        CONNECT_TIMEOUT
+    } else {
+        config.connect_timeout
+    };
+    let write_timeout = if config.write_timeout.is_zero() {
+        WRITE_TIMEOUT
+    } else {
+        config.write_timeout
+    };
+    let idle_ping_interval = config.idle_ping_interval;
+    let pong_timeout = if config.pong_timeout.is_zero() {
+        PONG_TIMEOUT
+    } else {
+        config.pong_timeout
+    };
 
     let mut state = ShardLocalState::new();
     let mut mode = if auth.is_some() {
@@ -674,12 +755,20 @@ async fn run_pooled_irc_socket(
     };
     let mut backoff = initial_delay;
     let mut force_refresh_next = false;
+    let mut auth_retried = false;
     let mut fallback_anonymous = false;
+    let mut recent_join_times: VecDeque<Instant> = VecDeque::new();
 
     loop {
         // Drain any pending commands queued before connecting.
-        if drain_offline_commands(&mut cmd_rx, &mut state, &event_tx, mode).await {
-            break;
+        match drain_offline_commands(&mut cmd_rx, &mut state, &event_tx, mode).await {
+            OfflineCommandOutcome::Exit => break,
+            OfflineCommandOutcome::ForceReconnect => {
+                fallback_anonymous = false;
+                auth_retried = false;
+                backoff = initial_delay;
+            }
+            OfflineCommandOutcome::Continue => {}
         }
         if *shutdown_rx.borrow() {
             break;
@@ -695,8 +784,14 @@ async fn run_pooled_irc_socket(
                 cmd = cmd_rx.recv() => {
                     match cmd {
                         Some(c) => {
-                            if handle_offline_command(c, &mut state, &event_tx, mode).await {
-                                break;
+                            match handle_offline_command(c, &mut state, &event_tx, mode).await {
+                                OfflineCommandOutcome::Exit => break,
+                                OfflineCommandOutcome::ForceReconnect => {
+                                    fallback_anonymous = false;
+                                    auth_retried = false;
+                                    backoff = initial_delay;
+                                }
+                                OfflineCommandOutcome::Continue => {}
                             }
                         }
                         None => break,
@@ -710,21 +805,40 @@ async fn run_pooled_irc_socket(
 
         // Resolve fresh token from AccountStore before every connect/reconnect.
         let effective_auth = if fallback_anonymous {
-            mode = ConnectionMode::Anonymous;
             None
         } else {
-            resolve_reader_auth(
+            let auth_fut = resolve_reader_auth(
                 auth.as_ref(),
                 accounts.as_ref(),
                 twitch_auth.as_ref(),
                 force_refresh_next,
-            )
-            .await
+            );
+            tokio::pin!(auth_fut);
+            let resolution = tokio::select! {
+                changed = shutdown_rx.changed() => {
+                    if changed.is_err() || *shutdown_rx.borrow() {
+                        break;
+                    }
+                    continue;
+                }
+                res = &mut auth_fut => res,
+            };
+            match resolution {
+                ReaderAuthResolution::Authenticated { login, token } => Some((login, token)),
+                ReaderAuthResolution::AnonymousTemporary => None,
+                ReaderAuthResolution::AnonymousPermanent => {
+                    if force_refresh_next {
+                        fallback_anonymous = true;
+                    }
+                    None
+                }
+            }
         };
-        if force_refresh_next && effective_auth.is_none() {
-            fallback_anonymous = true;
-            mode = ConnectionMode::Anonymous;
-        }
+        mode = if effective_auth.is_some() {
+            ConnectionMode::Authenticated
+        } else {
+            ConnectionMode::Anonymous
+        };
         force_refresh_next = false;
 
         state.reset_for_reconnect();
@@ -742,13 +856,16 @@ async fn run_pooled_irc_socket(
 
         let mut reconnect_immediately = false;
         let mut authenticated_at: Option<Instant> = None;
+        let mut disconnect_reason: Option<String> = None;
 
-        // Allow immediate exit if unsubscribed/shutdown while TCP/TLS connect is in flight.
+        // Allow immediate exit or force-reconnect while TCP/TLS/WS connect is in flight,
+        // and bound the handshake with `connect_timeout` so blackholed sockets cannot hang.
         let connect_result = {
-            let connect_fut = connect_async(&config.ws_url);
+            let connect_fut = tokio::time::timeout(connect_timeout, connect_async(&config.ws_url));
             tokio::pin!(connect_fut);
             let mut result = None;
             let mut exit_shard = false;
+            let mut restart_connect = false;
             loop {
                 tokio::select! {
                     res = &mut connect_fut => {
@@ -764,9 +881,19 @@ async fn run_pooled_irc_socket(
                     cmd = cmd_rx.recv() => {
                         match cmd {
                             Some(c) => {
-                                if handle_offline_command(c, &mut state, &event_tx, mode).await {
-                                    exit_shard = true;
-                                    break;
+                                match handle_offline_command(c, &mut state, &event_tx, mode).await {
+                                    OfflineCommandOutcome::Exit => {
+                                        exit_shard = true;
+                                        break;
+                                    }
+                                    OfflineCommandOutcome::ForceReconnect => {
+                                        fallback_anonymous = false;
+                                        auth_retried = false;
+                                        backoff = initial_delay;
+                                        restart_connect = true;
+                                        break;
+                                    }
+                                    OfflineCommandOutcome::Continue => {}
                                 }
                             }
                             None => {
@@ -780,15 +907,22 @@ async fn run_pooled_irc_socket(
             if exit_shard {
                 break;
             }
+            if restart_connect {
+                continue;
+            }
             result
         };
 
+        let mut connected_socket = false;
+
         match connect_result {
-            Some(Ok((ws_stream, _))) => {
+            Some(Ok(Ok((ws_stream, _)))) => {
+                connected_socket = true;
                 info!(
                     shard_id,
                     channels = state.channel_subs.len(),
                     url = %config.ws_url,
+                    ?mode,
                     "Twitch IRC reader pool WebSocket connected"
                 );
                 let (mut writer, mut reader) = ws_stream.split();
@@ -798,43 +932,50 @@ async fn run_pooled_irc_socket(
                 } else {
                     "CAP REQ :twitch.tv/tags twitch.tv/commands\r\n"
                 };
-                let (pass_line, nick_line) = match &effective_auth {
-                    Some((login, token)) => (
-                        format!("PASS oauth:{token}\r\n"),
-                        format!("NICK {}\r\n", login.to_lowercase()),
-                    ),
+                let (pass_line, active_nick) = match &effective_auth {
+                    Some((login, token)) => {
+                        (format!("PASS oauth:{token}\r\n"), login.to_lowercase())
+                    }
                     None => {
                         let suffix: u32 = rand::thread_rng().gen_range(10_000..=99_999);
                         (
                             "PASS SCHMOOPIIE\r\n".to_string(),
-                            format!("NICK justinfan{suffix}\r\n"),
+                            format!("justinfan{suffix}"),
                         )
                     }
                 };
+                let nick_line = format!("NICK {active_nick}\r\n");
 
                 // Send CAP/PASS/NICK only — WAIT for IRC 001/376 Welcome before any JOIN!
-                let handshake_ok = writer.send(WsMessage::Text(caps.into())).await.is_ok()
-                    && writer.send(WsMessage::Text(pass_line.into())).await.is_ok()
-                    && writer.send(WsMessage::Text(nick_line.into())).await.is_ok();
+                let handshake_ok = send_ws_text_with_timeout(&mut writer, caps, write_timeout)
+                    .await
+                    && send_ws_text_with_timeout(&mut writer, pass_line, write_timeout).await
+                    && send_ws_text_with_timeout(&mut writer, nick_line, write_timeout).await;
 
                 if !handshake_ok {
                     warn!(shard_id, "failed sending Twitch IRC handshake");
+                    disconnect_reason = Some("IRC handshake write failed".to_string());
                 } else {
                     let mut authenticated = false;
                     let auth_deadline = Instant::now() + AUTH_WELCOME_TIMEOUT;
-                    let mut awaiting_pong = false;
+                    let mut last_inbound_at = Instant::now();
+                    let mut pong_deadline: Option<Instant> = None;
                     let mut last_join_batch_at: Option<Instant> = None;
 
-                    let mut ping_interval = tokio::time::interval(CLIENT_PING_INTERVAL);
-                    ping_interval.tick().await;
-
                     'conn: loop {
+                        let now = Instant::now();
+                        prune_join_window(&mut recent_join_times, now);
                         let next_deadline = compute_next_irc_deadline(
+                            now,
                             authenticated,
                             auth_deadline,
+                            last_inbound_at,
+                            idle_ping_interval,
+                            pong_deadline,
                             !state.pending_joins.is_empty(),
                             last_join_batch_at,
                             join_batch_interval,
+                            &recent_join_times,
                             &state.membership_batchers,
                         );
                         let deadline_sleep = async {
@@ -855,10 +996,18 @@ async fn run_pooled_irc_socket(
                                     if authenticated {
                                         let joined: Vec<String> = state.joined_channels.iter().cloned().collect();
                                         for ch in joined {
-                                            let _ = writer.send(WsMessage::Text(format!("PART #{ch}\r\n").into())).await;
+                                            if !send_ws_text_with_timeout(
+                                                &mut writer,
+                                                format!("PART #{ch}\r\n"),
+                                                CLOSE_TIMEOUT,
+                                            )
+                                            .await
+                                            {
+                                                break;
+                                            }
                                         }
                                     }
-                                    let _ = writer.close().await;
+                                    close_ws_with_timeout(&mut writer, CLOSE_TIMEOUT).await;
                                     emit_all_disconnected(&event_tx, &state, mode).await;
                                     return;
                                 }
@@ -886,17 +1035,26 @@ async fn run_pooled_irc_socket(
                                                 mode,
                                                 None,
                                             ).await;
+                                            let now = Instant::now();
                                             if authenticated
-                                                && can_send_join_batch(last_join_batch_at, join_batch_interval)
+                                                && can_send_join_batch(
+                                                    now,
+                                                    last_join_batch_at,
+                                                    join_batch_interval,
+                                                    &mut recent_join_times,
+                                                )
                                                 && !send_next_join_batch(
                                                     &mut writer,
                                                     &mut state,
                                                     &event_tx,
                                                     mode,
                                                     join_batch_size,
+                                                    write_timeout,
                                                     &mut last_join_batch_at,
+                                                    &mut recent_join_times,
                                                 ).await
                                             {
+                                                disconnect_reason = Some("JOIN write failed".to_string());
                                                 break 'conn;
                                             }
                                         }
@@ -910,9 +1068,12 @@ async fn run_pooled_irc_socket(
                                     }) => {
                                         let should_part = state.remove_subscription(sub_id, &channel);
                                         if should_part && authenticated {
-                                            let _ = writer
-                                                .send(WsMessage::Text(format!("PART #{channel}\r\n").into()))
-                                                .await;
+                                            let _ = send_ws_text_with_timeout(
+                                                &mut writer,
+                                                format!("PART #{channel}\r\n"),
+                                                CLOSE_TIMEOUT,
+                                            )
+                                            .await;
                                         }
                                         emit_connection_state(
                                             &event_tx,
@@ -926,49 +1087,76 @@ async fn run_pooled_irc_socket(
                                             let _ = ack_tx.send(());
                                         }
                                         if close_if_empty && state.channel_subs.is_empty() {
-                                            let _ = writer.close().await;
+                                            close_ws_with_timeout(&mut writer, CLOSE_TIMEOUT).await;
                                             return;
                                         }
                                     }
+                                    Some(ShardCommand::ForceReconnect) => {
+                                        info!(shard_id, "Twitch IRC reader forced reconnect requested");
+                                        fallback_anonymous = false;
+                                        auth_retried = false;
+                                        backoff = initial_delay;
+                                        reconnect_immediately = true;
+                                        close_ws_with_timeout(&mut writer, CLOSE_TIMEOUT).await;
+                                        break 'conn;
+                                    }
                                     None => {
-                                        let _ = writer.close().await;
+                                        close_ws_with_timeout(&mut writer, CLOSE_TIMEOUT).await;
                                         emit_all_disconnected(&event_tx, &state, mode).await;
                                         return;
                                     }
                                 }
                             }
-                            _ = ping_interval.tick() => {
-                                if awaiting_pong {
-                                    debug!(shard_id, "Twitch IRC reader PONG timeout; reconnecting");
-                                    break 'conn;
-                                }
-                                if writer
-                                    .send(WsMessage::Text("PING :tmi.twitch.tv\r\n".into()))
-                                    .await
-                                    .is_err()
-                                {
-                                    break 'conn;
-                                }
-                                awaiting_pong = true;
-                            }
                             _ = deadline_sleep => {
                                 let now = Instant::now();
                                 if !authenticated && now >= auth_deadline {
                                     warn!(shard_id, "Twitch IRC reader timed out waiting for 001 welcome");
+                                    disconnect_reason = Some("Timed out waiting for Twitch IRC welcome".to_string());
+                                    break 'conn;
+                                }
+                                if pong_deadline.is_some_and(|d| now >= d) {
+                                    warn!(shard_id, "Twitch IRC reader PONG timeout; reconnecting");
+                                    disconnect_reason = Some("Connection timed out (PONG)".to_string());
                                     break 'conn;
                                 }
                                 if authenticated
+                                    && pong_deadline.is_none()
+                                    && !idle_ping_interval.is_zero()
+                                    && now >= last_inbound_at + idle_ping_interval
+                                {
+                                    if !send_ws_text_with_timeout(
+                                        &mut writer,
+                                        "PING :tmi.twitch.tv\r\n",
+                                        write_timeout,
+                                    )
+                                    .await
+                                    {
+                                        warn!(shard_id, "Twitch IRC reader failed sending PING; reconnecting");
+                                        disconnect_reason = Some("PING write failed".to_string());
+                                        break 'conn;
+                                    }
+                                    pong_deadline = Some(Instant::now() + pong_timeout);
+                                }
+                                if authenticated
                                     && !state.pending_joins.is_empty()
-                                    && can_send_join_batch(last_join_batch_at, join_batch_interval)
+                                    && can_send_join_batch(
+                                        now,
+                                        last_join_batch_at,
+                                        join_batch_interval,
+                                        &mut recent_join_times,
+                                    )
                                     && !send_next_join_batch(
                                         &mut writer,
                                         &mut state,
                                         &event_tx,
                                         mode,
                                         join_batch_size,
+                                        write_timeout,
                                         &mut last_join_batch_at,
+                                        &mut recent_join_times,
                                     ).await
                                 {
+                                    disconnect_reason = Some("JOIN write failed".to_string());
                                     break 'conn;
                                 }
                                 if !show_join_part.load(Ordering::Relaxed) {
@@ -990,7 +1178,8 @@ async fn run_pooled_irc_socket(
                             frame = reader.next() => {
                                 match frame {
                                     Some(Ok(WsMessage::Text(payload))) => {
-                                        awaiting_pong = false;
+                                        last_inbound_at = Instant::now();
+                                        pong_deadline = None;
                                         for raw_line in payload.split("\r\n") {
                                             let trimmed = raw_line.trim_end_matches('\n');
                                             if trimmed.is_empty() {
@@ -1007,15 +1196,24 @@ async fn run_pooled_irc_socket(
                                                         .map(String::as_str)
                                                         .unwrap_or("tmi.twitch.tv");
                                                     let pong = format!("PONG :{token}\r\n");
-                                                    if writer.send(WsMessage::Text(pong.into())).await.is_err() {
+                                                    if !send_ws_text_with_timeout(
+                                                        &mut writer,
+                                                        pong,
+                                                        write_timeout,
+                                                    )
+                                                    .await
+                                                    {
+                                                        warn!(shard_id, "Twitch IRC reader failed sending PONG; reconnecting");
+                                                        disconnect_reason = Some("PONG write failed".to_string());
                                                         break 'conn;
                                                     }
                                                 }
                                                 "PONG" => {
-                                                    awaiting_pong = false;
+                                                    pong_deadline = None;
                                                 }
                                                 "001" | "376" if !authenticated => {
                                                     authenticated = true;
+                                                    auth_retried = false;
                                                     authenticated_at = Some(Instant::now());
                                                     // Coalesce any queued subscriptions into the first JOIN batch.
                                                     while let Ok(cmd) = cmd_rx.try_recv() {
@@ -1043,22 +1241,40 @@ async fn run_pooled_irc_socket(
                                                                     let _ = ack_tx.send(());
                                                                 }
                                                                 if close_if_empty && state.channel_subs.is_empty() {
-                                                                    let _ = writer.close().await;
+                                                                    close_ws_with_timeout(&mut writer, CLOSE_TIMEOUT).await;
                                                                     return;
                                                                 }
                                                             }
+                                                            ShardCommand::ForceReconnect => {
+                                                                fallback_anonymous = false;
+                                                                auth_retried = false;
+                                                                backoff = initial_delay;
+                                                                reconnect_immediately = true;
+                                                                close_ws_with_timeout(&mut writer, CLOSE_TIMEOUT).await;
+                                                                break 'conn;
+                                                            }
                                                         }
                                                     }
+                                                    let now = Instant::now();
                                                     if !state.pending_joins.is_empty()
+                                                        && can_send_join_batch(
+                                                            now,
+                                                            last_join_batch_at,
+                                                            join_batch_interval,
+                                                            &mut recent_join_times,
+                                                        )
                                                         && !send_next_join_batch(
                                                             &mut writer,
                                                             &mut state,
                                                             &event_tx,
                                                             mode,
                                                             join_batch_size,
+                                                            write_timeout,
                                                             &mut last_join_batch_at,
+                                                            &mut recent_join_times,
                                                         ).await
                                                     {
+                                                        disconnect_reason = Some("JOIN write failed".to_string());
                                                         break 'conn;
                                                     }
                                                 }
@@ -1072,11 +1288,16 @@ async fn run_pooled_irc_socket(
                                                         warn!(
                                                             shard_id,
                                                             reason = %reason,
+                                                            auth_retried,
                                                             "Twitch IRC reader authentication failed; refreshing"
                                                         );
+                                                        disconnect_reason = Some(reason);
                                                         if effective_auth.is_some() {
                                                             force_refresh_next = true;
-                                                            reconnect_immediately = true;
+                                                            if !auth_retried {
+                                                                auth_retried = true;
+                                                                reconnect_immediately = true;
+                                                            }
                                                         }
                                                         break 'conn;
                                                     }
@@ -1229,18 +1450,64 @@ async fn run_pooled_irc_socket(
                                                     }
                                                 }
                                                 "PART" => {
-                                                    if !show_join_part.load(Ordering::Relaxed) {
-                                                        if !state.membership_batchers.is_empty() {
-                                                            state.membership_batchers.clear();
-                                                        }
-                                                        continue;
-                                                    }
                                                     if let Some(ch_raw) = parsed.channel()
                                                         && let Some(nick) = parsed.prefix_nick()
-                                                        && !nick.starts_with("justinfan")
                                                     {
                                                         let ch = Platform::Twitch.normalize_channel_id(ch_raw);
-                                                        if state.channel_subs.contains_key(&ch) {
+                                                        if nick.eq_ignore_ascii_case(&active_nick)
+                                                            && state.channel_subs.contains_key(&ch)
+                                                        {
+                                                            warn!(
+                                                                shard_id,
+                                                                channel = %ch,
+                                                                "Twitch IRC unexpectedly parted active channel; rejoining"
+                                                            );
+                                                            state.requeue_channel(&ch);
+                                                            for owner_id in state.owners_for_channel(&ch) {
+                                                                emit_connection_state(
+                                                                    &event_tx,
+                                                                    &owner_id,
+                                                                    &ch,
+                                                                    PlatformStatus::Connecting,
+                                                                    mode,
+                                                                    None,
+                                                                )
+                                                                .await;
+                                                            }
+                                                            let now = Instant::now();
+                                                            if authenticated
+                                                                && can_send_join_batch(
+                                                                    now,
+                                                                    last_join_batch_at,
+                                                                    join_batch_interval,
+                                                                    &mut recent_join_times,
+                                                                )
+                                                                && !send_next_join_batch(
+                                                                    &mut writer,
+                                                                    &mut state,
+                                                                    &event_tx,
+                                                                    mode,
+                                                                    join_batch_size,
+                                                                    write_timeout,
+                                                                    &mut last_join_batch_at,
+                                                                    &mut recent_join_times,
+                                                                )
+                                                                .await
+                                                            {
+                                                                disconnect_reason = Some("JOIN write failed".to_string());
+                                                                break 'conn;
+                                                            }
+                                                            continue;
+                                                        }
+                                                        if !show_join_part.load(Ordering::Relaxed) {
+                                                            if !state.membership_batchers.is_empty() {
+                                                                state.membership_batchers.clear();
+                                                            }
+                                                            continue;
+                                                        }
+                                                        if !nick.starts_with("justinfan")
+                                                            && state.channel_subs.contains_key(&ch)
+                                                        {
                                                             let batcher = state
                                                                 .membership_batchers
                                                                 .entry(ch.clone())
@@ -1258,6 +1525,10 @@ async fn run_pooled_irc_socket(
                                                                     .await;
                                                             }
                                                         }
+                                                    } else if !show_join_part.load(Ordering::Relaxed)
+                                                        && !state.membership_batchers.is_empty()
+                                                    {
+                                                        state.membership_batchers.clear();
                                                     }
                                                 }
                                                 _ => {}
@@ -1265,29 +1536,49 @@ async fn run_pooled_irc_socket(
                                         }
                                     }
                                     Some(Ok(WsMessage::Ping(_))) => {
-                                        awaiting_pong = false;
+                                        last_inbound_at = Instant::now();
+                                        pong_deadline = None;
                                         // tokio-tungstenite automatically queues a Pong on Ping read;
                                         // flushing delivers it without emitting a duplicate Pong.
-                                        let _ = writer.flush().await;
+                                        if !flush_ws_with_timeout(&mut writer, write_timeout).await {
+                                            warn!(shard_id, "Twitch IRC WebSocket Pong flush failed; reconnecting");
+                                            disconnect_reason = Some("WebSocket Pong flush failed".to_string());
+                                            break 'conn;
+                                        }
                                     }
                                     Some(Ok(WsMessage::Pong(_))) => {
-                                        awaiting_pong = false;
+                                        last_inbound_at = Instant::now();
+                                        pong_deadline = None;
                                     }
-                                    Some(Ok(WsMessage::Close(_))) | None => break 'conn,
+                                    Some(Ok(WsMessage::Close(frame))) => {
+                                        info!(
+                                            shard_id,
+                                            close_frame = ?frame,
+                                            "Twitch IRC WebSocket closed by server; reconnecting"
+                                        );
+                                        disconnect_reason = Some("Connection closed by server".to_string());
+                                        break 'conn;
+                                    }
+                                    None => {
+                                        info!(shard_id, "Twitch IRC WebSocket stream ended; reconnecting");
+                                        disconnect_reason = Some("Connection closed".to_string());
+                                        break 'conn;
+                                    }
                                     Some(Err(err)) => {
                                         if is_routine_ws_eof(&err) {
-                                            debug!(
+                                            info!(
                                                 shard_id,
                                                 error = %err,
-                                                "Twitch IRC WebSocket closed by peer"
+                                                "Twitch IRC WebSocket closed by peer; reconnecting"
                                             );
                                         } else {
                                             warn!(
                                                 shard_id,
                                                 error = %err,
-                                                "Twitch IRC WebSocket error"
+                                                "Twitch IRC WebSocket error; reconnecting"
                                             );
                                         }
+                                        disconnect_reason = Some(err.to_string());
                                         break 'conn;
                                     }
                                     _ => {}
@@ -1297,9 +1588,28 @@ async fn run_pooled_irc_socket(
                     }
                 }
             }
-            Some(Err(err)) => {
-                debug!(shard_id, error = %err, "Twitch IRC connect failed");
+            Some(Ok(Err(err))) => {
+                warn!(shard_id, error = %err, "Twitch IRC connect failed");
                 let err_str = err.to_string();
+                for (owner_id, channel) in state.all_subscribers() {
+                    emit_connection_state(
+                        &event_tx,
+                        &owner_id,
+                        &channel,
+                        PlatformStatus::Error,
+                        mode,
+                        Some(err_str.clone()),
+                    )
+                    .await;
+                }
+            }
+            Some(Err(_elapsed)) => {
+                warn!(
+                    shard_id,
+                    timeout_secs = connect_timeout.as_secs(),
+                    "Twitch IRC connect timed out"
+                );
+                let err_str = "Connection timed out".to_string();
                 for (owner_id, channel) in state.all_subscribers() {
                     emit_connection_state(
                         &event_tx,
@@ -1323,8 +1633,27 @@ async fn run_pooled_irc_socket(
             continue;
         }
 
+        if connected_socket {
+            for (owner_id, channel) in state.all_subscribers() {
+                emit_connection_state(
+                    &event_tx,
+                    &owner_id,
+                    &channel,
+                    PlatformStatus::Connecting,
+                    mode,
+                    disconnect_reason.clone(),
+                )
+                .await;
+            }
+        }
+
         let sleep_dur = jittered_duration(backoff, RECONNECT_JITTER_FRACTION);
         backoff = (backoff * 2).min(max_delay);
+        info!(
+            shard_id,
+            delay_ms = sleep_dur.as_millis() as u64,
+            "Twitch IRC reader scheduling reconnect"
+        );
 
         let sleep = tokio::time::sleep(sleep_dur);
         tokio::pin!(sleep);
@@ -1340,9 +1669,18 @@ async fn run_pooled_irc_socket(
                 cmd = cmd_rx.recv() => {
                     match cmd {
                         Some(c) => {
-                            if handle_offline_command(c, &mut state, &event_tx, mode).await {
-                                exit_during_backoff = true;
-                                break;
+                            match handle_offline_command(c, &mut state, &event_tx, mode).await {
+                                OfflineCommandOutcome::Exit => {
+                                    exit_during_backoff = true;
+                                    break;
+                                }
+                                OfflineCommandOutcome::ForceReconnect => {
+                                    fallback_anonymous = false;
+                                    auth_retried = false;
+                                    backoff = initial_delay;
+                                    break;
+                                }
+                                OfflineCommandOutcome::Continue => {}
                             }
                         }
                         None => {
@@ -1364,18 +1702,37 @@ async fn run_pooled_irc_socket(
     emit_all_disconnected(&event_tx, &state, mode).await;
 }
 
+enum OfflineCommandOutcome {
+    Continue,
+    ForceReconnect,
+    Exit,
+}
+
+enum ReaderAuthResolution {
+    Authenticated { login: String, token: String },
+    AnonymousTemporary,
+    AnonymousPermanent,
+}
+
 async fn drain_offline_commands(
     cmd_rx: &mut mpsc::UnboundedReceiver<ShardCommand>,
     state: &mut ShardLocalState,
     event_tx: &mpsc::Sender<PlatformRuntimeEvent>,
     mode: ConnectionMode,
-) -> bool {
+) -> OfflineCommandOutcome {
+    let mut forced = false;
     while let Ok(cmd) = cmd_rx.try_recv() {
-        if handle_offline_command(cmd, state, event_tx, mode).await {
-            return true;
+        match handle_offline_command(cmd, state, event_tx, mode).await {
+            OfflineCommandOutcome::Exit => return OfflineCommandOutcome::Exit,
+            OfflineCommandOutcome::ForceReconnect => forced = true,
+            OfflineCommandOutcome::Continue => {}
         }
     }
-    false
+    if forced {
+        OfflineCommandOutcome::ForceReconnect
+    } else {
+        OfflineCommandOutcome::Continue
+    }
 }
 
 async fn handle_offline_command(
@@ -1383,7 +1740,7 @@ async fn handle_offline_command(
     state: &mut ShardLocalState,
     event_tx: &mpsc::Sender<PlatformRuntimeEvent>,
     mode: ConnectionMode,
-) -> bool {
+) -> OfflineCommandOutcome {
     match cmd {
         ShardCommand::Subscribe {
             sub_id,
@@ -1391,7 +1748,7 @@ async fn handle_offline_command(
             channel,
         } => {
             state.add_subscription(sub_id, owner_id, channel);
-            false
+            OfflineCommandOutcome::Continue
         }
         ShardCommand::Unsubscribe {
             sub_id,
@@ -1413,66 +1770,119 @@ async fn handle_offline_command(
             if let Some(ack_tx) = ack {
                 let _ = ack_tx.send(());
             }
-            close_if_empty && state.channel_subs.is_empty()
+            if close_if_empty && state.channel_subs.is_empty() {
+                OfflineCommandOutcome::Exit
+            } else {
+                OfflineCommandOutcome::Continue
+            }
+        }
+        ShardCommand::ForceReconnect => OfflineCommandOutcome::ForceReconnect,
+    }
+}
+
+fn prune_join_window(recent_join_times: &mut VecDeque<Instant>, now: Instant) {
+    while let Some(&front) = recent_join_times.front() {
+        if now.saturating_duration_since(front) >= JOIN_RATE_WINDOW {
+            recent_join_times.pop_front();
+        } else {
+            break;
         }
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn compute_next_irc_deadline(
+    now: Instant,
     authenticated: bool,
     auth_deadline: Instant,
+    last_inbound_at: Instant,
+    idle_ping_interval: Duration,
+    pong_deadline: Option<Instant>,
     has_pending_joins: bool,
     last_join_batch_at: Option<Instant>,
     join_batch_interval: Duration,
+    recent_join_times: &VecDeque<Instant>,
     membership_batchers: &HashMap<String, ChannelMembershipBatcher>,
 ) -> Option<Instant> {
     if !authenticated {
         return Some(auth_deadline);
     }
     let mut earliest: Option<Instant> = None;
-    if has_pending_joins {
-        let join_due = match last_join_batch_at {
-            Some(last) if !join_batch_interval.is_zero() => last + join_batch_interval,
-            _ => Instant::now(),
-        };
+    let mut consider = |due: Instant| {
         earliest = Some(match earliest {
-            Some(prev) => prev.min(join_due),
-            None => join_due,
+            Some(prev) => prev.min(due),
+            None => due,
         });
+    };
+
+    if let Some(pd) = pong_deadline {
+        consider(pd);
+    } else if !idle_ping_interval.is_zero() {
+        consider(last_inbound_at + idle_ping_interval);
+    }
+
+    if has_pending_joins {
+        let join_due = if recent_join_times.len() >= JOIN_RATE_LIMIT {
+            recent_join_times
+                .front()
+                .map(|&oldest| oldest + JOIN_RATE_WINDOW)
+                .unwrap_or(now)
+        } else {
+            match last_join_batch_at {
+                Some(last) if !join_batch_interval.is_zero() => last + join_batch_interval,
+                _ => now,
+            }
+        };
+        consider(join_due);
     }
     for batcher in membership_batchers.values() {
         if let Some(due) = batcher.next_deadline() {
-            earliest = Some(match earliest {
-                Some(prev) => prev.min(due),
-                None => due,
-            });
+            consider(due);
         }
     }
     earliest
 }
 
-fn can_send_join_batch(last_sent: Option<Instant>, interval: Duration) -> bool {
+fn can_send_join_batch(
+    now: Instant,
+    last_sent: Option<Instant>,
+    interval: Duration,
+    recent_join_times: &mut VecDeque<Instant>,
+) -> bool {
+    prune_join_window(recent_join_times, now);
+    if recent_join_times.len() >= JOIN_RATE_LIMIT {
+        return false;
+    }
     if interval.is_zero() {
         return true;
     }
     match last_sent {
-        Some(ts) => ts.elapsed() >= interval,
+        Some(ts) => now.saturating_duration_since(ts) >= interval,
         None => true,
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn send_next_join_batch<S>(
     writer: &mut S,
     state: &mut ShardLocalState,
     event_tx: &mpsc::Sender<PlatformRuntimeEvent>,
     mode: ConnectionMode,
     batch_size: usize,
+    write_timeout: Duration,
     last_join_batch_at: &mut Option<Instant>,
+    recent_join_times: &mut VecDeque<Instant>,
 ) -> bool
 where
     S: futures_util::Sink<WsMessage> + Unpin,
 {
-    let batch = state.pop_join_batch(batch_size);
+    let now = Instant::now();
+    prune_join_window(recent_join_times, now);
+    let available = JOIN_RATE_LIMIT.saturating_sub(recent_join_times.len());
+    if available == 0 {
+        return true;
+    }
+    let batch = state.pop_join_batch(batch_size.min(available));
     if batch.is_empty() {
         return true;
     }
@@ -1482,11 +1892,7 @@ where
         .collect::<Vec<_>>()
         .join(",");
     let join_line = format!("JOIN {channels_arg}\r\n");
-    if writer
-        .send(WsMessage::Text(join_line.into()))
-        .await
-        .is_err()
-    {
+    if !send_ws_text_with_timeout(writer, join_line, write_timeout).await {
         // Re-queue so a future reconnect joins them.
         for ch in batch.into_iter().rev() {
             if state.pending_join_set.insert(ch.clone()) {
@@ -1495,8 +1901,10 @@ where
         }
         return false;
     }
-    *last_join_batch_at = Some(Instant::now());
+    let sent_at = Instant::now();
+    *last_join_batch_at = Some(sent_at);
     for ch in batch {
+        recent_join_times.push_back(sent_at);
         state.joined_channels.insert(ch.clone());
         for owner_id in state.owners_for_channel(&ch) {
             emit_connection_state(
@@ -1513,7 +1921,39 @@ where
     true
 }
 
-fn jittered_duration(base: Duration, fraction: f64) -> Duration {
+pub(crate) async fn send_ws_text_with_timeout<S, T>(
+    writer: &mut S,
+    payload: T,
+    timeout: Duration,
+) -> bool
+where
+    S: futures_util::Sink<WsMessage> + Unpin,
+    T: Into<tokio_tungstenite::tungstenite::Utf8Bytes>,
+{
+    matches!(
+        tokio::time::timeout(timeout, writer.send(WsMessage::Text(payload.into()))).await,
+        Ok(Ok(()))
+    )
+}
+
+pub(crate) async fn flush_ws_with_timeout<S>(writer: &mut S, timeout: Duration) -> bool
+where
+    S: futures_util::Sink<WsMessage> + Unpin,
+{
+    matches!(
+        tokio::time::timeout(timeout, writer.flush()).await,
+        Ok(Ok(()))
+    )
+}
+
+pub(crate) async fn close_ws_with_timeout<S>(writer: &mut S, timeout: Duration)
+where
+    S: futures_util::Sink<WsMessage> + Unpin,
+{
+    let _ = tokio::time::timeout(timeout, writer.close()).await;
+}
+
+pub(crate) fn jittered_duration(base: Duration, fraction: f64) -> Duration {
     let low = (1.0 - fraction).max(0.0);
     let high = 1.0 + fraction;
     let factor: f64 = rand::thread_rng().gen_range(low..=high);
@@ -1555,11 +1995,18 @@ async fn resolve_reader_auth(
     accounts: Option<&AccountStore>,
     twitch_auth: Option<&TwitchAuth>,
     force_refresh: bool,
-) -> Option<(String, String)> {
-    let auth = auth?;
+) -> ReaderAuthResolution {
+    let Some(auth) = auth else {
+        return ReaderAuthResolution::AnonymousPermanent;
+    };
     if let (Some(account_id), Some(store)) = (auth.account_id.as_deref(), accounts) {
-        let Ok(Some(tokens)) = store.get_tokens(account_id) else {
-            return None;
+        let tokens = match store.get_tokens(account_id) {
+            Ok(Some(tokens)) if !tokens.access_token.is_empty() => tokens,
+            Ok(_) => return ReaderAuthResolution::AnonymousPermanent,
+            Err(err) => {
+                warn!(account_id, error = %err, "failed reading Twitch tokens for reader; using anonymous temporarily");
+                return ReaderAuthResolution::AnonymousTemporary;
+            }
         };
         let expiring_soon = tokens
             .expires_at
@@ -1567,25 +2014,42 @@ async fn resolve_reader_auth(
         if force_refresh || expiring_soon {
             if let Some(ta) = twitch_auth {
                 match ta.refresh_token(account_id).await {
-                    Ok(fresh) => return Some((auth.login.clone(), fresh)),
+                    Ok(fresh) => {
+                        return ReaderAuthResolution::Authenticated {
+                            login: auth.login.clone(),
+                            token: fresh,
+                        };
+                    }
+                    Err(
+                        err @ (NetError::InvalidRefreshToken { .. } | NetError::AuthRequired(_)),
+                    ) if force_refresh => {
+                        warn!(account_id, error = %err, "Twitch reader refresh token invalid; falling back to anonymous");
+                        return ReaderAuthResolution::AnonymousPermanent;
+                    }
                     Err(err) if force_refresh => {
-                        warn!(account_id, error = %err, "Twitch reader token refresh failed; falling back to anonymous");
-                        return None;
+                        warn!(account_id, error = %err, "Twitch reader token refresh failed transiently; using anonymous for this attempt");
+                        return ReaderAuthResolution::AnonymousTemporary;
                     }
                     Err(err) => {
                         warn!(account_id, error = %err, "proactive Twitch reader refresh failed; using stored token");
                     }
                 }
             } else if force_refresh {
-                return None;
+                return ReaderAuthResolution::AnonymousPermanent;
             }
         }
-        return Some((auth.login.clone(), tokens.access_token));
+        return ReaderAuthResolution::Authenticated {
+            login: auth.login.clone(),
+            token: tokens.access_token,
+        };
     }
     if force_refresh {
-        return None;
+        return ReaderAuthResolution::AnonymousPermanent;
     }
-    Some((auth.login.clone(), auth.access_token.clone()))
+    ReaderAuthResolution::Authenticated {
+        login: auth.login.clone(),
+        token: auth.access_token.clone(),
+    }
 }
 
 async fn emit_connection_state(

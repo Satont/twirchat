@@ -1893,11 +1893,9 @@ where
                             .await
                             .map_err(|e| DonationError::WebSocket(e.to_string()))?;
                     }
-                    '3' => {
-                        if phase != SocketIoPhase::Opening {
-                            pong_deadline = None;
-                            next_ping = Some(TokioInstant::now() + ping_interval);
-                        }
+                    '3' if phase != SocketIoPhase::Opening => {
+                        pong_deadline = None;
+                        next_ping = Some(TokioInstant::now() + ping_interval);
                     }
                     '4' => {
                         let mut bchars = body.chars();

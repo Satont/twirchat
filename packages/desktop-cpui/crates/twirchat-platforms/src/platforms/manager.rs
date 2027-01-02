@@ -158,7 +158,9 @@ pub struct PlatformCoordinator {
     kick_api: KickApiClient,
     youtube_auth: Option<YouTubeAuth>,
     status_poller: Arc<Mutex<StatusPoller>>,
+    home_sync_lock: Arc<Mutex<()>>,
     home_adapters: Arc<Mutex<HashMap<Platform, (String, ActiveAdapter)>>>,
+    watched_sync_lock: Arc<Mutex<()>>,
     watched_active: Arc<Mutex<HashMap<String, ActiveWatchedEntry>>>,
     activation_sem: Arc<Semaphore>,
     connection_states: Arc<RwLock<HashMap<String, PlatformConnectionState>>>,
@@ -256,7 +258,9 @@ impl PlatformCoordinator {
             kick_api,
             youtube_auth,
             status_poller: Arc::new(Mutex::new(status_poller)),
+            home_sync_lock: Arc::new(Mutex::new(())),
             home_adapters: Arc::new(Mutex::new(HashMap::new())),
+            watched_sync_lock: Arc::new(Mutex::new(())),
             watched_active: Arc::new(Mutex::new(HashMap::new())),
             activation_sem: Arc::new(Semaphore::new(MAX_CONCURRENT_ACTIVATIONS)),
             connection_states,
@@ -382,6 +386,28 @@ impl PlatformCoordinator {
         self.twitch_sender_pool.invalidate_account(account_id).await;
     }
 
+    /// Forces an immediate WebSocket reconnect on the Twitch IRC reader shard(s) tracking
+    /// `channel_slug` and tears down/re-retains the corresponding Twitch sender socket so both
+    /// reading and sending recover cleanly. Returns `true` if a live reader shard was signaled.
+    pub async fn force_reconnect_twitch_channel(
+        &self,
+        channel_slug: &str,
+        watched_channel_id: Option<&str>,
+    ) -> bool {
+        let norm_slug = Platform::Twitch.normalize_channel_id(channel_slug);
+        let signaled = self.twitch_reader_pool.force_reconnect_channel(&norm_slug);
+        if let Ok(Some(sender)) =
+            self.resolve_sender_account(Platform::Twitch, None, watched_channel_id)
+        {
+            self.twitch_sender_pool.invalidate_account(&sender.id).await;
+            let _ = self
+                .twitch_sender_pool
+                .retain_channel(&sender.id, &norm_slug)
+                .await;
+        }
+        signaled
+    }
+
     pub async fn resolve_valid_twitch_token(
         &self,
         account_id: &str,
@@ -438,23 +464,28 @@ impl PlatformCoordinator {
         platform: Platform,
         channel_slug: &str,
     ) -> Result<(), NetError> {
+        let _sync_guard = self.home_sync_lock.lock().await;
         let norm_slug = platform.normalize_channel_slug(channel_slug);
         let owner_id = format!("home:{}", platform.as_str());
         let account = self.accounts.find_by_platform(platform)?;
-        let adapter = self.spawn_adapter(platform, &owner_id, &norm_slug, account.as_ref())?;
 
-        if let Some((_, old)) = self
-            .home_adapters
-            .lock()
-            .await
-            .insert(platform, (norm_slug, adapter))
-        {
+        // Disconnect any previous home adapter BEFORE spawning the replacement so pooled
+        // transports (Twitch IRC) don't attach the new subscription to the old shard first.
+        let previous = self.home_adapters.lock().await.remove(&platform);
+        if let Some((_, old)) = previous {
             old.disconnect().await;
         }
+
+        let adapter = self.spawn_adapter(platform, &owner_id, &norm_slug, account.as_ref())?;
+        self.home_adapters
+            .lock()
+            .await
+            .insert(platform, (norm_slug, adapter));
         Ok(())
     }
 
     pub async fn disconnect_home_channel(&self, platform: Platform) {
+        let _sync_guard = self.home_sync_lock.lock().await;
         if let Some((_, old)) = self.home_adapters.lock().await.remove(&platform) {
             old.disconnect().await;
         }
@@ -471,6 +502,7 @@ impl PlatformCoordinator {
         &self,
         active_ids: &[String],
     ) -> Result<Vec<String>, NetError> {
+        let _sync_guard = self.watched_sync_lock.lock().await;
         let wanted: HashSet<String> = active_ids.iter().cloned().collect();
 
         // 1. Disconnect channels no longer referenced.
