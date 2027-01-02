@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>TwirChat — Native Desktop Live Chat Client</title>
+    <meta
+      name="description"
+      content="TwirChat is a free, open-source native desktop live chat application for reading, sending, and moderating Twitch, YouTube, Kick, and VK Video Live chats on Linux, Windows, and macOS."
+    />
+    <link rel="canonical" href="https://chat.twir.app/overview" />
+    <meta property="og:site_name" content="TwirChat" />
+    <meta property="og:title" content="TwirChat — Native Desktop Live Chat Client" />
+    <meta
+      property="og:description"
+      content="TwirChat is a free, open-source native desktop live chat client for Twitch, YouTube, Kick, and VK Video Live."
+    />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://chat.twir.app/overview" />
+    <style>
+      body {
+        margin: 0;
+        font-family:
+          -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+        background: #ffffff;
+        color: #111827;
+        line-height: 1.65;
+      }
+      header {
+        border-bottom: 1px solid #e5e7eb;
+        padding: 16px 24px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        max-width: 960px;
+        margin: 0 auto;
+      }
+      .brand {
+        font-size: 20px;
+        font-weight: 700;
+        color: #111827;
+        text-decoration: none;
+      }
+      nav a {
+        color: #374151;
+        text-decoration: none;
+        margin-left: 20px;
+        font-size: 14px;
+        font-weight: 500;
+      }
+      nav a:hover {
+        color: #111827;
+        text-decoration: underline;
+      }
+      main {
+        max-width: 960px;
+        margin: 0 auto;
+        padding: 40px 24px 64px;
+      }
+      h1 {
+        font-size: 36px;
+        line-height: 1.2;
+        margin: 0 0 16px;
+      }
+      h2 {
+        font-size: 22px;
+        margin: 32px 0 12px;
+      }
+      p,
+      li {
+        font-size: 16px;
+        color: #1f2937;
+      }
+      .cta {
+        display: inline-block;
+        margin-top: 12px;
+        padding: 12px 20px;
+        background: #4f46e5;
+        color: #ffffff;
+        border-radius: 8px;
+        text-decoration: none;
+        font-weight: 600;
+      }
+      footer {
+        border-top: 1px solid #e5e7eb;
+        max-width: 960px;
+        margin: 0 auto;
+        padding: 24px;
+        font-size: 14px;
+        color: #4b5563;
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        gap: 12px;
+      }
+      footer a {
+        color: #4f46e5;
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <a href="/" class="brand">TwirChat</a>
+      <nav aria-label="Primary">
+        <a href="/">Home</a>
+        <a href="/privacy-policy">Privacy Policy</a>
+        <a href="/terms">Terms of Service</a>
+        <a href="https://github.com/Satont/twirchat" rel="noopener noreferrer">GitHub</a>
+      </nav>
+    </header>
+
+    <main>
+      <h1>TwirChat</h1>
+      <p>
+        <strong>TwirChat</strong> is a free, open-source native desktop live chat application for
+        streamers, moderators, and viewers on Linux, Windows, and macOS. TwirChat lets you read,
+        send, and moderate live text chat messages from Twitch, YouTube, Kick, and VK Video Live in
+        one lightweight native window.
+      </p>
+      <p>
+        This website is completely public and requires no account to browse, download TwirChat, or
+        view public live stream chats. TwirChat is strictly a text chat client and does not
+        generate, edit, or analyze images, video, or AI content.
+      </p>
+      <p>
+        <a href="https://github.com/Satont/twirchat/releases/latest" class="cta">
+          Download TwirChat Desktop
+        </a>
+      </p>
+
+      <h2>What TwirChat Does</h2>
+      <ul>
+        <li>
+          <strong>Multi-platform live chat:</strong> Combine live text chats from Twitch, YouTube,
+          Kick, and VK Video Live into split panes and tabbed workspaces.
+        </li>
+        <li>
+          <strong>Stream moderation tools:</strong> Delete messages, time out or ban users, inspect
+          user cards, and configure keyword highlights.
+        </li>
+        <li>
+          <strong>Native performance:</strong> Built natively without bundling Electron or Chromium,
+          keeping memory and CPU usage low during live broadcasts.
+        </li>
+        <li>
+          <strong>Third-party emotes &amp; OBS integration:</strong> Supports 7TV, BetterTTV, and
+          FrankerFaceZ emotes as well as optional local OBS WebSocket controls.
+        </li>
+      </ul>
+
+      <h2>How TwirChat Uses Google &amp; YouTube APIs</h2>
+      <p>
+        Reading public YouTube Live chats in TwirChat does not require a Google account. Only when a
+        user explicitly chooses to connect their Google account inside the TwirChat desktop
+        application does TwirChat request OAuth 2.0 authorization (<code>openid</code>,
+        <code>userinfo.profile</code>, and <code>youtube.force-ssl</code>) solely to:
+      </p>
+      <ul>
+        <li>Display the user's connected YouTube channel name and avatar inside TwirChat.</li>
+        <li>Send live chat text messages that the user explicitly types and submits.</li>
+        <li>
+          Perform live chat moderation actions (deleting a chat message or timing out/banning a chat
+          participant) only when explicitly triggered by a channel owner or moderator.
+        </li>
+      </ul>
+      <p>
+        All Google OAuth tokens are stored encrypted locally on the user's computer and are never
+        transmitted to TwirChat servers, never sold, never shared with third parties, and never used
+        for advertising or AI/ML training. TwirChat's use of information received from Google APIs
+        adheres to the
+        <a
+          href="https://developers.google.com/terms/api-services-user-data-policy"
+          rel="noopener noreferrer"
+        >
+          Google API Services User Data Policy
+        </a>
+        , including the Limited Use requirements.
+      </p>
+      <p>
+        Review our complete <a href="/privacy-policy">Privacy Policy</a> and
+        <a href="/terms">Terms of Service</a>.
+      </p>
+    </main>
+
+    <footer>
+      <span>TwirChat — Open-source native desktop live chat client</span>
+      <span>
+        <a href="/privacy-policy">Privacy Policy</a> · <a href="/terms">Terms of Service</a> ·
+        <a href="mailto:satontworldwide@gmail.com">satontworldwide@gmail.com</a>
+      </span>
+    </footer>
+  </body>
+</html>
