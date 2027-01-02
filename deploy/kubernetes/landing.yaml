@@ -1,4 +1,4 @@
-# Stateless static Nuxt landing page (`chat.twir.app/`).
+# Stateless static Astro landing page (`chat.twir.app/`).
 # Runs nginx-unprivileged on port 8080 with a read-only root filesystem so landing updates
 # roll out independently without restarting `twirchat-backend` or dropping desktop WebSockets.
 apiVersion: v1
@@ -81,7 +81,7 @@ spec:
               cpu: 10m
               memory: 16Mi
             limits:
-              cpu: 100m
+              cpu: 500m
               memory: 64Mi
           securityContext:
             allowPrivilegeEscalation: false
