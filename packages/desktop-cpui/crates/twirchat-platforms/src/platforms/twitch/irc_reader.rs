@@ -933,16 +933,22 @@ async fn run_pooled_irc_socket(
                     "CAP REQ :twitch.tv/tags twitch.tv/commands\r\n"
                 };
                 let (pass_line, active_nick) = match &effective_auth {
-                    Some((login, token)) => (format!("PASS oauth:{token}\r\n"), login.to_lowercase()),
+                    Some((login, token)) => {
+                        (format!("PASS oauth:{token}\r\n"), login.to_lowercase())
+                    }
                     None => {
                         let suffix: u32 = rand::thread_rng().gen_range(10_000..=99_999);
-                        ("PASS SCHMOOPIIE\r\n".to_string(), format!("justinfan{suffix}"))
+                        (
+                            "PASS SCHMOOPIIE\r\n".to_string(),
+                            format!("justinfan{suffix}"),
+                        )
                     }
                 };
                 let nick_line = format!("NICK {active_nick}\r\n");
 
                 // Send CAP/PASS/NICK only — WAIT for IRC 001/376 Welcome before any JOIN!
-                let handshake_ok = send_ws_text_with_timeout(&mut writer, caps, write_timeout).await
+                let handshake_ok = send_ws_text_with_timeout(&mut writer, caps, write_timeout)
+                    .await
                     && send_ws_text_with_timeout(&mut writer, pass_line, write_timeout).await
                     && send_ws_text_with_timeout(&mut writer, nick_line, write_timeout).await;
 
@@ -1934,7 +1940,10 @@ pub(crate) async fn flush_ws_with_timeout<S>(writer: &mut S, timeout: Duration) 
 where
     S: futures_util::Sink<WsMessage> + Unpin,
 {
-    matches!(tokio::time::timeout(timeout, writer.flush()).await, Ok(Ok(())))
+    matches!(
+        tokio::time::timeout(timeout, writer.flush()).await,
+        Ok(Ok(()))
+    )
 }
 
 pub(crate) async fn close_ws_with_timeout<S>(writer: &mut S, timeout: Duration)
@@ -2011,9 +2020,9 @@ async fn resolve_reader_auth(
                             token: fresh,
                         };
                     }
-                    Err(err @ (NetError::InvalidRefreshToken { .. } | NetError::AuthRequired(_)))
-                        if force_refresh =>
-                    {
+                    Err(
+                        err @ (NetError::InvalidRefreshToken { .. } | NetError::AuthRequired(_)),
+                    ) if force_refresh => {
                         warn!(account_id, error = %err, "Twitch reader refresh token invalid; falling back to anonymous");
                         return ReaderAuthResolution::AnonymousPermanent;
                     }

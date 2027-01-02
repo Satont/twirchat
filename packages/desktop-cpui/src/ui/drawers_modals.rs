@@ -5408,6 +5408,7 @@ pub fn reward_candidate_emotes<'a>(
                 .collect()
         }
         Some("CHOSEN_MODIFIED_SUB_EMOTE_UNLOCK") => {
+            let _ = viewer_is_subscriber;
             let any_unlockable = unlockable_emotes
                 .iter()
                 .any(|e| e.is_unlockable && !e.modifications.is_empty());
@@ -5416,6 +5417,7 @@ pub fn reward_candidate_emotes<'a>(
                 .filter(|e| {
                     !e.modifications.is_empty()
                         && (e.is_unlockable
+                            || !any_unlockable
                             || e.modifications.iter().any(|m| {
                                 is_reward_emote_unlocked(
                                     &m.id,
@@ -5423,16 +5425,7 @@ pub fn reward_candidate_emotes<'a>(
                                     unlocked,
                                     recently_unlocked,
                                 )
-                            })
-                            || (viewer_is_subscriber
-                                && !any_unlockable
-                                && is_reward_emote_unlocked(
-                                    &e.id,
-                                    &e.token,
-                                    unlocked,
-                                    recently_unlocked,
-                                ))
-                            || !any_unlockable)
+                            }))
                 })
                 .collect()
         }

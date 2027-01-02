@@ -449,9 +449,8 @@ fn is_valid_reconnect_url(url_str: &str, expected: Option<&(String, Option<Strin
         }
         None => {
             parsed.scheme() == "wss"
-                && host.is_some_and(|h| {
-                    h == "eventsub.wss.twitch.tv" || h.ends_with(".wss.twitch.tv")
-                })
+                && host
+                    .is_some_and(|h| h == "eventsub.wss.twitch.tv" || h.ends_with(".wss.twitch.tv"))
         }
     }
 }
