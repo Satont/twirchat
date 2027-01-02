@@ -61,9 +61,9 @@ export function HeroSection() {
 
               <p className="hero-description hero-line hero-line-1 w-full text-base leading-relaxed font-medium text-zinc-300 sm:text-lg lg:pl-4">
                 TwirChat is a free, open-source native desktop application for streamers,
-                moderators, and viewers to read, send, and moderate live chats across Twitch,
+                moderators, and viewers to read, send, and moderate live text chats across Twitch,
                 YouTube, Kick, and VK Video Live. Download freely with no account required on this
-                website.
+                website. TwirChat does not generate, edit, or analyze images or video.
               </p>
 
               <div className="flex w-full flex-col gap-2">
