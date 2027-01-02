@@ -20,6 +20,6 @@ resources:
 
 images:
   - name: ghcr.io/satont/twirchat/backend
-    newTag: 1.28.14
+    newTag: 1.28.15
   - name: ghcr.io/satont/twirchat/landing
-    newTag: main-c315d4eb928d
+    newTag: 1.28.15
