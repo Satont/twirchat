@@ -16,9 +16,28 @@ import { ThemesSection } from '@/components/pages/home/themes-section/ThemesSect
 import UserCardsSection from '@/components/pages/home/user-cards-section/UserCardsSection.astro'
 import WorkspacesSection from '@/components/pages/home/workspaces-section/WorkspacesSection.astro'
 import Layout from '@/layouts/Layout.astro'
+
+const appJsonLd = {
+  '@context': 'https://schema.org',
+  '@type': 'SoftwareApplication',
+  name: 'TwirChat',
+  url: 'https://chat.twir.app',
+  applicationCategory: 'CommunicationApplication',
+  operatingSystem: 'Linux, Windows, macOS',
+  description:
+    'TwirChat is a free, open-source native desktop live chat client for reading, sending, and moderating Twitch, YouTube, Kick, and VK Video Live chats.',
+  offers: {
+    '@type': 'Offer',
+    price: '0',
+    priceCurrency: 'USD',
+  },
+}
 ---
 
-<Layout title="TwirChat — Native Desktop Chat for Twitch, Kick, VK Video Live & YouTube">
+<Layout
+  title="TwirChat — Native Desktop Live Chat Client for Twitch, YouTube, Kick & VK Video Live"
+  jsonLd={appJsonLd}
+>
   <div class="min-h-screen bg-canvas text-white">
     <SiteHeader client:load />
     <main>

@@ -20,6 +20,7 @@ const NAV_LINKS: NavLink[] = [
   { href: '/#chat-appearance', label: 'Appearance' },
   { href: '/#themes', label: 'Themes' },
   { href: '/#compare', label: 'Compare' },
+  { href: '/privacy', label: 'Privacy Policy' },
 ]
 
 export function SiteHeader() {
