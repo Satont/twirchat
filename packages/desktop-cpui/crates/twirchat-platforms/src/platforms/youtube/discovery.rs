@@ -150,10 +150,33 @@ impl YouTubeDiscovery {
                 NetError::NotFound(format!("no active live broadcast for {channel_id}"))
             })?;
 
+        self.fetch_video_live_chat(&channel_id, &video_id, access_token)
+            .await
+    }
+
+    /// Resolves `activeLiveChatId` for a known `video_id` using only `videos.list`
+    /// (1 YouTube Data API v3 quota unit instead of 100 for `search.list`).
+    pub async fn resolve_live_chat_id_for_video(
+        &self,
+        video_id: &str,
+        access_token: &str,
+    ) -> Result<String, NetError> {
+        let broadcast = self
+            .fetch_video_live_chat("", video_id, access_token)
+            .await?;
+        Ok(broadcast.live_chat_id)
+    }
+
+    async fn fetch_video_live_chat(
+        &self,
+        channel_id: &str,
+        video_id: &str,
+        access_token: &str,
+    ) -> Result<YouTubeLiveBroadcast, NetError> {
         let videos_url = format!(
             "{}/videos?part=liveStreamingDetails,snippet&id={}",
             self.api_base,
-            urlencoding::encode(&video_id)
+            urlencoding::encode(video_id)
         );
         let videos: VideosResponse = self.authed_get(&videos_url, access_token).await?;
         let video = videos
@@ -175,8 +198,8 @@ impl YouTubeDiscovery {
             .and_then(|v| v.parse::<u64>().ok());
 
         Ok(YouTubeLiveBroadcast {
-            channel_id,
-            video_id,
+            channel_id: channel_id.to_string(),
+            video_id: video_id.to_string(),
             live_chat_id,
             title,
             concurrent_viewers,

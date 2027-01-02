@@ -2428,10 +2428,15 @@ fn render_actions_tab(
             });
     });
 
-    // Moderation Section (Twitch & Kick)
+    // Moderation Section (Twitch, Kick & YouTube)
     let can_moderate_channel =
         card.viewer_can_moderate || is_channel_creator(runtime, platform, channel_id);
-    if can_moderate_channel && matches!(platform, Platform::Twitch | Platform::Kick) {
+    if can_moderate_channel
+        && matches!(
+            platform,
+            Platform::Twitch | Platform::Kick | Platform::YouTube
+        )
+    {
         let presets = runtime.prefs.moderation_settings.timeout_presets.clone();
         let quick_reasons = runtime.prefs.moderation_settings.reasons.clone();
 

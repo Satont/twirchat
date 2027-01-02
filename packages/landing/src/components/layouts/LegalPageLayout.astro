@@ -1,0 +1,40 @@
+---
+import { SiteHeader } from '@/components/layouts/SiteHeader'
+import SiteFooter from '@/components/layouts/SiteFooter.astro'
+import Layout from '@/layouts/Layout.astro'
+
+interface Props {
+  title: string
+  description: string
+  heading: string
+  updatedAt: string
+}
+
+const { title, description, heading, updatedAt } = Astro.props
+---
+
+<Layout title={title} description={description}>
+  <div class="flex min-h-screen flex-col bg-canvas text-white">
+    <SiteHeader client:load />
+    <main class="flex-1">
+      <div class="mx-auto max-w-3xl px-4 py-14 sm:px-6 lg:px-8 lg:py-20">
+        <div class="mb-10 border-b border-white/10 pb-8">
+          <a
+            href="/"
+            class="inline-flex items-center gap-1.5 text-xs font-medium text-brand-soft transition hover:text-white"
+          >
+            <span aria-hidden="true">←</span>
+            <span>Back to TwirChat</span>
+          </a>
+          <h1 class="mt-4 text-3xl font-bold tracking-tight text-white sm:text-4xl">{heading}</h1>
+          <p class="mt-2 text-sm text-ink-muted">Last updated: {updatedAt}</p>
+        </div>
+
+        <article class="space-y-8 text-sm leading-relaxed text-ink-secondary">
+          <slot />
+        </article>
+      </div>
+    </main>
+    <SiteFooter />
+  </div>
+</Layout>

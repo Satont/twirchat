@@ -12,14 +12,14 @@ const GITHUB_URL = 'https://github.com/Satont/twirchat'
 const DISCORD_URL = 'https://discord.com/invite/Q9NBZq3zVV'
 
 const NAV_LINKS: NavLink[] = [
-  { href: '#workspaces', label: 'Workspaces' },
-  { href: '#user-cards', label: 'User Cards' },
-  { href: '#obs', label: 'OBS Remote' },
-  { href: '#bots', label: 'Bots' },
-  { href: '#chat-density', label: 'Layouts' },
-  { href: '#chat-appearance', label: 'Appearance' },
-  { href: '#themes', label: 'Themes' },
-  { href: '#compare', label: 'Compare' },
+  { href: '/#workspaces', label: 'Workspaces' },
+  { href: '/#user-cards', label: 'User Cards' },
+  { href: '/#obs', label: 'OBS Remote' },
+  { href: '/#bots', label: 'Bots' },
+  { href: '/#chat-density', label: 'Layouts' },
+  { href: '/#chat-appearance', label: 'Appearance' },
+  { href: '/#themes', label: 'Themes' },
+  { href: '/#compare', label: 'Compare' },
 ]
 
 export function SiteHeader() {
@@ -38,7 +38,7 @@ export function SiteHeader() {
       <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
         <div className="flex min-w-0 items-center gap-4 lg:gap-6">
           <a
-            href="#"
+            href="/"
             className="group flex shrink-0 items-center gap-2.5 rounded-lg focus-visible:ring-2 focus-visible:ring-brand focus-visible:outline-none"
             onClick={() => setMobileMenuOpen(false)}
           >

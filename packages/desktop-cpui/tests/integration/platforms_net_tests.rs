@@ -43,8 +43,9 @@ use twirchat_cpui::platforms::twitch::{
 };
 use twirchat_cpui::platforms::vkplay::{VkPlayAdapter, VkPlayAdapterConfig};
 use twirchat_cpui::platforms::youtube::{
-    LiveChatMessageListRequest, YouTubeChatNormalizer, YouTubeDiscovery,
-    decode_stream_list_response, drain_grpc_frames, encode_grpc_frame, encode_stream_list_request,
+    LiveChatMessageListRequest, YouTubeAdapter, YouTubeAdapterConfig, YouTubeChatNormalizer,
+    YouTubeDiscovery, YouTubeInnertubeClient, decode_stream_list_response, drain_grpc_frames,
+    encode_grpc_frame, encode_stream_list_request,
 };
 use twirchat_cpui::store::{AccountStore, Database, WatchedChannelStore};
 
@@ -1455,6 +1456,459 @@ async fn youtube_protobuf_grpc_framing_discovery_and_normalizer() {
     );
     assert_eq!(live.live_chat_id, "chat-live-777");
     assert_eq!(live.concurrent_viewers, Some(150));
+}
+
+#[tokio::test]
+async fn youtube_innertube_direct_read_and_lazy_oauth_write_moderation() {
+    let videos_calls = Arc::new(AtomicUsize::new(0));
+    let search_calls = Arc::new(AtomicUsize::new(0));
+    let consent_cookie_seen = Arc::new(AtomicUsize::new(0));
+    let deleted_msg_id = Arc::new(Mutex::new(String::new()));
+    let ban_bodies = Arc::new(Mutex::new(Vec::<serde_json::Value>::new()));
+    let sent_bodies = Arc::new(Mutex::new(Vec::<serde_json::Value>::new()));
+
+    let videos_calls_c = videos_calls.clone();
+    let search_calls_c = search_calls.clone();
+    let cookie_live = consent_cookie_seen.clone();
+    let cookie_chat = consent_cookie_seen.clone();
+    let deleted_c = deleted_msg_id.clone();
+    let bans_c = ban_bodies.clone();
+    let sent_c = sent_bodies.clone();
+
+    let app = Router::new()
+        .route(
+            "/@TestCreator/live",
+            get(move |headers: HeaderMap| {
+                let cookie_counter = cookie_live.clone();
+                async move {
+                    if headers
+                        .get("cookie")
+                        .and_then(|v| v.to_str().ok())
+                        .is_some_and(|c| c.contains("SOCS=CAI"))
+                    {
+                        cookie_counter.fetch_add(1, Ordering::SeqCst);
+                    }
+                    r#"<html><head><link rel="canonical" href="https://www.youtube.com/watch?v=jfKfPfyJRdk"></head><body><script>
+                        var ytInitialPlayerResponse = {
+                            "videoDetails": {
+                                "videoId": "jfKfPfyJRdk",
+                                "title": "Direct Innertube Stream",
+                                "channelId": "UCSJ4gkVC6NrvII8umztf0Ow",
+                                "author": "TestCreator",
+                                "isLive": true,
+                                "isLiveContent": true
+                            }
+                        };
+                        var ytInitialData = {
+                            "videoViewCountRenderer": { "originalViewCount": "420", "isLive": true }
+                        };
+                    </script></body></html>"#
+                }
+            }),
+        )
+        .route(
+            "/live_chat",
+            get(move |headers: HeaderMap, Query(q): Query<HashMap<String, String>>| {
+                let cookie_counter = cookie_chat.clone();
+                async move {
+                    assert_eq!(q.get("v").map(String::as_str), Some("jfKfPfyJRdk"));
+                    assert_eq!(q.get("is_popout").map(String::as_str), Some("1"));
+                    if headers
+                        .get("cookie")
+                        .and_then(|v| v.to_str().ok())
+                        .is_some_and(|c| c.contains("SOCS=CAI"))
+                    {
+                        cookie_counter.fetch_add(1, Ordering::SeqCst);
+                    }
+                    r#"<html><script>
+                        ytcfg.set({"INNERTUBE_API_KEY":"AIzaLocalKey","INNERTUBE_CONTEXT_CLIENT_NAME":1,"INNERTUBE_CLIENT_VERSION":"2.20260101.00.00","VISITOR_DATA":"CgtLocalVisitor","INNERTUBE_CONTEXT":{"client":{"clientName":"WEB","clientVersion":"2.20260101.00.00","visitorData":"CgtLocalVisitor"}}});
+                        window["ytInitialData"] = {
+                            "contents": {
+                                "liveChatRenderer": {
+                                    "header": {
+                                        "liveChatHeaderRenderer": {
+                                            "viewSelector": {
+                                                "sortFilterSubMenuRenderer": {
+                                                    "subMenuItems": [
+                                                        { "title": "Top chat", "selected": true, "continuation": { "reloadContinuationData": { "continuation": "TOP_CONT" } } },
+                                                        { "title": "Live chat", "selected": false, "continuation": { "reloadContinuationData": { "continuation": "LIVE_CONT_1" } } }
+                                                    ]
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        };
+                    </script></html>"#
+                }
+            }),
+        )
+        .route(
+            "/youtubei/v1/live_chat/get_live_chat",
+            post(|headers: HeaderMap, Json(body): Json<serde_json::Value>| async move {
+                assert_eq!(
+                    headers
+                        .get("x-youtube-client-name")
+                        .and_then(|v| v.to_str().ok()),
+                    Some("1")
+                );
+                assert_eq!(
+                    headers
+                        .get("x-goog-visitor-id")
+                        .and_then(|v| v.to_str().ok()),
+                    Some("CgtLocalVisitor")
+                );
+                let cont = body
+                    .get("continuation")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                match cont {
+                    "LIVE_CONT_1" => Json(serde_json::json!({
+                        "continuationContents": {
+                            "liveChatContinuation": {
+                                "continuations": [{ "invalidationContinuationData": { "continuation": "LIVE_CONT_2", "timeoutMs": 400 } }],
+                                "actions": [{
+                                    "addChatItemAction": {
+                                        "item": {
+                                            "liveChatTextMessageRenderer": {
+                                                "id": "yt-hist-1",
+                                                "timestampUsec": "1735700000000000",
+                                                "authorName": { "simpleText": "HistoryUser" },
+                                                "authorExternalChannelId": "UCHistUser11111111111111",
+                                                "message": { "runs": [{ "text": "backlog hello" }] }
+                                            }
+                                        }
+                                    }
+                                }]
+                            }
+                        }
+                    })),
+                    "LIVE_CONT_2" => Json(serde_json::json!({
+                        "continuationContents": {
+                            "liveChatContinuation": {
+                                "continuations": [{ "invalidationContinuationData": { "continuation": "LIVE_CONT_3", "timeoutMs": 5000 } }],
+                                "actions": [
+                                    {
+                                        "addChatItemAction": {
+                                            "item": {
+                                                "liveChatTextMessageRenderer": {
+                                                    "id": "yt-live-1",
+                                                    "timestampUsec": "1735700002000000",
+                                                    "authorName": { "simpleText": "LiveChatter" },
+                                                    "authorExternalChannelId": "UCLiveUser11111111111111",
+                                                    "authorBadges": [{
+                                                        "liveChatAuthorBadgeRenderer": {
+                                                            "customThumbnail": { "thumbnails": [{ "url": "https://yt3.ggpht.com/member-badge.png", "width": 16, "height": 16 }] },
+                                                            "tooltip": "Member (6 months)"
+                                                        }
+                                                    }],
+                                                    "message": {
+                                                        "runs": [
+                                                            { "text": "hi " },
+                                                            {
+                                                                "emoji": {
+                                                                    "emojiId": "UC1/pog",
+                                                                    "isCustomEmoji": true,
+                                                                    "shortcuts": [":pog:"],
+                                                                    "image": { "thumbnails": [{ "url": "https://yt3.ggpht.com/pog.png", "width": 48, "height": 48 }] }
+                                                                }
+                                                            }
+                                                        ]
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    },
+                                    {
+                                        "addChatItemAction": {
+                                            "item": {
+                                                "liveChatPaidMessageRenderer": {
+                                                    "id": "yt-sc-1",
+                                                    "timestampUsec": "1735700003000000",
+                                                    "authorName": { "simpleText": "Supporter" },
+                                                    "authorExternalChannelId": "UCSupporter1111111111111",
+                                                    "purchaseAmountText": { "simpleText": "$5.00" },
+                                                    "message": { "runs": [{ "text": "keep it up!" }] }
+                                                }
+                                            }
+                                        }
+                                    },
+                                    {
+                                        "markChatItemAsDeletedAction": { "targetItemId": "yt-hist-1" }
+                                    }
+                                ]
+                            }
+                        }
+                    })),
+                    _ => Json(serde_json::json!({
+                        "continuationContents": {
+                            "liveChatContinuation": {
+                                "continuations": [{ "timedContinuationData": { "continuation": "LIVE_CONT_3", "timeoutMs": 10000 } }],
+                                "actions": []
+                            }
+                        }
+                    })),
+                }
+            }),
+        )
+        .route(
+            "/youtube/v3/search",
+            get(move || {
+                let calls = search_calls_c.clone();
+                async move {
+                    calls.fetch_add(1, Ordering::SeqCst);
+                    StatusCode::INTERNAL_SERVER_ERROR
+                }
+            }),
+        )
+        .route(
+            "/youtube/v3/videos",
+            get(move |Query(q): Query<HashMap<String, String>>| {
+                let calls = videos_calls_c.clone();
+                async move {
+                    assert_eq!(q.get("id").map(String::as_str), Some("jfKfPfyJRdk"));
+                    calls.fetch_add(1, Ordering::SeqCst);
+                    Json(serde_json::json!({
+                        "items": [{
+                            "snippet": { "title": "Direct Innertube Stream" },
+                            "liveStreamingDetails": { "activeLiveChatId": "LC_REAL_123" }
+                        }]
+                    }))
+                }
+            }),
+        )
+        .route(
+            "/youtube/v3/liveChat/messages",
+            post(move |headers: HeaderMap, Json(body): Json<serde_json::Value>| {
+                let sent = sent_c.clone();
+                async move {
+                    assert_eq!(
+                        headers.get("authorization").and_then(|v| v.to_str().ok()),
+                        Some("Bearer yt-oauth-tok")
+                    );
+                    sent.lock().await.push(body);
+                    Json(serde_json::json!({ "id": "sent-msg-99" }))
+                }
+            })
+            .delete(move |Query(q): Query<HashMap<String, String>>| {
+                let deleted = deleted_c.clone();
+                async move {
+                    *deleted.lock().await = q.get("id").cloned().unwrap_or_default();
+                    StatusCode::NO_CONTENT
+                }
+            }),
+        )
+        .route(
+            "/youtube/v3/liveChat/bans",
+            post(move |Json(body): Json<serde_json::Value>| {
+                let bans = bans_c.clone();
+                async move {
+                    bans.lock().await.push(body);
+                    Json(serde_json::json!({ "id": "ban-42" }))
+                }
+            }),
+        );
+
+    let addr = spawn_axum(app).await;
+    let db = Database::open_in_memory().unwrap();
+    let accounts = AccountStore::new(db);
+    accounts
+        .upsert(&AccountUpsert {
+            id: "youtube:UCMe".to_string(),
+            platform: Platform::YouTube,
+            platform_user_id: "UCMe".to_string(),
+            username: "@me".to_string(),
+            display_name: "Me".to_string(),
+            avatar_url: None,
+            access_token: "yt-oauth-tok".to_string(),
+            refresh_token: Some("yt-refresh".to_string()),
+            expires_at: Some(chrono::Utc::now().timestamp() + 3600),
+            scopes: vec!["https://www.googleapis.com/auth/youtube.force-ssl".to_string()],
+        })
+        .unwrap();
+
+    let (tx, mut rx) = mpsc::channel(64);
+    let mut cfg = YouTubeAdapterConfig::new(
+        "watched:yt-1".to_string(),
+        "@TestCreator".to_string(),
+        None, // Anonymous reading works with zero OAuth and zero backend!
+    );
+    cfg.web_origin = format!("http://{addr}");
+    cfg.data_api_base = format!("http://{addr}/youtube/v3");
+
+    let adapter = YouTubeAdapter::spawn(cfg, accounts, None, None, tx).unwrap();
+
+    let mut saw_status = false;
+    let mut saw_historical = false;
+    let mut saw_live_msg = false;
+    let mut saw_superchat_event = false;
+    let mut saw_deletion = false;
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline
+        && !(saw_status && saw_historical && saw_live_msg && saw_superchat_event && saw_deletion)
+    {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        match tokio::time::timeout(remaining, rx.recv()).await {
+            Ok(Some(PlatformRuntimeEvent::StreamStatuses(list))) => {
+                if let Some(st) = list.first() {
+                    assert_eq!(st.channel_id, "@TestCreator");
+                    assert!(st.is_live);
+                    assert_eq!(st.viewer_count, Some(420));
+                    saw_status = true;
+                }
+            }
+            Ok(Some(PlatformRuntimeEvent::ChatBatch(msgs))) => {
+                assert_eq!(msgs.len(), 1);
+                assert_eq!(msgs[0].id, "youtube:yt-hist-1");
+                assert_eq!(msgs[0].channel_id, "@TestCreator");
+                saw_historical = true;
+            }
+            Ok(Some(PlatformRuntimeEvent::ChatMessage(msg))) => {
+                if msg.id == "youtube:yt-live-1" {
+                    assert_eq!(msg.channel_id, "@TestCreator");
+                    assert_eq!(msg.text, "hi :pog:");
+                    assert_eq!(msg.emotes.len(), 1);
+                    assert_eq!(msg.emotes[0].name, ":pog:");
+                    assert_eq!(
+                        msg.author.badges[0].image_url.as_deref(),
+                        Some("https://yt3.ggpht.com/member-badge.png")
+                    );
+                    saw_live_msg = true;
+                }
+            }
+            Ok(Some(PlatformRuntimeEvent::ChatEvent(ev))) => {
+                if ev.kind == NormalizedEventKind::Superchat {
+                    saw_superchat_event = true;
+                }
+            }
+            Ok(Some(PlatformRuntimeEvent::Moderation(m))) => {
+                if m.action == ModerationAction::DeleteMessage
+                    && m.message_id.as_deref() == Some("youtube:yt-hist-1")
+                {
+                    saw_deletion = true;
+                }
+            }
+            Ok(Some(_)) => {}
+            _ => break,
+        }
+    }
+
+    assert!(saw_status, "expected StreamStatus keyed by @TestCreator");
+    assert!(
+        saw_historical,
+        "expected historical first batch via ChatBatch"
+    );
+    assert!(saw_live_msg, "expected live message with custom emote");
+    assert!(saw_superchat_event, "expected SuperChat normalized event");
+    assert!(saw_deletion, "expected delete moderation outcome");
+    assert!(
+        consent_cookie_seen.load(Ordering::SeqCst) >= 2,
+        "SOCS=CAI consent cookie must be sent on public live & chat pages"
+    );
+    assert_eq!(
+        search_calls.load(Ordering::SeqCst),
+        0,
+        "search.list must never be called"
+    );
+    assert_eq!(
+        videos_calls.load(Ordering::SeqCst),
+        0,
+        "videos.list must stay lazy until a write action"
+    );
+    assert_eq!(
+        adapter.active_video_id().await.as_deref(),
+        Some("jfKfPfyJRdk")
+    );
+    assert_eq!(adapter.active_live_chat_id().await, None);
+
+    // Send message -> resolves activeLiveChatId via videos.list (1 quota unit) and caches it.
+    let sent_id = adapter
+        .send_message("youtube:UCMe", "hello from twirchat")
+        .await
+        .unwrap();
+    assert_eq!(sent_id, "sent-msg-99");
+    assert_eq!(videos_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        adapter.active_live_chat_id().await.as_deref(),
+        Some("LC_REAL_123")
+    );
+    assert_eq!(
+        sent_bodies.lock().await[0]["snippet"]["liveChatId"],
+        "LC_REAL_123"
+    );
+
+    // Moderation actions reuse cached activeLiveChatId (no extra videos.list calls).
+    adapter
+        .delete_message("youtube:UCMe", "youtube:yt-live-1")
+        .await
+        .unwrap();
+    assert_eq!(*deleted_msg_id.lock().await, "yt-live-1");
+
+    adapter
+        .ban_user("youtube:UCMe", "UCBadGuy1111111111111111", Some(300))
+        .await
+        .unwrap();
+    adapter
+        .ban_user("youtube:UCMe", "UCBadGuy2222222222222222", None)
+        .await
+        .unwrap();
+    assert_eq!(
+        videos_calls.load(Ordering::SeqCst),
+        1,
+        "activeLiveChatId must remain cached across send and moderation actions"
+    );
+    let bans = ban_bodies.lock().await;
+    assert_eq!(bans.len(), 2);
+    assert_eq!(bans[0]["snippet"]["type"], "temporary");
+    assert_eq!(bans[0]["snippet"]["banDurationSeconds"], 300);
+    assert_eq!(bans[1]["snippet"]["type"], "permanent");
+
+    adapter.disconnect().await;
+}
+
+#[tokio::test]
+async fn youtube_innertube_bare_eleven_char_handle_fallback_and_upcoming_verification() {
+    let app = Router::new()
+        .route("/watch", get(|Query(q): Query<HashMap<String, String>>| async move {
+            match q.get("v").map(String::as_str) {
+                // Bare 11-char token is not a video -> 404 triggers @handle fallback.
+                Some("elevenchars") => (StatusCode::NOT_FOUND, "not found").into_response(),
+                // Verification of candidate video from `/live` confirms it is NOT live yet.
+                Some("upCom1ngV1d") => (
+                    StatusCode::OK,
+                    r#"<html><script>var ytInitialPlayerResponse={"videoDetails":{"videoId":"upCom1ngV1d","title":"Scheduled","isLiveContent":true,"isLive":false}};</script></html>"#,
+                ).into_response(),
+                _ => (StatusCode::NOT_FOUND, "unknown").into_response(),
+            }
+        }))
+        .route(
+            "/@elevenchars/live",
+            get(|| async {
+                r#"<html><head><link rel="canonical" href="https://www.youtube.com/watch?v=jfKfPfyJRdk"></head><script>var ytInitialPlayerResponse={"videoDetails":{"videoId":"jfKfPfyJRdk","channelId":"UCSJ4gkVC6NrvII8umztf0Ow","author":"ElevenChars","title":"Live Now","isLive":true,"isLiveContent":true}};</script></html>"#
+            }),
+        )
+        .route(
+            "/@ScheduledChan/live",
+            get(|| async {
+                r#"<html><head><link rel="canonical" href="https://www.youtube.com/watch?v=upCom1ngV1d"></head><script>var ytInitialPlayerResponse={"videoDetails":{"videoId":"upCom1ngV1d","channelId":"UCScheduled1111111111111","author":"ScheduledChan","title":"Scheduled","isLiveContent":true}};</script></html>"#
+            }),
+        );
+
+    let addr = spawn_axum(app).await;
+    let client = YouTubeInnertubeClient::new(Some(format!("http://{addr}"))).unwrap();
+
+    let resolved = client.resolve_live_stream("elevenchars").await.unwrap();
+    assert!(resolved.is_live);
+    assert_eq!(resolved.video_id.as_deref(), Some("jfKfPfyJRdk"));
+
+    let upcoming = client.resolve_live_stream("@ScheduledChan").await.unwrap();
+    assert!(
+        !upcoming.is_live,
+        "scheduled stream must not report is_live"
+    );
+    assert_eq!(upcoming.video_id.as_deref(), Some("upCom1ngV1d"));
 }
 
 // ============================================================

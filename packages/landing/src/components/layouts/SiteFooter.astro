@@ -1,0 +1,44 @@
+---
+import { TwirLogo } from '@/components/brand/TwirLogo'
+
+const GITHUB_URL = 'https://github.com/Satont/twirchat'
+const DISCORD_URL = 'https://discord.com/invite/Q9NBZq3zVV'
+const CONTACT_EMAIL = 'satontworldwide@gmail.com'
+---
+
+<footer class="border-t border-white/8 bg-black/40">
+  <div
+    class="mx-auto flex max-w-7xl flex-col items-center justify-between gap-4 px-4 py-8 text-sm text-ink-muted sm:flex-row sm:px-6 lg:px-8"
+  >
+    <div class="flex items-center gap-2.5">
+      <a href="/" class="flex items-center gap-2 font-medium text-white transition hover:text-brand-soft">
+        <TwirLogo sizeClass="h-5 w-5" />
+        <span>TwirChat</span>
+      </a>
+      <span class="text-ink-subtle" aria-hidden="true">·</span>
+      <span class="text-xs text-ink-subtle">Open-source desktop chat client</span>
+    </div>
+
+    <nav aria-label="Footer" class="flex flex-wrap items-center justify-center gap-x-5 gap-y-2 text-xs">
+      <a href="/privacy" class="transition hover:text-white">Privacy Policy</a>
+      <a href="/terms" class="transition hover:text-white">Terms of Service</a>
+      <a
+        href={GITHUB_URL}
+        target="_blank"
+        rel="noopener noreferrer"
+        class="transition hover:text-white"
+      >
+        GitHub
+      </a>
+      <a
+        href={DISCORD_URL}
+        target="_blank"
+        rel="noopener noreferrer"
+        class="transition hover:text-white"
+      >
+        Discord
+      </a>
+      <a href={`mailto:${CONTACT_EMAIL}`} class="transition hover:text-white">Contact</a>
+    </nav>
+  </div>
+</footer>
